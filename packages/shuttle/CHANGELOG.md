@@ -1,5 +1,17 @@
 # @swirls/shuttle
 
+## 0.13.2
+
+### Patch Changes
+
+- b4dde8e: Record only the pull requests that changed during an inbox sync, and keep at most the newest 100 closed pull records, so a pulls object no longer grows with every pull it ever saw.
+- a6b1872: The repositories button under a session's composer lists the repositories the session started with, where it used to list its folder's as they are now. A session keeps the ones it started with, so the two differ once a repository is linked to or unlinked from the folder.
+
+  - `SessionFeed` gains `repos`, read from the session's start.
+  - The popover no longer has "Manage repos". The folder's name in its header links to the folder, where repositories are linked.
+  - It shows for a session whose host keeps no folders, too.
+  - Linking reads "Link repositories" everywhere, and the dialog says that only new sessions get what is linked.
+
 ## 0.13.1
 
 ### Patch Changes
