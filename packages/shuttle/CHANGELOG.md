@@ -1,5 +1,11 @@
 # @swirls/shuttle
 
+## 0.13.3
+
+### Patch Changes
+
+- eb4d5a7: Depends on `@swirls/looms` 0.31.1, whose debugger draws no platform scrollbars.
+
 ## 0.13.2
 
 ### Patch Changes
