@@ -273,25 +273,27 @@ function DisconnectDialog({
             </li>
           ) : null}
           <li>Sessions that are already running keep their access until they end.</li>
-          <li>
-            The GitHub App stays installed on {account.account.login}. To revoke access altogether,
-            uninstall it on GitHub
-            {account.settingsUrl !== null ? (
-              <>
-                {' '}
-                from its{' '}
-                <a
-                  href={account.settingsUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-foreground underline-offset-2 hover:underline"
-                >
-                  settings page
-                </a>
-              </>
-            ) : null}
-            .
-          </li>
+          {account.settingsUrl !== null ? (
+            <li>
+              The GitHub App stays installed on {account.account.login}. To revoke access
+              altogether, uninstall it on GitHub from its{' '}
+              <a
+                href={account.settingsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                settings page
+              </a>
+              .
+            </li>
+          ) : (
+            // GitHub would not name the installation, which is what an uninstalled App looks like.
+            <li>
+              If the GitHub App is still installed on {account.account.login}, uninstalling it on
+              GitHub revokes access altogether.
+            </li>
+          )}
         </ul>
 
         {error !== null ? <p className="text-status-failed text-xs">{error}</p> : null}
