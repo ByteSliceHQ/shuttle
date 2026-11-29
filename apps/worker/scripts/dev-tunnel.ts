@@ -194,7 +194,17 @@ interface TunnelHandle {
 
 function spawnTunnel(binary: string): TunnelHandle {
   const child = spawn({
-    cmd: [binary, 'tunnel', '--no-autoupdate', '--url', WORKER_ORIGIN],
+    // `wrangler dev` redirects a request whose Host is not its own, so the tunnel presents the
+    // Worker's local address instead of the public hostname it was reached by.
+    cmd: [
+      binary,
+      'tunnel',
+      '--no-autoupdate',
+      '--url',
+      WORKER_ORIGIN,
+      '--http-host-header',
+      new URL(WORKER_ORIGIN).host,
+    ],
     stdout: 'pipe',
     stderr: 'pipe',
     stdin: 'ignore',
@@ -280,6 +290,23 @@ async function runOnce(binary: string): Promise<void> {
   const { child, url: urlPromise } = spawnTunnel(binary)
   currentChild = child
 
+  try {
+    await serve(child, urlPromise)
+  } finally {
+    // However this attempt ended, its tunnel goes with it. Left running, every retry would
+    // add another cloudflared.
+    currentChild = null
+
+    try {
+      child.kill()
+    } catch {
+      // already gone
+    }
+  }
+}
+
+/** Publishes the tunnel to GitHub and stays until cloudflared exits. */
+async function serve(child: Subprocess, urlPromise: Promise<string>): Promise<void> {
   console.log('[tunnel] waiting for public trycloudflare.com URL…')
 
   const origin = await Promise.race([
@@ -291,7 +318,19 @@ async function runOnce(binary: string): Promise<void> {
   ])
 
   console.log(`[tunnel] public origin ${origin}`)
-  await waitForUrl(`${origin}/health`, 'tunnel')
+
+  // A new hostname takes a few seconds to appear in DNS, and asking before it does can leave
+  // this machine's resolver remembering that it does not exist. So the first look waits, and
+  // not seeing it from here is only a warning: GitHub resolves the name for itself.
+  await Bun.sleep(8_000)
+
+  try {
+    await waitForUrl(`${origin}/health`, 'tunnel', 45_000)
+  } catch (error) {
+    console.warn(
+      `[tunnel] ${error instanceof Error ? error.message : String(error)}; registering it with GitHub anyway`,
+    )
+  }
 
   try {
     await syncWebhookConfig(origin)
@@ -314,7 +353,6 @@ async function runOnce(binary: string): Promise<void> {
   }
 
   const code = await child.exited
-  currentChild = null
 
   if (keepRunning) {
     console.warn(`[tunnel] cloudflared exited with code ${code}; restarting…`)
