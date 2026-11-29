@@ -32,8 +32,11 @@ const HEADERS = {
   'x-github-api-version': '2022-11-28',
 }
 
-/** An App's visibility changes about never, and the anonymous question is rate limited. */
-const TTL_MS = 60 * 60_000
+/**
+ * The anonymous question is rate limited, so the answer is kept. Not for long: someone who has
+ * just made the App public is looking at the page that says it is private.
+ */
+const TTL_MS = 5 * 60_000
 const known = new Map<string, { readonly at: number; readonly value: AppVisibility }>()
 
 /**
