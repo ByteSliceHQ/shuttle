@@ -291,6 +291,9 @@ function SidebarRail({
       ? `Expand sidebar · ${totalPullAttention} PRs need attention`
       : 'Expand sidebar'
 
+  const githubLabel =
+    Object.keys(workspace.tree.installations).length === 0 ? 'Connect GitHub' : 'GitHub access'
+
   return (
     <aside className="bg-sidebar flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2">
       <IconTip label={expandLabel} shortcut={['⌘', 'B']} side="right">
@@ -359,6 +362,19 @@ function SidebarRail({
         >
           <Link to={{ page: 'connections' }} aria-label="Connections">
             <Plug />
+          </Link>
+        </Button>
+      </IconTip>
+      <div className="mt-auto" />
+      <IconTip label={githubLabel} side="right">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn(location?.page === 'github' && 'bg-accent text-foreground')}
+          asChild
+        >
+          <Link to={{ page: 'github' }} aria-label={githubLabel}>
+            <GitBranch />
           </Link>
         </Button>
       </IconTip>
@@ -659,7 +675,10 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 w-full justify-start px-2 text-[12.5px]"
+          className={cn(
+            'h-8 w-full justify-start px-2 text-[12.5px]',
+            active && 'bg-accent text-foreground',
+          )}
           asChild
         >
           <Link to={{ page: 'github' }}>
@@ -678,7 +697,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
     <div className="shrink-0 border-t p-1.5">
       <Link
         to={{ page: 'github' }}
-        aria-label={`GitHub access: ${logins}`}
+        aria-label="GitHub access"
         className={cn(
           'focus-visible:ring-ring/50 flex h-9 items-center gap-2 rounded-md px-1.5 transition-colors duration-100 outline-none focus-visible:ring-2',
           active ? 'bg-accent' : 'hover:bg-accent/50',
