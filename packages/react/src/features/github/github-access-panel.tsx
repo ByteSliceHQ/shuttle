@@ -48,6 +48,13 @@ export function GithubAccessPanel() {
       {error ? <p className="text-status-failed text-xs wrap-anywhere">{error.message}</p> : null}
 
       <Section
+        title="Your GitHub identity"
+        detail="What you say on a pull request from Shuttle, such as a review comment or a reply, is posted as this GitHub user. It also decides which accounts you can connect below."
+      >
+        <YourAccount you={access.you} />
+      </Section>
+
+      <Section
         title="Connected accounts"
         detail="Repositories from these accounts can be linked to folders. Which repositories each one shares is chosen on GitHub."
       >
@@ -100,13 +107,12 @@ export function GithubAccessPanel() {
                 </AccountRow>
               ))}
             </Rows>
-          ) : (
-            <Empty>
-              {access.you === null
-                ? 'Link your GitHub account below to see the accounts you can connect.'
-                : 'Every account you can access is already connected.'}
-            </Empty>
-          )}
+          ) : access.you === null ? (
+            <Empty>Link your GitHub identity above to see the accounts you can connect.</Empty>
+          ) : access.installableOnlyOn === null ? (
+            // For a private App, the note below says the same and why.
+            <Empty>Every account you can access is already connected.</Empty>
+          ) : null}
 
           {connect.error ? (
             <p className="text-status-failed text-xs wrap-anywhere">{connect.error.message}</p>
@@ -117,13 +123,6 @@ export function GithubAccessPanel() {
       ) : (
         <Empty>Only an owner or admin can connect or disconnect GitHub accounts.</Empty>
       )}
-
-      <Section
-        title="Your GitHub account"
-        detail="What you say on a pull request from Shuttle, such as a review comment or a reply, is posted as this account."
-      >
-        <YourAccount you={access.you} />
-      </Section>
 
       {leaving ? (
         <DisconnectDialog
@@ -160,11 +159,11 @@ function InstallApp({ access }: { access: GithubAccess }) {
   return (
     <>
       {owner !== null ? (
-        <p className="text-muted-foreground text-xs leading-relaxed text-pretty">
+        <Empty>
           This GitHub App is private, so it can only be installed on{' '}
           <span className="text-foreground">{owner}</span>. To use other accounts, an owner of the
           App has to make it public on GitHub.
-        </p>
+        </Empty>
       ) : null}
 
       {access.canInstall && !onOwner ? (
@@ -202,7 +201,7 @@ function YourAccount({ you }: { you: { login: string; avatarUrl: string } | null
   return (
     <div className="bg-card/50 flex flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-3">
       <p className="text-muted-foreground min-w-0 flex-1 text-xs leading-relaxed">
-        You have not linked a GitHub account.
+        You have not linked a GitHub user.
       </p>
       {connectGithub ? (
         <Button variant="outline" size="sm" onClick={connectGithub}>
@@ -262,6 +261,12 @@ function DisconnectDialog({
             <li>
               {plural(repoCount, 'repository', 'repositories')} will be unlinked from{' '}
               {plural(folderCount, 'folder', 'folders')}.
+            </li>
+          ) : null}
+          {!account.yours ? (
+            <li>
+              GitHub does not list {account.account.login} among the accounts you can access, so you
+              will not be able to connect it again yourself.
             </li>
           ) : null}
           <li>Sessions that are already running keep their access until they end.</li>
