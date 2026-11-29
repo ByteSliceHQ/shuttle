@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { Check, GitBranch, LoaderCircle, Lock, Plus, Search } from 'lucide-react'
+import { Check, GitBranch, LoaderCircle, Lock, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { Button } from '../../components/ui/button'
@@ -13,7 +13,7 @@ import {
 } from '../../components/ui/dialog'
 import { Input } from '../../components/ui/input'
 import { cn } from '../../lib/cn'
-import { useApi, useShuttleHost } from '../../shuttle'
+import { Link, useApi, useShuttleHost } from '../../shuttle'
 import { RepoName } from './repo-chip'
 import { useDebounced } from './use-debounced'
 import { linkFolderRepos, type LinkedRepo, type WorkspaceTree } from './workspace'
@@ -114,13 +114,13 @@ export function LinkRepoDialog({
         {!hasInstall ? (
           <div className="bg-card/50 flex flex-col items-start gap-3 rounded-lg border border-dashed p-4">
             <p className="text-muted-foreground text-xs leading-relaxed">
-              Connect a GitHub App installation to browse repositories you can link.
+              Connect a GitHub account to browse the repositories you can link.
             </p>
             <Button variant="brand" size="sm" asChild>
-              <a href="/github/install">
+              <Link to={{ page: 'github' }} onClick={() => handleOpenChange(false)}>
                 <GitBranch />
                 Connect GitHub
-              </a>
+              </Link>
             </Button>
           </div>
         ) : (
@@ -210,20 +210,23 @@ export function LinkRepoDialog({
                 })
               )}
             </ul>
+            <p className="text-muted-foreground text-[11px] leading-relaxed">
+              Don’t see a repository? Its account may not be connected, or may not share it with
+              Shuttle.{' '}
+              <Link
+                to={{ page: 'github' }}
+                onClick={() => handleOpenChange(false)}
+                className="text-foreground underline-offset-2 hover:underline"
+              >
+                Manage GitHub access
+              </Link>
+            </p>
           </>
         )}
 
         {link.error ? <p className="text-status-failed text-xs">{link.error.message}</p> : null}
 
         <DialogFooter>
-          {hasInstall ? (
-            <Button variant="ghost" size="sm" className="text-muted-foreground mr-auto" asChild>
-              <a href="/github/install?add">
-                <Plus />
-                Add GitHub organization
-              </a>
-            </Button>
-          ) : null}
           <Button variant="ghost" size="sm" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>

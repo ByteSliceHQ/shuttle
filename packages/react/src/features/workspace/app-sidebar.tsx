@@ -7,8 +7,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
-  Plus,
   Radio,
+  Settings2,
   SquarePen,
 } from 'lucide-react'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
@@ -33,6 +33,7 @@ import {
   useShuttleHost,
   useTenant,
 } from '../../shuttle'
+import { GithubAvatar } from '../github/github-avatar'
 import {
   attentionPullCount,
   authoredPullCounts,
@@ -646,7 +647,12 @@ function FolderTree({
   )
 }
 
+/**
+ * Which GitHub accounts the organization can reach, as a way in to the page that manages them.
+ */
 function GithubFooter({ installations }: { installations: readonly GithubInstallation[] }) {
+  const active = useLocation()?.page === 'github'
+
   if (installations.length === 0) {
     return (
       <div className="shrink-0 border-t p-2">
@@ -656,60 +662,46 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
           className="h-8 w-full justify-start px-2 text-[12.5px]"
           asChild
         >
-          <a href="/github/install">
+          <Link to={{ page: 'github' }}>
             <GitBranch />
             Connect GitHub
-          </a>
+          </Link>
         </Button>
       </div>
     )
   }
 
-  const logins = installations.map((installation) => installation.account.login).join(', ')
+  const sorted = installations.toSorted((a, b) => a.account.login.localeCompare(b.account.login))
+  const logins = sorted.map((installation) => installation.account.login).join(', ')
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-t pr-2 pl-3">
-      <div className="flex shrink-0 -space-x-1.5">
-        {installations.slice(0, 3).map((installation) => (
-          <GithubAvatar key={installation.installationId} installation={installation} />
-        ))}
-      </div>
-      <span className="text-muted-foreground min-w-0 flex-1 truncate text-[11px]" title={logins}>
-        {logins}
-      </span>
-      <IconTip label="Add GitHub organization">
-        <Button variant="ghost" size="icon-xs" aria-label="Add GitHub organization" asChild>
-          <a href="/github/install?add">
-            <Plus />
-          </a>
-        </Button>
-      </IconTip>
-    </div>
-  )
-}
-
-function GithubAvatar({ installation }: { installation: GithubInstallation }) {
-  const { login, avatarUrl } = installation.account
-  const [failed, setFailed] = useState(false)
-
-  if (avatarUrl === '' || failed) {
-    return (
-      <span
-        aria-label={login}
-        className="bg-accent text-foreground ring-sidebar flex size-5 items-center justify-center rounded-full text-[9px] font-medium uppercase ring-2"
+    <div className="shrink-0 border-t p-1.5">
+      <Link
+        to={{ page: 'github' }}
+        aria-label={`GitHub access: ${logins}`}
+        className={cn(
+          'focus-visible:ring-ring/50 flex h-9 items-center gap-2 rounded-md px-1.5 transition-colors duration-100 outline-none focus-visible:ring-2',
+          active ? 'bg-accent' : 'hover:bg-accent/50',
+        )}
       >
-        {Array.from(login)[0] ?? '?'}
-      </span>
-    )
-  }
-
-  return (
-    <img
-      src={avatarUrl}
-      alt={login}
-      onError={() => setFailed(true)}
-      className="ring-sidebar size-5 rounded-full object-cover ring-2"
-    />
+        <span className="flex shrink-0 -space-x-1.5">
+          {sorted.slice(0, 3).map((installation) => (
+            <GithubAvatar
+              key={installation.installationId}
+              account={installation.account}
+              className="ring-sidebar ring-2"
+            />
+          ))}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col leading-tight">
+          <span className="text-muted-foreground text-[10px]">GitHub access</span>
+          <span className="text-foreground truncate text-[11.5px]" title={logins}>
+            {logins}
+          </span>
+        </span>
+        <Settings2 className="text-muted-foreground size-3.5 shrink-0" />
+      </Link>
+    </div>
   )
 }
 

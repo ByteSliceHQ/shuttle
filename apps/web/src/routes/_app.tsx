@@ -43,6 +43,8 @@ const AppSearch = z.object({
       'missing_installation',
       'invalid_state',
       'not_found',
+      'forbidden',
+      'unchanged',
       'error',
     ])
     .optional()

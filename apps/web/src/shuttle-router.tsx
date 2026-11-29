@@ -28,6 +28,8 @@ function HostLink({ to, ...rest }: ShuttleLinkProps) {
       return <Link {...rest} to="/events" />
     case 'connections':
       return <Link {...rest} to="/connections" />
+    case 'github':
+      return <Link {...rest} to="/settings/github" />
   }
 }
 
@@ -53,6 +55,8 @@ function useHostNavigate(): (to: ShuttleDestination) => void {
           return void navigate({ to: '/events' })
         case 'connections':
           return void navigate({ to: '/connections' })
+        case 'github':
+          return void navigate({ to: '/settings/github' })
       }
     },
     [navigate],
@@ -64,6 +68,7 @@ const PAGES = new Map<string, ShuttleDestination>([
   ['/playbook', { page: 'playbook' }],
   ['/events', { page: 'events' }],
   ['/connections', { page: 'connections' }],
+  ['/settings/github', { page: 'github' }],
 ])
 
 function destinationAt(pathname: string): ShuttleDestination | null {

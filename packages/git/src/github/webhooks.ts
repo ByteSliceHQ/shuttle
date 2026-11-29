@@ -4,6 +4,12 @@ import type { GitEnv } from '../env'
 import { base64Url } from './client'
 
 export type NormalizedWebhook =
+  /** The App was uninstalled from an account, so nothing can use that installation again. */
+  | {
+      readonly kind: 'installation.removed'
+      readonly deliveryId: string
+      readonly installationId: number
+    }
   | {
       readonly kind: 'pull.upserted'
       readonly deliveryId: string
@@ -491,6 +497,17 @@ export function normalizeWebhook(
         resolved: action === 'resolved',
         updatedAt: Date.parse(pull.updated_at ?? new Date().toISOString()),
       }
+    }
+
+    case 'installation': {
+      const installationId = installationIdFrom(body)
+
+      // Suspending is left alone: the installation is still there and can be resumed.
+      if (body.action !== 'deleted' || installationId <= 0) {
+        return { kind: 'ignored', deliveryId, reason: `installation:${body.action ?? ''}` }
+      }
+
+      return { kind: 'installation.removed', deliveryId, installationId }
     }
 
     case 'installation_repositories':

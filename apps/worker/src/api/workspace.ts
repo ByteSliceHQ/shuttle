@@ -275,7 +275,7 @@ function badGateway(cause: unknown, fallback: string): ORPCError<'BAD_GATEWAY', 
   })
 }
 
-async function syncRepoPolicy(
+export async function syncRepoPolicy(
   env: ShuttleEnv,
   orgId: string,
   fullName: string,

@@ -2,14 +2,12 @@ import { describe, expect, test } from 'bun:test'
 
 import { z } from 'zod'
 
-import { orgsOfInstallation } from '../tenancy/installations'
-import { migratedD1 } from '../testing/fake-d1'
 import {
   exchangeGithubCode,
   githubAuthorizeUrl,
   githubCallbackUrl,
   githubOAuthConfigured,
-  linkInstallations,
+  githubPersonOf,
   listAccessibleInstallations,
 } from './user-link'
 
@@ -21,8 +19,12 @@ const env = {
 }
 
 const account = { login: 'acme', type: 'Organization', avatarUrl: '' }
-const acme = { id: 1, account }
-const other = { id: 2, account: { ...account, login: 'other' } }
+
+const acme = {
+  id: 1,
+  account,
+  htmlUrl: 'https://github.com/organizations/acme/settings/installations/1',
+}
 
 /** A fetch that answers from a list of canned responses and records what it was asked. */
 function cannedFetch(responses: readonly { status?: number; body: unknown }[]) {
@@ -94,7 +96,12 @@ describe('listAccessibleInstallations', () => {
       {
         body: {
           installations: [
-            { id: 1, app_id: 42, account: { login: 'acme', type: 'Organization' } },
+            {
+              id: 1,
+              app_id: 42,
+              html_url: acme.htmlUrl,
+              account: { login: 'acme', type: 'Organization' },
+            },
             // Another App's installation is never linked, whatever GitHub returns.
             { id: 9, app_id: 7, account: { login: 'elsewhere', type: 'User' } },
           ],
@@ -119,47 +126,17 @@ describe('listAccessibleInstallations', () => {
   })
 })
 
-describe('linkInstallations', () => {
-  test('an existing installation the person can access is linked to their organization', async () => {
-    const db = await migratedD1()
+describe('githubPersonOf', () => {
+  test('names who the token acts as, and no one when GitHub refuses it', async () => {
+    const ok = cannedFetch([{ body: { login: 'ada', avatar_url: 'https://a.example/ada.png' } }])
 
-    expect(await linkInstallations(db, 'orgA', [acme, other])).toEqual({
-      kind: 'linked',
-      installations: [acme, other],
+    expect(await githubPersonOf('user-token', ok.fetcher)).toEqual({
+      login: 'ada',
+      avatarUrl: 'https://a.example/ada.png',
     })
 
-    expect(await orgsOfInstallation(db, 1)).toEqual(['orgA'])
-    // Linking again is harmless.
-    expect((await linkInstallations(db, 'orgA', [acme])).kind).toBe('linked')
-  })
-
-  test('adding a second GitHub organization preserves the first connection', async () => {
-    const db = await migratedD1()
-    await linkInstallations(db, 'orgA', [acme])
-
-    expect(await linkInstallations(db, 'orgA', [acme, other])).toEqual({
-      kind: 'linked',
-      installations: [acme, other],
-    })
-
-    expect(await orgsOfInstallation(db, 1)).toEqual(['orgA'])
-    expect(await orgsOfInstallation(db, 2)).toEqual(['orgA'])
-  })
-
-  test('an installation another organization has is linked to this one too', async () => {
-    const db = await migratedD1()
-    await linkInstallations(db, 'orgA', [acme])
-
-    expect(await linkInstallations(db, 'orgB', [acme, other])).toEqual({
-      kind: 'linked',
-      installations: [acme, other],
-    })
-
-    expect(await orgsOfInstallation(db, 1)).toEqual(['orgA', 'orgB'])
-    expect(await orgsOfInstallation(db, 2)).toEqual(['orgB'])
-  })
-
-  test('with nothing installed there is nothing to link', async () => {
-    expect(await linkInstallations(await migratedD1(), 'orgA', [])).toEqual({ kind: 'none' })
+    expect(
+      await githubPersonOf('stale', cannedFetch([{ status: 401, body: {} }]).fetcher),
+    ).toBeNull()
   })
 })

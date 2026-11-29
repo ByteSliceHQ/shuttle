@@ -71,10 +71,9 @@ export const connectGithub = workspaceModule.signal({
     installationId: Schema.Finite,
     account: GithubAccountSchema,
   }),
-  build: (input) =>
-    workspaceModule.input('github.connected', input, {
-      idempotencyKey: `workspace-github:${input.installationId}`,
-    }),
+  // No idempotency key: a run remembers every key it has taken, so an account that was
+  // disconnected could never be connected again. Connecting one twice changes nothing.
+  build: (input) => workspaceModule.input('github.connected', input),
 })
 
 export const disconnectGithub = workspaceModule.signal({
@@ -91,10 +90,9 @@ export const linkRepo = workspaceModule.signal({
     folderId: Schema.String,
     repo: LinkedRepoSchema,
   }),
-  build: (input) =>
-    workspaceModule.input('repo.linked', input, {
-      idempotencyKey: `workspace-repo:${input.folderId}:${input.repo.fullName}`,
-    }),
+  // No idempotency key, for the same reason as `connectGithub`: a repository that was unlinked
+  // has to be linkable again. Linking one a folder already has changes nothing.
+  build: (input) => workspaceModule.input('repo.linked', input),
 })
 
 export const unlinkRepo = workspaceModule.signal({

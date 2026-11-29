@@ -90,9 +90,22 @@ Cloudflare Worker that hosts Shuttle sessions on Looms Durable Objects.
      **Connect GitHub** in the web UI (`http://127.0.0.1:5180`). Vite proxies
      `/github/*` to the worker; you can also open
      `http://127.0.0.1:8790/github/install` directly.
-   - To connect a second GitHub organization, use **Add GitHub organization**
-     (the `+` beside the connected accounts in the sidebar). It opens GitHub's
-     install page so you can pick another account.
+   - GitHub accounts are managed on the **GitHub** page (`/settings/github`),
+     opened from **GitHub access** at the foot of the sidebar. It lists the
+     accounts the organization is connected to, connects one more from those
+     you can access on GitHub, and disconnects one. Only owners and admins can
+     connect or disconnect.
+   - **Connect another account** on that page opens GitHub's install page,
+     which asks which account when there is more than one, and connects the
+     account when you come back. The App must be public ("Any account" under
+     _Where can this GitHub App be installed?_) to go on an account other than
+     the one that owns it; the page says so when it is private. Installing on
+     an organization takes one of its owners (anyone else only sends the
+     owners a request). Coming back connects the account only in a browser
+     signed in to Shuttle as an owner or admin of the organization.
+   - Disconnecting removes the account from the Shuttle organization and
+     unlinks its repositories from folders. The App stays installed on GitHub;
+     uninstalling it there disconnects it from every Shuttle organization.
    - Opt out with `SHUTTLE_TUNNEL=off` (inbox **Sync** still works without a
      tunnel).
    - Convert the private key to PKCS#8:
