@@ -44,6 +44,7 @@ const AppSearch = z.object({
       'invalid_state',
       'not_found',
       'forbidden',
+      'unchanged',
       'error',
     ])
     .optional()

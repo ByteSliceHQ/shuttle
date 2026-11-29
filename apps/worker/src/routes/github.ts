@@ -16,6 +16,8 @@ import {
   verifyWebhookSignature,
 } from '@shuttle/git/github/webhooks'
 
+import { resolveActor } from '../auth/actor'
+import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
 import { connectAccount, disconnectAccount } from '../github/accounts'
 import {
@@ -27,9 +29,11 @@ import {
 import { claimInstallation, orgsOfInstallation } from '../tenancy/installations'
 
 /**
- * Routes GitHub itself calls or sends the browser back to. They carry no sign-in: a webhook is
- * checked by its signature, and the setup and callback redirects by the signed state that names
- * the organization that started them.
+ * Routes GitHub itself calls or sends the browser back to. A webhook is checked by its
+ * signature. The setup and callback redirects carry a signed state that names the organization
+ * that started them, and connect nothing unless the browser that comes back is signed in as an
+ * owner or admin of that organization: a state is a link, and a link can be sent to someone
+ * else.
  */
 const INSTALL_STATE = 'install:'
 const LINK_STATE = 'link:'
@@ -41,11 +45,11 @@ export async function handleGithubPublicRoutes(
   const url = new URL(request.url)
 
   if (request.method === 'GET' && url.pathname === '/github/setup') {
-    return finishSetup(url, env)
+    return finishSetup(request, env)
   }
 
   if (request.method === 'GET' && url.pathname === '/github/callback') {
-    return finishLink(url, env)
+    return finishLink(request, env)
   }
 
   if (request.method === 'POST' && url.pathname === '/github/webhooks') {
@@ -111,13 +115,27 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
 
   // The App is gone from the account, so every organization that used it loses the connection.
   if (normalized.kind === 'installation.removed') {
+    const db = env.AUTH_DB
+    let failed = 0
+
+    if (!db) {
+      return Response.json({ ok: true, ignored: 'installation is not connected' })
+    }
+
+    // One organization's failure must not leave the others connected to an App that is gone.
     for (const orgId of orgIds) {
-      if (env.AUTH_DB) {
-        await disconnectAccount(env, env.AUTH_DB, orgId, normalized.installationId)
+      try {
+        await disconnectAccount(env, db, orgId, normalized.installationId)
+      } catch (error) {
+        failed += 1
+        console.error('github uninstall: disconnect failed', orgId, error)
       }
     }
 
-    return Response.json({ ok: true })
+    // A failure is reported so the delivery shows as failed on GitHub and can be sent again.
+    return failed === 0
+      ? Response.json({ ok: true })
+      : Response.json({ error: 'could not disconnect every organization' }, { status: 500 })
   }
 
   let signals: (
@@ -245,8 +263,26 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
   return Response.json({ ok: true })
 }
 
-/** How long a person has to get through GitHub and back. */
+/** How long a person has to identify themselves on GitHub and come back. */
 const LINK_STATE_TTL_MS = 15 * 60 * 1000
+
+/** How long a person has to install the App. Longer: an install can wait on a colleague. */
+const INSTALL_STATE_TTL_MS = 60 * 60 * 1000
+
+/**
+ * Whether the browser coming back from GitHub is signed in as someone who may connect an
+ * account to `orgId`. The signed state alone is not enough: whoever started the install could
+ * hand the way back to someone else, whose GitHub access would then be what gets connected.
+ */
+async function mayConnect(request: Request, env: ShuttleEnv, orgId: string): Promise<boolean> {
+  try {
+    const actor = await resolveActor(getAuth(env), request)
+
+    return actor !== null && actor.orgId === orgId && isOrgAdmin(actor)
+  } catch {
+    return false
+  }
+}
 
 /** The page in the web app where an organization's GitHub accounts are managed. */
 function githubPage(env: ShuttleEnv): string {
@@ -316,7 +352,8 @@ export async function startInstall(env: ShuttleEnv, orgId: string): Promise<Resp
  * App. The installation they installed is connected to their organization, if GitHub says they
  * can access it. Any other installation they can access is left for them to connect themselves.
  */
-async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
+async function finishLink(request: Request, env: ShuttleEnv): Promise<Response> {
+  const url = new URL(request.url)
   const page = githubPage(env)
   const verified = await verifyState(env, url.searchParams.get('state') ?? '')
   const [kind, orgId, , issuedAt, installed] = verified?.split(':') ?? []
@@ -330,6 +367,10 @@ async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
     !(Date.now() - Number(issuedAt) < LINK_STATE_TTL_MS)
   ) {
     return Response.redirect(`${page}?github=invalid_state`, 302)
+  }
+
+  if (!(await mayConnect(request, env, orgId))) {
+    return Response.redirect(`${page}?github=forbidden`, 302)
   }
 
   // No code means the person declined on GitHub.
@@ -369,7 +410,8 @@ async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
  * A person who cannot install the App on the account they picked only sends its owners a
  * request. Nothing is installed yet, so there is nothing to connect until an owner approves.
  */
-export async function finishSetup(url: URL, env: ShuttleEnv): Promise<Response> {
+export async function finishSetup(request: Request, env: ShuttleEnv): Promise<Response> {
+  const url = new URL(request.url)
   const page = githubPage(env)
 
   if (url.searchParams.get('setup_action') === 'request') {
@@ -379,12 +421,23 @@ export async function finishSetup(url: URL, env: ShuttleEnv): Promise<Response> 
   const installationId = Number(url.searchParams.get('installation_id'))
   const state = url.searchParams.get('state') ?? ''
   const verified = await verifyState(env, state)
-  const orgId = verified?.startsWith(INSTALL_STATE) === true ? verified.split(':')[1] : undefined
+  const [, statedOrg, , issuedAt] = verified?.split(':') ?? []
+
+  const orgId =
+    verified?.startsWith(INSTALL_STATE) === true &&
+    Date.now() - Number(issuedAt) < INSTALL_STATE_TTL_MS
+      ? statedOrg
+      : undefined
+
   const named = Number.isFinite(installationId) && installationId > 0
 
   if (githubOAuthConfigured(env)) {
+    // With no state this is a change to an installation that was already there. Nothing is
+    // connected: the page lists the account, for the person to connect if they mean to.
     return Response.redirect(
-      isOrgId(orgId) && named ? await authorizeUrl(env, orgId, installationId) : page,
+      isOrgId(orgId) && named
+        ? await authorizeUrl(env, orgId, installationId)
+        : `${page}?github=unchanged`,
       302,
     )
   }
@@ -395,6 +448,10 @@ export async function finishSetup(url: URL, env: ShuttleEnv): Promise<Response> 
 
   if (!isOrgId(orgId) || !env.AUTH_DB) {
     return Response.redirect(`${page}?github=invalid_state`, 302)
+  }
+
+  if (!(await mayConnect(request, env, orgId))) {
+    return Response.redirect(`${page}?github=forbidden`, 302)
   }
 
   try {

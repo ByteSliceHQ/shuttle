@@ -671,10 +671,8 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
     )
   }
 
-  const logins = installations
-    .map((installation) => installation.account.login)
-    .toSorted((a, b) => a.localeCompare(b))
-    .join(', ')
+  const sorted = installations.toSorted((a, b) => a.account.login.localeCompare(b.account.login))
+  const logins = sorted.map((installation) => installation.account.login).join(', ')
 
   return (
     <div className="shrink-0 border-t p-1.5">
@@ -687,7 +685,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
         )}
       >
         <span className="flex shrink-0 -space-x-1.5">
-          {installations.slice(0, 3).map((installation) => (
+          {sorted.slice(0, 3).map((installation) => (
             <GithubAvatar
               key={installation.installationId}
               account={installation.account}

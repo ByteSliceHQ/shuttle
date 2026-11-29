@@ -29,7 +29,10 @@ const ConnectedInstallation = z.object({
 /** The part of the workspace tree projection that names the connected installations. */
 const InstallationsProjection = z.object({
   value: z
-    .object({ installations: z.record(z.string(), ConnectedInstallation).optional() })
+    .object({
+      // One entry that does not read is left out; the rest are still the connected accounts.
+      installations: z.record(z.string(), ConnectedInstallation.nullable().catch(null)).optional(),
+    })
     .nullish(),
 })
 
@@ -50,7 +53,7 @@ async function connectedInstallations(
 
   const body = InstallationsProjection.safeParse(await response.json())
 
-  return Object.values(body.data?.value?.installations ?? {})
+  return Object.values(body.data?.value?.installations ?? {}).filter((item) => item !== null)
 }
 
 /**
@@ -133,7 +136,7 @@ export const githubRouter = {
     const [visibility, connected, you, accessible] = await Promise.all([
       appVisibility(env),
       connectedInstallations(env, actor.orgId),
-      userToken !== null ? githubPersonOf(userToken) : null,
+      userToken !== null ? githubPersonOf(userToken).catch(() => null) : null,
       // A token GitHub has stopped accepting lists nothing, as if no account were linked.
       userToken !== null
         ? listAccessibleInstallations(env, userToken).catch((): AccessibleInstallation[] => [])

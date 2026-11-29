@@ -19,7 +19,7 @@ function messageFor(result: GithubConnectResult): string {
     case 'connected':
       return 'GitHub account connected. Its repositories can now be linked to folders.'
     case 'requested':
-      return 'Install request sent to the GitHub organization’s owners. Once they approve it, connect the account from this page.'
+      return 'Install request sent to the GitHub organization’s owners. Once they approve it, connect the account on the GitHub page.'
     case 'already_connected':
       return 'That GitHub account is already connected to another Shuttle organization.'
     case 'missing_installation':
@@ -28,8 +28,10 @@ function messageFor(result: GithubConnectResult): string {
       return 'The link back from GitHub expired or was tampered with. Try again.'
     case 'not_found':
       return 'GitHub does not list that account among the ones you can access, so it was not connected.'
+    case 'unchanged':
+      return 'Nothing new was connected. An account that already has the GitHub App is in the list, to connect if it is not yet.'
     case 'forbidden':
-      return 'Only an owner or admin can connect a GitHub account.'
+      return 'The account was not connected. Only an owner or admin of this organization can connect one, signed in here in the browser that comes back from GitHub.'
     case 'error':
       return 'Connecting GitHub failed. Check the worker logs and the App credentials, then try again.'
 
@@ -57,7 +59,7 @@ export function GithubConnectBanner() {
     return null
   }
 
-  const ok = result === 'connected' || result === 'requested'
+  const ok = result === 'connected' || result === 'requested' || result === 'unchanged'
 
   return (
     <div

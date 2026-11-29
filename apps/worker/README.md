@@ -95,11 +95,14 @@ Cloudflare Worker that hosts Shuttle sessions on Looms Durable Objects.
      accounts the organization is connected to, connects one more from those
      you can access on GitHub, and disconnects one. Only owners and admins can
      connect or disconnect.
-   - **Connect another account** on that page opens GitHub's
-     install page, which asks which account when there is more than one. The App must be public ("Any account" under _Where can
-     this GitHub App be installed?_) to go on an account other than the one
-     that owns it, and installing on an organization takes one of its owners
-     (anyone else only sends the owners a request).
+   - **Connect another account** on that page opens GitHub's install page,
+     which asks which account when there is more than one, and connects the
+     account when you come back. The App must be public ("Any account" under
+     _Where can this GitHub App be installed?_) to go on an account other than
+     the one that owns it; the page says so when it is private. Installing on
+     an organization takes one of its owners (anyone else only sends the
+     owners a request). Coming back connects the account only in a browser
+     signed in to Shuttle as an owner or admin of the organization.
    - Disconnecting removes the account from the Shuttle organization and
      unlinks its repositories from folders. The App stays installed on GitHub;
      uninstalling it there disconnects it from every Shuttle organization.

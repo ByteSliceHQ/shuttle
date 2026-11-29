@@ -48,18 +48,24 @@ const TREE = {
 }
 
 /** Runs that answer every organization's workspace with `TREE` and record what they are told. */
-async function fakeWorld() {
+async function fakeWorld(
+  broken: { readonly unreadable?: boolean; readonly deafOrg?: string } = {},
+) {
   const signals: { runId: string; types: string[] }[] = []
   const db = await migratedD1()
 
   const stub = (runId: string) => ({
     fetch: async (request: Request) =>
-      new URL(request.url).pathname.endsWith('/workspaceTree')
+      new URL(request.url).pathname.endsWith('/workspaceTree') && broken.unreadable !== true
         ? Response.json({ value: TREE })
         : new Response('not found', { status: 404 }),
     getRun: async () => ({ startIdentity: 'started' }),
     launch: async () => {},
     signal: async (events: readonly EventInput[]) => {
+      if (broken.deafOrg !== undefined && runId.includes(broken.deafOrg)) {
+        throw new Error('the run is not answering')
+      }
+
       signals.push({ runId, types: events.map((event) => event.type) })
 
       return {}
@@ -116,6 +122,17 @@ describe('disconnecting a GitHub account', () => {
     expect(workspaceSignals(signals, 'org1').map((item) => item.types)).toEqual([
       ['workspace.repo.unlinked', 'workspace.repo.unlinked', 'workspace.github.disconnected'],
     ])
+  })
+
+  test('changes nothing when the folders cannot be read, so it can be tried again', async () => {
+    const { env, db, signals } = await fakeWorld({ unreadable: true })
+
+    // With no tree to list it, the table is what says the account is connected.
+    const response = await call(env, admin, 'DELETE', '/github/accounts/42')
+
+    expect(response?.status).toBe(500)
+    expect(await installationConnected(db, 42, 'org1')).toBe(true)
+    expect(workspaceSignals(signals, 'org1')).toEqual([])
   })
 
   test('is for owners and admins', async () => {
@@ -191,33 +208,35 @@ describe('github access', () => {
   })
 })
 
+/** GitHub telling the Worker that installation 42 was uninstalled, signed as GitHub signs it. */
+async function deliverUninstall(env: ShuttleEnv): Promise<Response | null> {
+  const body = JSON.stringify({ action: 'deleted', installation: { id: 42 } })
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode('hook-secret'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)))
+  const hex = Array.from(mac, (byte) => byte.toString(16).padStart(2, '0')).join('')
+
+  return handleGithubPublicRoutes(
+    new Request('https://worker.example.com/github/webhooks', {
+      method: 'POST',
+      headers: { 'x-github-event': 'installation', 'x-hub-signature-256': `sha256=${hex}` },
+      body,
+    }),
+    env,
+  )
+}
+
 describe('the App being uninstalled on GitHub', () => {
   test('disconnects the account from every organization that used it', async () => {
     const { env, db, signals } = await fakeWorld()
-    const body = JSON.stringify({ action: 'deleted', installation: { id: 42 } })
-
-    const key = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode('hook-secret'),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign'],
-    )
-
-    const mac = new Uint8Array(
-      await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)),
-    )
-
-    const hex = Array.from(mac, (byte) => byte.toString(16).padStart(2, '0')).join('')
-
-    const response = await handleGithubPublicRoutes(
-      new Request('https://worker.example.com/github/webhooks', {
-        method: 'POST',
-        headers: { 'x-github-event': 'installation', 'x-hub-signature-256': `sha256=${hex}` },
-        body,
-      }),
-      env,
-    )
+    const response = await deliverUninstall(env)
 
     expect(response?.status).toBe(200)
     expect(await installationConnected(db, 42, 'org1')).toBe(false)
@@ -227,5 +246,16 @@ describe('the App being uninstalled on GitHub', () => {
     for (const org of ['org1', 'org2']) {
       expect(workspaceSignals(signals, org)[0]?.types).toContain('workspace.github.disconnected')
     }
+  })
+
+  test('one organization failing does not stop the others, and the delivery can be sent again', async () => {
+    const { env, db } = await fakeWorld({ deafOrg: 'org1' })
+    const response = await deliverUninstall(env)
+
+    // Reported as failed, so GitHub shows it and it can be redelivered.
+    expect(response?.status).toBe(500)
+    expect(await installationConnected(db, 42, 'org2')).toBe(false)
+    // Still connected, so the next delivery finds this organization and tries again.
+    expect(await installationConnected(db, 42, 'org1')).toBe(true)
   })
 })

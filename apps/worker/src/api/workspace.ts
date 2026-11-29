@@ -298,7 +298,7 @@ export async function syncRepoPolicy(
   await stub.signal([setRepoPolicy({ fullName, installationId, folders })])
 }
 
-export async function readWorkspaceFolders(
+async function readWorkspaceFolders(
   env: ShuttleEnv,
   orgId: string,
 ): Promise<{

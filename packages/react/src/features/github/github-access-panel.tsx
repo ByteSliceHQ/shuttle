@@ -15,6 +15,7 @@ import {
 } from '../../components/ui/dialog'
 import { cn } from '../../lib/cn'
 import { useApi, useShuttle, useShuttleHost } from '../../shuttle'
+import { asGithubNotConnected } from '../pulls/pull-threads'
 import { useOptionalWorkspace } from '../workspace/workspace-context'
 import { GithubAvatar } from './github-avatar'
 import { INSTALL_GITHUB_APP_HREF } from './links'
@@ -49,7 +50,11 @@ export function GithubAccessPanel() {
 
       <Section
         title="Your GitHub identity"
-        detail="What you say on a pull request from Shuttle, such as a review comment or a reply, is posted as this GitHub user. It also decides which accounts you can connect below."
+        detail={
+          access.canManage
+            ? 'What you say on a pull request from Shuttle, such as a review comment or a reply, is posted as this GitHub user. It also decides which accounts you can connect below.'
+            : 'What you say on a pull request from Shuttle, such as a review comment or a reply, is posted as this GitHub user.'
+        }
       >
         <YourAccount you={access.you} />
       </Section>
@@ -71,7 +76,15 @@ export function GithubAccessPanel() {
                   </Button>
                 ) : null}
                 {account.connected && access.canManage ? (
-                  <Button variant="outline" size="sm" onClick={() => setLeaving(account)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      // What went wrong with an earlier connect is no longer the news.
+                      connect.reset()
+                      setLeaving(account)
+                    }}
+                  >
                     Disconnect
                   </Button>
                 ) : null}
@@ -97,7 +110,9 @@ export function GithubAccessPanel() {
         )}
 
         {connect.error ? (
-          <p className="text-status-failed text-xs wrap-anywhere">{connect.error.message}</p>
+          <p className="text-status-failed text-xs wrap-anywhere">
+            {asGithubNotConnected(connect.error).message}
+          </p>
         ) : null}
 
         <ConnectAnother access={access} />
@@ -106,6 +121,7 @@ export function GithubAccessPanel() {
       {leaving ? (
         <DisconnectDialog
           account={leaving}
+          identified={access.you !== null}
           pending={disconnect.isPending}
           error={disconnect.error?.message ?? null}
           onCancel={() => {
@@ -153,9 +169,13 @@ function ConnectAnother({ access }: { access: GithubAccess }) {
   }
 
   if (!access.canInstall) {
-    return access.you === null ? (
-      <Hint>Link your GitHub identity above to see the accounts you can connect.</Hint>
-    ) : null
+    return (
+      <Hint>
+        {access.you === null
+          ? 'Link your GitHub identity above to see the accounts you can connect.'
+          : 'This deployment has no GitHub App to install, so only accounts that already have it can be connected.'}
+      </Hint>
+    )
   }
 
   return (
@@ -167,8 +187,8 @@ function ConnectAnother({ access }: { access: GithubAccess }) {
         </a>
       </Button>
       <Hint className="pl-2.5">
-        Opens GitHub to install the Shuttle app on {owner ?? 'an account'}. It is connected here
-        when you come back.
+        Opens GitHub to install the Shuttle app on {owner ?? 'an account'}, then brings you back
+        here. An account that already has it is listed above to connect.
         {access.you === null
           ? ' Link your GitHub identity above to see accounts that already have it.'
           : null}
@@ -210,12 +230,15 @@ function YourAccount({ you }: { you: { login: string; avatarUrl: string } | null
 /** Asks before disconnecting, naming what goes with the account. */
 function DisconnectDialog({
   account,
+  identified,
   pending,
   error,
   onCancel,
   onConfirm,
 }: {
   account: GithubAccountAccess
+  /** Whether the viewer has a GitHub identity, without which no account reads as theirs. */
+  identified: boolean
   pending: boolean
   error: string | null
   onCancel: () => void
@@ -258,7 +281,7 @@ function DisconnectDialog({
               {plural(folderCount, 'folder', 'folders')}.
             </li>
           ) : null}
-          {!account.yours ? (
+          {identified && !account.yours ? (
             <li>
               GitHub does not list {account.account.login} among the accounts you can access, so you
               will not be able to connect it again yourself.
