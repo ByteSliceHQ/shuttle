@@ -86,7 +86,7 @@ export function GithubAccessPanel() {
       {access.canManage ? (
         <Section
           title="Add an account"
-          detail="Accounts where the Shuttle GitHub App is installed and that you can access on GitHub."
+          detail="An account can be connected once the Shuttle GitHub App is installed on it and you have access to it on GitHub."
         >
           {available.length > 0 ? (
             <Rows>
@@ -111,7 +111,10 @@ export function GithubAccessPanel() {
             <Empty>Link your GitHub identity above to see the accounts you can connect.</Empty>
           ) : access.installableOnlyOn === null ? (
             // For a private App, the note below says the same and why.
-            <Empty>Every account you can access is already connected.</Empty>
+            <Empty>
+              No other account you can access has the GitHub App installed. Install it on one to
+              connect it here.
+            </Empty>
           ) : null}
 
           {connect.error ? (
