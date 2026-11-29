@@ -65,6 +65,8 @@ export function GithubConnectBanner() {
     <div
       role="status"
       className={cn(
+        // The text and its icon are set down to the middle of the dismiss button's height, and stay
+        // at the top when the message runs to a second line.
         'flex items-start gap-2 border-b px-4 py-2.5 text-xs leading-relaxed',
         ok
           ? 'border-status-completed/30 bg-status-completed/10 text-status-completed'
@@ -72,11 +74,11 @@ export function GithubConnectBanner() {
       )}
     >
       {ok ? (
-        <Check className="mt-0.5 size-3.5 shrink-0" />
+        <Check className="mt-[5px] size-3.5 shrink-0" />
       ) : (
-        <X className="mt-0.5 size-3.5 shrink-0" />
+        <X className="mt-[5px] size-3.5 shrink-0" />
       )}
-      <p className="min-w-0 flex-1 text-pretty">{messageFor(result)}</p>
+      <p className="min-w-0 flex-1 py-0.5 text-pretty">{messageFor(result)}</p>
       <Button
         type="button"
         variant="ghost"
