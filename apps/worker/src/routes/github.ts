@@ -256,9 +256,10 @@ function githubPage(env: ShuttleEnv): string {
 /**
  * GitHub's page for installing the App on an account, which comes back to `/github/setup`.
  *
- * It is `installations/select_target`, the account picker itself. `installations/new` skips the
- * picker when the person has one account to choose and the App is already on it, and opens that
- * installation's settings instead, which is no way to add another account.
+ * It asks which account when the person has more than one to choose from. When there is one,
+ * it goes straight to that account: to install the App there, or to the installation's
+ * settings when the App is already on it. A private App has only its owner's account, which is
+ * why the web app leaves the link out once that account has the App.
  */
 async function installUrl(env: ShuttleEnv, orgId: string): Promise<string | null> {
   const slug = env.GITHUB_APP_SLUG
@@ -272,7 +273,7 @@ async function installUrl(env: ShuttleEnv, orgId: string): Promise<string | null
     `${INSTALL_STATE}${orgId}:${crypto.randomUUID()}:${Date.now()}`,
   )
 
-  const target = new URL(`https://github.com/apps/${slug}/installations/select_target`)
+  const target = new URL(`https://github.com/apps/${slug}/installations/new`)
 
   target.searchParams.set('state', state)
 

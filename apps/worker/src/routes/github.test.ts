@@ -20,12 +20,12 @@ function location(response: Response): URL {
 }
 
 describe('connecting github', () => {
-  test('installing goes to the account picker, where any account can be chosen', async () => {
+  test('installing goes to GitHub's install page, carrying who started it', async () => {
     for (const env of [fakeEnv(oauth), fakeEnv(app)]) {
       const target = location(await startInstall(env, ORG_ID))
 
       expect(target.origin + target.pathname).toBe(
-        'https://github.com/apps/shuttle-test/installations/select_target',
+        'https://github.com/apps/shuttle-test/installations/new',
       )
 
       expect(target.searchParams.get('state')).toStartWith(`install:${ORG_ID}:`)
