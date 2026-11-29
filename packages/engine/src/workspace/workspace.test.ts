@@ -16,7 +16,9 @@ import { fakeEnv } from '../testing/fake-env'
 import {
   archiveFolder,
   closeTab,
+  connectGithub,
   createFolder,
+  disconnectGithub,
   linkRepo,
   listSession,
   openTab,
@@ -189,6 +191,62 @@ describe('workspace module', () => {
       }
 
       expect(tree.folders['folder-1']?.archived).toBe(true)
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test('a GitHub account and a repo can come back after they were removed', async () => {
+    const looms = createLooms({ modules: [workspace()] })
+
+    const account = { login: 'byteslicehq', type: 'Organization', avatarUrl: '' }
+
+    const repo = {
+      installationId: 42,
+      owner: 'byteslicehq',
+      name: 'shuttle',
+      fullName: 'byteslicehq/shuttle',
+      defaultBranch: 'main',
+      private: false,
+    }
+
+    try {
+      const { runId } = await looms.launchRun({
+        kind: 'shuttle-workspace',
+        definitionName: workspaceDefinition.name,
+        input: { title: 'Test workspace' },
+      })
+
+      await looms.signal(runId, [
+        createFolder({ folderId: 'folder-1', name: 'Shuttle', createdAt: 1 }),
+        connectGithub({ installationId: 42, account }),
+        linkRepo({ folderId: 'folder-1', repo }),
+      ])
+
+      let tree = await looms.project(runId, workspaceTree)
+
+      expect(Object.keys(tree.installations)).toEqual(['42'])
+      expect(tree.folders['folder-1']?.repos).toHaveLength(1)
+
+      await looms.signal(runId, [
+        unlinkRepo({ folderId: 'folder-1', fullName: repo.fullName }),
+        disconnectGithub({ installationId: 42 }),
+      ])
+
+      tree = await looms.project(runId, workspaceTree)
+
+      expect(Object.keys(tree.installations)).toEqual([])
+      expect(tree.folders['folder-1']?.repos).toHaveLength(0)
+
+      await looms.signal(runId, [
+        connectGithub({ installationId: 42, account }),
+        linkRepo({ folderId: 'folder-1', repo }),
+      ])
+
+      tree = await looms.project(runId, workspaceTree)
+
+      expect(Object.keys(tree.installations)).toEqual(['42'])
+      expect(tree.folders['folder-1']?.repos).toHaveLength(1)
     } finally {
       await looms.stop()
     }

@@ -3,7 +3,6 @@ import { z } from 'zod'
 import type { GithubAccount } from '@shuttle/git/github/client'
 
 import type { ShuttleEnv } from '../env'
-import { connectInstallation } from '../tenancy/installations'
 
 /**
  * Linking a GitHub App installation to a Shuttle organization by proving who is asking.
@@ -24,13 +23,15 @@ type OAuthEnv = Pick<
 export interface AccessibleInstallation {
   readonly id: number
   readonly account: GithubAccount
+  /** The page on GitHub where the installation's repositories are chosen. */
+  readonly htmlUrl: string
 }
 
-export type LinkOutcome =
-  /** These installations are now connected to this organization. */
-  | { readonly kind: 'linked'; readonly installations: readonly AccessibleInstallation[] }
-  /** The App is not installed anywhere the person can reach. */
-  | { readonly kind: 'none' }
+/** The person a GitHub token acts as. */
+export interface GithubPerson {
+  readonly login: string
+  readonly avatarUrl: string
+}
 
 export function githubOAuthConfigured(env: OAuthEnv): boolean {
   return (
@@ -97,6 +98,7 @@ const InstallationsPageSchema = z.object({
       z.object({
         id: z.number().optional().catch(undefined),
         app_id: z.number().optional().catch(undefined),
+        html_url: z.string().optional().catch(undefined),
         account: z
           .object({
             login: z.string().optional().catch(undefined),
@@ -158,6 +160,7 @@ export async function listAccessibleInstallations(
           type: account.type ?? 'User',
           avatarUrl: account.avatar_url ?? '',
         },
+        htmlUrl: installation.html_url ?? '',
       })
     }
 
@@ -169,22 +172,30 @@ export async function listAccessibleInstallations(
   return found
 }
 
-/**
- * Connects `orgId` to every installation in `accessible`, which GitHub has said the person can
- * access. Other organizations connected to the same installations keep them.
- */
-export async function linkInstallations(
-  db: D1Database,
-  orgId: string,
-  accessible: readonly AccessibleInstallation[],
-): Promise<LinkOutcome> {
-  if (accessible.length === 0) {
-    return { kind: 'none' }
+const PersonSchema = z.object({
+  login: z.string(),
+  avatar_url: z.string().optional().catch(undefined),
+})
+
+/** Who a person's GitHub token acts as. Null when GitHub no longer accepts the token. */
+export async function githubPersonOf(
+  userToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<GithubPerson | null> {
+  const response = await fetcher('https://api.github.com/user', {
+    headers: {
+      accept: 'application/vnd.github+json',
+      authorization: `Bearer ${userToken}`,
+      'user-agent': 'shuttle',
+      'x-github-api-version': '2022-11-28',
+    },
+  })
+
+  if (!response.ok) {
+    return null
   }
 
-  for (const installation of accessible) {
-    await connectInstallation(db, installation.id, orgId)
-  }
+  const body = PersonSchema.safeParse(await response.json().catch(() => null))
 
-  return { kind: 'linked', installations: accessible }
+  return body.success ? { login: body.data.login, avatarUrl: body.data.avatar_url ?? '' } : null
 }

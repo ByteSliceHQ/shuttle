@@ -20,39 +20,27 @@ function location(response: Response): URL {
 }
 
 describe('connecting github', () => {
-  test('identifies the person first when the App has an OAuth client', async () => {
-    const target = location(await startInstall(fakeEnv(oauth), ORG_ID))
+  test('installing goes to the account picker, where any account can be chosen', async () => {
+    for (const env of [fakeEnv(oauth), fakeEnv(app)]) {
+      const target = location(await startInstall(env, ORG_ID))
 
-    expect(target.origin + target.pathname).toBe('https://github.com/login/oauth/authorize')
+      expect(target.origin + target.pathname).toBe(
+        'https://github.com/apps/shuttle-test/installations/select_target',
+      )
+
+      expect(target.searchParams.get('state')).toStartWith(`install:${ORG_ID}:`)
+    }
   })
 
-  test('adding another account goes to the install page, where one can be picked', async () => {
-    const target = location(await startInstall(fakeEnv(oauth), ORG_ID, true))
+  test('without an App slug there is nowhere to send the person', async () => {
+    const response = await startInstall(fakeEnv({ ...oauth, GITHUB_APP_SLUG: undefined }), ORG_ID)
 
-    expect(target.origin + target.pathname).toBe(
-      'https://github.com/apps/shuttle-test/installations/new',
-    )
-
-    expect(target.searchParams.get('state')).toStartWith(`install:${ORG_ID}:`)
+    expect(response.status).toBe(503)
   })
 
-  test('without an OAuth client the install page is the only way in', async () => {
-    const target = location(await startInstall(fakeEnv(app), ORG_ID))
-
-    expect(target.pathname).toBe('/apps/shuttle-test/installations/new')
-  })
-
-  test('adding an organization without an App slug falls back to identifying the person', async () => {
-    const target = location(
-      await startInstall(fakeEnv({ ...oauth, GITHUB_APP_SLUG: undefined }), ORG_ID, true),
-    )
-
-    expect(target.origin + target.pathname).toBe('https://github.com/login/oauth/authorize')
-  })
-
-  test('coming back from an install still identifies the person before linking', async () => {
+  test('coming back from an install identifies the person before connecting it', async () => {
     const env = fakeEnv(oauth)
-    const state = location(await startInstall(env, ORG_ID, true)).searchParams.get('state') ?? ''
+    const state = location(await startInstall(env, ORG_ID)).searchParams.get('state') ?? ''
 
     const setup = new URL('https://worker.example.com/github/setup?installation_id=7')
 
@@ -63,10 +51,20 @@ describe('connecting github', () => {
     expect(target.origin + target.pathname).toBe('https://github.com/login/oauth/authorize')
   })
 
-  test('an install that only asked the owners links nothing', async () => {
+  test('a change to an installation, which carries no state, connects nothing', async () => {
+    const setup = new URL(
+      'https://worker.example.com/github/setup?installation_id=7&setup_action=update',
+    )
+
+    const target = location(await finishSetup(setup, fakeEnv(oauth)))
+
+    expect(target.toString()).toBe('https://shuttle.example.com/settings/github')
+  })
+
+  test('an install that only asked the owners connects nothing', async () => {
     const setup = new URL('https://worker.example.com/github/setup?setup_action=request')
     const target = location(await finishSetup(setup, fakeEnv(oauth)))
 
-    expect(target.toString()).toBe('https://shuttle.example.com/?github=requested')
+    expect(target.toString()).toBe('https://shuttle.example.com/settings/github?github=requested')
   })
 })

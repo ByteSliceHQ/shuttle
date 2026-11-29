@@ -275,7 +275,7 @@ function badGateway(cause: unknown, fallback: string): ORPCError<'BAD_GATEWAY', 
   })
 }
 
-async function syncRepoPolicy(
+export async function syncRepoPolicy(
   env: ShuttleEnv,
   orgId: string,
   fullName: string,
@@ -298,7 +298,7 @@ async function syncRepoPolicy(
   await stub.signal([setRepoPolicy({ fullName, installationId, folders })])
 }
 
-async function readWorkspaceFolders(
+export async function readWorkspaceFolders(
   env: ShuttleEnv,
   orgId: string,
 ): Promise<{

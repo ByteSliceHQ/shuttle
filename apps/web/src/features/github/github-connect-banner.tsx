@@ -17,19 +17,21 @@ type GithubConnectResult = NonNullable<ReturnType<typeof useGithubSearchParam>>
 function messageFor(result: GithubConnectResult): string {
   switch (result) {
     case 'connected':
-      return 'GitHub connected. You can link repositories to folders from the sidebar.'
+      return 'GitHub account connected. Its repositories can now be linked to folders.'
     case 'requested':
-      return 'Install request sent to the GitHub organization’s owners. Once they approve it, choose Connect GitHub again to link it.'
+      return 'Install request sent to the GitHub organization’s owners. Once they approve it, connect the account from this page.'
     case 'already_connected':
-      return 'That GitHub installation is already connected to another Shuttle organization.'
+      return 'That GitHub account is already connected to another Shuttle organization.'
     case 'missing_installation':
-      return 'GitHub did not return an installation. Try Connect GitHub again.'
+      return 'GitHub did not say which account was installed. Try installing again.'
     case 'invalid_state':
-      return 'GitHub connect link expired or was tampered with. Try again.'
+      return 'The link back from GitHub expired or was tampered with. Try again.'
     case 'not_found':
-      return 'That GitHub App installation was not found. Reinstall the app and try again.'
+      return 'GitHub does not list that account among the ones you can access, so it was not connected.'
+    case 'forbidden':
+      return 'Only an owner or admin can connect a GitHub account.'
     case 'error':
-      return 'GitHub connect failed. Check worker logs and App credentials, then try again.'
+      return 'Connecting GitHub failed. Check the worker logs and the App credentials, then try again.'
 
     default: {
       const exhaustive: never = result

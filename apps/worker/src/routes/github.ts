@@ -1,6 +1,6 @@
 import { isOrgId } from '@shuttle/api'
-import { ensurePullsQuietly, ensureWorkspaceQuietly } from '@shuttle/engine/bootstrap'
-import { pullsRunId, workspaceRunId } from '@shuttle/engine/config'
+import { ensurePullsQuietly } from '@shuttle/engine/bootstrap'
+import { pullsRunId } from '@shuttle/engine/config'
 import { loomsStub } from '@shuttle/engine/looms-stub'
 import {
   ingestWebhook,
@@ -8,8 +8,7 @@ import {
   setThreadResolution,
   upsertComment,
 } from '@shuttle/engine/pulls/signals'
-import type { Actor } from '@shuttle/engine/tenancy/access'
-import { connectGithub } from '@shuttle/engine/workspace/module'
+import { isOrgAdmin, type Actor } from '@shuttle/engine/tenancy/access'
 import { getInstallation, signState, verifyState } from '@shuttle/git/github/app'
 import {
   normalizeWebhook,
@@ -18,11 +17,11 @@ import {
 } from '@shuttle/git/github/webhooks'
 
 import type { ShuttleEnv } from '../env'
+import { connectAccount, disconnectAccount } from '../github/accounts'
 import {
   exchangeGithubCode,
   githubAuthorizeUrl,
   githubOAuthConfigured,
-  linkInstallations,
   listAccessibleInstallations,
 } from '../github/user-link'
 import { claimInstallation, orgsOfInstallation } from '../tenancy/installations'
@@ -68,7 +67,10 @@ export async function handleGithubRoutes(
   const url = new URL(request.url)
 
   if (request.method === 'GET' && url.pathname === '/github/install') {
-    return startInstall(env, actor.orgId, url.searchParams.has('add'))
+    // Coming back from GitHub connects what was installed, which is an admin's to decide.
+    return isOrgAdmin(actor)
+      ? startInstall(env, actor.orgId)
+      : Response.redirect(`${githubPage(env)}?github=forbidden`, 302)
   }
 
   return null
@@ -105,6 +107,17 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
 
   if (orgIds.length === 0) {
     return Response.json({ ok: true, ignored: 'installation is not connected' })
+  }
+
+  // The App is gone from the account, so every organization that used it loses the connection.
+  if (normalized.kind === 'installation.removed') {
+    for (const orgId of orgIds) {
+      if (env.AUTH_DB) {
+        await disconnectAccount(env, env.AUTH_DB, orgId, normalized.installationId)
+      }
+    }
+
+    return Response.json({ ok: true })
   }
 
   let signals: (
@@ -235,7 +248,18 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
 /** How long a person has to get through GitHub and back. */
 const LINK_STATE_TTL_MS = 15 * 60 * 1000
 
-/** The GitHub page that installs the App, which comes back to `/github/setup`. */
+/** The page in the web app where an organization's GitHub accounts are managed. */
+function githubPage(env: ShuttleEnv): string {
+  return `${env.SHUTTLE_WEB_URL ?? 'http://127.0.0.1:5180'}/settings/github`
+}
+
+/**
+ * GitHub's page for installing the App on an account, which comes back to `/github/setup`.
+ *
+ * It is `installations/select_target`, the account picker itself. `installations/new` skips the
+ * picker when the person has one account to choose and the App is already on it, and opens that
+ * installation's settings instead, which is no way to add another account.
+ */
 async function installUrl(env: ShuttleEnv, orgId: string): Promise<string | null> {
   const slug = env.GITHUB_APP_SLUG
 
@@ -248,40 +272,37 @@ async function installUrl(env: ShuttleEnv, orgId: string): Promise<string | null
     `${INSTALL_STATE}${orgId}:${crypto.randomUUID()}:${Date.now()}`,
   )
 
-  const target = new URL(`https://github.com/apps/${slug}/installations/new`)
+  const target = new URL(`https://github.com/apps/${slug}/installations/select_target`)
 
   target.searchParams.set('state', state)
 
   return target.toString()
 }
 
-/** The GitHub page that identifies the person, which comes back to `/github/callback`. */
-async function authorizeUrl(env: ShuttleEnv, orgId: string): Promise<string> {
+/**
+ * The GitHub page that identifies the person, which comes back to `/github/callback`. The state
+ * names the installation they just installed, the only one the callback may connect.
+ */
+async function authorizeUrl(
+  env: ShuttleEnv,
+  orgId: string,
+  installationId: number,
+): Promise<string> {
   return githubAuthorizeUrl(
     env,
-    await signState(env, `${LINK_STATE}${orgId}:${crypto.randomUUID()}:${Date.now()}`),
+    await signState(
+      env,
+      `${LINK_STATE}${orgId}:${crypto.randomUUID()}:${Date.now()}:${installationId}`,
+    ),
   )
 }
 
 /**
- * Starts connecting GitHub. With the App's OAuth client configured the person first identifies
- * themselves, so installations they already have can be linked; without it, the only way in is
- * a fresh install.
- *
- * `addAccount` is for an organization that already has GitHub connected and wants another
- * account. Identifying the person would only find the installations already linked and stop
- * there, so it goes straight to GitHub's install page, where they pick the account to add.
- * Coming back through setup still proves who they are before anything is linked.
+ * Sends the person to GitHub to install the App on an account. An account that already has the
+ * App is connected from the web app's GitHub page instead, which lists the ones the person can
+ * access; nothing here connects an account they did not just pick.
  */
-export async function startInstall(
-  env: ShuttleEnv,
-  orgId: string,
-  addAccount = false,
-): Promise<Response> {
-  if (githubOAuthConfigured(env) && !(addAccount && (env.GITHUB_APP_SLUG ?? '') !== '')) {
-    return Response.redirect(await authorizeUrl(env, orgId), 302)
-  }
-
+export async function startInstall(env: ShuttleEnv, orgId: string): Promise<Response> {
   const target = await installUrl(env, orgId)
 
   return target !== null
@@ -290,13 +311,15 @@ export async function startInstall(
 }
 
 /**
- * GitHub sends the person back here once they have identified themselves. Every installation of
- * the App they can access, and that no other organization has, is linked to theirs.
+ * GitHub sends the person back here once they have identified themselves, after installing the
+ * App. The installation they installed is connected to their organization, if GitHub says they
+ * can access it. Any other installation they can access is left for them to connect themselves.
  */
 async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
-  const webUrl = env.SHUTTLE_WEB_URL ?? 'http://127.0.0.1:5180'
+  const page = githubPage(env)
   const verified = await verifyState(env, url.searchParams.get('state') ?? '')
-  const [kind, orgId, , issuedAt] = verified?.split(':') ?? []
+  const [kind, orgId, , issuedAt, installed] = verified?.split(':') ?? []
+  const installationId = Number(installed)
   const code = url.searchParams.get('code')
 
   if (
@@ -305,41 +328,32 @@ async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
     !env.AUTH_DB ||
     !(Date.now() - Number(issuedAt) < LINK_STATE_TTL_MS)
   ) {
-    return Response.redirect(`${webUrl}/?github=invalid_state`, 302)
+    return Response.redirect(`${page}?github=invalid_state`, 302)
   }
 
   // No code means the person declined on GitHub.
   if (code === null || code === '') {
-    return Response.redirect(`${webUrl}/?github=error`, 302)
+    return Response.redirect(`${page}?github=error`, 302)
   }
 
   try {
     const userToken = await exchangeGithubCode(env, code)
 
-    const outcome = await linkInstallations(
-      env.AUTH_DB,
-      orgId,
-      await listAccessibleInstallations(env, userToken),
+    const installation = (await listAccessibleInstallations(env, userToken)).find(
+      (item) => item.id === installationId,
     )
 
-    if (outcome.kind === 'none') {
-      // Nothing to link yet: send them to install the App, which comes back through setup.
-      return Response.redirect((await installUrl(env, orgId)) ?? `${webUrl}/?github=error`, 302)
+    if (installation === undefined) {
+      return Response.redirect(`${page}?github=not_found`, 302)
     }
 
-    await ensureWorkspaceQuietly(env, orgId)
+    await connectAccount(env, env.AUTH_DB, orgId, installation)
 
-    await loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId)).signal(
-      outcome.installations.map((installation) =>
-        connectGithub({ installationId: installation.id, account: installation.account }),
-      ),
-    )
-
-    return Response.redirect(`${webUrl}/?github=connected`, 302)
+    return Response.redirect(`${page}?github=connected`, 302)
   } catch (error) {
     console.error('github link failed', error)
 
-    return Response.redirect(`${webUrl}/?github=error`, 302)
+    return Response.redirect(`${page}?github=error`, 302)
   }
 }
 
@@ -347,67 +361,60 @@ async function finishLink(url: URL, env: ShuttleEnv): Promise<Response> {
  * GitHub sends the person here after installing the App, or after changing an installation.
  *
  * With the OAuth client configured, the installation id in the URL is not trusted: the person is
- * sent on to identify themselves, and only installations GitHub says they can access are linked.
- * A change to an existing installation arrives with no state at all, and is sent to start over
- * from the web app, where the person is signed in.
+ * sent on to identify themselves, and it is connected only if GitHub says they can access it.
+ * A change to an existing installation arrives with no state at all and connects nothing; the
+ * person lands on the GitHub page, where they are signed in.
  *
  * A person who cannot install the App on the account they picked only sends its owners a
- * request. Nothing is installed yet, so there is nothing to link until an owner approves.
+ * request. Nothing is installed yet, so there is nothing to connect until an owner approves.
  */
 export async function finishSetup(url: URL, env: ShuttleEnv): Promise<Response> {
-  const webUrl = env.SHUTTLE_WEB_URL ?? 'http://127.0.0.1:5180'
+  const page = githubPage(env)
 
   if (url.searchParams.get('setup_action') === 'request') {
-    return Response.redirect(`${webUrl}/?github=requested`, 302)
+    return Response.redirect(`${page}?github=requested`, 302)
   }
 
   const installationId = Number(url.searchParams.get('installation_id'))
   const state = url.searchParams.get('state') ?? ''
   const verified = await verifyState(env, state)
   const orgId = verified?.startsWith(INSTALL_STATE) === true ? verified.split(':')[1] : undefined
+  const named = Number.isFinite(installationId) && installationId > 0
 
   if (githubOAuthConfigured(env)) {
     return Response.redirect(
-      isOrgId(orgId) ? await authorizeUrl(env, orgId) : `${webUrl}/github/install`,
+      isOrgId(orgId) && named ? await authorizeUrl(env, orgId, installationId) : page,
       302,
     )
   }
 
-  if (!Number.isFinite(installationId) || installationId <= 0) {
-    return Response.redirect(`${webUrl}/?github=missing_installation`, 302)
+  if (!named) {
+    return Response.redirect(`${page}?github=missing_installation`, 302)
   }
 
   if (!isOrgId(orgId) || !env.AUTH_DB) {
-    return Response.redirect(`${webUrl}/?github=invalid_state`, 302)
+    return Response.redirect(`${page}?github=invalid_state`, 302)
   }
 
   try {
     const installation = await getInstallation(env, installationId)
 
     if (!installation) {
-      return Response.redirect(`${webUrl}/?github=not_found`, 302)
+      return Response.redirect(`${page}?github=not_found`, 302)
     }
 
     // Nothing here proves the person can access this installation, so it can only be taken
-    // while no organization has it. With a client id and secret set, linking goes through
+    // while no organization has it. With a client id and secret set, connecting goes through
     // GitHub sign-in instead, and an installation can be connected to several organizations.
     if (!(await claimInstallation(env.AUTH_DB, installation.id, orgId))) {
-      return Response.redirect(`${webUrl}/?github=already_connected`, 302)
+      return Response.redirect(`${page}?github=already_connected`, 302)
     }
 
-    await ensureWorkspaceQuietly(env, orgId)
-    const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
+    await connectAccount(env, env.AUTH_DB, orgId, installation)
 
-    await stub.signal([
-      connectGithub({
-        installationId: installation.id,
-        account: installation.account,
-      }),
-    ])
-
-    return Response.redirect(`${webUrl}/?github=connected`, 302)
+    return Response.redirect(`${page}?github=connected`, 302)
   } catch (error) {
     console.error('github setup failed', error)
-    return Response.redirect(`${webUrl}/?github=error`, 302)
+    return Response.redirect(`${page}?github=error`, 302)
   }
 }

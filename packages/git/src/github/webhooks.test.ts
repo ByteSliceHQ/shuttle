@@ -95,6 +95,17 @@ describe('github webhooks', () => {
     }
   })
 
+  test('an uninstalled App names the installation, and a suspended one is left alone', () => {
+    expect(
+      normalizeWebhook('installation', 'del-4', { action: 'deleted', installation: { id: 9 } }),
+    ).toEqual({ kind: 'installation.removed', deliveryId: 'del-4', installationId: 9 })
+
+    expect(
+      normalizeWebhook('installation', 'del-5', { action: 'suspend', installation: { id: 9 } })
+        .kind,
+    ).toBe('ignored')
+  })
+
   test('ignores unknown events', () => {
     const result = normalizeWebhook('issues', 'del-4', { action: 'opened' })
     expect(result.kind).toBe('ignored')
