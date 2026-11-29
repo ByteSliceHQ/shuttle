@@ -694,7 +694,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
     <div className="shrink-0 border-t p-1.5">
       <Link
         to={{ page: 'github' }}
-        aria-label={`GitHub access: ${logins}`}
+        aria-label="GitHub access"
         className={cn(
           'focus-visible:ring-ring/50 flex h-9 items-center gap-2 rounded-md px-1.5 transition-colors duration-100 outline-none focus-visible:ring-2',
           active ? 'bg-accent' : 'hover:bg-accent/50',
