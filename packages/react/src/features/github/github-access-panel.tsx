@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../components/ui/dialog'
+import { cn } from '../../lib/cn'
 import { useApi, useShuttle, useShuttleHost } from '../../shuttle'
 import { useOptionalWorkspace } from '../workspace/workspace-context'
 import { GithubAvatar } from './github-avatar'
@@ -20,9 +21,8 @@ import { INSTALL_GITHUB_APP_HREF } from './links'
 import { githubAccessQuery } from './queries'
 
 /**
- * Which GitHub accounts the organization can reach, and the controls to change that: connect
- * an account the viewer can access, disconnect one, and install the App on another. It also
- * says which GitHub account the viewer acts as.
+ * Who the viewer is on GitHub, and the GitHub accounts the organization works with: the ones
+ * it is connected to, the ones the viewer could connect, and the way to connect another.
  *
  * The page's loader has the answer ready before this renders.
  */
@@ -39,8 +39,8 @@ export function GithubAccessPanel() {
   const connect = useMutation(api.github.connect.mutationOptions({ onSuccess: refresh }))
   const disconnect = useMutation(api.github.disconnect.mutationOptions({ onSuccess: refresh }))
 
-  const connected = access.accounts.filter((account) => account.connected)
-  const available = access.accounts.filter((account) => !account.connected)
+  // Connected accounts, then, for someone who may connect them, those that are waiting.
+  const listed = access.accounts.filter((account) => account.connected || access.canManage)
 
   return (
     <div className="flex flex-col gap-10">
@@ -55,16 +55,14 @@ export function GithubAccessPanel() {
       </Section>
 
       <Section
-        title="Connected accounts"
-        detail="Repositories from these accounts can be linked to folders. Which repositories each one shares is chosen on GitHub."
+        title="GitHub accounts"
+        detail="Repositories from a connected account can be linked to folders. Which repositories an account shares is chosen on GitHub."
       >
-        {connected.length === 0 ? (
-          <Empty>No GitHub accounts are connected yet.</Empty>
-        ) : (
+        {listed.length > 0 ? (
           <Rows>
-            {connected.map((account) => (
+            {listed.map((account) => (
               <AccountRow key={account.installationId} account={account}>
-                {account.settingsUrl !== null ? (
+                {account.connected && account.settingsUrl !== null ? (
                   <Button variant="ghost" size="sm" asChild>
                     <a href={account.settingsUrl} target="_blank" rel="noreferrer">
                       Repository access
@@ -72,26 +70,12 @@ export function GithubAccessPanel() {
                     </a>
                   </Button>
                 ) : null}
-                {access.canManage ? (
+                {account.connected && access.canManage ? (
                   <Button variant="outline" size="sm" onClick={() => setLeaving(account)}>
                     Disconnect
                   </Button>
                 ) : null}
-              </AccountRow>
-            ))}
-          </Rows>
-        )}
-      </Section>
-
-      {access.canManage ? (
-        <Section
-          title="Add an account"
-          detail="An account can be connected once the Shuttle GitHub App is installed on it and you have access to it on GitHub."
-        >
-          {available.length > 0 ? (
-            <Rows>
-              {available.map((account) => (
-                <AccountRow key={account.installationId} account={account}>
+                {!account.connected ? (
                   <Button
                     variant="brand"
                     size="sm"
@@ -104,28 +88,20 @@ export function GithubAccessPanel() {
                     ) : null}
                     Connect
                   </Button>
-                </AccountRow>
-              ))}
-            </Rows>
-          ) : access.you === null ? (
-            <Empty>Link your GitHub identity above to see the accounts you can connect.</Empty>
-          ) : access.installableOnlyOn === null ? (
-            // For a private App, the note below says the same and why.
-            <Empty>
-              No other account you can access has the GitHub App installed. Install it on one to
-              connect it here.
-            </Empty>
-          ) : null}
+                ) : null}
+              </AccountRow>
+            ))}
+          </Rows>
+        ) : (
+          <Hint>No GitHub accounts are connected yet.</Hint>
+        )}
 
-          {connect.error ? (
-            <p className="text-status-failed text-xs wrap-anywhere">{connect.error.message}</p>
-          ) : null}
+        {connect.error ? (
+          <p className="text-status-failed text-xs wrap-anywhere">{connect.error.message}</p>
+        ) : null}
 
-          <InstallApp access={access} />
-        </Section>
-      ) : (
-        <Empty>Only an owner or admin can connect or disconnect GitHub accounts.</Empty>
-      )}
+        <ConnectAnother access={access} />
+      </Section>
 
       {leaving ? (
         <DisconnectDialog
@@ -149,39 +125,55 @@ export function GithubAccessPanel() {
 }
 
 /**
- * The way to GitHub's install page. A private App can go on the account that owns it and no
- * other, so once it is there the page has nothing to offer and the link is left out.
+ * What comes under the list: the way to connect an account that is not in it, or the one line
+ * that says why there is none.
+ *
+ * Connecting another account means installing the App on it, which happens on GitHub and comes
+ * back with the account connected. A private App can go on the account that owns it and no
+ * other, so once it is there nothing more can be connected.
  */
-function InstallApp({ access }: { access: GithubAccess }) {
+function ConnectAnother({ access }: { access: GithubAccess }) {
   const owner = access.installableOnlyOn
+
+  if (!access.canManage) {
+    return <Hint>Only an owner or admin can connect or disconnect accounts.</Hint>
+  }
 
   const onOwner =
     owner !== null &&
     access.accounts.some((item) => item.account.login.toLowerCase() === owner.toLowerCase())
 
-  return (
-    <>
-      {owner !== null ? (
-        <Empty>
-          This GitHub App is private, so it can only be installed on{' '}
-          <span className="text-foreground">{owner}</span>. To use other accounts, an owner of the
-          App has to make it public on GitHub.
-        </Empty>
-      ) : null}
+  if (onOwner) {
+    return (
+      <Hint>
+        This GitHub App is private to <span className="text-foreground">{owner}</span>, so no other
+        account can be connected.
+      </Hint>
+    )
+  }
 
-      {access.canInstall && !onOwner ? (
-        <div>
-          <Button variant="ghost" size="sm" asChild>
-            <a href={INSTALL_GITHUB_APP_HREF}>
-              <Plus />
-              {owner !== null
-                ? `Install the GitHub App on ${owner}`
-                : 'Install the GitHub App on another account'}
-            </a>
-          </Button>
-        </div>
-      ) : null}
-    </>
+  if (!access.canInstall) {
+    return access.you === null ? (
+      <Hint>Link your GitHub identity above to see the accounts you can connect.</Hint>
+    ) : null
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button variant="ghost" size="sm" asChild>
+        <a href={INSTALL_GITHUB_APP_HREF}>
+          <Plus />
+          {owner !== null ? `Connect ${owner}` : 'Connect another account'}
+        </a>
+      </Button>
+      <Hint className="pl-2.5">
+        Opens GitHub to install the Shuttle app on {owner ?? 'an account'}. It is connected here
+        when you come back.
+        {access.you === null
+          ? ' Link your GitHub identity above to see accounts that already have it.'
+          : null}
+      </Hint>
+    </div>
   )
 }
 
@@ -342,9 +334,9 @@ function Rows({ children }: { children: ReactNode }) {
   return <div className="bg-card divide-y rounded-xl border">{children}</div>
 }
 
-function Empty({ children }: { children: ReactNode }) {
+function Hint({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p className="text-muted-foreground bg-muted/40 rounded-lg border px-3 py-2 text-xs leading-relaxed">
+    <p className={cn('text-muted-foreground text-xs leading-relaxed text-pretty', className)}>
       {children}
     </p>
   )
@@ -360,6 +352,7 @@ function AccountRow({ account, children }: { account: GithubAccountAccess; child
         </span>
         <span className="text-muted-foreground block text-xs">
           {account.account.type === 'Organization' ? 'Organization' : 'Personal account'}
+          {account.connected ? null : ' · Not connected'}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-1.5">{children}</span>
