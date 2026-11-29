@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-q
 import { ExternalLink, LoaderCircle, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
-import type { GithubAccountAccess } from '@shuttle/api'
+import type { GithubAccess, GithubAccountAccess } from '@shuttle/api'
 
 import { Button } from '../../components/ui/button'
 import {
@@ -112,16 +112,7 @@ export function GithubAccessPanel() {
             <p className="text-status-failed text-xs wrap-anywhere">{connect.error.message}</p>
           ) : null}
 
-          {access.canInstall ? (
-            <div>
-              <Button variant="ghost" size="sm" asChild>
-                <a href={INSTALL_GITHUB_APP_HREF}>
-                  <Plus />
-                  Install the GitHub App on another account
-                </a>
-              </Button>
-            </div>
-          ) : null}
+          <InstallApp access={access} />
         </Section>
       ) : (
         <Empty>Only an owner or admin can connect or disconnect GitHub accounts.</Empty>
@@ -152,6 +143,43 @@ export function GithubAccessPanel() {
         />
       ) : null}
     </div>
+  )
+}
+
+/**
+ * The way to GitHub's install page. A private App can go on the account that owns it and no
+ * other, so once it is there the page has nothing to offer and the link is left out.
+ */
+function InstallApp({ access }: { access: GithubAccess }) {
+  const owner = access.installableOnlyOn
+
+  const onOwner =
+    owner !== null &&
+    access.accounts.some((item) => item.account.login.toLowerCase() === owner.toLowerCase())
+
+  return (
+    <>
+      {owner !== null ? (
+        <p className="text-muted-foreground text-xs leading-relaxed text-pretty">
+          This GitHub App is private, so it can only be installed on{' '}
+          <span className="text-foreground">{owner}</span>. To use other accounts, an owner of the
+          App has to make it public on GitHub.
+        </p>
+      ) : null}
+
+      {access.canInstall && !onOwner ? (
+        <div>
+          <Button variant="ghost" size="sm" asChild>
+            <a href={INSTALL_GITHUB_APP_HREF}>
+              <Plus />
+              {owner !== null
+                ? `Install the GitHub App on ${owner}`
+                : 'Install the GitHub App on another account'}
+            </a>
+          </Button>
+        </div>
+      ) : null}
+    </>
   )
 }
 

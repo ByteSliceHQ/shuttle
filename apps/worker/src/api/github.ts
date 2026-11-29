@@ -11,6 +11,7 @@ import { getInstallation, listInstallationRepos } from '@shuttle/git/github/app'
 import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
 import { connectAccount, disconnectAccount } from '../github/accounts'
+import { appVisibility } from '../github/app-visibility'
 import {
   githubPersonOf,
   listAccessibleInstallations,
@@ -129,7 +130,8 @@ export const githubRouter = {
 
     const userToken = await githubTokenOf(getAuth(env), request.headers)
 
-    const [connected, you, accessible] = await Promise.all([
+    const [visibility, connected, you, accessible] = await Promise.all([
+      appVisibility(env),
       connectedInstallations(env, actor.orgId),
       userToken !== null ? githubPersonOf(userToken) : null,
       // A token GitHub has stopped accepting lists nothing, as if no account were linked.
@@ -181,6 +183,7 @@ export const githubRouter = {
       canManage: isOrgAdmin(actor),
       accounts,
       canInstall: (env.GITHUB_APP_SLUG ?? '') !== '',
+      installableOnlyOn: visibility?.private === true ? visibility.owner : null,
     }
   }),
 

@@ -33,6 +33,11 @@ export const GithubAccess = z.object({
   accounts: z.array(GithubAccountAccess),
   /** Whether this deployment can send the person to GitHub to install the App. */
   canInstall: z.boolean(),
+  /**
+   * The one GitHub account the App can be installed on, when the App is private. Null when it
+   * can be installed on any account, or when GitHub would not say.
+   */
+  installableOnlyOn: z.string().nullable(),
 })
 export type GithubAccess = z.infer<typeof GithubAccess>
 
