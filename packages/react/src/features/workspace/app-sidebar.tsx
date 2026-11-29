@@ -362,18 +362,6 @@ function SidebarRail({
           </Link>
         </Button>
       </IconTip>
-      <IconTip label="GitHub access" side="right">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={cn('mt-auto', location?.page === 'github' && 'bg-accent text-foreground')}
-          asChild
-        >
-          <Link to={{ page: 'github' }} aria-label="GitHub access">
-            <GitBranch />
-          </Link>
-        </Button>
-      </IconTip>
     </aside>
   )
 }

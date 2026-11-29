@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { Check, GitBranch, LoaderCircle, Lock, Search, Settings2 } from 'lucide-react'
+import { Check, GitBranch, LoaderCircle, Lock, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { Button } from '../../components/ui/button'
@@ -227,14 +227,6 @@ export function LinkRepoDialog({
         {link.error ? <p className="text-status-failed text-xs">{link.error.message}</p> : null}
 
         <DialogFooter>
-          {hasInstall ? (
-            <Button variant="ghost" size="sm" className="text-muted-foreground mr-auto" asChild>
-              <Link to={{ page: 'github' }} onClick={() => handleOpenChange(false)}>
-                <Settings2 />
-                Manage GitHub access
-              </Link>
-            </Button>
-          ) : null}
           <Button variant="ghost" size="sm" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
