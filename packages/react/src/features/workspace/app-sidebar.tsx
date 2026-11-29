@@ -291,6 +291,13 @@ function SidebarRail({
       ? `Expand sidebar · ${totalPullAttention} PRs need attention`
       : 'Expand sidebar'
 
+  const githubLogins = Object.values(workspace.tree.installations)
+    .map((installation) => installation.account.login)
+    .toSorted((a, b) => a.localeCompare(b))
+
+  const githubLabel =
+    githubLogins.length === 0 ? 'Connect GitHub' : `GitHub access · ${githubLogins.join(', ')}`
+
   return (
     <aside className="bg-sidebar flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2">
       <IconTip label={expandLabel} shortcut={['⌘', 'B']} side="right">
@@ -359,6 +366,19 @@ function SidebarRail({
         >
           <Link to={{ page: 'connections' }} aria-label="Connections">
             <Plug />
+          </Link>
+        </Button>
+      </IconTip>
+      <div className="mt-auto" />
+      <IconTip label={githubLabel} side="right">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn(location?.page === 'github' && 'bg-accent text-foreground')}
+          asChild
+        >
+          <Link to={{ page: 'github' }} aria-label={githubLabel}>
+            <GitBranch />
           </Link>
         </Button>
       </IconTip>
