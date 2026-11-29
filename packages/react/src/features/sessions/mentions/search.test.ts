@@ -89,14 +89,21 @@ describe('PathIndex', () => {
       ),
     )
 
-    const started = performance.now()
-    big.search('f', 50)
-    big.search('fe', 50)
-    big.search('fea', 50)
-    big.search('feat', 50)
-    const elapsed = performance.now() - started
+    // The fastest of a few goes is what the search costs. Any one go also carries whatever else
+    // the machine was doing, and the first carries code that has not been compiled yet: a
+    // shared CI runner took 650 ms over a single go that takes a few milliseconds elsewhere.
+    const goes = Array.from({ length: 5 }, () => {
+      const started = performance.now()
 
-    expect(elapsed).toBeLessThan(500)
+      big.search('f', 50)
+      big.search('fe', 50)
+      big.search('fea', 50)
+      big.search('feat', 50)
+
+      return performance.now() - started
+    })
+
+    expect(Math.min(...goes)).toBeLessThan(500)
   })
 })
 
