@@ -291,12 +291,8 @@ function SidebarRail({
       ? `Expand sidebar · ${totalPullAttention} PRs need attention`
       : 'Expand sidebar'
 
-  const githubLogins = Object.values(workspace.tree.installations)
-    .map((installation) => installation.account.login)
-    .toSorted((a, b) => a.localeCompare(b))
-
   const githubLabel =
-    githubLogins.length === 0 ? 'Connect GitHub' : `GitHub access · ${githubLogins.join(', ')}`
+    Object.keys(workspace.tree.installations).length === 0 ? 'Connect GitHub' : 'GitHub access'
 
   return (
     <aside className="bg-sidebar flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2">
