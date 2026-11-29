@@ -675,7 +675,10 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 w-full justify-start px-2 text-[12.5px]"
+          className={cn(
+            'h-8 w-full justify-start px-2 text-[12.5px]',
+            active && 'bg-accent text-foreground',
+          )}
           asChild
         >
           <Link to={{ page: 'github' }}>
