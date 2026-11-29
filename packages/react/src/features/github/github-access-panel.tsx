@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { ExternalLink, LoaderCircle, Plus } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { GithubAccess, GithubAccountAccess } from '@shuttle/api'
 
@@ -36,6 +36,19 @@ export function GithubAccessPanel() {
 
   // The sidebar follows the workspace run by itself. What was read from the API is read again.
   const refresh = () => queryClient.invalidateQueries({ queryKey: api.github.key() })
+
+  // The workspace run says at once when an account is connected or disconnected somewhere else:
+  // by a colleague, or by the App being uninstalled on GitHub. The list is read again then.
+  const live = useOptionalWorkspace()?.tree.installations
+  const liveIds = live ? Object.keys(live).toSorted().join(',') : null
+  const seenIds = useRef(liveIds)
+
+  useEffect(() => {
+    if (seenIds.current !== liveIds) {
+      seenIds.current = liveIds
+      void queryClient.invalidateQueries({ queryKey: api.github.access.key() })
+    }
+  }, [liveIds, queryClient, api])
 
   const connect = useMutation(api.github.connect.mutationOptions({ onSuccess: refresh }))
   const disconnect = useMutation(api.github.disconnect.mutationOptions({ onSuccess: refresh }))
