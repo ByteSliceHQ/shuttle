@@ -20,7 +20,7 @@ function location(response: Response): URL {
 }
 
 describe('connecting github', () => {
-  test('installing goes to GitHub's install page, carrying who started it', async () => {
+  test('installing goes to the install page on GitHub, carrying who started it', async () => {
     for (const env of [fakeEnv(oauth), fakeEnv(app)]) {
       const target = location(await startInstall(env, ORG_ID))
 
