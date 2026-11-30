@@ -2,7 +2,14 @@ import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
-import { PersistedRepoSchema, readRepoRefs, type PersistedRepo } from '@shuttle/core/workspace'
+import {
+  ChangeBranchesSchema,
+  PersistedRepoSchema,
+  readRepoRefs,
+  SessionEnvironmentSchema,
+  type PersistedRepo,
+} from '@shuttle/core/workspace'
+import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import { localSandboxName, sandboxesArePersonal, userSandboxName } from '@shuttle/sandbox/names'
 
 import type { EngineEnv } from '../env'
@@ -25,6 +32,13 @@ export interface SandboxBinding {
   readonly repos: readonly RepoRef[]
   /** Per repository id, the commit the session starts from. Absent: each default branch's head. */
   readonly baseShas?: Readonly<Record<string, string>>
+  /**
+   * Setup commands and environment variable names. Values are asked of the host's port when a
+   * process starts and are never kept here.
+   */
+  readonly environment?: SessionEnvironment
+  /** How the branches the session publishes are named. Absent: Shuttle's own naming. */
+  readonly changeBranches?: { readonly prefix: string }
   /**
    * The pull request a review session reads. Its head is checked out as the session's worktree
    * when the session's sandbox is prepared (see `handoff.ts`), in whichever sandbox that is.
@@ -53,6 +67,8 @@ type StoredBinding = Omit<SandboxBinding, 'repos'> & { readonly repos: readonly 
 
 const memoryBindings = new Map<string, SandboxBinding>()
 
+type Writable<T> = { -readonly [K in keyof T]: T[K] }
+
 export function createBindSandboxEffect(storage?: DurableObjectStorage) {
   return shuttleModule.effect({
     type: 'shuttle.bindSandbox',
@@ -61,11 +77,13 @@ export function createBindSandboxEffect(storage?: DurableObjectStorage) {
       sandboxName: Schema.String,
       repos: Schema.Array(PersistedRepoSchema),
       baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      environment: Schema.optional(SessionEnvironmentSchema),
+      changeBranches: Schema.optional(ChangeBranchesSchema),
       pull: Schema.optional(PullRefSchema),
       hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     }),
     execute: async (input, ctx) => {
-      const bound = {
+      const binding: Writable<SandboxBinding> = {
         sandboxName: input.sandboxName,
         repos: readRepoRefs(input.repos),
         baseShas: input.baseShas,
@@ -73,8 +91,17 @@ export function createBindSandboxEffect(storage?: DurableObjectStorage) {
         session: { threadId: ctx.threadId, hostMetadata: input.hostMetadata ?? {} },
       }
 
-      const binding: SandboxBinding =
-        input.pull === undefined ? bound : { ...bound, pull: input.pull }
+      if (input.environment !== undefined) {
+        binding.environment = input.environment
+      }
+
+      if (input.changeBranches !== undefined) {
+        binding.changeBranches = input.changeBranches
+      }
+
+      if (input.pull !== undefined) {
+        binding.pull = input.pull
+      }
 
       if (storage) {
         await storage.put(SANDBOX_BINDING_KEY, binding)

@@ -16,6 +16,7 @@ import {
   type AgentRunState,
 } from './agent-runs'
 import type { SandboxEnv } from './env'
+import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
 import { isDemoRepo } from './names'
@@ -278,6 +279,11 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
     return (await this.workspace()).exec(command, options)
+  }
+
+  /** Runs one repository's setup once for a run in this sandbox. See `Workspace.runSetup`. */
+  async runSetup(runId: string, request: SetupRequest): Promise<SetupResult> {
+    return this.serializeSetup(async () => (await this.workspace()).runSetup(runId, request))
   }
 
   /**

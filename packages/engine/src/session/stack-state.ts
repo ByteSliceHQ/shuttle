@@ -4,18 +4,123 @@ import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
 import { asJson, isJsonObject, type JsonObject, type JsonValue } from '@swirls/looms/core'
 
 import { jsonObject } from '../json'
+import type { ChangeReview } from './change-host'
 
 export interface SessionStackLayer {
   readonly layer: number
+  /** The branch the layer is published on. */
   readonly branch: string
+  /** The published branch it is based on: the default branch, or the layer below's. */
   readonly parentBranch: string
-  readonly pull: {
-    readonly number: number
-    readonly url: string
-    readonly draft: boolean
-  } | null
+  /** How it is reviewed: its pull request on GitHub, or its branch. Null: not published. */
+  readonly review: ChangeReview | null
+  /** The published commit. */
   readonly remoteSha: string
   readonly publishedTree: string
+  /** The commit it was made on. Absent for a layer an earlier release published. */
+  readonly baseSha?: string
+}
+
+/** The pull request a layer is reviewed in, when it is one. */
+export function layerPull(
+  layer: Pick<SessionStackLayer, 'review'> | undefined,
+): { readonly number: number; readonly url: string; readonly draft: boolean } | null {
+  return layer?.review?.kind === 'pull_request' ? layer.review : null
+}
+
+/**
+ * One published layer read from JSON: as this release writes it (`review`), or as an earlier one
+ * did (`pull`, a pull request or null). Null for anything that is not a published layer.
+ */
+export function stackLayerOf(entry: JsonValue): SessionStackLayer | null {
+  if (!isJsonObject(entry)) {
+    return null
+  }
+
+  const layer = Predicate.isNumber(entry.layer) ? entry.layer : null
+  const branch = Predicate.isString(entry.branch) ? entry.branch : null
+  const parentBranch = Predicate.isString(entry.parentBranch) ? entry.parentBranch : null
+  const remoteSha = Predicate.isString(entry.remoteSha) ? entry.remoteSha : null
+  const publishedTree = Predicate.isString(entry.publishedTree) ? entry.publishedTree : null
+
+  if (
+    layer === null ||
+    layer === 0 ||
+    !isPresent(branch) ||
+    !isPresent(parentBranch) ||
+    !isPresent(remoteSha) ||
+    !isPresent(publishedTree)
+  ) {
+    return null
+  }
+
+  const read: SessionStackLayer = {
+    layer,
+    branch,
+    parentBranch,
+    remoteSha,
+    publishedTree,
+    review: reviewOf(entry),
+  }
+
+  return Predicate.isString(entry.baseSha) && entry.baseSha !== ''
+    ? { ...read, baseSha: entry.baseSha }
+    : read
+}
+
+function reviewOf(entry: JsonObject): ChangeReview | null {
+  const review = isJsonObject(entry.review) ? entry.review : null
+
+  if (review?.kind === 'branch') {
+    return { kind: 'branch' }
+  }
+
+  const pull =
+    review?.kind === 'pull_request' ? review : isJsonObject(entry.pull) ? entry.pull : null
+
+  return pull !== null &&
+    Predicate.isNumber(pull.number) &&
+    Predicate.isString(pull.url) &&
+    Predicate.isBoolean(pull.draft)
+    ? { kind: 'pull_request', number: pull.number, url: pull.url, draft: pull.draft }
+    : null
+}
+
+/** Every stack read from JSON, as this release or an earlier one kept it. */
+export function sessionStacksOf(value: JsonValue | undefined): SessionStacks {
+  if (value === undefined || !isJsonObject(value)) {
+    return {}
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, raw]) => {
+      if (!isJsonObject(raw)) {
+        return []
+      }
+
+      const layers = (Array.isArray(raw.layers) ? raw.layers : []).flatMap((entry) => {
+        const read = stackLayerOf(entry)
+
+        return read === null ? [] : [read]
+      })
+
+      const stack: SessionRepoStack = { layers, native: nativeOf(raw.native) }
+
+      return [[key, stack] as const]
+    }),
+  )
+}
+
+function nativeOf(value: JsonValue | undefined): SessionStackNative {
+  if (!isJsonObject(value)) {
+    return null
+  }
+
+  if (Predicate.isNumber(value.number) && Predicate.isString(value.url)) {
+    return { number: value.number, url: value.url }
+  }
+
+  return Predicate.isString(value.error) ? { error: value.error } : null
 }
 
 export type SessionStackNative =
@@ -111,11 +216,15 @@ export function stackContextForLayer(
 
   const parent = layer > 1 ? stack.layers.find((entry) => entry.layer === layer - 1) : undefined
 
+  const parentPull = layerPull(parent)
+
   return {
-    parentPull: parent?.pull ? { fullName, number: parent.pull.number } : null,
-    restacks: stack.layers.flatMap((entry) =>
-      entry.layer > layer && entry.pull ? [entry.pull.number] : [],
-    ),
+    parentPull: parentPull ? { fullName, number: parentPull.number } : null,
+    restacks: stack.layers.flatMap((entry) => {
+      const pull = layerPull(entry)
+
+      return entry.layer > layer && pull ? [pull.number] : []
+    }),
   }
 }
 
@@ -203,46 +312,11 @@ export function withStackPublished<S extends StackSessionSlice>(state: S, payloa
     return state
   }
 
-  const layers: SessionStackLayer[] = []
+  const layers = layersRaw.flatMap((entry) => {
+    const read = stackLayerOf(entry)
 
-  for (const entry of layersRaw) {
-    if (!isJsonObject(entry)) {
-      continue
-    }
-
-    const layer = Predicate.isNumber(entry.layer) ? entry.layer : null
-    const branch = Predicate.isString(entry.branch) ? entry.branch : null
-    const parentBranch = Predicate.isString(entry.parentBranch) ? entry.parentBranch : null
-    const remoteSha = Predicate.isString(entry.remoteSha) ? entry.remoteSha : null
-    const publishedTree = Predicate.isString(entry.publishedTree) ? entry.publishedTree : null
-    const pullObj = isJsonObject(entry.pull) ? entry.pull : null
-
-    if (
-      layer === null ||
-      layer === 0 ||
-      !isPresent(branch) ||
-      !isPresent(parentBranch) ||
-      !isPresent(remoteSha) ||
-      !isPresent(publishedTree)
-    ) {
-      continue
-    }
-
-    layers.push({
-      layer,
-      branch,
-      parentBranch,
-      remoteSha,
-      publishedTree,
-      pull:
-        pullObj !== null &&
-        Predicate.isNumber(pullObj.number) &&
-        Predicate.isString(pullObj.url) &&
-        Predicate.isBoolean(pullObj.draft)
-          ? { number: pullObj.number, url: pullObj.url, draft: pullObj.draft }
-          : null,
-    })
-  }
+    return read === null ? [] : [read]
+  })
 
   if (layers.length === 0) {
     return state

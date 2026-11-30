@@ -1,4 +1,5 @@
 import type { RepoRef } from '@shuttle/core/repo-ref'
+import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import type { JsonValue } from '@swirls/looms/core'
 
 /**
@@ -29,5 +30,14 @@ export function repoRefJson(repo: RepoRef) {
     origin,
     store: repo.store === null ? null : { repoName: repo.store.repoName },
     hostRef: repo.hostRef,
+  } satisfies JsonObjectBuilder
+}
+
+/** A session's environment as JSON: names and commands only. */
+export function environmentJson(environment: SessionEnvironment) {
+  return {
+    scope: environment.scope,
+    setup: environment.setup.map((entry) => ({ repo: entry.repo, command: entry.command })),
+    env: [...environment.env],
   } satisfies JsonObjectBuilder
 }

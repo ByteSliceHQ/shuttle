@@ -343,4 +343,89 @@ describe('startHeadlessSession', () => {
       expect(await rejection(startHeadlessSession(host, bad))).toBeInstanceOf(HeadlessRequestError)
     }
   })
+
+  test('rejects an environment or a branch prefix the session could not be given', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const host = { env: fakeEnv({ LOOMS_RUN: namespace }) }
+    const environment = { scope: null, setup: [], env: [] }
+
+    const refusals: [HeadlessSessionRequest, string][] = [
+      [
+        request({ environment: { ...environment, setup: [{ repo: 'r2', command: 'make' }] } }),
+        'the setup for "r2" names no repository of this request',
+      ],
+      [
+        request({
+          environment: {
+            ...environment,
+            setup: [
+              { repo: 'r1', command: 'make' },
+              { repo: 'r1', command: 'make again' },
+            ],
+          },
+        }),
+        '"r1" has more than one setup command',
+      ],
+      [
+        request({ environment: { ...environment, setup: [{ repo: 'r1', command: '  ' }] } }),
+        'a setup command is 1 to 4000 characters (the one for "r1" is not)',
+      ],
+      [
+        request({ environment: { ...environment, env: ['NPM_TOKEN', 'not.a.name'] } }),
+        '"not.a.name" is not an environment variable name',
+      ],
+      [
+        request({
+          environment: { ...environment, env: Array.from({ length: 51 }, (_, i) => `N${i}`) },
+        }),
+        'an environment names at most 50 variables',
+      ],
+      [
+        request({ changeBranches: { prefix: 'Changes/x' } }),
+        '"Changes/x" cannot begin a branch name',
+      ],
+      [
+        request({ changeBranches: { prefix: 'changes//x' } }),
+        '"changes//x" cannot begin a branch name',
+      ],
+      [
+        request({ changeBranches: { prefix: 'changes/' } }),
+        '"changes/" cannot begin a branch name',
+      ],
+    ]
+
+    for (const [bad, reason] of refusals) {
+      const refused = await rejection(startHeadlessSession(host, bad))
+
+      expect(refused).toBeInstanceOf(HeadlessRequestError)
+      expect(refused.message).toBe(reason)
+    }
+
+    expect([...runs.values()].flatMap((run) => run.signals)).toEqual([])
+  })
+
+  test('the environment and the branch prefix travel with the request, names and commands only', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+
+    const environment = {
+      scope: 'team-1',
+      setup: [{ repo: 'r1', command: 'bun install' }],
+      env: ['NPM_TOKEN'],
+    }
+
+    await startHeadlessSession(
+      { env },
+      request({ environment, changeBranches: { prefix: 'changes/t1-s1' } }),
+    )
+
+    const requested = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .find((event) => event.type === 'workspace.session.requested')
+
+    expect(requested?.payload).toMatchObject({
+      environment,
+      changeBranches: { prefix: 'changes/t1-s1' },
+    })
+  })
 })

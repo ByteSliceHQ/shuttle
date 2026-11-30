@@ -110,6 +110,8 @@ const shuttle: PublishedPackage = {
     'dist/engine/api/serve.d.ts',
     'dist/git/access.d.ts',
     'dist/git/codestorage/access.d.ts',
+    'dist/engine/session/change-host.d.ts',
+    'dist/sandbox/lib/environment.d.ts',
     'dist/sandbox/lib/snapshot-source.d.ts',
     'dist/sandbox/lib/session-sandbox.js',
     'dist/sandbox/bridge/protocol.d.ts',
@@ -343,13 +345,17 @@ void [host, tenant, ${entries.map((_, index) => `module${index}`).join(', ')}]
     join(fixture, 'host.ts'),
     `${imports(hosted)}
 import {
+  changeHostFor,
   fixedGitAccess,
   headlessSessions,
   serveShuttle,
+  type ChangeHost,
   type CodeStorageAccess,
   type EngineEnv,
+  type EnvironmentPort,
   type RepoRef,
   type RepoSnapshotSource,
+  type SessionChange,
   type SessionOutcome,
   type ShuttleHost,
 } from '@swirls/shuttle/engine'
@@ -377,7 +383,11 @@ const snapshots: RepoSnapshotSource = {
   snapshot: async ({ sha }) => ({ baseSha: sha ?? 'a'.repeat(40), files: [], skipped: 0 }),
 }
 
-const ports = { git, codeStorage, snapshots }
+const environment: EnvironmentPort = {
+  values: async ({ names }) => Object.fromEntries(names.map((name) => [name, 'value'])),
+}
+
+const ports = { git, codeStorage, snapshots, environment }
 
 export class Run extends ShuttleRun<EngineEnv> {
   protected override host(env: EngineEnv): ShuttleHost {
@@ -410,9 +420,23 @@ export async function start(env: EngineEnv): Promise<SessionOutcome> {
     brief: 'Fix the flaky checkout test',
     repositories: [shop],
     baseShas: { repo_shop: 'b'.repeat(40) },
+    environment: {
+      scope: 'team-1',
+      setup: [{ repo: 'repo_shop', command: 'bun install' }],
+      env: ['NPM_TOKEN'],
+    },
+    changeBranches: { prefix: 'changes/fix-flaky' },
   })
 
   return sessions.outcome(runId)
+}
+
+export function changesOf(outcome: SessionOutcome): readonly SessionChange[] {
+  return outcome.state === 'working' ? [] : outcome.changes
+}
+
+export function hostOf(env: EngineEnv): ChangeHost {
+  return changeHostFor(env, shop)
 }
 
 export function serve(env: EngineEnv, request: Request): Promise<Response | null> {

@@ -20,24 +20,47 @@ describe('publishQuestion', () => {
 })
 
 describe('publishedRepositories', () => {
-  const linked = [githubRepo('acme', 'shop'), githubRepo('acme', 'docs')]
+  const shop = githubRepo('acme', 'shop')
+  const docs = githubRepo('acme', 'docs')
+  const linked = [shop, docs]
 
-  test("is the proposing layer's repository when the proposal names one", () => {
-    expect(publishedRepositories(linked, 'shop', ['docs'])).toEqual(['acme/shop'])
+  const named = (repo: typeof shop) => ({
+    id: repo.id,
+    label: repo.label,
+    origin: 'github' as const,
   })
 
-  test('is the repositories the proposal lists, by full name', () => {
-    expect(publishedRepositories(linked, null, ['docs', 'acme/shop'])).toEqual([
-      'acme/docs',
-      'acme/shop',
+  test("is the proposing layer's repository when the proposal names one", () => {
+    expect(publishedRepositories(linked, 'shop', ['docs'])).toEqual([named(shop)])
+  })
+
+  test('is the repositories the proposal lists, by directory, GitHub name or id', () => {
+    expect(publishedRepositories(linked, null, ['docs', 'acme/shop', docs.id])).toEqual([
+      named(docs),
+      named(shop),
     ])
   })
 
   test('is every linked repository when the proposal names none', () => {
-    expect(publishedRepositories(linked, null, [])).toEqual(['acme/shop', 'acme/docs'])
+    expect(publishedRepositories(linked, null, [])).toEqual([named(shop), named(docs)])
   })
 
-  test('keeps a name the session has no repository for', () => {
-    expect(publishedRepositories(linked, 'other', [])).toEqual(['other'])
+  test('leaves out a name the session has no repository for', () => {
+    expect(publishedRepositories(linked, 'other', [])).toEqual([])
+  })
+
+  test('names a repository that lives in its store by id, label and origin', () => {
+    const site = {
+      ...shop,
+      id: 'r9',
+      dir: 'site',
+      label: 'Site',
+      origin: { kind: 'store' as const },
+      store: { repoName: 'org/site' },
+    }
+
+    expect(publishedRepositories([site], null, [])).toEqual([
+      { id: 'r9', label: 'Site', origin: 'store' },
+    ])
   })
 })

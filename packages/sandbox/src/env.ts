@@ -1,5 +1,6 @@
 import type { GitEnv } from '@shuttle/git/env'
 
+import type { EnvironmentPort } from './environment'
 import type { RepoSnapshotSource } from './snapshot-source'
 
 /** What the sandbox code reads from a host's configuration. */
@@ -20,4 +21,10 @@ export interface SandboxEnv extends GitEnv {
    * `GIT_ACCESS`, a store through `CODE_STORAGE` (`defaultSnapshotSource`).
    */
   readonly SNAPSHOT_SOURCE?: RepoSnapshotSource
+  /**
+   * The host's resolver of a session's environment variable names to values. The run asks it each
+   * time a command, a setup or an agent run starts and hands the values to that process; the
+   * sandbox never stores them. Unset: a session's environment names get no values.
+   */
+  readonly ENVIRONMENT?: EnvironmentPort
 }

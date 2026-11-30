@@ -450,7 +450,7 @@ export function publishedBranches(
   return Object.entries(stacks)
     .filter(([key]) => key === repoId || key.startsWith(`${repoId}#`))
     .flatMap(([, stack]) => stack.layers)
-    .filter((layer) => layer.pull !== null && layer.publishedTree !== '')
+    .filter((layer) => layer.review !== null && layer.publishedTree !== '')
     .map((layer) => ({ branch: layer.branch, tree: layer.publishedTree }))
 }
 

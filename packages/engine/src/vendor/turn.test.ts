@@ -791,3 +791,40 @@ describe('pull requests from a vendor agent', () => {
     ).toContain('discarded')
   })
 })
+
+describe('a vendor turn in a session with an environment', () => {
+  const SECRET = 'env_s3cr3t_for_the_agent'
+
+  test("the session's values reach the agent's process beside the credential's keys, which win, and are kept nowhere", async () => {
+    const { sandbox, started } = fakeSandbox([
+      [{ type: 'turn_done', status: 'completed', text: 'Done' }],
+    ])
+
+    const storage = memoryStorage()
+
+    await runVendorTurn(
+      deps(sandbox, {
+        storage,
+        credentials: connected({ env: { OPENAI_API_KEY: 'from-credential' } }),
+        environmentValues: async () => ({ NPM_TOKEN: SECRET, OPENAI_API_KEY: 'from-session' }),
+      }),
+      args(),
+    )
+
+    expect(started[0]?.env).toEqual({ NPM_TOKEN: SECRET, OPENAI_API_KEY: 'from-credential' })
+    expect(JSON.stringify([...storage.values.values()])).not.toContain(SECRET)
+  })
+
+  test('a turn with no values and no keys starts with no environment', async () => {
+    const { sandbox, started } = fakeSandbox([
+      [{ type: 'turn_done', status: 'completed', text: 'Done' }],
+    ])
+
+    await runVendorTurn(
+      deps(sandbox, { credentials: connected({}), environmentValues: async () => ({}) }),
+      args(),
+    )
+
+    expect(started[0]?.env).toBeUndefined()
+  })
+})

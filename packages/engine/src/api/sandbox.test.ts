@@ -648,7 +648,7 @@ const layer = (branch: string, publishedTree: string, pull = true) => ({
   layer: 1,
   branch,
   parentBranch: 'main',
-  pull: pull ? { number: 1, url: '', draft: true } : null,
+  review: pull ? { kind: 'pull_request' as const, number: 1, url: '', draft: true } : null,
   remoteSha: 'r',
   publishedTree,
 })

@@ -1,4 +1,5 @@
 import type { AgentEventsPage, AgentRunInput, AgentRunState } from './agent-runs'
+import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
 import type { SessionSnapshot } from './session-sync'
@@ -66,6 +67,7 @@ export interface SessionSandboxStub {
     command: string,
     options?: ExecOptions,
   ): Promise<{ stdout: string; stderr: string; exitCode: number }>
+  runSetup(runId: string, request: SetupRequest): Promise<SetupResult>
   gitDiff(cwd?: string): Promise<{ diff: string }>
   workspaceSummary(runId: string, repos: readonly SummaryRepo[]): Promise<WorkspaceSummary>
   fileDiff(runId: string, repo: SummaryRepo, path: string): Promise<{ diff: string }>

@@ -36,6 +36,15 @@ const PullRefSchema = z.object({
   baseSha: z.string(),
 })
 
+/** Setup commands and environment variable names: names and commands only, never values. */
+export const SessionEnvironmentZ = z.object({
+  scope: z.string().nullable(),
+  setup: z.array(z.object({ repo: z.string(), command: z.string() })),
+  env: z.array(z.string()),
+})
+
+export const ChangeBranchesZ = z.object({ prefix: z.string() })
+
 export const ShuttleSessionInputSchema = z.object({
   goal: z.string(),
   attachments: z.array(AttachmentInputSchema).optional(),
@@ -48,6 +57,10 @@ export const ShuttleSessionInputSchema = z.object({
   repos: z.array(LaunchRepoSchema).optional(),
   /** Per repository id, the commit the session starts from. */
   baseShas: z.record(z.string(), z.string()).optional(),
+  /** Setup commands and environment variable names. Absent: none. */
+  environment: SessionEnvironmentZ.optional(),
+  /** How the branches the session publishes are named. Absent: Shuttle's own naming. */
+  changeBranches: ChangeBranchesZ.optional(),
   playbookRunId: z.string().nullable().optional(),
   playbookVersion: z.number().optional(),
   lessons: z.array(LessonSchema).optional(),

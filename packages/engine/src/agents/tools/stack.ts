@@ -9,7 +9,7 @@ import type { EngineEnv } from '../../env'
 import { readSandboxBinding, type SandboxBinding } from '../../session/bind-sandbox'
 import { prepareSessionSandbox } from '../../session/handoff'
 import { readSessionStacks } from '../../session/session-stacks'
-import { stackKey, type SessionStacks } from '../../session/stack-state'
+import { layerPull, stackKey, type SessionStacks } from '../../session/stack-state'
 
 /**
  * Compact view for the model: every stack, its layers, and the PR each one maps to. `repoId` is
@@ -33,7 +33,7 @@ export function describeStacks(
         stack: summary.stack,
         kind: summary.layers.length > 1 ? 'stacked' : 'standalone',
         layers: summary.layers.map((layer) => {
-          const pull = prior?.layers.find((entry) => entry.layer === layer.layer)?.pull
+          const pull = layerPull(prior?.layers.find((entry) => entry.layer === layer.layer))
           return {
             layer: layer.layer,
             branch: layer.branch,
@@ -64,11 +64,11 @@ export function newStackBlocker(
 
   const { currentStack: stack, currentLayer: layer } = status
 
-  const pull = published[stackKey(repoId, stack)]?.layers.find(
+  const publishedLayer = published[stackKey(repoId, stack)]?.layers.find(
     (entry) => entry.layer === layer,
-  )?.pull
+  )
 
-  if (pull) {
+  if (publishedLayer !== undefined && publishedLayer.review !== null) {
     return null
   }
 

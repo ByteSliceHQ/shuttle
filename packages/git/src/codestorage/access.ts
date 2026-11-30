@@ -1,5 +1,6 @@
 import { Pierre } from '@pierre/sdk'
 import { createToken, type RefPolicy } from '@pierre/sdk/auth'
+import { APIError } from '@pierre/sdk/core'
 
 import type { RepoRef } from '@shuttle/core/repo-ref'
 
@@ -185,4 +186,14 @@ export function codeStorageAccessOf(env: {
   readonly PIERRE_PRIVATE_KEY?: string
 }): CodeStorageAccess | null {
   return env.CODE_STORAGE ?? keyCodeStorageAccess(env)
+}
+
+/** Whether `cause` is Code Storage answering `status`, such as a plain 409 for a branch that exists. */
+export function isStoreStatus(cause: unknown, status: number): boolean {
+  return cause instanceof APIError && cause.status === status
+}
+
+/** An error as Code Storage answers one, for a fake of it in tests. */
+export function storeAnswer(status: number, detail: string): Error {
+  return new APIError(status, { detail })
 }

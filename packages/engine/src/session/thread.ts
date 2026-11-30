@@ -7,6 +7,7 @@ import {
   RepoRefInvalid,
   type RepoRef,
 } from '@shuttle/core/repo-ref'
+import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import {
   createWaitId,
   emit,
@@ -39,7 +40,8 @@ import {
   type ConductorState,
   queuedAttachments,
 } from './conductor'
-import { repoRefJson, type JsonObjectBuilder } from './json-object'
+import { ChangeBranchesZ, SessionEnvironmentZ } from './definitions'
+import { environmentJson, repoRefJson, type JsonObjectBuilder } from './json-object'
 import {
   actorOfEvent,
   appendPrPublishEffects,
@@ -122,6 +124,12 @@ export interface SessionState {
   readonly repos: readonly RepoRef[]
   /** Per repository id, the commit the session starts from. Absent: each default branch's head. */
   readonly baseShas?: Readonly<Record<string, string>>
+  /** Setup commands and environment variable names, when the session has them. Never values. */
+  readonly environment?: SessionEnvironment
+  /** How the branches the session publishes are named, when its host chose. */
+  readonly changeBranches?: { readonly prefix: string }
+  /** True once the session's setup commands have been run and reported. */
+  readonly setupReported?: boolean
   readonly lessons: readonly { id: string; text: string; scope?: string }[]
   readonly playbookVersion: number
   readonly playbookRunId: string | null
@@ -334,6 +342,20 @@ function readHostMetadata(
   return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 
+/** A launch input's environment, when it has one that can be read. */
+function readEnvironment(value: JsonValue | undefined): SessionEnvironment | undefined {
+  const parsed = SessionEnvironmentZ.safeParse(value)
+
+  return parsed.success ? parsed.data : undefined
+}
+
+/** A launch input's branch naming, when it has one that can be read. */
+function readChangeBranches(value: JsonValue | undefined): { prefix: string } | undefined {
+  const parsed = ChangeBranchesZ.safeParse(value)
+
+  return parsed.success ? parsed.data : undefined
+}
+
 /**
  * The repositories a launch input names, each a `RepoRef` or the record an earlier release wrote.
  * Throws when one cannot be read or two share an id or a directory.
@@ -389,6 +411,8 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
       // in the demo repository instead.
       const repos = readLaunchRepos(input.repos)
       const baseShas = readHostMetadata(input.baseShas)
+      const environment = readEnvironment(input.environment)
+      const changeBranches = readChangeBranches(input.changeBranches)
 
       const pullRaw = asObject(input.pull)
 
@@ -419,6 +443,8 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         sandboxName: asString(input.sandboxName),
         repos,
         baseShas,
+        environment,
+        changeBranches,
         lessons,
         playbookVersion: Predicate.isNumber(input.playbookVersion) ? input.playbookVersion : 0,
         playbookRunId: asString(input.playbookRunId),
@@ -452,6 +478,10 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
 
         case 'shuttle.sandbox.bound': {
           return { ...state, sandboxBound: true }
+        }
+
+        case 'shuttle.setup.ran': {
+          return { ...state, setupReported: true }
         }
 
         case 'shuttle.pr.proposed': {
@@ -898,6 +928,14 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
           bindInput.baseShas = { ...state.baseShas }
         }
 
+        if (state.environment !== undefined) {
+          bindInput.environment = environmentJson(state.environment)
+        }
+
+        if (state.changeBranches !== undefined) {
+          bindInput.changeBranches = { prefix: state.changeBranches.prefix }
+        }
+
         if (state.pull !== null) {
           const pull: JsonObjectBuilder = {
             fullName: state.pull.fullName,
@@ -918,6 +956,15 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         }
 
         effects.push(invoke('shuttle.bindSandbox', bindInput, 'bind_sandbox'))
+      }
+
+      // Each repository's setup runs once the sandbox is bound, and is reported on the session.
+      if (
+        state.sandboxBound &&
+        state.setupReported !== true &&
+        (state.environment?.setup.length ?? 0) > 0
+      ) {
+        effects.push(invoke('shuttle.runSetup', {}, 'run_setup'))
       }
 
       appendPrPublishEffects(state, effects)

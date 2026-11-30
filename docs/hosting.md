@@ -53,7 +53,9 @@ The sandbox is a Durable Object of its own, so it does not see the run's ports. 
 and reads with what `environment` returns: a host that supplies the `git`, `codeStorage` and
 `snapshots` ports gives the same objects there as `GIT_ACCESS`, `CODE_STORAGE` and
 `SNAPSHOT_SOURCE`, or the sandbox falls back to Shuttle's own GitHub App key and Code Storage key.
-Every call names the run it is for, so a port can tell which session asks.
+Every call names the run it is for, so a port can tell which session asks. The `environment` port
+is not needed there: the run asks it for a session's values and hands them to the sandbox with each
+command, setup and agent turn.
 
 The host binds `LOOMS_RUN` to its subclass, `SANDBOX` to `SessionSandbox` or its subclass of it, and
 `EVENT_FIREHOSE` to `EventFirehose`, as `apps/worker/wrangler.jsonc` does. Those three classes load only in a Worker,
@@ -251,6 +253,7 @@ A port is a small interface. Leave it out and Shuttle does what it does standalo
 | `git`          | A token for one GitHub repository at one access, and the user token.                      | Shuttle's own GitHub App, narrowed per repository.   |
 | `codeStorage`  | A token for a repository's Code Storage repository (`store`) and one purpose.             | Signed with `PIERRE_ORG` and `PIERRE_PRIVATE_KEY`.   |
 | `snapshots`    | A repository's files at a commit, for a sandbox with no machine.                          | GitHub through `git`, a store through `codeStorage`. |
+| `environment`  | The values of a session's environment variable names, when a process of it starts.        | None: the names get no values.                       |
 
 ### Repositories and the three repository ports
 
@@ -291,6 +294,29 @@ Shuttle derives no store name, organization or token from a `RepoRef`. It asks t
 - `snapshots.snapshot({ runId, repo, sha })`: the repository's text files at `sha`, or at its
   default branch's head, for the memory workspace. `defaultSnapshotSource(env)` reads GitHub
   through `git` and a store through `codeStorage`, following its listing page by page.
+
+### Where changes go
+
+A session's published layers go through a `ChangeHost` (`@swirls/shuttle/engine`), chosen per
+repository by `changeHostFor(env, repo)`:
+
+- `githubChangeHost(env)` for `origin.kind === 'github'`: one commit per layer through the Git Data
+  API and a pull request per layer, based on the layer below's, with a native GitHub stack when a
+  stack has two or more. Its tokens come from `git.repoToken(write)`.
+- `storeChangeHost(env)` for `origin.kind === 'store'`: one commit per layer on its branch in the
+  repository's store, on a `codeStorage` token of purpose `publish` for that one branch. The branch
+  is started at the layer's base commit first, a re-published layer moves only its own branch back
+  to its new base, and a file written under a path that is a file at the base is refused. The
+  change is the branch itself: its review is `{ kind: 'branch' }`, and it is recorded on no pulls
+  run.
+
+The demo repository has nowhere to publish. Only pull requests are recorded on the organization's
+pulls run.
+
+A host can name the branches a session publishes with `changeBranches: { prefix }` on the headless
+request: layer n of a repository's first stack is published on `<prefix>-<n>`, and of its stack s
+after that on `<prefix>-<s>-<n>`. Without it each layer is published on its local branch
+(`shuttle/<runId>/<dir>`, …).
 
 No Code Storage repository is ever made by a session. A repository whose `store` is null has
 nowhere to keep work between sandboxes: moving or saving such a session is refused with "this
@@ -347,7 +373,9 @@ until `answerHeadlessQuestion` or a person in the app decides it.
 
 `gate.ownerId` is the person the session belongs to, or null for an organization's.
 `gate.hostMetadata` is the `metadata` given to `startHeadlessSession`, and empty for a session the
-host did not start. For a proposal, `repositories` is every repository publishing would push to;
+host did not start. For a proposal, `repositories` is every repository publishing would push to,
+each as `{ id, label, origin }` (`origin` the `RepoRef`'s `origin.kind`: a `github` one gets pull
+requests, a `store` one branches);
 `branch`, `baseBranch` and `stack` say which layer of the session's stack it is, and
 `existingPullRequest` is set when publishing would update a pull request instead of opening one.
 For a review, the proposal has the pull request's `repository` and `number`, the `verdict`, the
@@ -373,15 +401,21 @@ const { runId } = await startHeadlessSession(host, {
   brief: 'Fix the flaky checkout test',
   repositories: [repo],
   baseShas: { repo_1: headSha }, // optional: start this repository at exactly this commit
+  environment: {
+    scope: 'team-1', // handed to the environment port as it is
+    setup: [{ repo: 'repo_1', command: 'bun install' }],
+    env: ['NPM_TOKEN'], // names only: the environment port gives the values
+  },
+  changeBranches: { prefix: 'changes/wi-7' }, // optional: how published branches are named
   metadata: { workItem: 'WI-7' },
   idempotencyKey: 'wi-7',
 })
 
 const outcome = await headlessOutcome(host, runId)
 // { state: 'working' }
-// { state: 'completed', pullRequests: [{ repo, number, url, draft }] }
-// { state: 'blocked', question: { approvalId, title, description, kind, expiresAt }, pullRequests }
-// { state: 'failed', error, pullRequests }
+// { state: 'completed', changes: [{ repo, dir, branch, baseSha, headSha, review, stack, layer }] }
+// { state: 'blocked', question: { approvalId, title, description, kind, expiresAt }, changes }
+// { state: 'failed', error, changes }
 
 await answerHeadlessQuestion(
   host,
@@ -409,6 +443,26 @@ start from: the checkout (or the memory workspace's snapshot) is made at exactly
 when the branch has moved past it, and the session fails when it starts if it cannot be read. A key
 that is not a repository of the request, or a value that is not a full commit sha, is refused with
 `HeadlessRequestError`.
+
+`changes` is every layer the session has published: its repository's `id` and `dir`, its `branch`,
+the commit it was made on (`baseSha`: the session's base for a first layer, the layer below's head
+otherwise), its `headSha`, its `review` (`{ kind: 'pull_request', number, url, draft }` on GitHub,
+`{ kind: 'branch' }` in a store), and where it sits (`stack`, null for a repository's first stack,
+and `layer`).
+
+`environment` gives the session a setup command per repository and the names of environment
+variables. Each setup runs once per sandbox for the run, with `sh -c` in the repository's worktree,
+after the sandbox is prepared and with a ten-minute limit; the session records a
+`shuttle.setup.ran` event (`{ repo, status: 'ok' | 'failed' | 'skipped', exitCode, note }`, the note
+being the command's last line of output with every value hidden). A failed setup does not stop the
+session. The memory workspace runs no commands, so its setups are `skipped`. The values of
+`environment.env` are asked of the host's `environment` port (`values({ runId, scope, names })`)
+each time a setup, a command of Shuttle's own agent or a vendor agent's turn starts, and handed to
+that process as its environment, beside a vendor credential's keys (which win on a clash). They are
+never put on a command line, in the session's state, in an event or in a log; a name the port does
+not answer is left unset. At most one setup per repository, `repo` naming a repository of the
+request; names are environment variable names, at most 50. A request that breaks these, or whose
+`changeBranches.prefix` could not begin a branch name, is refused with `HeadlessRequestError`.
 
 A session is `blocked` while it has a question open, whatever else is running. `question.kind` says
 how to answer: a `question` (an agent's `ask_user`) takes `{ text }`, or `null` for the agent's own

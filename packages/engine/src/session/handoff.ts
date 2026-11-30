@@ -1,5 +1,6 @@
 import { findRepo, readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import type { PersistedRepo } from '@shuttle/core/workspace'
+import { environmentValues, type SetupResult } from '@shuttle/sandbox/environment'
 import { DEMO_REPO, sandboxCarriesWork, sandboxIsPersonal } from '@shuttle/sandbox/names'
 import { isSandboxOffline } from '@shuttle/sandbox/providers/local'
 import type { SessionSnapshot } from '@shuttle/sandbox/session-sync'
@@ -37,8 +38,70 @@ type HandoffStorage = Pick<DurableObjectStorage, 'get' | 'put'>
 
 type HandoffSandbox = Pick<
   SessionSandboxStub,
-  'ensureRepos' | 'ensureWorktree' | 'checkoutRef' | 'snapshotSession' | 'restoreSession'
+  | 'ensureRepos'
+  | 'ensureWorktree'
+  | 'checkoutRef'
+  | 'snapshotSession'
+  | 'restoreSession'
+  | 'runSetup'
 >
+
+/** One repository's setup as it was reported. */
+export interface SetupReport extends SetupResult {
+  /** The `RepoRef` id of the repository. */
+  readonly repo: string
+}
+
+/**
+ * Runs each repository's setup command in `sandbox`, once for the run (the sandbox remembers it),
+ * with the session's environment values, asked of the host's port now and handed to the command
+ * alone. A setup that fails does not stop the session: it is reported, and the session goes on.
+ */
+export async function runSessionSetup(
+  env: Pick<EngineEnv, 'ENVIRONMENT'>,
+  sandbox: Pick<HandoffSandbox, 'runSetup'>,
+  runId: string,
+  binding: Pick<SandboxBinding, 'repos' | 'environment'>,
+): Promise<SetupReport[]> {
+  const setup = binding.environment?.setup ?? []
+
+  if (setup.length === 0) {
+    return []
+  }
+
+  const values = await environmentValues(env.ENVIRONMENT, runId, binding.environment)
+  const reports: SetupReport[] = []
+
+  for (const entry of setup) {
+    const repo = binding.repos.find((candidate) => candidate.id === entry.repo)
+
+    if (repo === undefined) {
+      reports.push({
+        repo: entry.repo,
+        status: 'skipped',
+        exitCode: null,
+        note: 'the session has no such repository',
+      })
+
+      continue
+    }
+
+    const result = await sandbox
+      .runSetup(runId, { dir: repo.dir, command: entry.command, env: values })
+      .catch((cause: unknown): SetupResult => ({
+        status: 'failed',
+        exitCode: null,
+        note: `the setup could not be run: ${cause instanceof Error ? cause.message : String(cause)}`.slice(
+          0,
+          500,
+        ),
+      }))
+
+    reports.push({ repo: entry.repo, ...result })
+  }
+
+  return reports
+}
 
 /** Preparations under way, by session, so concurrent tool calls share one. */
 const inFlight = new Map<string, Promise<string>>()
@@ -205,6 +268,9 @@ async function prepare(
 
   // After a move this only fills in repositories the session had not touched yet.
   await sandbox.ensureWorktree(runId, [...repos])
+
+  // Once per sandbox for the run: the sandbox answers what it ran the first time.
+  await runSessionSetup(env, sandbox, runId, binding)
 
   if (storage && home !== name) {
     await storage.put(SANDBOX_HOME_KEY, name)

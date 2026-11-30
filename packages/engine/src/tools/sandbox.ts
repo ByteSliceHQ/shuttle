@@ -6,6 +6,7 @@ import {
   toolDiagnostics,
   type ToolDiagnostics,
 } from '@shuttle/sandbox/bridge/lsp/protocol'
+import { environmentValues } from '@shuttle/sandbox/environment'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import {
   insideSessionWorktree,
@@ -263,9 +264,18 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
       const timeoutMs = (timeout_seconds ?? 120) * 1000
       const execId = crypto.randomUUID()
 
+      // The session's environment values, asked of the host now and given to this command only.
+      const values = await environmentValues(env.ENVIRONMENT, runId, binding.environment)
+
       return withAbort(
         ctx.signal,
-        () => sandbox.exec(command, { cwd, timeoutMs, execId }),
+        () =>
+          sandbox.exec(
+            command,
+            Object.keys(values).length === 0
+              ? { cwd, timeoutMs, execId }
+              : { cwd, timeoutMs, execId, env: values },
+          ),
         async () => {
           await sandbox.kill(execId)
         },

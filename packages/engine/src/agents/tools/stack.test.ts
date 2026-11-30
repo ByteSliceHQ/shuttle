@@ -39,7 +39,12 @@ function publishedLayer(key: string, layerNumber: number): SessionStacks {
           layer: layerNumber,
           branch: 'shuttle/run_1/demo',
           parentBranch: 'main',
-          pull: { number: 7, url: 'https://github.com/acme/demo/pull/7', draft: true },
+          review: {
+            kind: 'pull_request' as const,
+            number: 7,
+            url: 'https://github.com/acme/demo/pull/7',
+            draft: true,
+          },
           remoteSha: 'remote',
           publishedTree: 'tree',
         },

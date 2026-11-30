@@ -1,4 +1,5 @@
 import type { SandboxEnv } from './env'
+import type { SetupResult } from './environment'
 import { isDemoRepo } from './names'
 import { defaultSnapshotSource, type RepoSnapshot } from './snapshot-source'
 import { branchForLayer, parentBranchForLayer } from './stack'
@@ -448,6 +449,11 @@ export class MemoryWorkspace implements Workspace {
       .filter((path) => path === root || path.startsWith(prefix))
       .filter((path) => this.resolveOverlay(path) != null)
       .toSorted()
+  }
+
+  /** This sandbox runs no processes, so a setup command is reported skipped and never run. */
+  async runSetup(): Promise<SetupResult> {
+    return { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' }
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {

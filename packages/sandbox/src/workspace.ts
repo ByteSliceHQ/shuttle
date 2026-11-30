@@ -10,6 +10,7 @@
 
 import type { RepoRef } from '@shuttle/git/repo-ref'
 
+import type { SetupRequest, SetupResult } from './environment'
 import type {
   LayerAddress,
   LayerChangesetInput,
@@ -70,6 +71,11 @@ export interface ExecOptions {
   readonly timeoutMs?: number
   /** Caller-chosen id so `kill(execId)` targets this command, not another worker's. */
   readonly execId?: string
+  /**
+   * Environment variables for this command only, such as a session's environment values. Passed
+   * to the process, never written into the command line.
+   */
+  readonly env?: Readonly<Record<string, string>>
 }
 
 /**
@@ -129,6 +135,12 @@ export interface Workspace {
   kill(execId?: string): Promise<void>
   /** Whether a command is running right now. Its effects are not in a snapshot taken now. */
   busy?(): boolean
+  /**
+   * Runs one repository's setup command once for a run in this sandbox, in the repository's
+   * worktree with `request.env` as its environment. Asked again for the same run and repository,
+   * it answers what the first run reported. A workspace that runs no processes answers `skipped`.
+   */
+  runSetup(runId: string, request: SetupRequest): Promise<SetupResult>
 }
 
 export function resolvePath(path: string, cwd?: string): string {

@@ -86,6 +86,7 @@ export {
   type ApprovalPolicy,
   type ApprovalRequestInfo,
   type ApprovalVerdict,
+  type ProposedRepository,
   type PullRequestProposal,
   type ReviewProposal,
 } from './ports/approvals'
@@ -98,21 +99,43 @@ export {
   sendHeadlessMessage,
   startHeadlessSession,
   stopHeadlessSession,
+  type EnvironmentPort,
+  type EnvironmentRequest,
   type HeadlessAnswer,
+  type HeadlessEnvironment,
   type HeadlessMessage,
   type HeadlessSession,
   type HeadlessSessionRequest,
   type HeadlessSessions,
+  type SessionSetup,
 } from './headless/start'
 
 export {
+  changesOf,
   outcomeOf,
   sessionOutcome,
+  type ChangeReview,
   type QuestionKind,
+  type SessionChange,
   type SessionOutcome,
-  type SessionPullRequest,
   type SessionQuestion,
 } from './headless/outcome'
+
+export {
+  changeHostFor,
+  githubChangeHost,
+  storeChangeHost,
+  type ChangeCommitInput,
+  type ChangeHost,
+  type ChangeOpenInput,
+  type ChangeStackInput,
+  type GithubPullDetails,
+  type NativeChangeStack,
+  type OpenedChange,
+  type StoreChangeClient,
+  type StoreChangeHostOptions,
+  type StoreCommitFile,
+} from './session/change-host'
 
 export { noPeople, type PeoplePort } from './ports/people'
 export type { PreviewKeys } from './ports/previews'

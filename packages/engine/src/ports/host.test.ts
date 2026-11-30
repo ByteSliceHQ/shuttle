@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { fixedGitAccess } from '@shuttle/git/access'
 import type { CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import type { RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
@@ -44,6 +45,7 @@ describe('a host that replaces nothing', () => {
       approvals: neverExpire,
       git: null,
       codeStorage: null,
+      environment: null,
       people: noPeople,
       previews: null,
     })
@@ -106,6 +108,15 @@ describe('a host that replaces a port', () => {
     expect(ports.snapshots).toBe(snapshots)
     expect(env.CODE_STORAGE).toBe(codeStorage)
     expect(env.SNAPSHOT_SOURCE).toBe(snapshots)
+  })
+
+  test("its environment port is what the engine reads for a session's values", () => {
+    const environment: EnvironmentPort = { values: async () => ({}) }
+    const { env, ports } = resolveHost({ env: fakeEnv(), ports: { environment } })
+
+    expect(ports.environment).toBe(environment)
+    expect(env.ENVIRONMENT).toBe(environment)
+    expect(resolveHost({ env: fakeEnv() }).env.ENVIRONMENT).toBeUndefined()
   })
 })
 

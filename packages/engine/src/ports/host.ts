@@ -1,5 +1,6 @@
 import type { GitAccess } from '@shuttle/git/access'
 import { keyCodeStorageAccess, type CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
@@ -43,6 +44,12 @@ export interface HostPorts {
    * `git`, a store through `codeStorage` (`defaultSnapshotSource`).
    */
   readonly snapshots?: RepoSnapshotSource | null
+  /**
+   * The values of a session's environment variable names (`environment.env` on a headless
+   * request), asked for each time a command, a setup or an agent run of the session starts and
+   * kept nowhere. Standalone: none, so those names get no values.
+   */
+  readonly environment?: EnvironmentPort | null
   /** Who is in an organization, for sharing a session. Standalone: supplied by the app. */
   readonly people: PeoplePort
   /** Where preview keys are kept. Without one, sessions have no previews. */
@@ -82,8 +89,9 @@ export function projectorsFor(
 
 export interface ResolvedHost {
   /**
-   * `host.env`, with the host's Git access, Code Storage access and snapshot source in place
-   * (`GIT_ACCESS`, `CODE_STORAGE`, `SNAPSHOT_SOURCE`) when it supplied them.
+   * `host.env`, with the host's Git access, Code Storage access, snapshot source and environment
+   * in place (`GIT_ACCESS`, `CODE_STORAGE`, `SNAPSHOT_SOURCE`, `ENVIRONMENT`) when it supplied
+   * them.
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -112,6 +120,10 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     env = { ...env, SNAPSHOT_SOURCE: supplied.snapshots }
   }
 
+  if (supplied.environment !== undefined && supplied.environment !== null) {
+    env = { ...env, ENVIRONMENT: supplied.environment }
+  }
+
   const codeStorage = supplied.codeStorage ?? keyCodeStorageAccess(host.env)
   const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
 
@@ -125,6 +137,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       git,
       codeStorage,
       snapshots,
+      environment: supplied.environment ?? null,
       people: supplied.people ?? noPeople,
       previews: supplied.previews ?? null,
     },

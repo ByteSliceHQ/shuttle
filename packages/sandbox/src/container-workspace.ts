@@ -1,4 +1,13 @@
 import type { SandboxEnv } from './env'
+import {
+  readSetupResult,
+  SETUP_TIMEOUT_MS,
+  setupMarkerDir,
+  setupMarkerPath,
+  setupNote,
+  type SetupRequest,
+  type SetupResult,
+} from './environment'
 import { shellQuote, timedBashArgv } from './exec-argv'
 import type { SandboxHost } from './host'
 import { isDemoRepo } from './names'
@@ -531,6 +540,39 @@ export class ContainerWorkspace implements Workspace {
     return this.execWithTimeout(command, options, await this.host())
   }
 
+  async runSetup(runId: string, request: SetupRequest): Promise<SetupResult> {
+    const host = await this.host()
+    const marker = setupMarkerPath(runId, request.dir)
+    const recorded = await host.readFile(marker).then(readSetupResult, () => null)
+
+    if (recorded !== null) {
+      return recorded
+    }
+
+    // The command goes to `sh` as an argument and the values as its environment, so neither is
+    // ever part of a line a shell parses with the values in it.
+    const ran = await this.execWithTimeout(
+      `sh -c ${shellQuote(request.command)}`,
+      { cwd: worktreeRepoPath(runId, request.dir), timeoutMs: SETUP_TIMEOUT_MS, env: request.env },
+      host,
+    )
+
+    const result: SetupResult = {
+      status: ran.exitCode === 0 ? 'ok' : 'failed',
+      exitCode: ran.exitCode,
+      // What it printed last: on its output when it succeeded, on its errors when it did not.
+      note:
+        ran.exitCode === 0
+          ? (setupNote(ran.stdout, request.env) ?? setupNote(ran.stderr, request.env))
+          : (setupNote(ran.stderr, request.env) ?? setupNote(ran.stdout, request.env)),
+    }
+
+    await host.mkdir(setupMarkerDir(runId))
+    await host.writeFile(marker, JSON.stringify(result))
+
+    return result
+  }
+
   async gitDiff(cwd?: string): Promise<string> {
     const result = await this.exec('git diff', { cwd, timeoutMs: GREP_TIMEOUT_MS })
     return result.stdout
@@ -624,6 +666,7 @@ export class ContainerWorkspace implements Workspace {
   ): Promise<ExecResult> {
     const process = await host.exec(timedBashArgv(command, timeoutSeconds), {
       cwd: nonEmpty(options?.cwd),
+      env: options?.env,
     })
 
     const { pid } = process

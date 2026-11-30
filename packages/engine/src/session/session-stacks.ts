@@ -1,4 +1,6 @@
-import type { SessionStacks } from './stack-state'
+import type { JsonValue } from '@swirls/looms/core'
+
+import { sessionStacksOf, type SessionStacks } from './stack-state'
 
 export const SESSION_STACKS_KEY = 'shuttle:session-stacks'
 
@@ -17,13 +19,13 @@ export async function writeSessionStacks(
   memoryStacks.set(runId, stacks)
 }
 
+/** The stacks a session has published, as this release or an earlier one stored them. */
 export async function readSessionStacks(
   storage: DurableObjectStorage | undefined,
   runId: string,
 ): Promise<SessionStacks> {
   if (storage) {
-    const value = await storage.get<SessionStacks>(SESSION_STACKS_KEY)
-    return value ?? {}
+    return sessionStacksOf(await storage.get<JsonValue>(SESSION_STACKS_KEY))
   }
 
   return memoryStacks.get(runId) ?? {}

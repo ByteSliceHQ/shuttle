@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { z } from 'zod'
 
+import type { EnvironmentPort, SetupRequest, SetupResult } from '@shuttle/sandbox/environment'
 import { agent, asEffectsTool, defineAgent, type AgentDefinition } from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { invoke, type EventInput, type JsonValue } from '@swirls/looms/core'
@@ -157,9 +158,19 @@ const submitReview = asEffectsTool({
 interface MemoryHostOptions {
   readonly approvals?: ApprovalPolicy
   readonly conductor?: AgentDefinition
+  /** The host's environment port. */
+  readonly environment?: EnvironmentPort
+  /** What the sandbox reports for a setup it is asked to run. */
+  readonly setupResult?: SetupResult
 }
 
-function memoryHost({ approvals, conductor = stubAgent('conductor') }: MemoryHostOptions = {}) {
+function memoryHost({
+  approvals,
+  conductor = stubAgent('conductor'),
+  environment,
+  setupResult = { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' },
+}: MemoryHostOptions = {}) {
+  const setups: { runId: string; request: SetupRequest }[] = []
   const access = new Map<string, SessionAccess>()
   const started: Looms[] = []
 
@@ -201,11 +212,20 @@ function memoryHost({ approvals, conductor = stubAgent('conductor') }: MemoryHos
       stacks: [],
       pending: false,
     }),
+    runSetup: async (runId: string, request: SetupRequest) => {
+      setups.push({ runId, request })
+      return setupResult
+    },
   }
 
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: the namespace answers getByName, and the sandbox the calls a pull request proposal makes to one.
   const sandboxes = { getByName: () => sandbox } as unknown as EngineEnv['SANDBOX']
-  const env = fakeEnv({ LOOMS_RUN: namespace, SANDBOX: sandboxes })
+
+  const env = fakeEnv(
+    environment === undefined
+      ? { LOOMS_RUN: namespace, SANDBOX: sandboxes }
+      : { LOOMS_RUN: namespace, SANDBOX: sandboxes, ENVIRONMENT: environment },
+  )
 
   started.push(
     createLooms({
@@ -221,7 +241,7 @@ function memoryHost({ approvals, conductor = stubAgent('conductor') }: MemoryHos
 
   const host: ShuttleHost = approvals === undefined ? { env } : { env, ports: { approvals } }
 
-  return { host, access, looms: looms() }
+  return { host, access, looms: looms(), setups }
 }
 
 async function outcomeWhen(
@@ -338,7 +358,7 @@ describe('a headless session, from start to finished', () => {
 
       expect(await outcomeWhen(host, runId, 'completed')).toEqual({
         state: 'completed',
-        pullRequests: [],
+        changes: [],
       })
 
       const run = await looms.getRun(runId)
@@ -406,7 +426,7 @@ describe('a headless session, from start to finished', () => {
 
       expect(await outcomeWhen(host, runId, 'completed')).toEqual({
         state: 'completed',
-        pullRequests: [],
+        changes: [],
       })
     } finally {
       await looms.stop()
@@ -428,7 +448,7 @@ describe('a headless session, from start to finished', () => {
           kind: 'question',
           expiresAt: null,
         },
-        pullRequests: [],
+        changes: [],
       })
 
       await answerHeadlessQuestion(host, runId, 'ask_1', { text: 'Postgres' }, organization)
@@ -638,7 +658,7 @@ describe("a gate the host's approvals port decides", () => {
         proposal: {
           title: 'Fix the test',
           draft: true,
-          repositories: ['acme/shop'],
+          repositories: [{ id: 'r1', label: 'acme/shop', origin: 'github' }],
           baseBranch: 'main',
           stack: { id: 1, layer: 1, parentPullRequest: null, restacks: [] },
           existingPullRequest: null,
@@ -690,7 +710,7 @@ describe("a gate the host's approvals port decides", () => {
 
       expect(await outcomeWhen(host, runId, 'completed')).toEqual({
         state: 'completed',
-        pullRequests: [],
+        changes: [],
       })
     } finally {
       await looms.stop()
@@ -796,7 +816,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
       // taken for a new one: the session ends up with nothing open.
       expect(await outcomeWhen(host, runId, 'completed')).toEqual({
         state: 'completed',
-        pullRequests: [],
+        changes: [],
       })
     } finally {
       await looms.stop()
@@ -1089,6 +1109,93 @@ describe('stopping a headless session', () => {
 
       expect(events.some((event) => event.type === 'agent.turn.stopped')).toBe(false)
       expect((await headlessOutcome(host, runId)).state).toBe('blocked')
+    } finally {
+      await looms.stop()
+    }
+  })
+})
+
+describe('a headless session with an environment', () => {
+  const SECRET = 'npm_s3cr3t_value_that_must_not_leak'
+
+  const environment = {
+    scope: 'team-1',
+    setup: [{ repo: 'r1', command: 'bun install' }],
+    env: ['NPM_TOKEN', 'MISSING'],
+  }
+
+  test('runs each setup once in the sandbox with the values, and reports it on the session', async () => {
+    const asked: { runId: string; scope: string | null; names: readonly string[] }[] = []
+
+    const port: EnvironmentPort = {
+      values: async (asking) => {
+        asked.push({ runId: asking.runId, scope: asking.scope, names: [...asking.names] })
+        return { NPM_TOKEN: SECRET, UNASKED: 'never' }
+      },
+    }
+
+    const { host, looms, setups } = memoryHost({
+      environment: port,
+      setupResult: { status: 'ok', exitCode: 0, note: 'installed 12 packages' },
+    })
+
+    try {
+      const { runId } = await startHeadlessSession(host, {
+        ...request,
+        environment,
+        changeBranches: { prefix: 'changes/t1-s1' },
+      })
+
+      const events = await eventsWhen(looms, runId, 'shuttle.setup.ran')
+      const ran = events.filter((event) => event.type === 'shuttle.setup.ran')
+
+      expect(ran.map((event) => event.payload)).toEqual([
+        { repo: 'r1', status: 'ok', exitCode: 0, note: 'installed 12 packages' },
+      ])
+
+      // In the session's worktree of that repository, with only the names asked for.
+      expect(setups[0]).toEqual({
+        runId,
+        request: { dir: 'shop', command: 'bun install', env: { NPM_TOKEN: SECRET } },
+      })
+
+      expect(asked[0]).toEqual({ runId, scope: 'team-1', names: ['NPM_TOKEN', 'MISSING'] })
+
+      const run = await looms.getRun(runId)
+      const session = run.rootThreadId === null ? undefined : run.threads[run.rootThreadId]
+
+      expect(session?.state).toMatchObject({
+        environment,
+        changeBranches: { prefix: 'changes/t1-s1' },
+        setupReported: true,
+      })
+
+      // The value is in no event and no state of the session.
+      const everything = JSON.stringify([events, run, await looms.getEvents(runId)])
+
+      expect(everything).toContain('NPM_TOKEN')
+      expect(everything).not.toContain(SECRET)
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test('a session with no setup runs none and reports none', async () => {
+    const { host, looms, setups } = memoryHost()
+
+    try {
+      const { runId } = await startHeadlessSession(host, {
+        ...request,
+        environment: { scope: null, setup: [], env: ['NPM_TOKEN'] },
+      })
+
+      await outcomeWhen(host, runId, 'completed')
+
+      expect(setups).toEqual([])
+
+      expect(
+        (await looms.getEvents(runId)).some((event) => event.type === 'shuttle.setup.ran'),
+      ).toBe(false)
     } finally {
       await looms.stop()
     }

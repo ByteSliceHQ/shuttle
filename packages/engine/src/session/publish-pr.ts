@@ -1,7 +1,8 @@
 import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
-import { findRepo, type RepoRef } from '@shuttle/core/repo-ref'
+import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+import { asJson } from '@swirls/looms/core'
 
 import { pullsRunId } from '../config'
 import type { EngineEnv } from '../env'
@@ -9,25 +10,31 @@ import { sandboxStub } from '../env'
 import { loomsStub } from '../looms-stub'
 import { recordPublished } from '../pulls/signals'
 import { readSandboxBinding, sandboxNameForSession } from './bind-sandbox'
+import { changeHostFor } from './change-host'
 import { prepareSessionSandbox } from './handoff'
-import { githubMirror, mirrorRepoStack, type MirroredStack } from './mirror-stack'
-import { shuttleModule } from './scope'
+import { mirrorRepoStack, type MirroredStack } from './mirror-stack'
+import { ChangeReviewSchema, shuttleModule } from './scope'
 import { writeSessionStacks } from './session-stacks'
-import { stackKey, type SessionStacks } from './stack-state'
+import { sessionStacksOf, stackKey, type SessionStacks } from './stack-state'
 
+/** A published layer as the session's state holds it: this release's `review`, or an earlier one's `pull`. */
 const StackLayerSchema = Schema.Struct({
   layer: Schema.Finite,
   branch: Schema.String,
   parentBranch: Schema.String,
-  pull: Schema.NullOr(
-    Schema.Struct({
-      number: Schema.Finite,
-      url: Schema.String,
-      draft: Schema.Boolean,
-    }),
+  review: Schema.optional(Schema.NullOr(ChangeReviewSchema)),
+  pull: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        number: Schema.Finite,
+        url: Schema.String,
+        draft: Schema.Boolean,
+      }),
+    ),
   ),
   remoteSha: Schema.String,
   publishedTree: Schema.String,
+  baseSha: Schema.optional(Schema.String),
 })
 
 const PublishPullSchema = Schema.Struct({
@@ -100,8 +107,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
       try {
         await prepareSessionSandbox(env, storage, ctx.runId, binding)
 
-        const github = githubMirror(env)
-        const priorStacks: SessionStacks = { ...input.stacks }
+        const priorStacks: SessionStacks = sessionStacksOf(asJson(input.stacks ?? {}))
         const nextStacks = { ...priorStacks }
         const mirrored: { repo: RepoRef; result: MirroredStack }[] = []
 
@@ -110,7 +116,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
           const stamped = repo.id === stampedRepo?.id
 
           const result = await mirrorRepoStack(
-            github,
+            changeHostFor(env, repo),
             sandbox,
             ctx.runId,
             repo,
@@ -121,6 +127,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
               stackId: stamped ? (input.stackId ?? null) : null,
               layer: stamped ? (input.layer ?? null) : null,
               authorUserId: input.approvedBy ?? null,
+              changePrefix: binding.changeBranches?.prefix ?? null,
             },
             priorStacks,
           )
@@ -144,8 +151,12 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
 
         const pullsStub = loomsStub(env.LOOMS_RUN, pullsRunId(env, orgOfRun(ctx.runId)))
 
-        for (const pull of mirrored.flatMap(({ result }) => result.layers)) {
-          if (pull.outcome === 'unchanged') {
+        // Only pull requests are recorded on the organization's pulls run: a change that is a
+        // branch has nothing there to show.
+        for (const layer of mirrored.flatMap(({ result }) => result.layers)) {
+          const pull = layer.github
+
+          if (layer.outcome === 'unchanged' || pull === undefined) {
             continue
           }
 
@@ -159,11 +170,11 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
             draft: pull.draft,
             author: { login: pull.authorLogin, avatarUrl: pull.authorAvatarUrl },
             headRef: pull.headRef,
-            headSha: pull.headSha,
+            headSha: layer.headSha,
             baseRef: pull.baseRef,
-            baseSha: pull.baseSha,
-            additions: pull.additions,
-            deletions: pull.deletions,
+            baseSha: layer.baseSha,
+            additions: layer.additions,
+            deletions: layer.deletions,
             updatedAt: pull.updatedAt,
             isFork: pull.isFork,
             runId: ctx.runId,
@@ -185,23 +196,30 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
             shuttleModule.input('pr.published', {
               approvalId: input.approvalId,
               threadId: input.threadId ?? null,
-              pulls: result.layers.map((pull) => ({
-                fullName: pull.fullName,
-                number: pull.number,
-                url: pull.url,
-                draft: pull.draft,
-                outcome: pull.outcome,
-                layer: pull.layer,
-              })),
+              pulls: result.layers.flatMap((layer) =>
+                layer.review.kind === 'pull_request'
+                  ? [
+                      {
+                        fullName: githubFullName(repo) ?? repo.label,
+                        number: layer.review.number,
+                        url: layer.review.url,
+                        draft: layer.review.draft,
+                        outcome: layer.outcome,
+                        layer: layer.layer,
+                      },
+                    ]
+                  : [],
+              ),
               repo: repo.id,
               stackId: result.stackId,
               layers: result.stack.layers.map((layer) => ({
                 layer: layer.layer,
                 branch: layer.branch,
                 parentBranch: layer.parentBranch,
-                pull: layer.pull,
+                review: layer.review,
                 remoteSha: layer.remoteSha,
                 publishedTree: layer.publishedTree,
+                baseSha: layer.baseSha,
               })),
               stack: result.stack.native ?? undefined,
             }),

@@ -7,14 +7,20 @@ import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 
 import type { EngineEnv } from '../env'
 import { sandboxStub } from '../env'
-import { expiryOf, neverExpire, policyDecision, type ApprovalPolicy } from '../ports/approvals'
+import {
+  expiryOf,
+  neverExpire,
+  policyDecision,
+  type ApprovalPolicy,
+  type ProposedRepository,
+} from '../ports/approvals'
 import { readSessionAccess } from '../tenancy/access'
 import { readSandboxBinding, sandboxNameForSession } from './bind-sandbox'
 import { prepareSessionSandbox } from './handoff'
 import { policyDecided } from './publish-effects'
 import { shuttleModule } from './scope'
 import { readSessionStacks } from './session-stacks'
-import { stackContextForLayer, stackKey } from './stack-state'
+import { layerPull, stackContextForLayer, stackKey } from './stack-state'
 
 const PreparePrPublishGateSchema = Schema.Struct({
   approvalId: Schema.String,
@@ -152,8 +158,9 @@ export function createPreparePrPublishGateEffect(
       // The pull request this layer already has, which publishing will update instead of opening.
       const existingPull =
         stackId !== null && layer !== null && isPresent(repoName)
-          ? (stacks[stackKey(repoName, stackId)]?.layers.find((entry) => entry.layer === layer)
-              ?.pull ?? null)
+          ? layerPull(
+              stacks[stackKey(repoName, stackId)]?.layers.find((entry) => entry.layer === layer),
+            )
           : null
 
       const existingPullLabel =
@@ -285,22 +292,29 @@ function shownName(repo: RepoRef | null | undefined): string | undefined {
 }
 
 /**
- * The repositories a publish would push to, as people name them (`owner/name` on GitHub): the
- * proposing layer's, else the ones the proposal names, else every repository of the session. A
- * name the session has no repository for is kept as it was given.
+ * The repositories a publish would push to: the proposing layer's, else the ones the proposal
+ * names, else every repository of the session. Each is found by id, directory or GitHub name; a
+ * name the session has no repository for is left out, since nothing would be pushed there.
  */
 export function publishedRepositories(
   linked: readonly RepoRef[],
   repo: string | null,
   repos: readonly string[],
-): string[] {
-  const nameOf = (name: string) => shownName(findRepo(linked, name)) ?? name
+): ProposedRepository[] {
+  const named = isPresent(repo) ? [repo] : repos
 
-  if (isPresent(repo)) {
-    return [nameOf(repo)]
-  }
+  const found =
+    named.length > 0
+      ? named.flatMap((name) => {
+          const match = findRepo(linked, name)
 
-  return repos.length > 0 ? repos.map(nameOf) : linked.map((entry) => shownName(entry) ?? entry.id)
+          return match === undefined ? [] : [match]
+        })
+      : linked
+
+  return found
+    .filter((entry, index) => found.findIndex((other) => other.id === entry.id) === index)
+    .map((entry) => ({ id: entry.id, label: entry.label, origin: entry.origin.kind }))
 }
 
 /**

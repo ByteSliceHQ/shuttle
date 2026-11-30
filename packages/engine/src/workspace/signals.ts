@@ -1,7 +1,14 @@
 import { Schema } from 'effect'
 
 import { AttachmentRefSchema } from '../session/scope'
-import { RepoRefSchema, SessionActivitySchema, TabKindSchema, workspaceModule } from './scope'
+import {
+  ChangeBranchesSchema,
+  RepoRefSchema,
+  SessionActivitySchema,
+  SessionEnvironmentSchema,
+  TabKindSchema,
+  workspaceModule,
+} from './scope'
 
 const LessonSchema = Schema.Struct({
   id: Schema.String,
@@ -120,6 +127,8 @@ export const requestSession = workspaceModule.signal({
     ),
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    environment: Schema.optional(SessionEnvironmentSchema),
+    changeBranches: Schema.optional(ChangeBranchesSchema),
   }),
   build: (input) =>
     workspaceModule.input('session.requested', input, {

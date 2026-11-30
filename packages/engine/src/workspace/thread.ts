@@ -14,7 +14,7 @@ import {
 import { jsonObject } from '../json'
 import type { AttachmentRef } from '../session/scope'
 import { isEventOf } from './event-guard'
-import type { RepoRef, SessionActivity } from './scope'
+import type { RepoRef, SessionActivity, SessionEnvironmentRecord } from './scope'
 import {
   NO_FOLDER,
   readRepoRef,
@@ -73,6 +73,10 @@ export interface WorkspaceSession {
   readonly repos?: readonly RepoRef[]
   /** Per repository id, the commit to start from, when the request carried them. */
   readonly baseShas?: Readonly<Record<string, string>>
+  /** Setup commands and environment variable names, when the request carried them. */
+  readonly environment?: SessionEnvironmentRecord
+  /** How the session's published branches are named, when the request said. */
+  readonly changeBranches?: { readonly prefix: string }
 }
 
 const SESSION_STATUSES = ['requested', 'running', 'completed', 'failed', 'cancelled'] as const
@@ -390,6 +394,8 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
                 repos:
                   event.payload.repos === undefined ? undefined : readRepoRefs(event.payload.repos),
                 baseShas: event.payload.baseShas,
+                environment: event.payload.environment,
+                changeBranches: event.payload.changeBranches,
               },
             },
             mailboxEpoch: state.mailboxEpoch + 1,
@@ -646,6 +652,8 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
               sandboxName: sandboxNameOfSession(session),
               repos: readRepoRefs(repos),
               baseShas: session.baseShas,
+              environment: session.environment,
+              changeBranches: session.changeBranches,
               playbookRunId: session.playbookRunId,
               playbookVersion: session.playbookVersion,
               lessons: session.lessons.map((lesson) => ({

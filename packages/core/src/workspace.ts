@@ -50,6 +50,22 @@ export const PersistedRepoSchema = Schema.Union([
   }),
 ])
 
+/**
+ * What a session gets besides its brief: setup commands by repository id, and the environment
+ * variable names a host resolves to values when a process starts. Only names and commands: no
+ * value is ever carried in an event.
+ */
+export const SessionEnvironmentSchema = Schema.Struct({
+  scope: Schema.NullOr(Schema.String),
+  setup: Schema.Array(Schema.Struct({ repo: Schema.String, command: Schema.String })),
+  env: Schema.Array(Schema.String),
+})
+
+export type SessionEnvironmentRecord = Schema.Schema.Type<typeof SessionEnvironmentSchema>
+
+/** How the branches a session publishes are named: `<prefix>-<layer>`, or `<prefix>-<stack>-<layer>`. */
+export const ChangeBranchesSchema = Schema.Struct({ prefix: Schema.String })
+
 /** A file attached to a session's first message. The bytes are in the session's media store. */
 const AttachmentRefSchema = Schema.Struct({
   id: Schema.String,
@@ -164,6 +180,10 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** Per `RepoRef` id, the commit the session starts from. Absent: each default branch's head. */
     baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** Setup commands and environment variable names. Absent: none. */
+    environment: Schema.optional(SessionEnvironmentSchema),
+    /** How the branches the session publishes are named. Absent: Shuttle's own naming. */
+    changeBranches: Schema.optional(ChangeBranchesSchema),
   }),
   /**
    * A session that already exists starts being listed in this workspace: it was shared with this
