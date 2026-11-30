@@ -1,5 +1,29 @@
 # @swirls/shuttle
 
+## 0.14.0
+
+### Minor Changes
+
+- 71fd12e: GitHub accounts are now managed in one place. `GithubAccessPanel` (with `githubAccessQuery`) lists the accounts an organization is connected to, links to each one's repository access on GitHub, connects one more from those the viewer can access, disconnects one, offers GitHub's install page to connect another, says when the GitHub App is private and can go on one account only, and shows which GitHub user the viewer acts as. The API gains `github.access`, `github.connect` and `github.disconnect`.
+
+  There is a new destination, `{ page: 'github' }`, which a host's `ShuttleRouter` has to place. The sidebar's GitHub footer and the Link repositories dialog now lead there, and the "Add GitHub organization" links are gone.
+
+  A GitHub account or a repository that was removed can be added again: the workspace run used to ignore the second time.
+
+- 5504ebd: Repositories are no longer GitHub-shaped, and a session's changes can go to any repository host. This is a breaking release for hosts: what follows is what a host changes.
+
+  - **One repository record.** A headless request's `repositories` are `RepoRef`s (`{ id, dir, label, defaultBranch, private, origin, store, hostRef }`, from `@swirls/shuttle/engine` or `/core/repo-ref`, with the zod `RepoRefZ` in `/api`). `origin` is `github`, `store` (the repository lives only in its Code Storage repository) or `demo`. Paths, branches, stacks and the outcome are keyed on `dir` and `id`. A repeated `id` or `dir` is refused, and a session whose repositories cannot be read fails when it starts instead of working in the demo repository. Records an earlier release persisted (in events, launch inputs and Durable Object storage) are still read, as GitHub `RepoRef`s, and never written again. `baseShas` starts a repository at exactly one commit.
+  - **Ports for repository access.** `GitAccess.repoToken({ runId, repo, access })` replaces the installation token for every call on a repository, at `read` or `write`; `installationToken` is only for installation-level listing. New `HostPorts.codeStorage` (`CodeStorageAccess`: a token for a repository's `store` by purpose, `read`, `session` or `publish`) and `HostPorts.snapshots` (`RepoSnapshotSource`, where the memory workspace reads files from). The sandbox Durable Object gets them through its `environment()` hook as `GIT_ACCESS`, `CODE_STORAGE` and `SNAPSHOT_SOURCE`. No Code Storage repository is made implicitly: a repository whose `store` is null cannot save or move session work.
+  - **Changes on any host.** Publishing goes through a `ChangeHost` per repository (`changeHostFor`, `githubChangeHost`, `storeChangeHost`). On a `store` repository each layer is a commit on its branch, made on a `publish` token for that branch, and the change is the branch. A request's `changeBranches: { prefix }` names published branches `<prefix>-<layer>`, or `<prefix>-<stack>-<layer>` after a repository's first stack.
+  - **The outcome reports `changes`.** `SessionOutcome`'s `completed`, `blocked` and `failed` states carry `changes: SessionChange[]` (`{ repo, dir, branch, baseSha, headSha, review, stack, layer }`, `review` being a pull request or `{ kind: 'branch' }`) in place of `pullRequests`; `SessionPullRequest` is gone.
+  - **A session environment.** A request's `environment: { scope, setup, env }` runs one setup command per repository in its worktree (reported as a `shuttle.setup.ran` event; skipped in the memory workspace) and gives every setup, command and agent run the values of the `env` names, asked of the new `HostPorts.environment` port (`EnvironmentPort.values`) when the process starts. Only names and commands are carried; values are never stored or sent in an event. `ExecOptions` gains `env`.
+  - **Approvals.** `PullRequestProposal.repositories` is `{ id, label, origin }[]` instead of `owner/name` strings.
+  - **Events an older host cannot read.** `workspace.repo.linked`, `workspace.session.requested` and the session launch input carry `RepoRef`s (and the request's `environment` and `changeBranches`); `workspace.repo.unlinked` names `repoId`; `shuttle.pr.published` layers carry `review` and `baseSha` in place of `pull`; `shuttle.setup.ran` is new.
+
+### Patch Changes
+
+- 0785093: The collapsed sidebar has a GitHub icon at the bottom that leads to `{ page: 'github' }`. Its tooltip and screen-reader label read "GitHub access", or "Connect GitHub" when no account is connected. The expanded sidebar's GitHub link now has the same screen-reader label, without the account names, and its "Connect GitHub" button is highlighted while the GitHub page is open.
+
 ## 0.13.3
 
 ### Patch Changes
