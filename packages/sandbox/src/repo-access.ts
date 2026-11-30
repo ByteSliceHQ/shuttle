@@ -1,21 +1,15 @@
+import { orgOfRun } from '@shuttle/api'
 import {
-  codeStorageClient,
-  codeStorageConfigured,
-  codeStorageGitUrl,
-  codeStorageRepoName,
-  ensureCodeStorageRepo,
-  ensureScratchRepo,
-  gitBasicAuth,
-  GithubSyncNotConfiguredError,
-  readToken,
-  scratchRepoName,
-  sessionToken,
-} from '@shuttle/git/codestorage/client'
-import { getInstallationToken } from '@shuttle/git/github/app'
+  codeStorageAccessOf,
+  storeBasicAuth,
+  storeGitUrl,
+  storeToken,
+} from '@shuttle/git/codestorage/access'
+import { scratchRemote } from '@shuttle/git/codestorage/scratch'
+import { getRepoToken } from '@shuttle/git/github/client'
+import { githubFullName, isDemoRepo, type RepoRef } from '@shuttle/git/repo-ref'
 
 import type { SandboxEnv } from './env'
-import { isDemoRepo } from './names'
-import type { LinkedSandboxRepo } from './workspace'
 
 /** Where a sandbox clones a repository from, and the credential for that one request. */
 export interface RepoAccess {
@@ -25,110 +19,96 @@ export interface RepoAccess {
   readonly basicAuth: string
 }
 
-const githubUrl = (repo: LinkedSandboxRepo) => `https://github.com/${repo.fullName}.git`
+/** Thrown when a session's work has nowhere to be kept. */
+export class NoSessionStoreError extends Error {
+  constructor() {
+    super('this repository has nowhere to keep session work')
+    this.name = 'NoSessionStoreError'
+  }
+}
+
+function githubUrl(repo: RepoRef): string | null {
+  const fullName = githubFullName(repo)
+
+  return fullName === null ? null : `https://github.com/${fullName}.git`
+}
+
+/** A read token for `repo`'s store, or null when it has none or Code Storage is not reachable. */
+async function storeRead(env: SandboxEnv, runId: string, repo: RepoRef) {
+  const access = codeStorageAccessOf(env)
+
+  return access === null || repo.store === null
+    ? null
+    : storeToken(access, { runId, repo, purpose: 'read' })
+}
 
 /**
  * Every URL a sandbox may have cloned `repo` from. A checkout whose origin is one of these is the
- * same repository, wherever it was read from at the time.
+ * same repository, wherever it was read from at the time: GitHub, or the repository's store
+ * (where releases before `RepoRef` read a GitHub repository's mirror from).
  */
-export function repoUrls(env: SandboxEnv, repo: LinkedSandboxRepo, orgId: string | null): string[] {
-  return [
-    githubUrl(repo),
-    ...(orgId !== null && orgId !== '' && codeStorageConfigured(env)
-      ? [codeStorageGitUrl(env, codeStorageRepoName(orgId, repo.fullName))]
-      : []),
-  ]
-}
+export async function repoUrls(env: SandboxEnv, runId: string, repo: RepoRef): Promise<string[]> {
+  const github = githubUrl(repo)
+  const store = await storeRead(env, runId, repo).catch(() => null)
 
-/** Repositories already reported as having no mirror, so the log says it once each. */
-const reportedUnmirrored = new Set<string>()
-
-/**
- * Makes sure the organization's mirror of `repo` exists. False when Code Storage cannot mirror
- * GitHub repositories yet, which is a setup step in Code Storage and nothing a session can fix.
- */
-async function mirrorReady(
-  client: ReturnType<typeof codeStorageClient>,
-  repoName: string,
-  repo: LinkedSandboxRepo,
-): Promise<boolean> {
-  try {
-    await ensureCodeStorageRepo(client, repoName, repo)
-
-    return true
-  } catch (cause) {
-    if (!(cause instanceof GithubSyncNotConfiguredError)) {
-      throw cause
-    }
-
-    if (!reportedUnmirrored.has(repoName)) {
-      reportedUnmirrored.add(repoName)
-
-      console.warn(
-        `[code-storage] ${repo.fullName} is read from GitHub directly, and session work is saved to a repository per session: ${cause.message}`,
-      )
-    }
-
-    return false
-  }
+  return [...(github === null ? [] : [github]), ...(store === null ? [] : [storeGitUrl(store)])]
 }
 
 /**
- * How a sandbox reaches a linked repository. A sandbox that belongs to an organization, with Code
- * Storage configured, reads the organization's mirror of the repository there, on a token that
- * can do nothing else. Any other sandbox reads GitHub directly on the App's installation token.
+ * How a sandbox reaches a repository: from where it lives. A GitHub repository is read from GitHub
+ * on a token the host's `GitAccess` gives for reading that repository; a repository kept only in
+ * Code Storage is read from its store on a read token from `CODE_STORAGE`. No repository is ever
+ * created here.
  */
 export async function repoAccess(
   env: SandboxEnv,
-  repo: LinkedSandboxRepo,
-  orgId: string | null,
+  runId: string,
+  repo: RepoRef,
 ): Promise<RepoAccess> {
-  if (orgId !== null && orgId !== '' && codeStorageConfigured(env)) {
-    const client = codeStorageClient(env)
-    const repoName = codeStorageRepoName(orgId, repo.fullName)
+  switch (repo.origin.kind) {
+    case 'github': {
+      const token = await getRepoToken(env, { runId, repo }, 'read')
 
-    // Without the mirror a session still works, reading GitHub directly.
-    if (await mirrorReady(client, repoName, repo)) {
-      return {
-        url: codeStorageGitUrl(env, repoName),
-        basicAuth: gitBasicAuth(await readToken(client, repoName, 'sandbox-clone')),
-      }
+      return { url: githubUrl(repo) ?? '', basicAuth: btoa(`x-access-token:${token}`) }
     }
+
+    case 'store': {
+      const answer = await storeRead(env, runId, repo)
+
+      if (answer === null) {
+        throw new Error(`${repo.label} is kept in Code Storage, which is not configured`)
+      }
+
+      return { url: storeGitUrl(answer), basicAuth: storeBasicAuth(answer.token) }
+    }
+
+    case 'demo':
+      throw new Error('the demo repository is seeded in the sandbox, not cloned')
   }
-
-  const token = await getInstallationToken(env, repo.installationId)
-
-  return { url: githubUrl(repo), basicAuth: btoa(`x-access-token:${token}`) }
 }
 
 /**
  * Where a session's work in progress is kept between sandboxes, on a token that may push only
- * that session's branches. A linked repository's work rides on the unmirrored branches of the
- * organization's mirror. A session with no linked repository, or whose repository has no mirror
- * yet, gets a Code Storage repository of its own that exists only to carry it. Null when Code
- * Storage is not configured.
+ * that session's branches: the repository's store, on a `session` token from `CODE_STORAGE`. The
+ * demo repository's work goes to a scratch repository of the session's own, where Shuttle's own
+ * Code Storage key is configured. Null when the work has nowhere to go.
  */
 export async function sessionRemote(
   env: SandboxEnv,
-  repo: LinkedSandboxRepo,
-  orgId: string | null,
   runId: string,
+  repo: RepoRef,
 ): Promise<RepoAccess | null> {
-  if (orgId === null || orgId === '' || !codeStorageConfigured(env)) {
+  if (isDemoRepo(repo)) {
+    return scratchRemote(env, orgOfRun(runId), runId)
+  }
+
+  const access = codeStorageAccessOf(env)
+
+  if (access === null || repo.store === null) {
     return null
   }
 
-  const client = codeStorageClient(env)
-  const mirror = codeStorageRepoName(orgId, repo.fullName)
-  const mirrored = !isDemoRepo(repo) && (await mirrorReady(client, mirror, repo))
-  const repoName = mirrored ? mirror : scratchRepoName(orgId, runId)
+  const answer = await storeToken(access, { runId, repo, purpose: 'session' })
 
-  if (!mirrored) {
-    await ensureScratchRepo(client, repoName)
-  }
-
-  return {
-    url: codeStorageGitUrl(env, repoName, 'ephemeral'),
-    basicAuth: gitBasicAuth(await sessionToken(client, repoName, runId)),
-  }
+  return { url: storeGitUrl(answer, 'ephemeral'), basicAuth: storeBasicAuth(answer.token) }
 }

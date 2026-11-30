@@ -1,3 +1,5 @@
+import { githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+import type { GithubTarget } from '@shuttle/git/github/client'
 import {
   commitChangeset,
   type CommitChangesetInput,
@@ -16,7 +18,6 @@ import {
 import type {
   ChangesetResult,
   LayerChangesetInput,
-  LinkedSandboxRepo,
   SealLayerResult,
   StackStatus,
   StackStatusLayer,
@@ -47,9 +48,9 @@ export interface MirrorGitHub {
   commitChangeset(input: CommitChangesetInput): Promise<CommitChangesetResult>
   createPullRequest(input: CreatePullRequestInput): Promise<PullSummary>
   updatePullRequest(input: UpdatePullRequestInput): Promise<PullSummary>
-  createStack(repo: LinkedSandboxRepo, pullNumbers: readonly number[]): Promise<GithubStack>
+  createStack(target: GithubTarget, pullNumbers: readonly number[]): Promise<GithubStack>
   addToStack(
-    repo: LinkedSandboxRepo,
+    target: GithubTarget,
     stackNumber: number,
     pullNumbers: readonly number[],
   ): Promise<GithubStack>
@@ -60,12 +61,15 @@ export function githubMirror(env: EngineEnv): MirrorGitHub {
     commitChangeset: (input) => commitChangeset(env, input),
     createPullRequest: (input) => createPullRequest(env, input),
     updatePullRequest: (input) => updatePullRequest(env, input),
-    createStack: (repo, pullNumbers) => createStack(env, repo, pullNumbers),
-    addToStack: (repo, stackNumber, pullNumbers) => addToStack(env, repo, stackNumber, pullNumbers),
+    createStack: (target, pullNumbers) => createStack(env, target, pullNumbers),
+    addToStack: (target, stackNumber, pullNumbers) =>
+      addToStack(env, target, stackNumber, pullNumbers),
   }
 }
 
 export interface PublishedLayerResult {
+  /** The id of the repository the layer was published in. */
+  readonly repo: string
   readonly layer: number
   readonly branch: string
   readonly parentBranch: string
@@ -127,29 +131,31 @@ export async function mirrorRepoStack(
   github: MirrorGitHub,
   sandbox: MirrorSandbox,
   runId: string,
-  repo: LinkedSandboxRepo,
+  repo: RepoRef,
   input: MirrorInput,
   priorStacks: SessionStacks,
 ): Promise<MirroredStack> {
-  await sandbox.sealLayer(runId, repo.name, input.title)
+  const target: GithubTarget = { runId, repo }
 
-  const status = await sandbox.stackStatus(runId, repo.name, repo.defaultBranch)
+  await sandbox.sealLayer(runId, repo.dir, input.title)
+
+  const status = await sandbox.stackStatus(runId, repo.dir, repo.defaultBranch)
   const stackId = input.stackId ?? status.currentStack
   const summary = status.stacks.find((entry) => entry.stack === stackId)
   const lastLayer = summary?.layers.at(-1)
 
   if (summary === undefined || lastLayer === undefined) {
-    throw new Error(`Stack ${stackId} does not exist in ${repo.name}`)
+    throw new Error(`Stack ${stackId} does not exist in ${repo.label}`)
   }
 
   if (summary.baseSha === '') {
-    throw new Error(`No session base commit recorded for ${repo.name} stack ${stackId}`)
+    throw new Error(`No session base commit recorded for ${repo.label} stack ${stackId}`)
   }
 
   const targetLayer =
     input.layer ?? (stackId === status.currentStack ? status.currentLayer : lastLayer.layer)
 
-  const prior = priorStacks[stackKey(repo.name, stackId)] ?? null
+  const prior = priorStacks[stackKey(repo.id, stackId)] ?? null
   const priorByLayer = new Map((prior?.layers ?? []).map((layer) => [layer.layer, layer]))
 
   const plan = planStackPublish(
@@ -179,7 +185,7 @@ export async function mirrorRepoStack(
 
     if (!remoteParent) {
       throw new Error(
-        `Layer ${planned.layer - 1} of ${repo.name} stack ${stackId} has no published commit to stack on`,
+        `Layer ${planned.layer - 1} of ${repo.label} stack ${stackId} has no published commit to stack on`,
       )
     }
 
@@ -189,10 +195,10 @@ export async function mirrorRepoStack(
         : summary.layers.find((layer) => layer.layer === planned.layer - 1)?.branch
 
     if (localParent === undefined || localParent === '') {
-      throw new Error(`Layer ${planned.layer - 1} of ${repo.name} stack ${stackId} is missing`)
+      throw new Error(`Layer ${planned.layer - 1} of ${repo.label} stack ${stackId} is missing`)
     }
 
-    const { files } = await sandbox.layerChangeset(runId, repo.name, {
+    const { files } = await sandbox.layerChangeset(runId, repo.dir, {
       parentRef: localParent,
       layerRef: planned.branch,
     })
@@ -205,6 +211,7 @@ export async function mirrorRepoStack(
     const isTarget = planned.layer === targetLayer
 
     const committed = await github.commitChangeset({
+      runId,
       repo,
       baseSha: remoteParent.sha,
       branch: planned.branch,
@@ -218,14 +225,14 @@ export async function mirrorRepoStack(
 
     const pull = priorPull
       ? await github.updatePullRequest({
-          repo,
+          target,
           number: priorPull.number,
           title: isTarget ? input.title : undefined,
           body: isTarget ? input.body : undefined,
           base: remoteParent.branch,
         })
       : await github.createPullRequest({
-          repo,
+          target,
           title: input.title,
           body: input.body,
           head: planned.branch,
@@ -234,6 +241,7 @@ export async function mirrorRepoStack(
         })
 
     published.set(planned.layer, {
+      repo: repo.id,
       layer: planned.layer,
       branch: planned.branch,
       parentBranch: remoteParent.branch,
@@ -289,7 +297,7 @@ export async function mirrorRepoStack(
 
   const native =
     published.size > 0
-      ? await registerNativeStack(github, repo, prior, layers)
+      ? await registerNativeStack(github, target, prior, layers)
       : (prior?.native ?? null)
 
   return { stackId, layers: results, stack: { layers, native } }
@@ -299,21 +307,22 @@ function unchangedResult(
   layer: StackStatusLayer,
   priorLayer: SessionStackLayer,
   pull: NonNullable<SessionStackLayer['pull']>,
-  repo: LinkedSandboxRepo,
+  repo: RepoRef,
   input: MirrorInput,
 ): PublishedLayerResult {
   return {
+    repo: repo.id,
     layer: layer.layer,
     branch: layer.branch,
     parentBranch: priorLayer.parentBranch,
-    fullName: repo.fullName,
+    fullName: githubFullName(repo) ?? repo.label,
     number: pull.number,
     url: pull.url,
     draft: pull.draft,
     remoteSha: priorLayer.remoteSha,
     publishedTree: priorLayer.publishedTree,
     outcome: 'unchanged',
-    installationId: repo.installationId,
+    installationId: repo.origin.kind === 'github' ? (repo.origin.installationId ?? 0) : 0,
     title: input.title,
     body: input.body,
     headRef: layer.branch,
@@ -332,7 +341,7 @@ function unchangedResult(
 /** One GitHub stack per local stack; a single-PR stack (standalone PR) never registers. */
 async function registerNativeStack(
   github: MirrorGitHub,
-  repo: LinkedSandboxRepo,
+  target: GithubTarget,
   prior: SessionRepoStack | null,
   layers: readonly SessionStackLayer[],
 ): Promise<SessionRepoStack['native']> {
@@ -355,11 +364,11 @@ async function registerNativeStack(
         return existing
       }
 
-      const stack = await github.addToStack(repo, existing.number, added)
+      const stack = await github.addToStack(target, existing.number, added)
       return { number: stack.number, url: stack.url }
     }
 
-    const stack = await github.createStack(repo, pullNumbers)
+    const stack = await github.createStack(target, pullNumbers)
     return { number: stack.number, url: stack.url }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }

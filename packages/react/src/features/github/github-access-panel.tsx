@@ -3,6 +3,7 @@ import { ExternalLink, LoaderCircle, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { GithubAccess, GithubAccountAccess } from '@shuttle/api'
+import { githubFullName, githubOrigin } from '@shuttle/core/repo-ref'
 
 import { Button } from '../../components/ui/button'
 import {
@@ -260,13 +261,13 @@ function DisconnectDialog({
   const folders = Object.values(useOptionalWorkspace()?.tree.folders ?? {})
 
   const linked = folders.flatMap((folder) =>
-    folder.repos.filter((repo) => repo.installationId === account.installationId),
+    folder.repos.filter((repo) => githubOrigin(repo)?.installationId === account.installationId),
   )
 
-  const repoCount = new Set(linked.map((repo) => repo.fullName)).size
+  const repoCount = new Set(linked.map((repo) => githubFullName(repo) ?? repo.id)).size
 
   const folderCount = folders.filter((folder) =>
-    folder.repos.some((repo) => repo.installationId === account.installationId),
+    folder.repos.some((repo) => githubOrigin(repo)?.installationId === account.installationId),
   ).length
 
   return (

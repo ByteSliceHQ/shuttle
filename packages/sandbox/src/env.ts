@@ -1,5 +1,7 @@
 import type { GitEnv } from '@shuttle/git/env'
 
+import type { RepoSnapshotSource } from './snapshot-source'
+
 /** What the sandbox code reads from a host's configuration. */
 export interface SandboxEnv extends GitEnv {
   /**
@@ -13,4 +15,9 @@ export interface SandboxEnv extends GitEnv {
   /** Daytona snapshot built from `packages/sandbox/Dockerfile`: the agent CLIs and the bridge. */
   readonly DAYTONA_SNAPSHOT?: string
   readonly SHUTTLE_PREVIEW_HOST?: string
+  /**
+   * Where a sandbox with no machine reads a repository's files from. Unset: GitHub through
+   * `GIT_ACCESS`, a store through `CODE_STORAGE` (`defaultSnapshotSource`).
+   */
+  readonly SNAPSHOT_SOURCE?: RepoSnapshotSource
 }

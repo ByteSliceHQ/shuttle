@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { githubRepo } from '../testing/repos'
 import {
   buildConductorInput,
   initialConductor,
@@ -75,16 +76,7 @@ describe('conductor state', () => {
       briefText: 'Add docs',
       briefVersion: 1,
       repoUrl: null,
-      repos: [
-        {
-          installationId: 1,
-          owner: 'acme',
-          name: 'glue',
-          fullName: 'acme/glue',
-          defaultBranch: 'main',
-          private: true,
-        },
-      ],
+      repos: [githubRepo('acme', 'glue')],
       lessons: [],
       playbookVersion: 0,
       conductor: initialConductor(),

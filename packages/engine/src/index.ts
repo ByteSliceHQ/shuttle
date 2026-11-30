@@ -11,7 +11,35 @@ export type { EngineEnv } from './env'
 export type { LoomsRunStub } from './looms-stub'
 export type { Actor, SessionAccess } from './tenancy/access'
 
-export { fixedGitAccess, type GitAccess } from '@shuttle/git/access'
+export {
+  fixedGitAccess,
+  type GitAccess,
+  type RepoAccessLevel,
+  type RepoTokenRequest,
+} from '@shuttle/git/access'
+export {
+  keyCodeStorageAccess,
+  type CodeStorageAccess,
+  type CodeStoragePurpose,
+  type CodeStorageToken,
+  type CodeStorageTokenRequest,
+} from '@shuttle/git/codestorage/access'
+export {
+  defaultSnapshotSource,
+  type RepoSnapshot,
+  type RepoSnapshotRequest,
+  type RepoSnapshotSource,
+} from '@shuttle/sandbox/snapshot-source'
+export {
+  DEMO_REPO,
+  decodeRepoRefs,
+  isDemoRepo,
+  repoRefFromLegacy,
+  RepoRefInvalid,
+  RepoRefSchema,
+  type RepoOrigin,
+  type RepoRef,
+} from '@shuttle/core/repo-ref'
 
 export { resolveHost, type HostPorts, type ResolvedHost, type ShuttleHost } from './ports/host'
 
@@ -72,7 +100,6 @@ export {
   stopHeadlessSession,
   type HeadlessAnswer,
   type HeadlessMessage,
-  type HeadlessRepository,
   type HeadlessSession,
   type HeadlessSessionRequest,
   type HeadlessSessions,

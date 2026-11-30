@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
-import type { LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
+import { findRepo, type RepoRef } from '@shuttle/core/repo-ref'
 
 import { pullsRunId } from '../config'
 import type { EngineEnv } from '../env'
@@ -79,11 +79,17 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
         await sandboxNameForSession(env, storage, ctx.runId, binding.sandboxName),
       )
 
+      // Repositories are named by id; a name an agent read elsewhere (a directory, or `owner/name`
+      // on GitHub) finds the same one.
+      const stampedRepo = isPresent(input.repo) ? findRepo(binding.repos, input.repo) : undefined
+
       const selected = isPresent(input.repo)
-        ? binding.repos.filter((repo) => repo.name === input.repo || repo.fullName === input.repo)
+        ? stampedRepo === undefined
+          ? []
+          : [stampedRepo]
         : input.repos.length > 0
-          ? binding.repos.filter(
-              (repo) => input.repos.includes(repo.name) || input.repos.includes(repo.fullName),
+          ? binding.repos.filter((repo) =>
+              input.repos.some((name) => findRepo([repo], name) !== undefined),
             )
           : binding.repos
 
@@ -97,11 +103,11 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
         const github = githubMirror(env)
         const priorStacks: SessionStacks = { ...input.stacks }
         const nextStacks = { ...priorStacks }
-        const mirrored: { repo: LinkedSandboxRepo; result: MirroredStack }[] = []
+        const mirrored: { repo: RepoRef; result: MirroredStack }[] = []
 
         for (const repo of selected) {
           // The stamp describes the proposing repo; other repos publish their current stack.
-          const stamped = repo.name === input.repo || repo.fullName === input.repo
+          const stamped = repo.id === stampedRepo?.id
 
           const result = await mirrorRepoStack(
             github,
@@ -120,12 +126,12 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
           )
 
           mirrored.push({ repo, result })
-          nextStacks[stackKey(repo.name, result.stackId)] = result.stack
+          nextStacks[stackKey(repo.id, result.stackId)] = result.stack
         }
 
         if (mirrored.every(({ result }) => result.layers.length === 0)) {
           const checked = selected
-            .map((repo) => `/workspace/.wt/${ctx.runId}/${repo.name}`)
+            .map((repo) => `/workspace/.wt/${ctx.runId}/${repo.dir}`)
             .join(', ')
 
           return publishFailed(
@@ -187,7 +193,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
                 outcome: pull.outcome,
                 layer: pull.layer,
               })),
-              repo: repo.name,
+              repo: repo.id,
               stackId: result.stackId,
               layers: result.stack.layers.map((layer) => ({
                 layer: layer.layer,

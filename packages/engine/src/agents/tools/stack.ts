@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { findRepo } from '@shuttle/core/repo-ref'
 import type { StackStatus } from '@shuttle/sandbox/workspace'
 import { defineTool } from '@swirls/looms/agent'
 import { asJson } from '@swirls/looms/core'
@@ -10,8 +11,15 @@ import { prepareSessionSandbox } from '../../session/handoff'
 import { readSessionStacks } from '../../session/session-stacks'
 import { stackKey, type SessionStacks } from '../../session/stack-state'
 
-/** Compact view for the model: every stack, its layers, and the PR each one maps to. */
-export function describeStacks(status: StackStatus, published: SessionStacks) {
+/**
+ * Compact view for the model: every stack, its layers, and the PR each one maps to. `repoId` is
+ * the repository's id, which its published stacks are kept under.
+ */
+export function describeStacks(
+  status: StackStatus,
+  published: SessionStacks,
+  repoId: string = status.repo,
+) {
   return {
     repo: status.repo,
     current: { stack: status.currentStack, layer: status.currentLayer },
@@ -19,7 +27,7 @@ export function describeStacks(status: StackStatus, published: SessionStacks) {
       ? (status.layers.find((layer) => layer.layer === status.currentLayer)?.files ?? [])
       : [],
     stacks: status.stacks.map((summary) => {
-      const prior = published[stackKey(status.repo, summary.stack)]
+      const prior = published[stackKey(repoId, summary.stack)]
 
       return {
         stack: summary.stack,
@@ -45,14 +53,18 @@ export function describeStacks(status: StackStatus, published: SessionStacks) {
  * the base. When that layer has no PR, the edits vanish from the worktree with nothing pointing
  * back at them, which reads as lost work.
  */
-export function newStackBlocker(status: StackStatus, published: SessionStacks): string | null {
+export function newStackBlocker(
+  status: StackStatus,
+  published: SessionStacks,
+  repoId: string = status.repo,
+): string | null {
   if (!status.pending) {
     return null
   }
 
   const { currentStack: stack, currentLayer: layer } = status
 
-  const pull = published[stackKey(status.repo, stack)]?.layers.find(
+  const pull = published[stackKey(repoId, stack)]?.layers.find(
     (entry) => entry.layer === layer,
   )?.pull
 
@@ -114,8 +126,7 @@ export function createStackLayerTool(
       const sandbox = await prepareSessionSandbox(env, storage, runId, binding)
 
       const repo =
-        binding.repos.find((entry) => entry.name === repoArg || entry.fullName === repoArg) ??
-        binding.repos[0]
+        (repoArg === null ? undefined : findRepo(binding.repos, repoArg)) ?? binding.repos[0]
 
       if (!repo) {
         return { error: 'No linked repositories in this session' }
@@ -125,12 +136,12 @@ export function createStackLayerTool(
 
       switch (action) {
         case 'status': {
-          const status = await sandbox.stackStatus(runId, repo.name, repo.defaultBranch)
-          return asJson({ ok: true, ...describeStacks(status, published) })
+          const status = await sandbox.stackStatus(runId, repo.dir, repo.defaultBranch)
+          return asJson({ ok: true, ...describeStacks(status, published, repo.id) })
         }
 
         case 'new': {
-          const created = await sandbox.newLayer(runId, repo.name, repo.defaultBranch)
+          const created = await sandbox.newLayer(runId, repo.dir, repo.defaultBranch)
 
           return asJson({
             ok: true,
@@ -141,15 +152,16 @@ export function createStackLayerTool(
 
         case 'new_stack': {
           const blocker = newStackBlocker(
-            await sandbox.stackStatus(runId, repo.name, repo.defaultBranch),
+            await sandbox.stackStatus(runId, repo.dir, repo.defaultBranch),
             published,
+            repo.id,
           )
 
           if (blocker !== null) {
             return { error: blocker }
           }
 
-          const created = await sandbox.newStack(runId, repo.name, repo.defaultBranch)
+          const created = await sandbox.newStack(runId, repo.dir, repo.defaultBranch)
 
           return asJson({
             ok: true,
@@ -166,18 +178,18 @@ export function createStackLayerTool(
           const current =
             input.stack !== undefined
               ? null
-              : await sandbox.stackStatus(runId, repo.name, repo.defaultBranch)
+              : await sandbox.stackStatus(runId, repo.dir, repo.defaultBranch)
 
           const address = {
             stack: input.stack ?? current?.currentStack ?? 1,
             layer: input.layer,
           }
 
-          const status = await sandbox.checkoutLayer(runId, repo.name, address, repo.defaultBranch)
+          const status = await sandbox.checkoutLayer(runId, repo.dir, address, repo.defaultBranch)
 
           return asJson({
             ok: true,
-            ...describeStacks(status, published),
+            ...describeStacks(status, published, repo.id),
             message: `Checked out stack ${address.stack} layer ${address.layer}. Edits here restack the layers above it in this stack.`,
           })
         }

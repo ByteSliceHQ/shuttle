@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { RepoRefZ } from '@shuttle/api'
 import { DEFAULT_DEFINITION_VERSION, defineKind } from '@swirls/looms/core'
 
 import { AttachmentInputSchema } from '../agents/attachment-input'
@@ -10,16 +11,25 @@ const LessonSchema = z.object({
   scope: z.string().optional(),
 })
 
-const LinkedRepoSchema = z.object({
-  installationId: z.number(),
-  owner: z.string(),
-  name: z.string(),
-  fullName: z.string(),
-  defaultBranch: z.string(),
-  private: z.boolean(),
-})
+/**
+ * A repository as a launch input carries it: a `RepoRef`, or, in a launch an earlier release
+ * persisted, the GitHub record it replaced. The session reads either with `readRepoRef`.
+ */
+const LaunchRepoSchema = z.union([
+  RepoRefZ,
+  z.object({
+    installationId: z.number(),
+    owner: z.string(),
+    name: z.string(),
+    fullName: z.string(),
+    defaultBranch: z.string(),
+    private: z.boolean(),
+  }),
+])
 
 const PullRefSchema = z.object({
+  /** The `RepoRef` id of the pull request's repository. Absent in earlier releases. */
+  repo: z.string().optional(),
   fullName: z.string(),
   number: z.number(),
   headSha: z.string(),
@@ -35,7 +45,9 @@ export const ShuttleSessionInputSchema = z.object({
   /** The person who started the session. */
   ownerId: z.string().nullable().optional(),
   sandboxName: z.string().nullable().optional(),
-  repos: z.array(LinkedRepoSchema).optional(),
+  repos: z.array(LaunchRepoSchema).optional(),
+  /** Per repository id, the commit the session starts from. */
+  baseShas: z.record(z.string(), z.string()).optional(),
   playbookRunId: z.string().nullable().optional(),
   playbookVersion: z.number().optional(),
   lessons: z.array(LessonSchema).optional(),

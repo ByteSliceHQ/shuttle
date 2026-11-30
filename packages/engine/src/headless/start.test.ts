@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
@@ -73,11 +74,21 @@ function recordingNamespace() {
   return { namespace, runs }
 }
 
-const repo = {
-  installationId: 42,
-  fullName: 'ByteSliceHQ/glue',
+const repo: RepoRef = {
+  id: 'r1',
+  dir: 'glue',
+  label: 'ByteSliceHQ/glue',
   defaultBranch: 'main',
   private: true,
+  origin: {
+    kind: 'github',
+    owner: 'ByteSliceHQ',
+    name: 'glue',
+    repositoryId: '42',
+    installationId: 42,
+  },
+  store: null,
+  hostRef: null,
 }
 
 const person: ActingFor = {
@@ -194,8 +205,22 @@ describe('startHeadlessSession', () => {
       folderId: NO_FOLDER,
       goal: 'Fix the flaky test',
       hostMetadata: { workItem: 'WI-7' },
-      repos: [{ owner: 'ByteSliceHQ', name: 'glue', installationId: 42 }],
+      repos: [{ id: 'r1', dir: 'glue', origin: { owner: 'ByteSliceHQ', installationId: 42 } }],
     })
+  })
+
+  test('base shas travel with the request, as metadata does', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const sha = 'a'.repeat(40)
+
+    await startHeadlessSession({ env }, request({ baseShas: { r1: sha } }))
+
+    const requested = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .find((event) => event.type === 'workspace.session.requested')
+
+    expect(requested?.payload).toMatchObject({ baseShas: { r1: sha } })
   })
 
   test("an organization's session is open to it; a person's is private to them", async () => {
@@ -262,7 +287,7 @@ describe('startHeadlessSession', () => {
         kind: 'host',
         orgId: 'org1',
         acting: organization,
-        repos: ['ByteSliceHQ/glue'],
+        repos: ['r1'],
         metadata: { threadId: 't1' },
       },
     ])
@@ -298,7 +323,18 @@ describe('startHeadlessSession', () => {
     for (const bad of [
       request({ brief: '   ' }),
       request({ repositories: [] }),
-      request({ repositories: [{ ...repo, fullName: 'no-slash' }] }),
+      request({ repositories: [{ ...repo, dir: 'Not/A/Dir' }] }),
+      request({ repositories: [repo, { ...repo, id: 'r2' }] }),
+      request({ repositories: [repo, { ...repo, dir: 'other' }] }),
+      request({
+        repositories: Array.from({ length: 21 }, (_, i) => ({
+          ...repo,
+          id: `r${i}`,
+          dir: `d${i}`,
+        })),
+      }),
+      request({ baseShas: { nope: 'a'.repeat(40) } }),
+      request({ baseShas: { r1: 'main' } }),
       request({ idempotencyKey: 'has space' }),
       request({ metadata: { key: 'x'.repeat(3000) } }),
       // SAFETY: deliberately not a harness, to see it refused.

@@ -3,7 +3,7 @@ import { listPullThreads, type PullThreadSnapshot } from '@shuttle/git/github/pu
 import { pullsRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
-import type { LinkedRepo } from '../workspace/scope'
+import { githubFullName, type RepoRef } from '../workspace/scope'
 import { readProjected } from './projection'
 import { pullKey } from './scope'
 import { syncThreads } from './signals'
@@ -71,15 +71,16 @@ async function knownThreads(
 export async function syncPullThreads(
   env: EngineEnv,
   orgId: string,
-  repo: LinkedRepo,
+  repo: RepoRef,
   number: number,
   now = Date.now(),
 ): Promise<{ threads: number; changed: boolean }> {
   const runId = pullsRunId(env, orgId)
+  const fullName = githubFullName(repo) ?? repo.label
 
   const [fetched, known] = await Promise.all([
-    listPullThreads(env, repo, number),
-    knownThreads(env, runId, pullKey(repo.fullName, number)),
+    listPullThreads(env, { runId, repo }, number),
+    knownThreads(env, runId, pullKey(fullName, number)),
   ])
 
   if (sameThreads(known, fetched)) {
@@ -87,7 +88,7 @@ export async function syncPullThreads(
   }
 
   await loomsStub(env.LOOMS_RUN, runId).signal([
-    syncThreads({ fullName: repo.fullName, number, syncedAt: now, threads: fetched }),
+    syncThreads({ fullName, number, syncedAt: now, threads: fetched }),
   ])
 
   return { threads: fetched.length, changed: true }

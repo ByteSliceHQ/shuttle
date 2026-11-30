@@ -1,10 +1,11 @@
 import { ChevronDown, ExternalLink, Folder as FolderIcon, GitBranch, Lock } from 'lucide-react'
 
+import { githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+
 import { Button } from '../../components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { Link } from '../../shuttle'
 import { RepoName } from '../workspace/repo-chip'
-import type { LinkedRepo } from '../workspace/workspace'
 
 function triggerLabel(count: number): string {
   return count === 1
@@ -23,7 +24,7 @@ export function SessionRepos({
   align = 'end',
 }: {
   /** The session's own repositories, not its folder's as they are now. */
-  repos: readonly LinkedRepo[]
+  repos: readonly RepoRef[]
   /** The session's folder, where what hosts it keeps folders. */
   folder?: { readonly folderId: string; readonly name: string }
   align?: 'start' | 'end'
@@ -45,7 +46,7 @@ export function SessionRepos({
         >
           <GitBranch />
           <span className="hidden min-w-0 truncate md:inline">
-            {repos.length === 1 ? first.name : `${repos.length.toLocaleString()} repos`}
+            {repos.length === 1 ? first.label : `${repos.length.toLocaleString()} repos`}
           </span>
           <span className="tabular-nums md:hidden">{repos.length.toLocaleString()}</span>
           <ChevronDown className="opacity-60" />
@@ -72,25 +73,8 @@ export function SessionRepos({
         </div>
         <ul className="max-h-72 overflow-y-auto overscroll-contain p-1">
           {repos.map((repo) => (
-            <li key={repo.fullName}>
-              <a
-                href={`https://github.com/${repo.fullName}`}
-                target="_blank"
-                rel="noreferrer"
-                className="hover:bg-accent focus-visible:bg-accent group/repo flex h-8 items-center gap-2 rounded-md px-2 text-[12px] transition-colors duration-100 outline-none"
-              >
-                <RepoName repo={repo} className="flex-1" />
-                {repo.private ? (
-                  <Lock className="text-muted-foreground size-3 shrink-0" aria-label="Private" />
-                ) : null}
-                <span
-                  className="text-muted-foreground max-w-20 shrink-0 truncate font-mono text-[10px]"
-                  title={repo.defaultBranch}
-                >
-                  {repo.defaultBranch}
-                </span>
-                <ExternalLink className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover/repo:opacity-100 group-focus-visible/repo:opacity-100" />
-              </a>
+            <li key={repo.id}>
+              <SessionRepo repo={repo} />
             </li>
           ))}
         </ul>
@@ -99,5 +83,39 @@ export function SessionRepos({
         </p>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** One repository of the session: a link to it on GitHub, where it is on GitHub. */
+function SessionRepo({ repo }: { repo: RepoRef }) {
+  const github = githubFullName(repo)
+
+  const row = (
+    <>
+      <RepoName repo={repo} className="flex-1" />
+      {repo.private ? (
+        <Lock className="text-muted-foreground size-3 shrink-0" aria-label="Private" />
+      ) : null}
+      <span
+        className="text-muted-foreground max-w-20 shrink-0 truncate font-mono text-[10px]"
+        title={repo.defaultBranch}
+      >
+        {repo.defaultBranch}
+      </span>
+    </>
+  )
+
+  return github === null ? (
+    <div className="flex h-8 items-center gap-2 rounded-md px-2 text-[12px]">{row}</div>
+  ) : (
+    <a
+      href={`https://github.com/${github}`}
+      target="_blank"
+      rel="noreferrer"
+      className="hover:bg-accent focus-visible:bg-accent group/repo flex h-8 items-center gap-2 rounded-md px-2 text-[12px] transition-colors duration-100 outline-none"
+    >
+      {row}
+      <ExternalLink className="text-muted-foreground size-3 shrink-0 opacity-0 transition-opacity duration-100 group-hover/repo:opacity-100 group-focus-visible/repo:opacity-100" />
+    </a>
   )
 }

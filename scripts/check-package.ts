@@ -98,6 +98,8 @@ const shuttle: PublishedPackage = {
     'dist/api/index.d.ts',
     'dist/core/workspace.js',
     'dist/core/pulls.d.ts',
+    'dist/core/repo-ref.js',
+    'dist/core/repo-ref.d.ts',
     'dist/react/index.js',
     'dist/react/index.d.ts',
     'dist/react/ui.js',
@@ -107,6 +109,8 @@ const shuttle: PublishedPackage = {
     'dist/engine/worker.js',
     'dist/engine/api/serve.d.ts',
     'dist/git/access.d.ts',
+    'dist/git/codestorage/access.d.ts',
+    'dist/sandbox/lib/snapshot-source.d.ts',
     'dist/sandbox/lib/session-sandbox.js',
     'dist/sandbox/bridge/protocol.d.ts',
     'dist/runner-protocol/index.js',
@@ -342,7 +346,10 @@ import {
   fixedGitAccess,
   headlessSessions,
   serveShuttle,
+  type CodeStorageAccess,
   type EngineEnv,
+  type RepoRef,
+  type RepoSnapshotSource,
   type SessionOutcome,
   type ShuttleHost,
 } from '@swirls/shuttle/engine'
@@ -357,32 +364,59 @@ export { EventFirehose }
 
 const git = fixedGitAccess('token')
 
+const codeStorage: CodeStorageAccess = {
+  token: async ({ repo, purpose }) => ({
+    org: 'acme',
+    repoName: repo.store?.repoName ?? '',
+    token: purpose,
+    expiresAt: Date.now() + 60_000,
+  }),
+}
+
+const snapshots: RepoSnapshotSource = {
+  snapshot: async ({ sha }) => ({ baseSha: sha ?? 'a'.repeat(40), files: [], skipped: 0 }),
+}
+
+const ports = { git, codeStorage, snapshots }
+
 export class Run extends ShuttleRun<EngineEnv> {
   protected override host(env: EngineEnv): ShuttleHost {
-    return { env, ports: { git } }
+    return { env, ports }
   }
 }
 
 export class Sandbox extends SessionSandbox<EngineEnv> {
   protected override environment(env: EngineEnv) {
-    return { ...env, GIT_ACCESS: git }
+    return { ...env, GIT_ACCESS: git, CODE_STORAGE: codeStorage, SNAPSHOT_SOURCE: snapshots }
   }
 }
 
+const shop: RepoRef = {
+  id: 'repo_shop',
+  dir: 'shop',
+  label: 'acme/shop',
+  defaultBranch: 'main',
+  private: true,
+  origin: { kind: 'github', owner: 'acme', name: 'shop', repositoryId: '1', installationId: 1 },
+  store: { repoName: 'acme/shop' },
+  hostRef: null,
+}
+
 export async function start(env: EngineEnv): Promise<SessionOutcome> {
-  const sessions = headlessSessions({ env, ports: { git } })
+  const sessions = headlessSessions({ env, ports })
 
   const { runId } = await sessions.start({
     acting: { kind: 'organization', orgId: 'org1', service: 'build-host' },
     brief: 'Fix the flaky checkout test',
-    repositories: [{ installationId: 1, fullName: 'acme/shop', defaultBranch: 'main', private: true }],
+    repositories: [shop],
+    baseShas: { repo_shop: 'b'.repeat(40) },
   })
 
   return sessions.outcome(runId)
 }
 
 export function serve(env: EngineEnv, request: Request): Promise<Response | null> {
-  return serveShuttle({ env, ports: { git } }, { modules: shuttleApiModules })(request)
+  return serveShuttle({ env, ports }, { modules: shuttleApiModules })(request)
 }
 
 void [${hosted.map((_, index) => `module${index}`).join(', ')}]

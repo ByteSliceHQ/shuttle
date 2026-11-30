@@ -8,6 +8,8 @@
  * - D1 replica is optional; history tools degrade to in-run events when absent.
  */
 
+import type { RepoRef } from '@shuttle/git/repo-ref'
+
 import type {
   LayerAddress,
   LayerChangesetInput,
@@ -32,17 +34,11 @@ export interface ExecResult {
   readonly exitCode: number
 }
 
-export interface LinkedSandboxRepo {
-  readonly installationId: number
-  readonly owner: string
-  readonly name: string
-  readonly fullName: string
-  readonly defaultBranch: string
-  readonly private: boolean
-}
+export type { RepoRef } from '@shuttle/git/repo-ref'
 
 export interface WorktreeResult {
   readonly root: string
+  /** Each repository's worktree: `name` is its `dir`. */
   readonly repoDirs: readonly { readonly name: string; readonly root: string }[]
 }
 
@@ -76,9 +72,23 @@ export interface ExecOptions {
   readonly execId?: string
 }
 
+/**
+ * A session's sandbox files and git. Every method that names a repository takes its `dir`, except
+ * the two that read or check one out, which take the whole `RepoRef`.
+ */
 export interface Workspace {
-  ensureRepos(repos: readonly LinkedSandboxRepo[]): Promise<{ root: string }>
-  ensureWorktree(runId: string): Promise<WorktreeResult>
+  /**
+   * Makes each repository's checkout, read from where it lives. `at`, per `RepoRef` id, is the
+   * commit to check out instead of the default branch's head; a commit that cannot be read fails
+   * with "<label> has no commit <sha>". With no repositories the sandbox seeds the demo one.
+   */
+  ensureRepos(
+    runId: string,
+    repos: readonly RepoRef[],
+    at?: Readonly<Record<string, string>>,
+  ): Promise<{ root: string }>
+  /** Makes the session's worktree of each of `repos`, and of nothing else. */
+  ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult>
   /**
    * Diff the shared worktree (local commits, staged, unstaged, and untracked files)
    * against the commit the session branched from, for publishing.
@@ -104,11 +114,7 @@ export interface Workspace {
     defaultBranch: string,
   ): Promise<StackStatus>
   /** Load a PR head (or other ref) into the session worktree. */
-  checkoutRef(
-    runId: string,
-    repo: LinkedSandboxRepo,
-    ref: CheckoutRefInput,
-  ): Promise<{ root: string }>
+  checkoutRef(runId: string, repo: RepoRef, ref: CheckoutRefInput): Promise<{ root: string }>
   readFile(path: string, cwd?: string): Promise<string>
   writeFile(path: string, content: string, cwd?: string): Promise<void>
   /** A file's bytes, for media and other files that are not text. */
@@ -134,8 +140,9 @@ export function resolvePath(path: string, cwd?: string): string {
   return `${base.replace(/\/$/, '')}/${path}`
 }
 
-export function repoCheckoutPath(repoName: string): string {
-  return `/workspace/repos/${repoName}`
+/** Where a repository is checked out in a sandbox, by its `dir`. */
+export function repoCheckoutPath(dir: string): string {
+  return `/workspace/repos/${dir}`
 }
 
 /** Shared session worktree root: one per run, not per worker thread. */
@@ -143,16 +150,16 @@ export function worktreeRoot(runId: string): string {
   return `/workspace/.wt/${runId}`
 }
 
-export function worktreeRepoPath(runId: string, repoName: string): string {
-  return `${worktreeRoot(runId)}/${repoName}`
+export function worktreeRepoPath(runId: string, dir: string): string {
+  return `${worktreeRoot(runId)}/${dir}`
 }
 
 /**
  * Where a session's agents start: inside its repository when it works in one, and at the root of
  * its worktree when it works in several, so every repository is a directory beside the others.
  */
-export function sessionWorkDir(runId: string, repos: readonly { readonly name: string }[]): string {
-  return repos.length > 1 ? worktreeRoot(runId) : worktreeRepoPath(runId, repos[0]?.name ?? 'demo')
+export function sessionWorkDir(runId: string, repos: readonly { readonly dir: string }[]): string {
+  return repos.length > 1 ? worktreeRoot(runId) : worktreeRepoPath(runId, repos[0]?.dir ?? 'demo')
 }
 
 /**

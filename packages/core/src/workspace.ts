@@ -4,20 +4,51 @@ import { agentCatalog } from '@swirls/looms/agent'
 import { approvalCatalog } from '@swirls/looms/approval'
 import { createModuleScope, defineEventCatalog } from '@swirls/looms/core'
 
+import { githubFullName, readRepoRef, RepoRefSchema, type RepoRef } from './repo-ref'
+
+export {
+  DEMO_REPO,
+  decodeRepoRefs,
+  decodeRepoRefsSync,
+  findRepo,
+  githubFullName,
+  githubOrigin,
+  isDemoRepo,
+  isRepoDir,
+  readRepoRef,
+  repoDirOf,
+  repoRefFromLegacy,
+  RepoOriginSchema,
+  RepoRefInvalid,
+  RepoRefSchema,
+  StoredRepoSchema,
+  type GithubRepoOrigin,
+  type RepoOrigin,
+  type RepoRef,
+} from './repo-ref'
+
 const GithubAccountSchema = Schema.Struct({
   login: Schema.String,
   type: Schema.String,
   avatarUrl: Schema.String,
 })
 
-const LinkedRepoSchema = Schema.Struct({
-  installationId: Schema.Finite,
-  owner: Schema.String,
-  name: Schema.String,
-  fullName: Schema.String,
-  defaultBranch: Schema.String,
-  private: Schema.Boolean,
-})
+/**
+ * A repository as these events carry it: a `RepoRef`, or, in events written by a release before
+ * `RepoRef`, the GitHub record it replaced. New events always carry a `RepoRef`; readers turn
+ * either into one with `readRepoRef`.
+ */
+export const PersistedRepoSchema = Schema.Union([
+  RepoRefSchema,
+  Schema.Struct({
+    installationId: Schema.Finite,
+    owner: Schema.String,
+    name: Schema.String,
+    fullName: Schema.String,
+    defaultBranch: Schema.String,
+    private: Schema.Boolean,
+  }),
+])
 
 /** A file attached to a session's first message. The bytes are in the session's media store. */
 const AttachmentRefSchema = Schema.Struct({
@@ -93,11 +124,14 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
   }),
   'repo.linked': Schema.Struct({
     folderId: Schema.String,
-    repo: LinkedRepoSchema,
+    repo: PersistedRepoSchema,
   }),
   'repo.unlinked': Schema.Struct({
     folderId: Schema.String,
-    fullName: Schema.String,
+    /** The `RepoRef` id of the repository. Absent in events of earlier releases. */
+    repoId: Schema.optional(Schema.String),
+    /** `owner/name`, as events of earlier releases named the repository. */
+    fullName: Schema.optional(Schema.String),
   }),
   'session.requested': Schema.Struct({
     runId: Schema.String,
@@ -115,9 +149,11 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
      * The repositories the session works on, read from its folder when it was requested. A
      * personal workspace has no folders of its own to read them from.
      */
-    repos: Schema.optional(Schema.Array(LinkedRepoSchema)),
+    repos: Schema.optional(Schema.Array(PersistedRepoSchema)),
     pull: Schema.optional(
       Schema.Struct({
+        /** The `RepoRef` id of the pull request's repository. Absent in earlier releases. */
+        repo: Schema.optional(Schema.String),
         fullName: Schema.String,
         number: Schema.Finite,
         headSha: Schema.String,
@@ -126,6 +162,8 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
     ),
     /** What the host that started the session attached to it. Shuttle carries it, never reads it. */
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** Per `RepoRef` id, the commit the session starts from. Absent: each default branch's head. */
+    baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   }),
   /**
    * A session that already exists starts being listed in this workspace: it was shared with this
@@ -193,6 +231,49 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
   }),
 })
 
+/** A repository as an event or a stored state carried it. */
+export type PersistedRepo = typeof PersistedRepoSchema.Type
+
+/**
+ * The repositories of a stored list as `RepoRef`s: those of earlier releases read with
+ * `repoRefFromLegacy`.
+ */
+export function readRepoRefs(repos: readonly PersistedRepo[]): RepoRef[] {
+  return repos.flatMap((repo) => readRepoRef(repo) ?? [])
+}
+
+/**
+ * Whether two repositories are the same one: the same id, or, for a link made by an earlier
+ * release, the same repository on GitHub.
+ */
+export function sameRepo(a: RepoRef, b: RepoRef): boolean {
+  const github = githubFullName(a)
+
+  return a.id === b.id || (github !== null && github === githubFullName(b))
+}
+
+/**
+ * A folder's repositories after `linked` is linked: added, or, when the folder already has it,
+ * put in its place, so linking a repository again records what changed about it (its store, or
+ * the id a link of an earlier release did not have).
+ */
+export function withLinked(repos: readonly RepoRef[], linked: RepoRef): RepoRef[] {
+  return repos.some((repo) => sameRepo(repo, linked))
+    ? repos.map((repo) => (sameRepo(repo, linked) ? linked : repo))
+    : [...repos, linked]
+}
+
+/** Whether `repo` is the one a `repo.unlinked` event names, by id or, in older events, by name. */
+export function unlinkNames(
+  repo: RepoRef,
+  event: { readonly repoId?: string; readonly fullName?: string },
+): boolean {
+  return (
+    (event.repoId !== undefined && repo.id === event.repoId) ||
+    (event.fullName !== undefined && githubFullName(repo) === event.fullName)
+  )
+}
+
 export const workspaceModule = createModuleScope({
   namespace: 'workspace',
   protocolVersion: '1.0.0',
@@ -200,15 +281,6 @@ export const workspaceModule = createModuleScope({
   events: workspaceCatalog,
   observes: [agentCatalog, approvalCatalog],
 })
-
-export type LinkedRepo = {
-  readonly installationId: number
-  readonly owner: string
-  readonly name: string
-  readonly fullName: string
-  readonly defaultBranch: string
-  readonly private: boolean
-}
 
 export type SessionActivity = 'working' | 'needs_input' | 'idle' | 'error'
 

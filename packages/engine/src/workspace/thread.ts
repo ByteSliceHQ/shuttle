@@ -14,8 +14,15 @@ import {
 import { jsonObject } from '../json'
 import type { AttachmentRef } from '../session/scope'
 import { isEventOf } from './event-guard'
-import type { LinkedRepo, SessionActivity } from './scope'
-import { NO_FOLDER, workspaceModule } from './scope'
+import type { RepoRef, SessionActivity } from './scope'
+import {
+  NO_FOLDER,
+  readRepoRef,
+  readRepoRefs,
+  unlinkNames,
+  withLinked,
+  workspaceModule,
+} from './scope'
 
 export type AutoReviewMode = 'off' | 'others' | 'all'
 
@@ -24,11 +31,13 @@ export interface WorkspaceFolder {
   readonly name: string
   readonly createdAt: number
   readonly archived: boolean
-  readonly repos: readonly LinkedRepo[]
+  readonly repos: readonly RepoRef[]
   readonly autoReview: AutoReviewMode
 }
 
 export interface SessionPullRef {
+  /** The `RepoRef` id of the pull request's repository, when the request named it. */
+  readonly repo?: string
   readonly fullName: string
   readonly number: number
   readonly headSha: string
@@ -61,7 +70,9 @@ export interface WorkspaceSession {
   /** People the owner shared the session with. */
   readonly memberIds: readonly string[]
   /** The repositories to launch with, when the request carried them. */
-  readonly repos?: readonly LinkedRepo[]
+  readonly repos?: readonly RepoRef[]
+  /** Per repository id, the commit to start from, when the request carried them. */
+  readonly baseShas?: Readonly<Record<string, string>>
 }
 
 const SESSION_STATUSES = ['requested', 'running', 'completed', 'failed', 'cancelled'] as const
@@ -298,7 +309,9 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
             return state
           }
 
-          if (folder.repos.some((repo) => repo.fullName === event.payload.repo.fullName)) {
+          const linked = readRepoRef(event.payload.repo)
+
+          if (!linked) {
             return state
           }
 
@@ -308,7 +321,7 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
               ...state.folders,
               [event.payload.folderId]: {
                 ...folder,
-                repos: [...folder.repos, event.payload.repo],
+                repos: withLinked(folder.repos, linked),
               },
             },
             mailboxEpoch: state.mailboxEpoch + 1,
@@ -328,7 +341,7 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
               ...state.folders,
               [event.payload.folderId]: {
                 ...folder,
-                repos: folder.repos.filter((repo) => repo.fullName !== event.payload.fullName),
+                repos: folder.repos.filter((repo) => !unlinkNames(repo, event.payload)),
               },
             },
             mailboxEpoch: state.mailboxEpoch + 1,
@@ -374,7 +387,9 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
                 hostMetadata: event.payload.hostMetadata,
                 ownerId: event.payload.ownerId ?? null,
                 memberIds: [],
-                repos: event.payload.repos,
+                repos:
+                  event.payload.repos === undefined ? undefined : readRepoRefs(event.payload.repos),
+                baseShas: event.payload.baseShas,
               },
             },
             mailboxEpoch: state.mailboxEpoch + 1,
@@ -629,14 +644,8 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
               ownerId:
                 session.ownerId === null || session.ownerId === '' ? undefined : session.ownerId,
               sandboxName: sandboxNameOfSession(session),
-              repos: repos.map((repo) => ({
-                installationId: repo.installationId,
-                owner: repo.owner,
-                name: repo.name,
-                fullName: repo.fullName,
-                defaultBranch: repo.defaultBranch,
-                private: repo.private,
-              })),
+              repos: readRepoRefs(repos),
+              baseShas: session.baseShas,
               playbookRunId: session.playbookRunId,
               playbookVersion: session.playbookVersion,
               lessons: session.lessons.map((lesson) => ({
@@ -646,6 +655,7 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
               })),
               pull: session.pull
                 ? {
+                    repo: session.pull.repo,
                     fullName: session.pull.fullName,
                     number: session.pull.number,
                     headSha: session.pull.headSha,

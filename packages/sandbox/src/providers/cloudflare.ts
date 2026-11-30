@@ -1,7 +1,6 @@
 import { ensureContainerRunning, reapplyInactivityTimeout } from '../container-runtime'
 import { ContainerWorkspace } from '../container-workspace'
 import { cloudflareHost } from '../host'
-import { orgOfSandbox } from '../names'
 import { proxyContainerPreview } from '../preview-proxy'
 import { openContainerTerminal } from '../terminal'
 import { containerModeRequired, type SandboxProvider } from './types'
@@ -10,7 +9,7 @@ import { containerModeRequired, type SandboxProvider } from './types'
 export const cloudflareProvider: SandboxProvider = {
   id: 'cloudflare',
   location: 'cloud',
-  open({ ctx, env, name }) {
+  open({ ctx, env }) {
     reapplyInactivityTimeout(ctx)
 
     const host = async () => cloudflareHost(await ensureContainerRunning(ctx.container))
@@ -19,7 +18,7 @@ export const cloudflareProvider: SandboxProvider = {
     return {
       kind: 'container',
       host,
-      workspace: async () => (workspace ??= new ContainerWorkspace(host, env, orgOfSandbox(name))),
+      workspace: async () => (workspace ??= new ContainerWorkspace(host, env)),
       isAwake: async () => true,
       terminal: async (request) =>
         ctx.container ? openContainerTerminal(request, ctx.container) : containerModeRequired(),

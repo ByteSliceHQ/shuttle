@@ -34,7 +34,12 @@ export class LoomsRun extends ShuttleRun<HostEnv> {
 // A host that replaces nothing the sandbox uses exports `SessionSandbox` as it is.
 export class Sandbox extends SessionSandbox<HostEnv> {
   protected override environment(env: HostEnv) {
-    return { ...env, GIT_ACCESS: hostGit(env) }
+    return {
+      ...env,
+      GIT_ACCESS: hostGit(env),
+      CODE_STORAGE: hostCodeStorage(env),
+      SNAPSHOT_SOURCE: hostSnapshots(env),
+    }
   }
 }
 ```
@@ -44,9 +49,11 @@ with Looms and answers the calls the engine makes from one run to another (`Loom
 open a session, where its sandbox is, its agents and models). A host overrides `configure` only to
 add to what it returns, as `apps/worker/src/index.ts` adds its timing observer.
 
-The sandbox is a Durable Object of its own, so it does not see the run's ports. It clones and
-pushes with what `environment` returns: a host that supplies the `git` port gives the same
-`GitAccess` there as `GIT_ACCESS`, or the sandbox asks for Shuttle's own GitHub App key.
+The sandbox is a Durable Object of its own, so it does not see the run's ports. It clones, saves
+and reads with what `environment` returns: a host that supplies the `git`, `codeStorage` and
+`snapshots` ports gives the same objects there as `GIT_ACCESS`, `CODE_STORAGE` and
+`SNAPSHOT_SOURCE`, or the sandbox falls back to Shuttle's own GitHub App key and Code Storage key.
+Every call names the run it is for, so a port can tell which session asks.
 
 The host binds `LOOMS_RUN` to its subclass, `SANDBOX` to `SessionSandbox` or its subclass of it, and
 `EVENT_FIREHOSE` to `EventFirehose`, as `apps/worker/wrangler.jsonc` does. Those three classes load only in a Worker,
@@ -235,13 +242,60 @@ const host = createShuttleHost({
 
 A port is a small interface. Leave it out and Shuttle does what it does standalone.
 
-| Port           | Decides                                                                                   | Standalone                                     |
-| -------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `identity`     | Who a request acts for: a named person, or an organization acting through a service.      | The signed-in person.                          |
-| `sessionStart` | Whether a session may start, for a person's start, an automatic review, or a host's.      | Every start is allowed.                        |
-| `credentials`  | Whose credential a vendor agent turn runs on, and the API keys the host holds.            | The person it works for, on their own sign-in. |
-| `approvals`    | How long an approval waits before a decision is refused, and whether the host decides it. | A person decides, whenever they do.            |
-| `git`          | Installation tokens and the user token for GitHub.                                        | Shuttle's own GitHub App, from `env`.          |
+| Port           | Decides                                                                                   | Standalone                                           |
+| -------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `identity`     | Who a request acts for: a named person, or an organization acting through a service.      | The signed-in person.                                |
+| `sessionStart` | Whether a session may start, for a person's start, an automatic review, or a host's.      | Every start is allowed.                              |
+| `credentials`  | Whose credential a vendor agent turn runs on, and the API keys the host holds.            | The person it works for, on their own sign-in.       |
+| `approvals`    | How long an approval waits before a decision is refused, and whether the host decides it. | A person decides, whenever they do.                  |
+| `git`          | A token for one GitHub repository at one access, and the user token.                      | Shuttle's own GitHub App, narrowed per repository.   |
+| `codeStorage`  | A token for a repository's Code Storage repository (`store`) and one purpose.             | Signed with `PIERRE_ORG` and `PIERRE_PRIVATE_KEY`.   |
+| `snapshots`    | A repository's files at a commit, for a sandbox with no machine.                          | GitHub through `git`, a store through `codeStorage`. |
+
+### Repositories and the three repository ports
+
+A host names every repository a session works in with one record, `RepoRef` (from
+`@swirls/shuttle/engine` or `@swirls/shuttle/core/repo-ref`, with a zod twin `RepoRefZ` in
+`@swirls/shuttle/api`):
+
+```ts
+const repo: RepoRef = {
+  id: 'repo_1', // the host's own id; every lookup uses it
+  dir: 'shop', // the checkout directory, and its part of every path and branch
+  label: 'acme/shop', // what people read
+  defaultBranch: 'main',
+  private: true,
+  origin: { kind: 'github', owner: 'acme', name: 'shop', repositoryId: '42', installationId: 7 },
+  store: { repoName: 'acme/shop' }, // where session work is kept, or null
+  hostRef: null, // opaque to Shuttle, handed back to the host's ports
+}
+```
+
+`origin` says where the repository is read from and where its changes go: `github`, `store` (it
+lives only in its Code Storage repository) or `demo`. `decodeRepoRefs` checks a list and refuses a
+repeated `id` or `dir`; a session whose repositories cannot be read fails when it starts. Records an
+earlier release persisted are read with `repoRefFromLegacy`, and never written again.
+
+Shuttle derives no store name, organization or token from a `RepoRef`. It asks the host's ports:
+
+- `git.repoToken({ runId, repo, access })`: a token for that one GitHub repository, `read` for
+  clones, tarballs, refs and pull request reads, `write` for commits, pull request writes, reviews
+  and comments. It is asked for on every call and never cached. `installationToken` is only for a
+  host's own installation-level calls (listing an installation's repositories); without it they are
+  refused.
+- `codeStorage.token({ runId, repo, purpose, branch })`: a token for `repo.store`, by purpose:
+  `read` (clone, fetch, list), `session` (push only the session's ephemeral
+  `sessions/<runId>/` branches) or `publish` (write only `refs/heads/<branch>`). The answer names
+  the store's organization, so the git host is `https://<org>.code.storage`; an answer for another
+  repository is refused. `keyCodeStorageAccess(env)` is the standalone default.
+- `snapshots.snapshot({ runId, repo, sha })`: the repository's text files at `sha`, or at its
+  default branch's head, for the memory workspace. `defaultSnapshotSource(env)` reads GitHub
+  through `git` and a store through `codeStorage`, following its listing page by page.
+
+No Code Storage repository is ever made by a session. A repository whose `store` is null has
+nowhere to keep work between sandboxes: moving or saving such a session is refused with "this
+repository has nowhere to keep session work". Only the seeded demo repository gets a scratch
+repository of its own, and only where Shuttle's own Code Storage key is configured.
 
 `serviceIdentity({ token, service })` is a ready identity for a host calling over HTTP: it presents
 a shared secret and names who it acts for in `x-shuttle-org` (and `x-shuttle-user` for a person).
@@ -317,7 +371,8 @@ import {
 const { runId } = await startHeadlessSession(host, {
   acting: { kind: 'organization', orgId, service: 'build-host' },
   brief: 'Fix the flaky checkout test',
-  repositories: [{ installationId, fullName: 'acme/shop', defaultBranch: 'main', private: true }],
+  repositories: [repo],
+  baseShas: { repo_1: headSha }, // optional: start this repository at exactly this commit
   metadata: { workItem: 'WI-7' },
   idempotencyKey: 'wi-7',
 })
@@ -349,6 +404,11 @@ deployment's default. A vendor harness runs on the credential the `credentials` 
 host paying with an organization's own API key picks the vendor that key is for. A
 person's session is private to them; an organization's is open to the organization. `metadata` is a
 string map Shuttle carries on the session (`hostMetadata` in the session input) and never reads.
+`repositories` is 1 to 20 `RepoRef`s. `baseShas` names, per repository id, the 40-character commit to
+start from: the checkout (or the memory workspace's snapshot) is made at exactly that commit even
+when the branch has moved past it, and the session fails when it starts if it cannot be read. A key
+that is not a repository of the request, or a value that is not a full commit sha, is refused with
+`HeadlessRequestError`.
 
 A session is `blocked` while it has a question open, whatever else is running. `question.kind` says
 how to answer: a `question` (an agent's `ask_user`) takes `{ text }`, or `null` for the agent's own

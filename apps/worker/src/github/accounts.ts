@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { RepoRefZ } from '@shuttle/api'
+import { githubFullName, githubOrigin, readRepoRef } from '@shuttle/core/repo-ref'
 import { ensureWorkspaceQuietly } from '@shuttle/engine/bootstrap'
 import { workspaceRunId } from '@shuttle/engine/config'
 import { loomsStub } from '@shuttle/engine/looms-stub'
@@ -47,7 +49,20 @@ const FoldersProjection = z.object({
         .record(
           z.string(),
           z.object({
-            repos: z.array(z.object({ installationId: z.number(), fullName: z.string() })),
+            // A `RepoRef`, or the record a link of an earlier release kept.
+            repos: z.array(
+              z.union([
+                RepoRefZ,
+                z.object({
+                  installationId: z.number(),
+                  owner: z.string(),
+                  name: z.string(),
+                  fullName: z.string(),
+                  defaultBranch: z.string(),
+                  private: z.boolean(),
+                }),
+              ]),
+            ),
           }),
         )
         .optional(),
@@ -89,14 +104,20 @@ export async function disconnectAccount(
 
   const folders = FoldersProjection.parse(await response.json()).value?.folders ?? {}
 
-  const unlinked = Object.entries(folders).flatMap(([folderId, folder]) =>
-    folder.repos
-      .filter((repo) => repo.installationId === installationId)
-      .map((repo) => ({ folderId, fullName: repo.fullName })),
+  const linked = Object.entries(folders).flatMap(([folderId, folder]) =>
+    folder.repos.flatMap((persisted) => {
+      const repo = readRepoRef(persisted)
+
+      return repo !== null && githubOrigin(repo)?.installationId === installationId
+        ? [{ folderId, repoId: repo.id, fullName: githubFullName(repo) ?? repo.label }]
+        : []
+    }),
   )
 
+  const unlinked: UnlinkedRepo[] = linked.map(({ folderId, fullName }) => ({ folderId, fullName }))
+
   await stub.signal([
-    ...unlinked.map((repo) => unlinkRepo(repo)),
+    ...linked.map(({ folderId, repoId }) => unlinkRepo({ folderId, repoId })),
     disconnectGithub({ installationId }),
   ])
 

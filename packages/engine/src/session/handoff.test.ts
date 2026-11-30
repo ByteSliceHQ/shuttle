@@ -8,6 +8,7 @@ import type { JsonValue } from '@swirls/looms/core'
 import type { EngineEnv } from '../env'
 import { ACCESS_STORAGE_KEY } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
+import { githubRepo } from '../testing/repos'
 import { SANDBOX_PLACEMENT_KEY } from './bind-sandbox'
 import {
   applyPendingPlacement,
@@ -28,14 +29,7 @@ const ALICE = userSandboxName(ORG, 'alice')
 const BOB = userSandboxName(ORG, 'bob')
 const LAPTOP = localSandboxName(ORG, 'alice', 'laptop-1')
 
-const repo = {
-  installationId: 1,
-  owner: 'acme',
-  name: 'glue',
-  fullName: 'acme/glue',
-  defaultBranch: 'main',
-  private: true,
-}
+const repo = githubRepo('acme', 'glue')
 
 const PULL = { fullName: 'acme/glue', number: 8, headSha: 'head123', baseSha: 'base456' }
 
@@ -49,7 +43,12 @@ const snapshotOf = (sandbox: string): SessionSnapshot => ({
 })
 
 /** What the session's storage holds in these tests: strings, and records the code writes. */
-type StoredValue = JsonValue | PendingPlacement | SavedSnapshot | SessionMove
+type StoredValue = JsonValue | PendingPlacement | SavedSnapshot | SessionMove | OldSave
+
+/** A save as a release before `RepoRef` stored it, with the GitHub record it used. */
+interface OldSave extends Omit<SavedSnapshot, 'carried'> {
+  readonly carried: readonly { readonly repo: JsonValue; readonly snapshot: SessionSnapshot }[]
+}
 
 /** A Durable Object storage that keeps what is put in it in `values`. */
 function memoryStorage(values: Map<string, StoredValue>): DurableObjectStorage {
@@ -95,24 +94,31 @@ function world(
 
   const sandboxes = {
     getByName: (name: string) => ({
-      ensureRepos: async () => {
-        calls.push(`${name} ensureRepos`)
+      ensureRepos: async (
+        _runId: string,
+        _repos: readonly unknown[],
+        at?: Readonly<Record<string, string>>,
+      ) => {
+        calls.push(
+          at === undefined ? `${name} ensureRepos` : `${name} ensureRepos ${JSON.stringify(at)}`,
+        )
+
         return { root: '/workspace' }
       },
       ensureWorktree: async () => {
         calls.push(`${name} ensureWorktree`)
         return { root: '/workspace', repoDirs: [] }
       },
-      checkoutRef: async (_runId: string, target: { name: string }, ref: { sha: string }) => {
-        calls.push(`${name} checkout ${target.name}@${ref.sha}`)
+      checkoutRef: async (_runId: string, target: { dir: string }, ref: { sha: string }) => {
+        calls.push(`${name} checkout ${target.dir}@${ref.sha}`)
         return { root: '/workspace' }
       },
-      snapshotSession: async (_runId: string, target: { name: string }) => {
+      snapshotSession: async (_runId: string, target: { dir: string }) => {
         if (offline.includes(name)) {
           throw new Error('sandbox-offline: the machine is not connected')
         }
 
-        calls.push(target.name === 'glue' ? `${name} snapshot` : `${name} snapshot ${target.name}`)
+        calls.push(target.dir === 'glue' ? `${name} snapshot` : `${name} snapshot ${target.dir}`)
 
         return { snapshot: empty.includes(name) ? null : snapshotOf(name) }
       },
@@ -365,6 +371,50 @@ describe("a session placed on a person's own machine", () => {
     expect(values.get(LAST_MOVE_KEY)).toMatchObject({ from: LAPTOP, to: ALICE, fromSave: true })
   })
 
+  test('a save an earlier release made, with the old repository record, is still carried', async () => {
+    const run = newRun()
+    const { work, values } = world('daytona', [], [repo], [LAPTOP])
+
+    values.set(SANDBOX_HOME_KEY, LAPTOP)
+
+    values.set(LAST_SNAPSHOT_KEY, {
+      at: 1,
+      sandboxName: LAPTOP,
+      repos: [],
+      carried: [
+        {
+          repo: {
+            installationId: 1,
+            owner: 'acme',
+            name: 'glue',
+            fullName: 'acme/glue',
+            defaultBranch: 'main',
+            private: true,
+          },
+          snapshot: snapshotOf('an-old-save'),
+        },
+      ],
+    })
+
+    expect(await work(run, 'alice')).toEqual([
+      `${ALICE} restore snapshot-from-an-old-save`,
+      `${ALICE} ensureWorktree`,
+    ])
+  })
+
+  test('base shas reach the checkout of the sandbox the session starts in', async () => {
+    const { env, storage, calls } = world('daytona')
+    const sha = 'a'.repeat(40)
+
+    await prepareSessionSandbox(env, storage, newRun(), {
+      sandboxName: 'folder:f1',
+      repos: [repo],
+      baseShas: { glue: sha },
+    })
+
+    expect(calls[0]).toBe(`${ALICE} ensureRepos {"glue":"${sha}"}`)
+  })
+
   test('a move asked for during a turn happens when it is applied, and only once', async () => {
     const run = newRun()
     const { work, values, env, storage, calls, home } = world('daytona')
@@ -412,8 +462,8 @@ function saver(mode: string | undefined, home: string | undefined, empty = false
 
   const sandboxes = {
     getByName: (name: string) => ({
-      snapshotSession: async (_runId: string, target: { name: string }) => {
-        asked.push(`${name} ${target.name}`)
+      snapshotSession: async (_runId: string, target: { dir: string }) => {
+        asked.push(`${name} ${target.dir}`)
         return { snapshot: empty ? null : snapshotOf(name) }
       },
     }),

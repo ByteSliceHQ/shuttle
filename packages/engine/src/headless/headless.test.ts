@@ -305,7 +305,22 @@ const request = {
   acting: organization,
   brief: 'Fix the flaky checkout test',
   repositories: [
-    { installationId: 42, fullName: 'acme/shop', defaultBranch: 'main', private: true },
+    {
+      id: 'r1',
+      dir: 'shop',
+      label: 'acme/shop',
+      defaultBranch: 'main',
+      private: true,
+      origin: {
+        kind: 'github',
+        owner: 'acme',
+        name: 'shop',
+        repositoryId: '42',
+        installationId: 42,
+      },
+      store: null,
+      hostRef: null,
+    },
   ],
   metadata: { threadId: 'thr_1', workItemId: 'WI-7' },
   idempotencyKey: 'thr_1',
@@ -335,7 +350,7 @@ describe('a headless session, from start to finished', () => {
         goal: 'Fix the flaky checkout test',
         folderId: null,
         hostMetadata: { threadId: 'thr_1', workItemId: 'WI-7' },
-        repos: [{ fullName: 'acme/shop', installationId: 42 }],
+        repos: [{ id: 'r1', dir: 'shop', origin: { kind: 'github', installationId: 42 } }],
       })
     } finally {
       await looms.stop()

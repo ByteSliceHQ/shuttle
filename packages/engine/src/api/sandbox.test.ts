@@ -312,7 +312,7 @@ describe('what a session changed', () => {
     const { status, body } = await call(env, 'GET', 'workspace?against%5Bdemo%5D=uncommitted')
 
     expect(status).toBe(200)
-    expect(measured).toEqual([[expect.objectContaining({ name: 'demo', against: 'uncommitted' })]])
+    expect(measured).toEqual([[expect.objectContaining({ dir: 'demo', against: 'uncommitted' })]])
 
     expect(SandboxWorkspace.parse(body).repos[0]).toMatchObject({
       head: { branch: 'shuttle/x/demo', sha: 'c2', tree: 't2' },

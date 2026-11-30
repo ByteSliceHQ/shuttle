@@ -1,6 +1,7 @@
 import type { SandboxEnv } from './env'
 import { shellQuote, timedBashArgv } from './exec-argv'
 import type { SandboxHost } from './host'
+import { isDemoRepo } from './names'
 import { parentDirectory } from './paths'
 import { repoAccess, repoUrls } from './repo-access'
 import {
@@ -23,7 +24,7 @@ import {
   type ExecResult,
   type LayerAddress,
   type LayerChangesetInput,
-  type LinkedSandboxRepo,
+  type RepoRef,
   type NewLayerResult,
   type SealLayerResult,
   type StackStatus,
@@ -150,30 +151,34 @@ export class ContainerWorkspace implements Workspace {
     /** The host to run on, started if it has to be. Asked for on every operation. */
     private readonly host: () => Promise<SandboxHost>,
     private readonly env: SandboxEnv,
-    /** The organization this sandbox belongs to, when it belongs to one. */
-    private readonly orgId: string | null = null,
   ) {}
 
-  async ensureRepos(repos: readonly LinkedSandboxRepo[]): Promise<{ root: string }> {
+  async ensureRepos(
+    runId: string,
+    repos: readonly RepoRef[],
+    at: Readonly<Record<string, string>> = {},
+  ): Promise<{ root: string }> {
     const host = await this.host()
     await host.mkdir('/workspace/repos')
 
-    if (repos.length === 0) {
+    const real = repos.filter((repo) => !isDemoRepo(repo))
+
+    if (real.length === 0) {
       await this.seedDemoRepo(host)
       return { root: '/workspace' }
     }
 
-    for (const repo of repos) {
-      const target = repoCheckoutPath(repo.name)
-      const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, repo, this.orgId)
-      const sameRepo = repoUrls(this.env, repo, this.orgId)
+    for (const repo of real) {
+      const target = repoCheckoutPath(repo.dir)
+      const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, runId, repo)
+      const sameRepo = await repoUrls(this.env, runId, repo)
       const cloning = `${target}.cloning`
 
       const process = await host.exec([
         'bash',
         '-lc',
         [
-          `${settleOriginScript({ target, cloneUrl, sameRepo, aside: `/workspace/.replaced/${repo.name}` })};`,
+          `${settleOriginScript({ target, cloneUrl, sameRepo, aside: `/workspace/.replaced/${repo.dir}` })};`,
           `if [ -d ${shellQuote(target)}/.git ]; then`,
           `  git -C ${shellQuote(target)} -c http.extraheader=${shellQuote(`Authorization: Basic ${basic}`)} fetch --depth 1 origin ${shellQuote(repo.defaultBranch)} &&`,
           `  git -C ${shellQuote(target)} checkout -B ${shellQuote(repo.defaultBranch)} FETCH_HEAD;`,
@@ -188,27 +193,53 @@ export class ContainerWorkspace implements Workspace {
       ])
 
       await process.output()
+
+      const sha = at[repo.id]
+
+      if (sha !== undefined) {
+        await this.checkoutAt(host, repo, target, basic, sha)
+      }
     }
 
     return { root: '/workspace' }
   }
 
-  async ensureWorktree(runId: string): Promise<WorktreeResult> {
+  /**
+   * Puts the checkout at `target` on `sha`, fetching that commit when the clone does not hold it,
+   * with the default branch's name pointing at it so the session's branch starts there.
+   */
+  private async checkoutAt(
+    host: SandboxHost,
+    repo: RepoRef,
+    target: string,
+    basic: string,
+    sha: string,
+  ): Promise<void> {
+    const git = `git -C ${shellQuote(target)}`
+
+    const checkedOut = await this.execWithTimeout(
+      [
+        `{ ${git} cat-file -e ${shellQuote(`${sha}^{commit}`)} 2>/dev/null ||`,
+        `${git} -c http.extraheader=${shellQuote(`Authorization: Basic ${basic}`)} fetch --depth 1 origin ${shellQuote(sha)}; } &&`,
+        `${git} checkout -B ${shellQuote(repo.defaultBranch)} ${shellQuote(sha)}`,
+      ].join(' '),
+      { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS },
+      host,
+    )
+
+    if (checkedOut.exitCode !== 0) {
+      throw new Error(`${repo.label} has no commit ${sha}`)
+    }
+  }
+
+  async ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult> {
     const host = await this.host()
     const root = worktreeRoot(runId)
 
     await this.execWithTimeout(`mkdir -p ${shellQuote(root)}`, { timeoutMs: GREP_TIMEOUT_MS }, host)
 
-    const listed = await this.execWithTimeout(
-      'ls -1 /workspace/repos 2>/dev/null || true',
-      { timeoutMs: GREP_TIMEOUT_MS },
-      host,
-    )
-
-    const names = listed.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
+    // Only the session's own repositories: a sandbox shared by sessions holds others too.
+    const names = repos.length === 0 ? ['demo'] : repos.map((repo) => repo.dir)
 
     const repoDirs: { name: string; root: string }[] = []
 
@@ -377,14 +408,14 @@ export class ContainerWorkspace implements Workspace {
 
   async checkoutRef(
     runId: string,
-    repo: LinkedSandboxRepo,
+    repo: RepoRef,
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
     const host = await this.host()
-    const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, repo, this.orgId)
-    const source = repoCheckoutPath(repo.name)
-    const target = worktreeRepoPath(runId, repo.name)
-    const branch = ref.branch ?? `shuttle/${runId}/${repo.name}`
+    const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, runId, repo)
+    const source = repoCheckoutPath(repo.dir)
+    const target = worktreeRepoPath(runId, repo.dir)
+    const branch = ref.branch ?? `shuttle/${runId}/${repo.dir}`
 
     const checkedOut = await this.execWithTimeout(
       checkoutRefScript({
@@ -402,7 +433,7 @@ export class ContainerWorkspace implements Workspace {
 
     if (checkedOut.exitCode !== 0) {
       throw new Error(
-        `Could not check out ${ref.sha} of ${repo.name}: ${orElse(checkedOut.stderr.trim(), `exit ${checkedOut.exitCode}`)}`,
+        `Could not check out ${ref.sha} of ${repo.label}: ${orElse(checkedOut.stderr.trim(), `exit ${checkedOut.exitCode}`)}`,
       )
     }
 

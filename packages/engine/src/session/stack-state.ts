@@ -1,5 +1,6 @@
 import { Predicate } from 'effect'
 
+import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
 import { asJson, isJsonObject, type JsonObject, type JsonValue } from '@swirls/looms/core'
 
 import { jsonObject } from '../json'
@@ -53,10 +54,7 @@ export interface PendingPrPublish {
 }
 
 export interface StackSessionSlice {
-  readonly repos: readonly {
-    readonly name: string
-    readonly fullName: string
-  }[]
+  readonly repos: readonly RepoRef[]
   readonly pendingPrPublish: PendingPrPublish | null
   readonly stacks: SessionStacks
   readonly discardedPrApprovalId: string | null
@@ -68,9 +66,9 @@ export interface StackSessionSlice {
   readonly proposedPrApprovalId?: string | null
 }
 
-/** Stack 1 keeps the bare repo name so sessions from before multi-stack still resolve. */
-export function stackKey(repoName: string, stackId: number): string {
-  return stackId === 1 ? repoName : `${repoName}#${stackId}`
+/** A stack's key: the repository's id, and `#<stack>` for every stack after the first. */
+export function stackKey(repoId: string, stackId: number): string {
+  return stackId === 1 ? repoId : `${repoId}#${stackId}`
 }
 
 /** True for a string that is neither missing nor empty. */
@@ -78,12 +76,18 @@ function isPresent(value: string | undefined | null): value is string {
   return value !== undefined && value !== null && value !== ''
 }
 
-function repoNameFrom(value: string | null | undefined): string | null {
+/** `owner/name` of a repository on GitHub; undefined for none or one that is not. */
+function githubNameOf(repo: RepoRef | undefined): string | undefined {
+  return repo === undefined ? undefined : (githubFullName(repo) ?? undefined)
+}
+
+/** The id of the session's repository a proposal names, by id, directory or GitHub name. */
+function repoIdFrom(repos: readonly RepoRef[], value: string | null | undefined): string | null {
   if (!isPresent(value)) {
     return null
   }
 
-  return value.includes('/') ? (value.split('/')[1] ?? value) : value
+  return findRepo(repos, value)?.id ?? value
 }
 
 function stackIdFrom(value: JsonValue | undefined): number {
@@ -135,8 +139,8 @@ export function withPrProposal<S extends StackSessionSlice>(
   }
 
   const repoName =
-    repoNameFrom(Predicate.isString(proposal.repo) ? proposal.repo : null) ??
-    state.repos[0]?.name ??
+    repoIdFrom(state.repos, Predicate.isString(proposal.repo) ? proposal.repo : null) ??
+    state.repos[0]?.id ??
     null
 
   const layer = Predicate.isNumber(proposal.layer) ? proposal.layer : null
@@ -147,7 +151,7 @@ export function withPrProposal<S extends StackSessionSlice>(
       ? stackContextForLayer(
           state.stacks[stackKey(repoName, stackId)],
           layer,
-          state.repos.find((repo) => repo.name === repoName)?.fullName ?? repoName,
+          githubNameOf(state.repos.find((repo) => repo.id === repoName)) ?? repoName,
         )
       : { parentPull: null, restacks: [] }
 

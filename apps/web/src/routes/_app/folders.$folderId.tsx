@@ -95,7 +95,16 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
   const hiddenRepos = folder.repos.length - repos.length
   const hasRepos = folder.repos.length > 0
   const wide = useMediaQuery('(min-width: 1024px)')
-  const repoNames = useMemo(() => folder.repos.map((repo) => repo.fullName), [folder.repos])
+  // The pull request inbox lists GitHub's pull requests, by `owner/name`.
+
+  const repoNames = useMemo(
+    () =>
+      folder.repos.flatMap((repo) =>
+        repo.origin.kind === 'github' ? [`${repo.origin.owner}/${repo.origin.name}`] : [],
+      ),
+    [folder.repos],
+  )
+
   const pullInbox = usePullInbox(folder.folderId, repoNames)
 
   const startSession = useMutation({
@@ -138,9 +147,9 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
     }
   }
 
-  function unlink(fullName: string) {
+  function unlink(repoId: string) {
     startSession.reset()
-    unlinkRepo.mutate({ folderId: folder.folderId, fullName })
+    unlinkRepo.mutate({ folderId: folder.folderId, repoId })
   }
 
   return (
@@ -165,9 +174,9 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {repos.map((repo) => (
                 <RepoChip
-                  key={repo.fullName}
+                  key={repo.id}
                   repo={repo}
-                  onRemove={folder.archived ? undefined : () => unlink(repo.fullName)}
+                  onRemove={folder.archived ? undefined : () => unlink(repo.id)}
                 />
               ))}
               {hiddenRepos > 0 ? (

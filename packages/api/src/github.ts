@@ -1,7 +1,8 @@
 import { oc } from '@orpc/contract'
 import { z } from 'zod'
 
-import { GithubInstallation, LinkedRepo } from './workspace'
+import { RepoRefZ } from './repo-ref'
+import { GithubInstallation } from './workspace'
 
 /**
  * A GitHub account (a user or an organization) the GitHub App is installed on, as the signed-in
@@ -53,7 +54,7 @@ export const githubContract = {
   repos: oc
     .route({ method: 'GET', path: '/github/repos' })
     .input(z.object({ q: z.string().optional() }))
-    .output(z.object({ repos: z.array(LinkedRepo), note: z.string().optional() })),
+    .output(z.object({ repos: z.array(RepoRefZ), note: z.string().optional() })),
 
   /** The GitHub accounts the organization is connected to, and those the person could connect. */
   access: oc.route({ method: 'GET', path: '/github/access' }).output(GithubAccess),

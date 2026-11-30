@@ -12,14 +12,14 @@ import { forbidden } from './base'
 export async function admitPersonStart(
   env: ShuttleEnv,
   actor: Actor,
-  repos: readonly { readonly fullName: string }[],
+  repos: readonly { readonly id: string }[],
 ): Promise<void> {
   try {
     await admitSessionStart(resolveHost(workerHost(env)).ports.sessionStart, {
       kind: 'person',
       orgId: actor.orgId,
       acting: { kind: 'person', actor },
-      repos: repos.map((repo) => repo.fullName),
+      repos: repos.map((repo) => repo.id),
     })
   } catch (cause) {
     throw cause instanceof SessionStartRefusedError ? forbidden(cause.reason) : cause

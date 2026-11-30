@@ -1,4 +1,4 @@
-import type { LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput, JsonValue, RunState, RunStatusSnapshot } from '@swirls/looms/core'
 
 import type { CredentialPayload, CredentialSummary } from './credentials/store'
@@ -74,7 +74,7 @@ export interface LoomsRunStub {
   ): Promise<{ sandboxName: string | null; moved: SessionMove | null }>
   placeSandboxLater(placement: SandboxPlacement | null): Promise<{ ok: true }>
   getSandboxMoves(): Promise<{ pending: PendingPlacement | null; last: SessionMove | null }>
-  getSessionRepos(): Promise<readonly LinkedSandboxRepo[]>
+  getSessionRepos(): Promise<readonly RepoRef[]>
   getDigestSource(): Promise<DigestSource>
   getSessionStacks(): Promise<SessionStacks>
   getSessionActivitySnapshot(): Promise<{ activity: SessionActivity; tail: number } | null>

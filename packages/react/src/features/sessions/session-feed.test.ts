@@ -52,6 +52,27 @@ describe('session feed', () => {
 
   test('keeps the repositories the session started with', () => {
     const repo = {
+      id: 'repo_1',
+      dir: 'docs',
+      label: 'Docs',
+      defaultBranch: 'main',
+      private: true,
+      origin: { kind: 'store' as const },
+      store: { repoName: 'tenant/docs' },
+      hostRef: null,
+    }
+
+    const feed = fold([
+      event('runtime.thread.started', { input: { goal: 'Ship it', repos: [repo] } }),
+      // A worker's thread starts with its own input, which names no repositories.
+      event('runtime.thread.started', { input: { goal: 'Do a part' } }, 'thr_worker'),
+    ])
+
+    expect(feed.repos).toEqual([repo])
+  })
+
+  test('reads the repositories of a session an earlier release started', () => {
+    const repo = {
       installationId: 7,
       owner: 'acme',
       name: 'api',
@@ -62,11 +83,11 @@ describe('session feed', () => {
 
     const feed = fold([
       event('runtime.thread.started', { input: { goal: 'Ship it', repos: [repo] } }),
-      // A worker's thread starts with its own input, which names no repositories.
-      event('runtime.thread.started', { input: { goal: 'Do a part' } }, 'thr_worker'),
     ])
 
-    expect(feed.repos).toEqual([repo])
+    expect(feed.repos).toMatchObject([
+      { id: 'github-acme--api', dir: 'api', label: 'acme/api', origin: { kind: 'github' } },
+    ])
   })
 
   test('has no repositories when the start names none, or names them badly', () => {

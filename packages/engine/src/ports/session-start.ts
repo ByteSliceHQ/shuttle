@@ -21,7 +21,10 @@ export interface SessionStartRequest {
   readonly orgId: string
   /** Who the session is for. Null when nobody asked, as for an automatic review. */
   readonly acting: ActingFor | null
-  /** Full names of the repositories the session will work in. */
+  /**
+   * The repositories the session will work in, by `RepoRef` id. A review Shuttle opens by itself
+   * names its pull request's repository as `owner/name`.
+   */
   readonly repos: readonly string[]
   /** What a host attached to its own start, as it gave it. Absent for every other kind. */
   readonly metadata?: Readonly<Record<string, string>>

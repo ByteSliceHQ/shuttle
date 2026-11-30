@@ -102,7 +102,7 @@ export function createConductorAgent(
     // between turns: the developer edits the team from the agent picker mid-session.
     resolveTools: async ({ input }) => [
       ...delegateTools(await sessionTeam(env, runId, storage), { worker }),
-      ...(hasLinkedRepos(input) ? [stackLayer, proposePullRequest] : []),
+      ...(hasRepos(input) ? [stackLayer, proposePullRequest] : []),
     ],
   })
 }
@@ -239,6 +239,6 @@ export function delegateTools(
 }
 
 /** Conductors spawned before `repos` was part of the input keep the PR tools. */
-function hasLinkedRepos(input: { readonly repos?: readonly string[] }): boolean {
+function hasRepos(input: { readonly repos?: readonly string[] }): boolean {
   return !Array.isArray(input.repos) || input.repos.length > 0
 }

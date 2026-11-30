@@ -3,19 +3,12 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { CommitChangesetInput } from '@shuttle/git/github/git-data'
 import type { PullSummary } from '@shuttle/git/github/pulls'
 import { createStackGitFixture, type StackGitFixture } from '@shuttle/sandbox/stack-git-fixture'
-import type { LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
 
+import { githubRepo } from '../testing/repos'
 import { mirrorRepoStack, type MirrorGitHub, type MirrorInput } from './mirror-stack'
 import { stackKey, type SessionStacks } from './stack-state'
 
-const repo: LinkedSandboxRepo = {
-  installationId: 1,
-  owner: 'acme',
-  name: 'glue',
-  fullName: 'acme/glue',
-  defaultBranch: 'main',
-  private: false,
-}
+const repo = githubRepo('acme', 'glue', { id: 'r1', private: false })
 
 type Tree = Readonly<Record<string, string>>
 
@@ -31,8 +24,8 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
     const pull = pulls.get(number)!
 
     return {
-      installationId: repo.installationId,
-      fullName: repo.fullName,
+      installationId: 1,
+      fullName: 'acme/glue',
       number,
       title: pull.title,
       body: '',
@@ -148,7 +141,7 @@ describe('mirrorRepoStack', () => {
         stacks,
       )
 
-      stacks = { ...stacks, [stackKey(repo.name, result.stackId)]: result.stack }
+      stacks = { ...stacks, [stackKey(repo.id, result.stackId)]: result.stack }
       return result
     }
 
@@ -168,7 +161,7 @@ describe('mirrorRepoStack', () => {
     write('a.txt', 'a\n')
     const first = await publish()
 
-    await ops.newLayer(runId, repo.name, 'main')
+    await ops.newLayer(runId, repo.dir, 'main')
     write('b.txt', 'b\n')
     const second = await publish()
 
@@ -180,7 +173,7 @@ describe('mirrorRepoStack', () => {
       [2, 2, 'opened'],
     ])
 
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
     const standalone = await publish({ stackId: 2, layer: 1 })
 
@@ -208,9 +201,9 @@ describe('mirrorRepoStack', () => {
     })
 
     expect(calls.filter((call) => call.startsWith('stack'))).toEqual(['stack 1,2'])
-    expect(Object.keys(stacks()).toSorted()).toEqual(['glue', 'glue#2'])
-    expect(stacks()['glue']!.native).toEqual({ number: 1, url: 'stack/1' })
-    expect(stacks()['glue#2']!.native).toBeNull()
+    expect(Object.keys(stacks()).toSorted()).toEqual(['r1', 'r1#2'])
+    expect(stacks()['r1']!.native).toEqual({ number: 1, url: 'stack/1' })
+    expect(stacks()['r1#2']!.native).toBeNull()
   })
 
   test('editing a lower layer republishes it and cascades onto the new remote commit', async () => {
@@ -218,15 +211,15 @@ describe('mirrorRepoStack', () => {
 
     write('a.txt', 'a\n')
     await publish()
-    await ops.newLayer(runId, repo.name, 'main')
+    await ops.newLayer(runId, repo.dir, 'main')
     write('b.txt', 'b\n')
     await publish()
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
     await publish()
 
     calls.length = 0
-    await ops.checkoutLayer(runId, repo.name, { stack: 1, layer: 1 }, 'main')
+    await ops.checkoutLayer(runId, repo.dir, { stack: 1, layer: 1 }, 'main')
     write('a.txt', 'a fixed\n')
     const result = await publish({ stackId: 1, layer: 1 })
 
@@ -249,7 +242,7 @@ describe('mirrorRepoStack', () => {
     const { ops, runId, write, publish, pullBase } = setup()
 
     write('a.txt', 'a\n')
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
 
     const result = await publish({ stackId: 1, layer: 1 })
@@ -294,6 +287,6 @@ describe('mirrorRepoStack', () => {
       message = error instanceof Error ? error.message : ''
     }
 
-    expect(message).toContain('Stack 4 does not exist in glue')
+    expect(message).toContain('Stack 4 does not exist in acme/glue')
   })
 })

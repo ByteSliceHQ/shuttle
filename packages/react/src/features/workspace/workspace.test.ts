@@ -72,7 +72,8 @@ describe('workspaceTree reducer', () => {
     )
 
     expect(state.folderOrder).toEqual(['f1'])
-    expect(state.folders.f1?.repos[0]?.fullName).toBe('byteslicehq/shuttle')
+    // Linked by an earlier release, in the record it used, and read as a `RepoRef`.
+    expect(state.folders.f1?.repos[0]?.label).toBe('byteslicehq/shuttle')
     expect(state.sessions.s1?.activity).toBe('needs_input')
     expect(state.sessions.s1?.status).toBe('running')
 

@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
-import type { LinkedRepo } from '@shuttle/core/workspace'
+import { githubOrigin, repoDirOf, type RepoRef } from '@shuttle/core/repo-ref'
 
+import type { RepoAccessLevel } from '../access'
 import type { GitEnv } from '../env'
 
 interface CachedToken {
@@ -9,7 +10,44 @@ interface CachedToken {
   readonly expiresAt: number
 }
 
-const installationTokens = new Map<number, CachedToken>()
+/**
+ * Tokens minted from Shuttle's own App key, by installation for installation-level calls and by
+ * installation, repository and access for repository calls. A key never covers two repositories
+ * or two accesses.
+ */
+const installationTokens = new Map<string, CachedToken>()
+
+/** A repository on GitHub as the calls that reach it name it: the run asking, and the repository. */
+export interface GithubTarget {
+  readonly runId: string
+  readonly repo: RepoRef
+}
+
+/** What a GitHub call needs of a repository: where it is, and the installation it is reached through. */
+export interface GithubCoordinates {
+  readonly owner: string
+  readonly name: string
+  /** `owner/name`. */
+  readonly fullName: string
+  /** The App installation, or 0 when the host did not say. */
+  readonly installationId: number
+}
+
+/** Where `repo` is on GitHub. Throws for a repository that is not on GitHub. */
+export function githubCoordinates(repo: RepoRef): GithubCoordinates {
+  const origin = githubOrigin(repo)
+
+  if (origin === null) {
+    throw new Error(`${repo.label} is not a GitHub repository`)
+  }
+
+  return {
+    owner: origin.owner,
+    name: origin.name,
+    fullName: `${origin.owner}/${origin.name}`,
+    installationId: origin.installationId ?? 0,
+  }
+}
 
 export interface GithubAccount {
   readonly login: string
@@ -214,14 +252,14 @@ export async function githubGraphql<T>(
   env: GitEnv,
   query: string,
   variables: GraphqlVariables,
-  installationId: number,
+  target: GithubTarget,
   schema: z.ZodType<T>,
 ): Promise<T> {
   try {
     return await githubGraphqlWithToken(
       query,
       variables,
-      await getInstallationToken(env, installationId),
+      await getRepoToken(env, target, 'read'),
       schema,
     )
   } catch (cause) {
@@ -240,20 +278,44 @@ const InstallationTokenSchema = z.object({
   expires_at: z.string().optional(),
 })
 
-export async function getInstallationToken(env: GitEnv, installationId: number): Promise<string> {
-  if (env.GIT_ACCESS !== undefined) {
-    return env.GIT_ACCESS.installationToken(installationId)
-  }
+/** What a token minted from the App key is narrowed to. */
+type MintScope =
+  | { readonly kind: 'installation' }
+  | { readonly kind: 'repository'; readonly repositoryId: string | null; readonly name: string }
 
-  const cached = installationTokens.get(installationId)
+async function mintInstallationToken(
+  env: GitEnv,
+  installationId: number,
+  scope: MintScope,
+  cacheKey: string,
+): Promise<string> {
+  const cached = installationTokens.get(cacheKey)
 
   if (cached && cached.expiresAt > Date.now() + 5 * 60_000) {
     return cached.token
   }
 
-  const response = await githubFetch(env, `/app/installations/${installationId}/access_tokens`, {
-    method: 'POST',
-  })
+  const narrowed =
+    scope.kind === 'installation'
+      ? undefined
+      : JSON.stringify(
+          scope.repositoryId === null
+            ? { repositories: [scope.name] }
+            : { repository_ids: [Number(scope.repositoryId)] },
+        )
+
+  const init: RequestInit = { method: 'POST' }
+
+  if (narrowed !== undefined) {
+    init.body = narrowed
+    init.headers = { 'Content-Type': 'application/json' }
+  }
+
+  const response = await githubFetch(
+    env,
+    `/app/installations/${installationId}/access_tokens`,
+    init,
+  )
 
   if (!response.ok) {
     throw new Error(`Failed to mint installation token: ${response.status}`)
@@ -270,12 +332,59 @@ export async function getInstallationToken(env: GitEnv, installationId: number):
     throw new Error('Installation token response missing token or expires_at')
   }
 
-  installationTokens.set(installationId, {
+  installationTokens.set(cacheKey, {
     token: body.token,
     expiresAt: Date.parse(body.expires_at),
   })
 
   return body.token
+}
+
+/**
+ * A token for one GitHub repository at one access: from the host's `GIT_ACCESS` when it supplies
+ * one, else minted from Shuttle's own App, narrowed to the repository.
+ */
+export async function getRepoToken(
+  env: GitEnv,
+  target: GithubTarget,
+  access: RepoAccessLevel,
+): Promise<string> {
+  const origin = githubOrigin(target.repo)
+
+  if (origin === null) {
+    throw new Error(`${target.repo.label} is not a GitHub repository`)
+  }
+
+  if (env.GIT_ACCESS !== undefined) {
+    return env.GIT_ACCESS.repoToken({ runId: target.runId, repo: target.repo, access })
+  }
+
+  if (origin.installationId === null) {
+    throw new Error(`${target.repo.label} names no GitHub App installation to reach it through`)
+  }
+
+  return mintInstallationToken(
+    env,
+    origin.installationId,
+    { kind: 'repository', repositoryId: origin.repositoryId, name: origin.name },
+    `${origin.installationId}:${origin.repositoryId ?? `${origin.owner}/${origin.name}`}:${access}`,
+  )
+}
+
+/**
+ * A token for an installation's own calls, such as listing its repositories: Shuttle's own app
+ * only. A host's `GIT_ACCESS` answers it only when it supplies `installationToken`.
+ */
+export async function getInstallationToken(env: GitEnv, installationId: number): Promise<string> {
+  if (env.GIT_ACCESS !== undefined) {
+    if (env.GIT_ACCESS.installationToken === undefined) {
+      throw new Error('this host does not hand out installation tokens')
+    }
+
+    return env.GIT_ACCESS.installationToken(installationId)
+  }
+
+  return mintInstallationToken(env, installationId, { kind: 'installation' }, `${installationId}`)
 }
 
 const InstallationSchema = z.object({
@@ -323,6 +432,7 @@ const InstallationReposSchema = z.object({
   repositories: z
     .array(
       z.object({
+        id: z.number(),
         name: z.string(),
         full_name: z.string(),
         private: z.boolean(),
@@ -333,12 +443,16 @@ const InstallationReposSchema = z.object({
     .optional(),
 })
 
+/**
+ * Every repository an installation reaches, as Shuttle's own app links them: id
+ * `github-<GitHub's numeric id>`, directory from the name, no store yet.
+ */
 export async function listInstallationRepos(
   env: GitEnv,
   installationId: number,
-): Promise<LinkedRepo[]> {
+): Promise<RepoRef[]> {
   const token = await getInstallationToken(env, installationId)
-  const repos: LinkedRepo[] = []
+  const repos: RepoRef[] = []
   let page = 1
 
   while (page <= 10) {
@@ -357,13 +471,23 @@ export async function listInstallationRepos(
     const batch = body.repositories ?? []
 
     for (const repo of batch) {
+      const owner = repo.owner?.login ?? repo.full_name.split('/')[0] ?? ''
+
       repos.push({
-        installationId,
-        owner: repo.owner?.login ?? repo.full_name.split('/')[0] ?? '',
-        name: repo.name,
-        fullName: repo.full_name,
+        id: `github-${repo.id}`,
+        dir: repoDirOf(repo.name),
+        label: repo.full_name,
         defaultBranch: repo.default_branch ?? 'main',
         private: repo.private,
+        origin: {
+          kind: 'github',
+          owner,
+          name: repo.name,
+          repositoryId: String(repo.id),
+          installationId,
+        },
+        store: null,
+        hostRef: null,
       })
     }
 
@@ -379,11 +503,12 @@ export async function listInstallationRepos(
 
 export async function fetchRepoTarball(
   env: GitEnv,
-  repo: LinkedRepo,
+  github: GithubTarget,
   ref?: string,
 ): Promise<ArrayBuffer> {
-  const token = await getInstallationToken(env, repo.installationId)
-  const target = ref ?? repo.defaultBranch
+  const repo = githubCoordinates(github.repo)
+  const token = await getRepoToken(env, github, 'read')
+  const target = ref ?? github.repo.defaultBranch
 
   const response = await githubFetch(
     env,
@@ -402,8 +527,13 @@ export async function fetchRepoTarball(
 export const ShaBodySchema = z.object({ sha: z.string().optional() })
 
 /** Resolve the commit SHA for a branch or tag. */
-export async function resolveRefSha(env: GitEnv, repo: LinkedRepo, ref: string): Promise<string> {
-  const token = await getInstallationToken(env, repo.installationId)
+export async function resolveRefSha(
+  env: GitEnv,
+  github: GithubTarget,
+  ref: string,
+): Promise<string> {
+  const repo = githubCoordinates(github.repo)
+  const token = await getRepoToken(env, github, 'read')
   const encoded = encodeURIComponent(ref)
 
   const response = await githubFetch(env, `/repos/${repo.owner}/${repo.name}/commits/${encoded}`, {

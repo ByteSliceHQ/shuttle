@@ -25,6 +25,7 @@ const actor: Actor = {
   email: 'ada@example.com',
 }
 
+/** A repository as a release before `RepoRef` linked it. */
 const REPO = {
   installationId: 42,
   owner: 'acme',
@@ -32,6 +33,18 @@ const REPO = {
   fullName: 'acme/glue',
   defaultBranch: 'main',
   private: false,
+}
+
+/** That link read as a `RepoRef`. */
+const LINKED = {
+  id: 'github-acme--glue',
+  dir: 'glue',
+  label: 'acme/glue',
+  defaultBranch: 'main',
+  private: false,
+  origin: { kind: 'github', owner: 'acme', name: 'glue', repositoryId: null, installationId: 42 },
+  store: null,
+  hostRef: null,
 }
 
 function event(
@@ -341,7 +354,7 @@ describe('workspace routes', () => {
     expect(signals[0]?.runId).toBe('o-org1-member-user1-shuttle-workspace')
 
     expect(signals[0]?.events[0]).toMatchObject({
-      payload: { runId, folderId: 'f1', goal: 'Fix the build', ownerId: 'user1', repos: [REPO] },
+      payload: { runId, folderId: 'f1', goal: 'Fix the build', ownerId: 'user1', repos: [LINKED] },
     })
   })
 
@@ -367,14 +380,14 @@ describe('workspace routes', () => {
     const { env, signals } = fakeRuns({ workspaceTree: tree })
 
     const response = await send(env, 'DELETE', '/workspace/folders/f1/repos', {
-      fullName: 'acme/glue',
+      repoId: 'github-acme--glue',
     })
 
     expect(response?.status).toBe(200)
 
     expect(await response?.json()).toEqual({
       folderId: 'f1',
-      fullName: 'acme/glue',
+      repoId: 'github-acme--glue',
       unlinked: true,
     })
 
@@ -385,7 +398,7 @@ describe('workspace routes', () => {
     ])
 
     expect(signals[0]?.events[0]).toMatchObject({
-      payload: { folderId: 'f1', fullName: 'acme/glue' },
+      payload: { folderId: 'f1', repoId: 'github-acme--glue' },
     })
   })
 
@@ -445,8 +458,14 @@ describe('workspace routes', () => {
         runId,
         goal: 'Review acme/glue#8',
         definitionName: 'review',
-        repos: [REPO],
-        pull: { fullName: 'acme/glue', number: 8, headSha: 'aaa', baseSha: 'bbb' },
+        repos: [LINKED],
+        pull: {
+          repo: 'github-acme--glue',
+          fullName: 'acme/glue',
+          number: 8,
+          headSha: 'aaa',
+          baseSha: 'bbb',
+        },
       },
     })
 

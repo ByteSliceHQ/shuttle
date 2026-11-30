@@ -34,6 +34,7 @@ export function MyCustomADE() {
 | `@swirls/shuttle/api`             | The backend's HTTP API as a zod contract                 |
 | `@swirls/shuttle/core/workspace`  | The workspace run's events and schemas                   |
 | `@swirls/shuttle/core/pulls`      | The pulls run's events and schemas                       |
+| `@swirls/shuttle/core/repo-ref`   | `RepoRef`, the one repository record, and its decoders   |
 | `@swirls/shuttle/engine`          | Host ports, headless sessions, the API in modules        |
 | `@swirls/shuttle/engine/worker`   | The Durable Objects a host's Worker binds                |
 

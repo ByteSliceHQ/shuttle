@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { githubRepo } from '../testing/repos'
 import { publishedRepositories, publishQuestion } from './prepare-pr-publish-gate'
 
 describe('publishQuestion', () => {
@@ -19,10 +20,7 @@ describe('publishQuestion', () => {
 })
 
 describe('publishedRepositories', () => {
-  const linked = [
-    { name: 'shop', fullName: 'acme/shop' },
-    { name: 'docs', fullName: 'acme/docs' },
-  ]
+  const linked = [githubRepo('acme', 'shop'), githubRepo('acme', 'docs')]
 
   test("is the proposing layer's repository when the proposal names one", () => {
     expect(publishedRepositories(linked, 'shop', ['docs'])).toEqual(['acme/shop'])

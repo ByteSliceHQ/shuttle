@@ -15,7 +15,6 @@ import {
 import { ContainerWorkspace } from '../container-workspace'
 import type { SandboxEnv } from '../env'
 import type { HostOutput, SandboxHost } from '../host'
-import { orgOfSandbox } from '../names'
 import { previewUnavailableResponse } from '../preview-proxy'
 import { terminalInput } from '../terminal-input'
 import { nonEmpty } from '../text'
@@ -246,11 +245,7 @@ class LocalMachine implements SandboxMachine {
   }
 
   async workspace(): Promise<Workspace> {
-    this.containerWs ??= new ContainerWorkspace(
-      () => this.host(),
-      this.env,
-      orgOfSandbox(this.name),
-    )
+    this.containerWs ??= new ContainerWorkspace(() => this.host(), this.env)
 
     return this.containerWs
   }

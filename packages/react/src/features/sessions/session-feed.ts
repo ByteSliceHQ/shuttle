@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { LinkedRepo } from '@shuttle/api'
+import { readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import {
   isJsonObject,
   type JsonObject,
@@ -234,7 +234,7 @@ export interface SessionFeed {
    * The repositories the session started with: its folder's, as they were then. Linking or
    * unlinking on the folder since has not changed them.
    */
-  readonly repos: readonly LinkedRepo[]
+  readonly repos: readonly RepoRef[]
   /** PRs this session opened (from shuttle.pr.published). */
   readonly publishedPulls: readonly PublishedPull[]
   /** Inline review comments drafted during a review session. */
@@ -618,13 +618,18 @@ function withSharedMedia(
   }
 }
 
-const StartingRepos = z.array(LinkedRepo)
+/**
+ * The repositories a session's start names, as `RepoRef`s: a start an earlier release recorded
+ * names them in the shape it used. A start that names none, or one it cannot read, has none.
+ */
+function startingReposOf(value: JsonValue | undefined): readonly RepoRef[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
 
-/** The repositories a session's start names. A start that names none, or names them badly, has none. */
-function startingReposOf(value: JsonValue | undefined): readonly LinkedRepo[] {
-  const parsed = StartingRepos.safeParse(value)
+  const repos = value.map((entry) => readRepoRef(entry))
 
-  return parsed.success ? parsed.data : []
+  return repos.every((repo) => repo !== null) ? repos : []
 }
 
 function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {

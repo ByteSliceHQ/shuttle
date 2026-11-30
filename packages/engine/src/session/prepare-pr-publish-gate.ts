@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
+import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 
@@ -79,7 +80,7 @@ export function createPreparePrPublishGateEffect(
       const repoArg = isPresent(input.repo) ? input.repo : (input.repos[0] ?? '')
 
       const linked =
-        binding?.repos.find((repo) => repo.name === repoArg || repo.fullName === repoArg) ??
+        (repoArg === '' ? undefined : findRepo(binding?.repos ?? [], repoArg)) ??
         binding?.repos[0] ??
         null
 
@@ -90,13 +91,8 @@ export function createPreparePrPublishGateEffect(
       let title = input.title.trim()
       let body = input.body
 
-      let repoName: string | null =
-        linked?.name ??
-        (repoArg !== ''
-          ? repoArg.includes('/')
-            ? (repoArg.split('/')[1] ?? repoArg)
-            : repoArg
-          : null)
+      // The repository's id, which its stacks are kept under.
+      let repoName: string | null = linked?.id ?? (repoArg !== '' ? repoArg : null)
 
       if (binding && linked) {
         const sandbox = sandboxStub(
@@ -105,10 +101,10 @@ export function createPreparePrPublishGateEffect(
         )
 
         await prepareSessionSandbox(env, storage, ctx.runId, binding)
-        const status = await sandbox.stackStatus(ctx.runId, linked.name, linked.defaultBranch)
+        const status = await sandbox.stackStatus(ctx.runId, linked.dir, linked.defaultBranch)
         stackId = status.currentStack
         layer = status.currentLayer
-        repoName = linked.name
+        repoName = linked.id
 
         const current = status.layers.find((entry) => entry.layer === status.currentLayer)
 
@@ -128,7 +124,7 @@ export function createPreparePrPublishGateEffect(
               : current?.parentBranch
 
           const written = isPresent(base)
-            ? await describeCommits(sandbox, worktreeRepoPath(ctx.runId, linked.name), base).catch(
+            ? await describeCommits(sandbox, worktreeRepoPath(ctx.runId, linked.dir), base).catch(
                 () => null,
               )
             : null
@@ -147,7 +143,7 @@ export function createPreparePrPublishGateEffect(
           ? stackContextForLayer(
               stacks[stackKey(repoName, stackId)],
               layer,
-              linked?.fullName ?? repoName,
+              shownName(linked) ?? repoName,
             )
           : { parentPull: null, restacks: [] as const }
 
@@ -161,7 +157,7 @@ export function createPreparePrPublishGateEffect(
           : null
 
       const existingPullLabel =
-        existingPull === null ? '' : `${linked?.fullName ?? repoName}#${existingPull.number}`
+        existingPull === null ? '' : `${shownName(linked) ?? repoName}#${existingPull.number}`
 
       const question = publishQuestion(existingPullLabel === '' ? null : existingPullLabel)
 
@@ -283,24 +279,28 @@ export function createPreparePrPublishGateEffect(
   })
 }
 
+/** How a repository is named to people: `owner/name` on GitHub, else its label. */
+function shownName(repo: RepoRef | null | undefined): string | undefined {
+  return repo === null || repo === undefined ? undefined : (githubFullName(repo) ?? repo.label)
+}
+
 /**
- * The repositories a publish would push to, as `owner/name`: the proposing layer's, else the ones
- * the proposal names, else every repository linked to the session. A name the session has no
- * repository for is kept as it was given.
+ * The repositories a publish would push to, as people name them (`owner/name` on GitHub): the
+ * proposing layer's, else the ones the proposal names, else every repository of the session. A
+ * name the session has no repository for is kept as it was given.
  */
 export function publishedRepositories(
-  linked: readonly { readonly name: string; readonly fullName: string }[],
+  linked: readonly RepoRef[],
   repo: string | null,
   repos: readonly string[],
 ): string[] {
-  const fullNameOf = (name: string) =>
-    linked.find((entry) => entry.name === name || entry.fullName === name)?.fullName ?? name
+  const nameOf = (name: string) => shownName(findRepo(linked, name)) ?? name
 
   if (isPresent(repo)) {
-    return [fullNameOf(repo)]
+    return [nameOf(repo)]
   }
 
-  return repos.length > 0 ? repos.map(fullNameOf) : linked.map((entry) => entry.fullName)
+  return repos.length > 0 ? repos.map(nameOf) : linked.map((entry) => shownName(entry) ?? entry.id)
 }
 
 /**

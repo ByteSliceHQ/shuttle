@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { githubRepo } from '../testing/repos'
 import {
   stackKey,
   withPrProposal,
@@ -9,7 +10,7 @@ import {
 } from './stack-state'
 
 const baseState: StackSessionSlice = {
-  repos: [{ name: 'glue', fullName: 'ByteSliceHQ/glue' }],
+  repos: [githubRepo('ByteSliceHQ', 'glue')],
   pendingPrPublish: null,
   stacks: {
     glue: {

@@ -93,5 +93,5 @@ export type {
   WorkspaceSession,
   WorkspaceState,
 } from './thread'
-export type { LinkedRepo, SessionActivity, ArtifactTabKind } from './scope'
+export type { RepoRef, SessionActivity, ArtifactTabKind } from './scope'
 export type { ArtifactTab, SessionTabSet, SessionTabsState } from './projections'

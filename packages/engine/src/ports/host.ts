@@ -1,4 +1,6 @@
 import type { GitAccess } from '@shuttle/git/access'
+import { keyCodeStorageAccess, type CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
@@ -26,8 +28,21 @@ export interface HostPorts {
   readonly credentials: CredentialPort
   /** How long an approval waits, and whether the host decides it. Standalone: a person, forever. */
   readonly approvals: ApprovalPolicy
-  /** GitHub access. Standalone: Shuttle's own GitHub App, from `env`. */
+  /**
+   * GitHub access, by repository and access. Standalone: Shuttle's own GitHub App, from `env`,
+   * narrowed to the repository.
+   */
   readonly git: GitAccess | null
+  /**
+   * Code Storage tokens for a repository's `store`, by purpose. Standalone: signed with
+   * `PIERRE_ORG` and `PIERRE_PRIVATE_KEY` when both are set (`keyCodeStorageAccess`).
+   */
+  readonly codeStorage?: CodeStorageAccess | null
+  /**
+   * Where a sandbox with no machine reads a repository's files from. Standalone: GitHub through
+   * `git`, a store through `codeStorage` (`defaultSnapshotSource`).
+   */
+  readonly snapshots?: RepoSnapshotSource | null
   /** Who is in an organization, for sharing a session. Standalone: supplied by the app. */
   readonly people: PeoplePort
   /** Where preview keys are kept. Without one, sessions have no previews. */
@@ -66,7 +81,10 @@ export function projectorsFor(
 }
 
 export interface ResolvedHost {
-  /** `host.env`, with the host's Git access in place when it supplied one. */
+  /**
+   * `host.env`, with the host's Git access, Code Storage access and snapshot source in place
+   * (`GIT_ACCESS`, `CODE_STORAGE`, `SNAPSHOT_SOURCE`) when it supplied them.
+   */
   readonly env: EngineEnv
   readonly ports: HostPorts
   /** The host's id format, when it gave one. */
@@ -78,14 +96,35 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
   const supplied = host.ports ?? {}
   const git = supplied.git ?? null
 
+  // Only what the host supplied goes into `env`: what it left out, the code that reads `env`
+  // fills in with Shuttle's own (`codeStorageAccessOf`, `defaultSnapshotSource`).
+  let env: EngineEnv = host.env
+
+  if (git !== null) {
+    env = { ...env, GIT_ACCESS: git }
+  }
+
+  if (supplied.codeStorage !== undefined && supplied.codeStorage !== null) {
+    env = { ...env, CODE_STORAGE: supplied.codeStorage }
+  }
+
+  if (supplied.snapshots !== undefined && supplied.snapshots !== null) {
+    env = { ...env, SNAPSHOT_SOURCE: supplied.snapshots }
+  }
+
+  const codeStorage = supplied.codeStorage ?? keyCodeStorageAccess(host.env)
+  const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
+
   return {
-    env: git === null ? host.env : { ...host.env, GIT_ACCESS: git },
+    env,
     ports: {
       identity: supplied.identity ?? noIdentity,
       sessionStart: supplied.sessionStart ?? openSessionStart,
       credentials: supplied.credentials ?? sponsorCredentials,
       approvals: supplied.approvals ?? neverExpire,
       git,
+      codeStorage,
+      snapshots,
       people: supplied.people ?? noPeople,
       previews: supplied.previews ?? null,
     },

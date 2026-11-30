@@ -10,7 +10,6 @@ import {
 import { daytonaHost } from '../daytona-host'
 import type { SandboxEnv } from '../env'
 import type { SandboxHost } from '../host'
-import { orgOfSandbox } from '../names'
 import { previewUnavailableResponse } from '../preview-proxy'
 import type { Workspace } from '../workspace'
 import type { SandboxMachine, SandboxProvider } from './types'
@@ -102,11 +101,7 @@ class DaytonaMachine implements SandboxMachine {
   }
 
   async workspace(): Promise<Workspace> {
-    this.containerWs ??= new ContainerWorkspace(
-      () => this.host(),
-      this.env,
-      orgOfSandbox(this.name),
-    )
+    this.containerWs ??= new ContainerWorkspace(() => this.host(), this.env)
 
     return this.containerWs
   }
