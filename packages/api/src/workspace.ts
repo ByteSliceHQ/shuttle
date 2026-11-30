@@ -2,17 +2,7 @@ import { oc } from '@orpc/contract'
 import { z } from 'zod'
 
 import { Ok } from './common'
-
-/** A GitHub repository a folder works on, reached through one installation of the App. */
-export const LinkedRepo = z.object({
-  installationId: z.number(),
-  owner: z.string(),
-  name: z.string(),
-  fullName: z.string(),
-  defaultBranch: z.string(),
-  private: z.boolean(),
-})
-export type LinkedRepo = z.infer<typeof LinkedRepo>
+import { RepoRefZ, StoredRepoZ } from './repo-ref'
 
 /** Which pull requests in a folder's repositories Shuttle reviews without being asked. */
 export const AutoReviewMode = z.enum(['off', 'others', 'all'])
@@ -23,8 +13,9 @@ export const WorkspaceFolder = z.object({
   name: z.string(),
   createdAt: z.number(),
   archived: z.boolean(),
-  // A folder made before repos could be linked has none stored.
-  repos: z.array(LinkedRepo).readonly().default([]),
+  // A folder made before repos could be linked has none stored; one linked before `RepoRef`
+  // holds the GitHub record it used, read as a `RepoRef`.
+  repos: z.array(StoredRepoZ).readonly().default([]),
   /** Absent on a folder made before automatic review existed, which means `off`. */
   autoReview: AutoReviewMode.optional(),
 })
@@ -233,12 +224,12 @@ export const workspaceContract = {
           name: z.string().min(1),
         }),
       )
-      .output(z.object({ folderId: z.string(), repo: LinkedRepo })),
+      .output(z.object({ folderId: z.string(), repo: RepoRefZ })),
 
     unlink: oc
       .route({ method: 'DELETE', path: '/workspace/folders/{folderId}/repos' })
-      .input(FolderParams.extend({ fullName: z.string().min(1) }))
-      .output(z.object({ folderId: z.string(), fullName: z.string(), unlinked: z.literal(true) })),
+      .input(FolderParams.extend({ repoId: z.string().min(1) }))
+      .output(z.object({ folderId: z.string(), repoId: z.string(), unlinked: z.literal(true) })),
   },
 
   pulls: {

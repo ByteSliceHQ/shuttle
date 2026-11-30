@@ -3,7 +3,15 @@ import { Schema } from 'effect'
 import { orgOfRun } from '@shuttle/api'
 
 import { isEventOf } from './event-guard'
-import { TabKindSchema, workspaceModule, type ArtifactTab } from './scope'
+import {
+  readRepoRef,
+  StoredRepoSchema,
+  TabKindSchema,
+  unlinkNames,
+  withLinked,
+  workspaceModule,
+  type ArtifactTab,
+} from './scope'
 import { mutateSessionTabs, type SessionTabSet } from './tab-set'
 
 function activityEventSeq(
@@ -61,21 +69,14 @@ const GithubAccountSchema = Schema.Struct({
   avatarUrl: Schema.String,
 })
 
-const LinkedRepoSchema = Schema.Struct({
-  installationId: Schema.Finite,
-  owner: Schema.String,
-  name: Schema.String,
-  fullName: Schema.String,
-  defaultBranch: Schema.String,
-  private: Schema.Boolean,
-})
-
 const FolderSchema = Schema.Struct({
   folderId: Schema.String,
   name: Schema.String,
   createdAt: Schema.Finite,
   archived: Schema.Boolean,
-  repos: Schema.Array(LinkedRepoSchema),
+  // A state stored by an earlier release may hold repositories in the shape it used, which is
+  // read as a `RepoRef`.
+  repos: Schema.Array(StoredRepoSchema),
   autoReview: Schema.Union([
     Schema.Literal('off'),
     Schema.Literal('others'),
@@ -248,7 +249,9 @@ export const workspaceTree = workspaceModule.projection({
           return state
         }
 
-        if (folder.repos.some((repo) => repo.fullName === event.payload.repo.fullName)) {
+        const linked = readRepoRef(event.payload.repo)
+
+        if (!linked) {
           return state
         }
 
@@ -258,7 +261,7 @@ export const workspaceTree = workspaceModule.projection({
             ...state.folders,
             [event.payload.folderId]: {
               ...folder,
-              repos: [...folder.repos, event.payload.repo],
+              repos: withLinked(folder.repos, linked),
             },
           },
         }
@@ -277,7 +280,7 @@ export const workspaceTree = workspaceModule.projection({
             ...state.folders,
             [event.payload.folderId]: {
               ...folder,
-              repos: folder.repos.filter((repo) => repo.fullName !== event.payload.fullName),
+              repos: folder.repos.filter((repo) => !unlinkNames(repo, event.payload)),
             },
           },
         }

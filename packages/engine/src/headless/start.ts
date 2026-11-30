@@ -1,4 +1,11 @@
 import { orgOfRun, scopedRunId } from '@shuttle/api'
+import { decodeRepoRefsSync, RepoRefInvalid, type RepoRef } from '@shuttle/core/repo-ref'
+import {
+  ENV_NAME,
+  MAX_ENV_NAMES,
+  MAX_SETUP_COMMAND,
+  type SessionEnvironment,
+} from '@shuttle/sandbox/environment'
 import type { RunState } from '@swirls/looms/core'
 
 import { ensureNamedWorkspace, ensureWorkspaceQuietly } from '../bootstrap'
@@ -22,21 +29,50 @@ import {
   type SessionQuestion,
 } from './outcome'
 
-/** A repository for a session to work in. The host knows its GitHub App installation. */
-export interface HeadlessRepository {
-  readonly installationId: number
-  /** `owner/name`. */
-  readonly fullName: string
-  readonly defaultBranch: string
-  readonly private: boolean
-}
+/**
+ * What a session gets besides its brief: a setup command per repository, and the environment
+ * variable names whose values the host's `environment` port resolves for every agent run, command
+ * and setup of the session. Names and commands only: values are never stored or sent in an event.
+ */
+export type HeadlessEnvironment = SessionEnvironment
+
+export type {
+  EnvironmentPort,
+  EnvironmentRequest,
+  SessionSetup,
+} from '@shuttle/sandbox/environment'
 
 export interface HeadlessSessionRequest {
   /** Who the session is for. A person's session is private to them; an organization's is open to it. */
   readonly acting: ActingFor
   /** What to do, in the words a person would give it. */
   readonly brief: string
-  readonly repositories: readonly HeadlessRepository[]
+  /**
+   * 1..20, decoded with `decodeRepoRefs`: the repositories the session works in, as the host
+   * names them. Shuttle reaches each through the host's ports (`git`, `codeStorage`,
+   * `snapshots`), never by a name or a token it derives itself.
+   */
+  readonly repositories: readonly RepoRef[]
+  /**
+   * Per RepoRef id, the commit to start from: the snapshot is read and the checkout made at
+   * exactly that commit, and the run fails at init ("<label> has no commit <sha>") when it cannot
+   * be. A repository not named starts from the head of its `defaultBranch`. Every key must be an
+   * id of `repositories`; values ^[0-9a-f]{40}$.
+   */
+  readonly baseShas?: Readonly<Record<string, string>>
+  /**
+   * Setup commands (at most one per repository, `repo` a RepoRef id of this request, run once in
+   * the repository's worktree after the sandbox is prepared) and environment variable names
+   * (^[A-Za-z_][A-Za-z0-9_]{0,127}$, at most 50) the host resolves through its `environment`
+   * port. `scope` is handed to that port as it is.
+   */
+  readonly environment?: HeadlessEnvironment
+  /**
+   * Branches this session publishes are `<prefix>-<layer>`, or `<prefix>-<stack>-<layer>` for a
+   * repository's second stack and after. Absent: Shuttle's own naming. Prefix:
+   * ^[a-z0-9][a-z0-9/_-]{0,99}$, no "//", not ending in "/".
+   */
+  readonly changeBranches?: { readonly prefix: string }
   /**
    * What the host wants back later, such as the work item this session is for. Shuttle carries it
    * on the session and reads none of it. At most 32 entries; keys up to 64 characters, values up
@@ -61,7 +97,13 @@ export const MAX_METADATA_ENTRIES = 32
 export const MAX_METADATA_KEY = 64
 export const MAX_METADATA_VALUE = 2048
 
-const REPO_FULL_NAME = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/
+export const MAX_REPOSITORIES = 20
+
+const SHA = /^[0-9a-f]{40}$/
+const CHANGE_PREFIX = /^[a-z0-9][a-z0-9/_-]{0,99}$/
+
+/** The longest scope an environment may carry. */
+export const MAX_ENVIRONMENT_SCOPE = 200
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{1,64}$/
 
 export class HeadlessRequestError extends Error {
@@ -89,23 +131,87 @@ function checkMetadata(metadata: Readonly<Record<string, string>>): void {
   }
 }
 
-function linkedRepos(repositories: readonly HeadlessRepository[]) {
-  return repositories.map((repo) => {
-    const parts = REPO_FULL_NAME.exec(repo.fullName)
+/** The request's repositories, decoded; a request a session could not work from is refused. */
+function requestRepos(repositories: readonly RepoRef[]): readonly RepoRef[] {
+  if (repositories.length > MAX_REPOSITORIES) {
+    throw new HeadlessRequestError(`a session works in at most ${MAX_REPOSITORIES} repositories`)
+  }
 
-    if (parts === null) {
-      throw new HeadlessRequestError(`"${repo.fullName}" is not a repository name (owner/name)`)
+  try {
+    return decodeRepoRefsSync(repositories)
+  } catch (cause) {
+    if (cause instanceof RepoRefInvalid) {
+      throw new HeadlessRequestError(cause.reason)
     }
 
-    return {
-      installationId: repo.installationId,
-      owner: parts[1] ?? '',
-      name: parts[2] ?? '',
-      fullName: repo.fullName,
-      defaultBranch: repo.defaultBranch,
-      private: repo.private,
+    throw cause
+  }
+}
+
+/** Refuses base shas that name no repository of the request, or are not full commit shas. */
+function checkBaseShas(
+  repos: readonly RepoRef[],
+  baseShas: Readonly<Record<string, string>>,
+): void {
+  for (const [id, sha] of Object.entries(baseShas)) {
+    if (!repos.some((repo) => repo.id === id)) {
+      throw new HeadlessRequestError(
+        `baseShas names "${id}", which is not a repository of this request`,
+      )
     }
-  })
+
+    if (!SHA.test(sha)) {
+      throw new HeadlessRequestError(`the base sha for "${id}" is not a 40-character commit sha`)
+    }
+  }
+}
+
+/** Refuses an environment a session could not be given. */
+function checkEnvironment(repos: readonly RepoRef[], environment: HeadlessEnvironment): void {
+  if (environment.scope !== null && environment.scope.length > MAX_ENVIRONMENT_SCOPE) {
+    throw new HeadlessRequestError(
+      `an environment's scope is at most ${MAX_ENVIRONMENT_SCOPE} characters`,
+    )
+  }
+
+  if (environment.env.length > MAX_ENV_NAMES) {
+    throw new HeadlessRequestError(`an environment names at most ${MAX_ENV_NAMES} variables`)
+  }
+
+  for (const name of environment.env) {
+    if (!ENV_NAME.test(name)) {
+      throw new HeadlessRequestError(`"${name}" is not an environment variable name`)
+    }
+  }
+
+  const seen = new Set<string>()
+
+  for (const entry of environment.setup) {
+    if (!repos.some((repo) => repo.id === entry.repo)) {
+      throw new HeadlessRequestError(
+        `the setup for "${entry.repo}" names no repository of this request`,
+      )
+    }
+
+    if (seen.has(entry.repo)) {
+      throw new HeadlessRequestError(`"${entry.repo}" has more than one setup command`)
+    }
+
+    seen.add(entry.repo)
+
+    if (entry.command.trim() === '' || entry.command.length > MAX_SETUP_COMMAND) {
+      throw new HeadlessRequestError(
+        `a setup command is 1 to ${MAX_SETUP_COMMAND} characters (the one for "${entry.repo}" is not)`,
+      )
+    }
+  }
+}
+
+/** Refuses a branch prefix that could not name a branch. */
+function checkChangePrefix(prefix: string): void {
+  if (!CHANGE_PREFIX.test(prefix) || prefix.includes('//') || prefix.endsWith('/')) {
+    throw new HeadlessRequestError(`"${prefix}" cannot begin a branch name`)
+  }
 }
 
 function accessFor(acting: ActingFor): SessionAccess {
@@ -159,7 +265,20 @@ export async function startHeadlessSession(
     throw new HeadlessRequestError(`"${request.harness}" is not a harness Shuttle can run`)
   }
 
-  const repos = linkedRepos(request.repositories)
+  const repos = requestRepos(request.repositories)
+
+  if (request.baseShas !== undefined) {
+    checkBaseShas(repos, request.baseShas)
+  }
+
+  if (request.environment !== undefined) {
+    checkEnvironment(repos, request.environment)
+  }
+
+  if (request.changeBranches !== undefined) {
+    checkChangePrefix(request.changeBranches.prefix)
+  }
+
   const orgId = orgOfActing(request.acting)
   const runId = scopedRunId(orgId, `session_${request.idempotencyKey ?? crypto.randomUUID()}`)
   const access = accessFor(request.acting)
@@ -181,7 +300,7 @@ export async function startHeadlessSession(
       kind: 'host',
       orgId,
       acting: request.acting,
-      repos: repos.map((repo) => repo.fullName),
+      repos: repos.map((repo) => repo.id),
       metadata: request.metadata,
     })
   }
@@ -221,6 +340,22 @@ export async function startHeadlessSession(
       ownerId: owner ?? undefined,
       repos,
       hostMetadata: request.metadata,
+      baseShas: request.baseShas,
+      environment:
+        request.environment === undefined
+          ? undefined
+          : {
+              scope: request.environment.scope,
+              setup: request.environment.setup.map((entry) => ({
+                repo: entry.repo,
+                command: entry.command,
+              })),
+              env: [...request.environment.env],
+            },
+      changeBranches:
+        request.changeBranches === undefined
+          ? undefined
+          : { prefix: request.changeBranches.prefix },
     }),
   ])
 
@@ -228,7 +363,7 @@ export async function startHeadlessSession(
 }
 
 /**
- * Where a headless session stands: working, completed with its pull requests, or blocked. It
+ * Where a headless session stands: working, completed with the changes it published, or blocked. It
  * answers for any run it is given: the host decides who may read which session before it calls.
  */
 export async function headlessOutcome(host: ShuttleHost, runId: string): Promise<SessionOutcome> {

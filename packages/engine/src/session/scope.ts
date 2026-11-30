@@ -56,6 +56,17 @@ export const MessageReferenceSchema = Schema.Union([
 
 export type MessageReference = Schema.Schema.Type<typeof MessageReferenceSchema>
 
+/** How a published change is reviewed: a pull request on GitHub, or only its branch elsewhere. */
+export const ChangeReviewSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal('pull_request'),
+    number: Schema.Finite,
+    url: Schema.String,
+    draft: Schema.Boolean,
+  }),
+  Schema.Struct({ kind: Schema.Literal('branch') }),
+])
+
 export const shuttleCatalog = defineEventCatalog('shuttle', {
   'user.said': Schema.Struct({
     messageId: Schema.String,
@@ -121,6 +132,21 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     repoCount: Schema.Finite,
   }),
   /**
+   * A repository's setup command ran in the session's sandbox, or was skipped. `note` is the
+   * command's last output line (with any environment value hidden), or why it was skipped.
+   */
+  'setup.ran': Schema.Struct({
+    /** The `RepoRef` id of the repository. */
+    repo: Schema.String,
+    status: Schema.Union([
+      Schema.Literal('ok'),
+      Schema.Literal('failed'),
+      Schema.Literal('skipped'),
+    ]),
+    exitCode: Schema.NullOr(Schema.Finite),
+    note: Schema.NullOr(Schema.String),
+  }),
+  /**
    * Someone asked, from the session's PR button, for a pull request of the session's work. The
    * session opens the same publish gate an agent's proposal does.
    */
@@ -167,6 +193,7 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     approvalId: Schema.String,
     /** Agent thread that proposed the PRs. */
     threadId: Schema.optional(Schema.NullOr(Schema.String)),
+    /** The pull requests opened or updated. Empty for a repository whose changes are branches. */
     pulls: Schema.Array(
       Schema.Struct({
         fullName: Schema.String,
@@ -183,6 +210,7 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
         layer: Schema.optional(Schema.Finite),
       }),
     ),
+    /** The `RepoRef` id of the repository published. */
     repo: Schema.optional(Schema.String),
     /** Independent stack within the repo; absent means stack 1 (legacy). */
     stackId: Schema.optional(Schema.Finite),
@@ -192,15 +220,22 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
           layer: Schema.Finite,
           branch: Schema.String,
           parentBranch: Schema.String,
-          pull: Schema.NullOr(
-            Schema.Struct({
-              number: Schema.Finite,
-              url: Schema.String,
-              draft: Schema.Boolean,
-            }),
+          /** How the layer is reviewed: its pull request, or its branch. Absent in earlier releases. */
+          review: Schema.optional(Schema.NullOr(ChangeReviewSchema)),
+          /** The layer's pull request, as earlier releases recorded it. */
+          pull: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                number: Schema.Finite,
+                url: Schema.String,
+                draft: Schema.Boolean,
+              }),
+            ),
           ),
           remoteSha: Schema.String,
           publishedTree: Schema.String,
+          /** The commit the layer was made on. Absent in earlier releases. */
+          baseSha: Schema.optional(Schema.String),
         }),
       ),
     ),

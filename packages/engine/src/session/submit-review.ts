@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
+import { githubFullName } from '@shuttle/core/repo-ref'
 import { getPullRequest, listPullFiles, submitPullReview } from '@shuttle/git/github/pulls'
 
 import { bodyWithUnanchored, partitionByAnchor } from '../agents/tools/review'
@@ -42,9 +43,9 @@ export function createSubmitReviewEffect(env: EngineEnv, storage?: DurableObject
       ]
 
       const binding = await readSandboxBinding(storage, ctx.runId)
-      const repo = binding?.repos.find((item) => item.fullName === input.fullName)
+      const linked = binding?.repos.find((item) => githubFullName(item) === input.fullName)
 
-      if (!repo) {
+      if (!linked) {
         return failed(
           input.fullName !== ''
             ? `${input.fullName} is not linked to this session, so the review cannot be sent.`
@@ -58,6 +59,8 @@ export function createSubmitReviewEffect(env: EngineEnv, storage?: DurableObject
       try {
         // Checked against the pull request as it is now: one comment on a line GitHub cannot
         // place makes it refuse the whole review, so those are moved into the body.
+        const repo = { runId: ctx.runId, repo: linked }
+
         const [files, commitId] = await Promise.all([
           listPullFiles(env, repo, input.number),
           input.commitId !== ''
@@ -70,14 +73,7 @@ export function createSubmitReviewEffect(env: EngineEnv, storage?: DurableObject
         unanchoredCount = unanchored.length
 
         await submitPullReview(env, {
-          repo: {
-            installationId: repo.installationId,
-            owner: repo.owner,
-            name: repo.name,
-            fullName: repo.fullName,
-            defaultBranch: repo.defaultBranch,
-            private: repo.private,
-          },
+          target: repo,
           number: input.number,
           commitId,
           body: bodyWithUnanchored(input.summary, unanchored),

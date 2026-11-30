@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { githubRepo } from '../testing/repos'
 import {
   stackKey,
   withPrProposal,
@@ -9,7 +10,7 @@ import {
 } from './stack-state'
 
 const baseState: StackSessionSlice = {
-  repos: [{ name: 'glue', fullName: 'ByteSliceHQ/glue' }],
+  repos: [githubRepo('ByteSliceHQ', 'glue')],
   pendingPrPublish: null,
   stacks: {
     glue: {
@@ -18,7 +19,12 @@ const baseState: StackSessionSlice = {
           layer: 1,
           branch: 'shuttle/run/glue',
           parentBranch: 'main',
-          pull: { number: 10, url: 'https://example/10', draft: true },
+          review: {
+            kind: 'pull_request' as const,
+            number: 10,
+            url: 'https://example/10',
+            draft: true,
+          },
           remoteSha: 'aaa',
           publishedTree: 'tree1',
         },
@@ -26,7 +32,12 @@ const baseState: StackSessionSlice = {
           layer: 2,
           branch: 'shuttle/run-stack/glue/2',
           parentBranch: 'shuttle/run/glue',
-          pull: { number: 11, url: 'https://example/11', draft: true },
+          review: {
+            kind: 'pull_request' as const,
+            number: 11,
+            url: 'https://example/11',
+            draft: true,
+          },
           remoteSha: 'bbb',
           publishedTree: 'tree2',
         },
@@ -146,7 +157,7 @@ describe('withStackPublished', () => {
     layer: 1,
     branch: 'shuttle/run-stack2/glue/1',
     parentBranch: 'main',
-    pull: { number: 12, url: 'https://example/12', draft: true },
+    review: { kind: 'pull_request' as const, number: 12, url: 'https://example/12', draft: true },
     remoteSha: 'ccc',
     publishedTree: 'tree3',
   }

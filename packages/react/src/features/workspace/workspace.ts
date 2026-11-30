@@ -5,6 +5,8 @@ import type {
   WorkspaceSession,
   WorkspaceTree,
 } from '@shuttle/api'
+import { githubOrigin, type RepoRef } from '@shuttle/core/repo-ref'
+import { readRepoRef, unlinkNames, withLinked } from '@shuttle/core/workspace'
 import { defineProjection } from '@swirls/looms/core'
 
 import { type ShuttleHost } from '../../shuttle'
@@ -18,7 +20,6 @@ export type {
   ArtifactTab,
   ArtifactTabKind,
   GithubInstallation,
-  LinkedRepo,
   SessionTabSet,
   SessionTabsState,
   WorkspaceFolder,
@@ -27,6 +28,7 @@ export type {
   WorkspaceSnapshotResponse,
   WorkspaceTree,
 } from '@shuttle/api'
+export type { RepoRef } from '@shuttle/core/repo-ref'
 
 export const emptyWorkspaceTree: WorkspaceTree = {
   folderOrder: [],
@@ -247,7 +249,9 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
           return state
         }
 
-        if (folder.repos.some((repo) => repo.fullName === payload.repo.fullName)) {
+        const linked = readRepoRef(payload.repo)
+
+        if (!linked) {
           return state
         }
 
@@ -257,7 +261,7 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
             ...state.folders,
             [payload.folderId]: {
               ...folder,
-              repos: [...folder.repos, payload.repo],
+              repos: withLinked(folder.repos, linked),
             },
           },
         }
@@ -277,7 +281,7 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
             ...state.folders,
             [payload.folderId]: {
               ...folder,
-              repos: folder.repos.filter((repo) => repo.fullName !== payload.fullName),
+              repos: folder.repos.filter((repo) => !unlinkNames(repo, payload)),
             },
           },
         }
@@ -614,17 +618,24 @@ export async function retargetSessionTab(
 }
 
 /** Links repositories to a folder one after another, stopping at the first the Worker refuses. */
+/** Links each GitHub repository of `repos` to the folder, through the installation that reaches it. */
 export async function linkFolderRepos(
   host: ShuttleHost,
   folderId: string,
-  repos: readonly { installationId: number; owner: string; name: string }[],
+  repos: readonly RepoRef[],
 ) {
   for (const repo of repos) {
+    const origin = githubOrigin(repo)
+
+    if (origin === null || origin.installationId === null) {
+      continue
+    }
+
     await host.client.workspace.repos.link({
       folderId,
-      installationId: repo.installationId,
-      owner: repo.owner,
-      name: repo.name,
+      installationId: origin.installationId,
+      owner: origin.owner,
+      name: origin.name,
     })
   }
 }

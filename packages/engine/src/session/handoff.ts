@@ -1,7 +1,9 @@
+import { findRepo, readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
+import type { PersistedRepo } from '@shuttle/core/workspace'
+import { environmentValues, type SetupResult } from '@shuttle/sandbox/environment'
 import { DEMO_REPO, sandboxCarriesWork, sandboxIsPersonal } from '@shuttle/sandbox/names'
 import { isSandboxOffline } from '@shuttle/sandbox/providers/local'
 import type { SessionSnapshot } from '@shuttle/sandbox/session-sync'
-import type { LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
 
 import { sandboxStub, type SessionSandboxStub, type EngineEnv } from '../env'
 import {
@@ -36,8 +38,70 @@ type HandoffStorage = Pick<DurableObjectStorage, 'get' | 'put'>
 
 type HandoffSandbox = Pick<
   SessionSandboxStub,
-  'ensureRepos' | 'ensureWorktree' | 'checkoutRef' | 'snapshotSession' | 'restoreSession'
+  | 'ensureRepos'
+  | 'ensureWorktree'
+  | 'checkoutRef'
+  | 'snapshotSession'
+  | 'restoreSession'
+  | 'runSetup'
 >
+
+/** One repository's setup as it was reported. */
+export interface SetupReport extends SetupResult {
+  /** The `RepoRef` id of the repository. */
+  readonly repo: string
+}
+
+/**
+ * Runs each repository's setup command in `sandbox`, once for the run (the sandbox remembers it),
+ * with the session's environment values, asked of the host's port now and handed to the command
+ * alone. A setup that fails does not stop the session: it is reported, and the session goes on.
+ */
+export async function runSessionSetup(
+  env: Pick<EngineEnv, 'ENVIRONMENT'>,
+  sandbox: Pick<HandoffSandbox, 'runSetup'>,
+  runId: string,
+  binding: Pick<SandboxBinding, 'repos' | 'environment'>,
+): Promise<SetupReport[]> {
+  const setup = binding.environment?.setup ?? []
+
+  if (setup.length === 0) {
+    return []
+  }
+
+  const values = await environmentValues(env.ENVIRONMENT, runId, binding.environment)
+  const reports: SetupReport[] = []
+
+  for (const entry of setup) {
+    const repo = binding.repos.find((candidate) => candidate.id === entry.repo)
+
+    if (repo === undefined) {
+      reports.push({
+        repo: entry.repo,
+        status: 'skipped',
+        exitCode: null,
+        note: 'the session has no such repository',
+      })
+
+      continue
+    }
+
+    const result = await sandbox
+      .runSetup(runId, { dir: repo.dir, command: entry.command, env: values })
+      .catch((cause: unknown): SetupResult => ({
+        status: 'failed',
+        exitCode: null,
+        note: `the setup could not be run: ${cause instanceof Error ? cause.message : String(cause)}`.slice(
+          0,
+          500,
+        ),
+      }))
+
+    reports.push({ repo: entry.repo, ...result })
+  }
+
+  return reports
+}
 
 /** Preparations under way, by session, so concurrent tool calls share one. */
 const inFlight = new Map<string, Promise<string>>()
@@ -46,7 +110,7 @@ const inFlight = new Map<string, Promise<string>>()
 const prepared = new Map<string, string>()
 
 type CarriedWork = readonly {
-  readonly repo: LinkedSandboxRepo
+  readonly repo: RepoRef
   readonly snapshot: SessionSnapshot
 }[]
 
@@ -61,10 +125,10 @@ export async function moveSession(
   from: HandoffSandbox,
   to: HandoffSandbox,
   runId: string,
-  repos: readonly LinkedSandboxRepo[],
+  repos: readonly RepoRef[],
   saved: CarriedWork = [],
 ): Promise<{ carried: CarriedWork; fromSave: boolean }> {
-  let snapshots: { repo: LinkedSandboxRepo; snapshot: SessionSnapshot }[] = []
+  let snapshots: { repo: RepoRef; snapshot: SessionSnapshot }[] = []
   let fromSave = false
 
   // Everything is pushed before anything is rebuilt, so a failure leaves the old sandbox whole.
@@ -110,10 +174,11 @@ export interface SessionMove {
 async function checkoutPull(
   sandbox: HandoffSandbox,
   runId: string,
-  repos: readonly LinkedSandboxRepo[],
+  repos: readonly RepoRef[],
   pull: NonNullable<SandboxBinding['pull']>,
 ): Promise<void> {
-  const repo = repos.find((item) => item.fullName === pull.fullName)
+  // A pull request names its repository by id; one recorded by an earlier release, by name.
+  const repo = findRepo(repos, pull.repo ?? pull.fullName)
 
   if (!repo) {
     throw new Error(
@@ -141,7 +206,7 @@ async function prepare(
   name: string,
   binding: SandboxBinding,
 ): Promise<string> {
-  const { repos, pull } = binding
+  const { repos, pull, baseShas } = binding
   const sandbox = sandboxStub(env, name)
   const home = storage ? await storage.get<string>(SANDBOX_HOME_KEY) : undefined
 
@@ -175,7 +240,7 @@ async function prepare(
       at: Date.now(),
       sandboxName: name,
       repos: carried.map(({ repo, snapshot }) => ({
-        name: repo.name,
+        name: repo.dir,
         head: snapshot.head,
         snapshotSha: snapshot.snapshotSha,
       })),
@@ -191,7 +256,7 @@ async function prepare(
   }
 
   if (!moved) {
-    await sandbox.ensureRepos([...repos])
+    await sandbox.ensureRepos(runId, [...repos], baseShas)
 
     // A review session reads a pull request, so its worktree is that pull request's head and
     // not the default branch. Done once per sandbox, here, so it lands in the sandbox the
@@ -202,7 +267,10 @@ async function prepare(
   }
 
   // After a move this only fills in repositories the session had not touched yet.
-  await sandbox.ensureWorktree(runId)
+  await sandbox.ensureWorktree(runId, [...repos])
+
+  // Once per sandbox for the run: the sandbox answers what it ran the first time.
+  await runSessionSetup(env, sandbox, runId, binding)
 
   if (storage && home !== name) {
     await storage.put(SANDBOX_HOME_KEY, name)
@@ -283,6 +351,7 @@ export interface SavedSnapshot {
   /** The sandbox the work was saved from. */
   readonly sandboxName: string
   readonly repos: readonly {
+    /** The repository's `dir`. */
     readonly name: string
     readonly head: string
     readonly snapshotSha: string
@@ -291,11 +360,24 @@ export interface SavedSnapshot {
   readonly carried?: CarriedWork
 }
 
+/** A save as storage holds it: one an earlier release made carries repositories in the old shape. */
+type StoredSnapshot = Omit<SavedSnapshot, 'carried'> & {
+  readonly carried?: readonly { readonly repo: PersistedRepo; readonly snapshot: SessionSnapshot }[]
+}
+
 /** The session's work as last saved from `sandboxName`, in the form another sandbox rebuilds from. */
 async function savedWorkFrom(storage: HandoffStorage, sandboxName: string): Promise<CarriedWork> {
-  const saved = await storage.get<SavedSnapshot>(LAST_SNAPSHOT_KEY)
+  const saved = await storage.get<StoredSnapshot>(LAST_SNAPSHOT_KEY)
 
-  return saved?.sandboxName === sandboxName ? (saved.carried ?? []) : []
+  if (saved?.sandboxName !== sandboxName) {
+    return []
+  }
+
+  return (saved.carried ?? []).flatMap(({ repo, snapshot }) => {
+    const read = readRepoRef(repo)
+
+    return read === null ? [] : [{ repo: read, snapshot }]
+  })
 }
 
 /**
@@ -310,7 +392,7 @@ export async function saveSessionWork(
   env: EngineEnv,
   storage: HandoffStorage,
   runId: string,
-  repos: readonly LinkedSandboxRepo[],
+  repos: readonly RepoRef[],
   now = Date.now(),
 ): Promise<SavedSnapshot | null> {
   const home = await storage.get<string>(SANDBOX_HOME_KEY)
@@ -327,7 +409,7 @@ export async function saveSessionWork(
     const { snapshot } = await sandbox.snapshotSession(runId, repo)
 
     if (snapshot) {
-      saved.push({ name: repo.name, head: snapshot.head, snapshotSha: snapshot.snapshotSha })
+      saved.push({ name: repo.dir, head: snapshot.head, snapshotSha: snapshot.snapshotSha })
       carried.push({ repo, snapshot })
     }
   }

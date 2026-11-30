@@ -1,8 +1,8 @@
-import { fetchRepoTarball, resolveRefSha } from '@shuttle/git/github/app'
-
 import type { SandboxEnv } from './env'
+import type { SetupResult } from './environment'
+import { isDemoRepo } from './names'
+import { defaultSnapshotSource, type RepoSnapshot } from './snapshot-source'
 import { branchForLayer, parentBranchForLayer } from './stack'
-import { parseTar, stripTarRoot } from './tar'
 import {
   repoCheckoutPath,
   resolvePath,
@@ -15,7 +15,7 @@ import {
   type ExecResult,
   type LayerAddress,
   type LayerChangesetInput,
-  type LinkedSandboxRepo,
+  type RepoRef,
   type NewLayerResult,
   type SealLayerResult,
   type StackStatus,
@@ -55,10 +55,16 @@ export class MemoryWorkspace implements Workspace {
     private readonly env?: SandboxEnv,
   ) {}
 
-  async ensureRepos(repos: readonly LinkedSandboxRepo[]): Promise<{ root: string }> {
+  async ensureRepos(
+    runId: string,
+    repos: readonly RepoRef[],
+    at: Readonly<Record<string, string>> = {},
+  ): Promise<{ root: string }> {
     await this.hydrate()
 
-    if (repos.length === 0) {
+    const real = repos.filter((repo) => !isDemoRepo(repo))
+
+    if (real.length === 0) {
       await this.seedDemoRepo()
       this.repoNames = ['demo']
       this.baseShas.set('demo', 'memory-demo-base')
@@ -67,39 +73,53 @@ export class MemoryWorkspace implements Workspace {
       return { root: '/workspace' }
     }
 
-    for (const repo of repos) {
-      const root = repoCheckoutPath(repo.name)
+    for (const repo of real) {
+      const root = repoCheckoutPath(repo.dir)
       const marker = `${root}/.shuttle-imported`
+      const sha = at[repo.id] ?? null
 
-      if (this.files.has(marker) && this.files.get(marker) !== null) {
+      // A checkout already made stays, unless it was asked for at another commit.
+      if (
+        this.files.has(marker) &&
+        this.files.get(marker) !== null &&
+        (sha === null || this.baseShas.get(repo.dir) === sha)
+      ) {
         continue
       }
 
       if (this.env) {
-        const baseSha = await resolveRefSha(this.env, repo, repo.defaultBranch)
-        await this.importTarball(repo, baseSha)
-        this.baseShas.set(repo.name, baseSha)
+        const source = this.env.SNAPSHOT_SOURCE ?? defaultSnapshotSource(this.env)
+        const snapshot = await source.snapshot({ runId, repo, sha })
+
+        if (sha !== null && snapshot.baseSha !== sha) {
+          throw new Error(`${repo.label} has no commit ${sha}`)
+        }
+
+        this.importSnapshot(repo, snapshot)
+        this.baseShas.set(repo.dir, snapshot.baseSha)
       } else {
-        this.files.set(`${root}/README.md`, `# ${repo.fullName}\n`)
+        this.files.set(`${root}/README.md`, `# ${repo.label}\n`)
         this.dirty.add(`${root}/README.md`)
-        this.baseShas.set(repo.name, 'memory-local-base')
+        this.baseShas.set(repo.dir, sha ?? 'memory-local-base')
       }
 
-      this.files.set(marker, repo.fullName)
+      this.files.set(marker, repo.label)
       this.dirty.add(marker)
     }
 
-    this.repoNames = repos.map((repo) => repo.name)
+    this.repoNames = real.map((repo) => repo.dir)
     await this.persistMeta()
     await this.flush()
     return { root: '/workspace' }
   }
 
-  async ensureWorktree(runId: string): Promise<WorktreeResult> {
+  async ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult> {
     await this.hydrate()
     const root = worktreeRoot(runId)
+    const given = repos.filter((repo) => !isDemoRepo(repo)).map((repo) => repo.dir)
 
-    const repoDirs = this.repoNames.map((name) => ({
+    // Only the session's own repositories; with none given, what was last checked out here.
+    const repoDirs = (given.length === 0 ? this.repoNames : given).map((name) => ({
       name,
       root: worktreeRepoPath(runId, name),
     }))
@@ -303,7 +323,7 @@ export class MemoryWorkspace implements Workspace {
 
   async checkoutRef(
     runId: string,
-    repo: LinkedSandboxRepo,
+    repo: RepoRef,
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
     this.throwIfAborted()
@@ -313,8 +333,8 @@ export class MemoryWorkspace implements Workspace {
       throw new Error('checkoutRef requires GitHub env')
     }
 
-    const baseRoot = repoCheckoutPath(repo.name)
-    const wtRoot = worktreeRepoPath(runId, repo.name)
+    const baseRoot = repoCheckoutPath(repo.dir)
+    const wtRoot = worktreeRepoPath(runId, repo.dir)
 
     // Clear existing checkout + overlay for this repo.
     for (const path of this.files.keys()) {
@@ -324,16 +344,18 @@ export class MemoryWorkspace implements Workspace {
       }
     }
 
-    await this.importTarball(repo, ref.sha)
-    this.baseShas.set(repo.name, ref.sha)
-    this.files.set(`${baseRoot}/.shuttle-imported`, repo.fullName)
+    const source = this.env.SNAPSHOT_SOURCE ?? defaultSnapshotSource(this.env)
+
+    this.importSnapshot(repo, await source.snapshot({ runId, repo, sha: ref.sha }))
+    this.baseShas.set(repo.dir, ref.sha)
+    this.files.set(`${baseRoot}/.shuttle-imported`, repo.label)
     this.dirty.add(`${baseRoot}/.shuttle-imported`)
 
-    if (!this.repoNames.includes(repo.name)) {
-      this.repoNames = [...this.repoNames, repo.name]
+    if (!this.repoNames.includes(repo.dir)) {
+      this.repoNames = [...this.repoNames, repo.dir]
     }
 
-    await this.ensureWorktree(runId)
+    await this.ensureWorktree(runId, [])
     await this.persistMeta()
     await this.flush()
     return { root: wtRoot }
@@ -427,6 +449,11 @@ export class MemoryWorkspace implements Workspace {
       .filter((path) => path === root || path.startsWith(prefix))
       .filter((path) => this.resolveOverlay(path) != null)
       .toSorted()
+  }
+
+  /** This sandbox runs no processes, so a setup command is reported skipped and never run. */
+  async runSetup(): Promise<SetupResult> {
+    return { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' }
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
@@ -588,26 +615,13 @@ export class MemoryWorkspace implements Workspace {
     }
   }
 
-  private async importTarball(repo: LinkedSandboxRepo, ref?: string): Promise<void> {
-    if (!this.env) {
-      return
-    }
+  /** Writes a snapshot's files as the repository's checkout. */
+  private importSnapshot(repo: RepoRef, snapshot: RepoSnapshot): void {
+    const root = repoCheckoutPath(repo.dir)
 
-    const archive = await fetchRepoTarball(this.env, repo, ref)
-    const stream = new Blob([archive]).stream().pipeThrough(new DecompressionStream('gzip'))
-    const gunzipped = await new Response(stream).arrayBuffer()
-    const entries = parseTar(gunzipped)
-    const root = repoCheckoutPath(repo.name)
-
-    for (const entry of entries) {
-      const relative = stripTarRoot(entry.path)
-
-      if (relative === '' || relative.endsWith('/')) {
-        continue
-      }
-
-      const path = `${root}/${relative}`
-      this.files.set(path, entry.content)
+    for (const file of snapshot.files) {
+      const path = `${root}/${file.path}`
+      this.files.set(path, file.text)
       this.dirty.add(path)
     }
   }

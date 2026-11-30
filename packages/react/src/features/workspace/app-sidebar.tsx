@@ -14,6 +14,7 @@ import {
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { z } from 'zod'
 
+import { githubFullName } from '@shuttle/core/repo-ref'
 import { useProjection, useRunStore } from '@swirls/looms/react'
 
 import { ShuttleMark } from '../../components/shuttle-mark'
@@ -278,7 +279,7 @@ function SidebarRail({
           attentionPullCount(
             pullsForFolder(
               inbox,
-              folder.repos.map((repo) => repo.fullName),
+              folder.repos.flatMap((repo) => githubFullName(repo) ?? []),
             ),
           ),
         0,
@@ -594,7 +595,7 @@ function FolderTree({
             const pullAttention = attentionPullCount(
               pullsForFolder(
                 inbox,
-                folder.repos.map((repo) => repo.fullName),
+                folder.repos.flatMap((repo) => githubFullName(repo) ?? []),
               ),
             )
 

@@ -1,35 +1,124 @@
 import { describe, expect, test } from 'bun:test'
 
-import { emptyRunState, type ThreadRecord } from '@swirls/looms/core'
+import { emptyRunState, type JsonValue, type ThreadRecord } from '@swirls/looms/core'
 
-import { outcomeOf, pullRequestsOf, questionOf, sessionOutcome } from './outcome'
+import { changesOf, outcomeOf, questionOf, sessionOutcome } from './outcome'
+
+const shop = {
+  id: 'r1',
+  dir: 'shop',
+  label: 'acme/shop',
+  defaultBranch: 'main',
+  private: true,
+  origin: { kind: 'github', owner: 'acme', name: 'shop', repositoryId: '42', installationId: 42 },
+  store: null,
+  hostRef: null,
+}
+
+const site = {
+  id: 'r2',
+  dir: 'site',
+  label: 'Site',
+  defaultBranch: 'main',
+  private: true,
+  origin: { kind: 'store' },
+  store: { repoName: 'org/site' },
+  hostRef: null,
+}
+
+const layerOf = (
+  layer: number,
+  branch: string,
+  head: string,
+  extra: { readonly [key: string]: JsonValue },
+) => ({
+  layer,
+  branch,
+  parentBranch: 'main',
+  remoteSha: head,
+  publishedTree: `${head}-tree`,
+  ...extra,
+})
 
 const published = {
+  repos: [shop, site],
   stacks: {
-    'a/b': {
+    r1: {
       layers: [
-        { layer: 1, pull: { number: 7, url: 'https://github.com/a/b/pull/7', draft: true } },
-        { layer: 2, pull: null },
+        layerOf(1, 'shuttle/run/shop', 'h1', {
+          baseSha: 'b0',
+          review: {
+            kind: 'pull_request',
+            number: 7,
+            url: 'https://github.com/acme/shop/pull/7',
+            draft: true,
+          },
+        }),
+        // Published by an earlier release: a pull request under `pull`, and no base.
+        layerOf(2, 'shuttle/run-stack/shop/2', 'h2', {
+          pull: { number: 8, url: 'https://github.com/acme/shop/pull/8', draft: false },
+        }),
+        layerOf(3, 'shuttle/run-stack/shop/3', 'h3', { review: null }),
       ],
+      native: null,
     },
-    'a/b#2': {
+    'r2#2': {
       layers: [
-        { layer: 1, pull: { number: 9, url: 'https://github.com/a/b/pull/9', draft: false } },
+        layerOf(1, 'changes/t1-s1-2-1', 's1', { baseSha: 'sb', review: { kind: 'branch' } }),
       ],
+      native: null,
     },
   },
 }
 
-describe('pullRequestsOf', () => {
-  test('lists every published layer with its repository, across stacks', () => {
-    expect(pullRequestsOf(published)).toEqual([
-      { repo: 'a/b', number: 7, url: 'https://github.com/a/b/pull/7', draft: true },
-      { repo: 'a/b', number: 9, url: 'https://github.com/a/b/pull/9', draft: false },
+describe('changesOf', () => {
+  test('lists every published layer, its repository named by id, across stacks and hosts', () => {
+    expect(changesOf(published)).toEqual([
+      {
+        repo: 'r1',
+        dir: 'shop',
+        branch: 'shuttle/run/shop',
+        baseSha: 'b0',
+        headSha: 'h1',
+        review: {
+          kind: 'pull_request',
+          number: 7,
+          url: 'https://github.com/acme/shop/pull/7',
+          draft: true,
+        },
+        stack: null,
+        layer: 1,
+      },
+      {
+        repo: 'r1',
+        dir: 'shop',
+        branch: 'shuttle/run-stack/shop/2',
+        baseSha: 'h1',
+        headSha: 'h2',
+        review: {
+          kind: 'pull_request',
+          number: 8,
+          url: 'https://github.com/acme/shop/pull/8',
+          draft: false,
+        },
+        stack: null,
+        layer: 2,
+      },
+      {
+        repo: 'r2',
+        dir: 'site',
+        branch: 'changes/t1-s1-2-1',
+        baseSha: 'sb',
+        headSha: 's1',
+        review: { kind: 'branch' },
+        stack: '2',
+        layer: 1,
+      },
     ])
   })
 
   test('is empty for a session that has published nothing', () => {
-    expect(pullRequestsOf({})).toEqual([])
+    expect(changesOf({})).toEqual([])
   })
 })
 
@@ -89,11 +178,11 @@ describe('outcomeOf', () => {
     expect(outcomeOf({ activity: 'working', state: published })).toEqual({ state: 'working' })
   })
 
-  test('an idle session has completed, with its pull requests', () => {
+  test('an idle session has completed, with the changes it published', () => {
     const outcome = outcomeOf({ activity: 'idle', state: published })
 
     expect(outcome.state).toBe('completed')
-    expect('pullRequests' in outcome && outcome.pullRequests).toHaveLength(2)
+    expect('changes' in outcome && outcome.changes).toHaveLength(3)
   })
 
   test('a session waiting on a person is blocked on the question', () => {
@@ -112,7 +201,7 @@ describe('outcomeOf', () => {
         kind: 'question',
         expiresAt: null,
       },
-      pullRequests: [],
+      changes: [],
     })
   })
 
@@ -151,7 +240,7 @@ describe('outcomeOf', () => {
     expect(outcomeOf({ activity: 'error', state: { error: { message: 'boom' } } })).toEqual({
       state: 'failed',
       error: 'boom',
-      pullRequests: [],
+      changes: [],
     })
   })
 })
@@ -189,7 +278,7 @@ describe('sessionOutcome', () => {
     expect(sessionOutcome(run)).toEqual({
       state: 'failed',
       error: 'This request requires more credits',
-      pullRequests: [],
+      changes: [],
     })
   })
 })

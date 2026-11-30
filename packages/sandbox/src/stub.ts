@@ -1,4 +1,5 @@
 import type { AgentEventsPage, AgentRunInput, AgentRunState } from './agent-runs'
+import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
 import type { SessionSnapshot } from './session-sync'
@@ -8,7 +9,7 @@ import type {
   ExecOptions,
   LayerAddress,
   LayerChangesetInput,
-  LinkedSandboxRepo,
+  RepoRef,
   NewLayerResult,
   SealLayerResult,
   StackStatus,
@@ -18,18 +19,14 @@ import type { SummaryRepo, WorkspaceSummary } from './workspace-summary'
 
 /** RPC surface of SessionSandbox / WorkspaceSandbox. */
 export interface SessionSandboxStub {
-  ensureRepos(repos: readonly LinkedSandboxRepo[]): Promise<{ root: string }>
-  ensureWorktree(runId: string): Promise<WorktreeResult>
-  snapshotSession(
+  ensureRepos(
     runId: string,
-    repo: LinkedSandboxRepo,
-  ): Promise<{ snapshot: SessionSnapshot | null }>
-  restoreSession(
-    runId: string,
-    repo: LinkedSandboxRepo,
-    snapshot: SessionSnapshot,
-  ): Promise<{ ok: true }>
-  ensureRepo(repoUrl: string | null): Promise<{ root: string }>
+    repos: readonly RepoRef[],
+    at?: Readonly<Record<string, string>>,
+  ): Promise<{ root: string }>
+  ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult>
+  snapshotSession(runId: string, repo: RepoRef): Promise<{ snapshot: SessionSnapshot | null }>
+  restoreSession(runId: string, repo: RepoRef, snapshot: SessionSnapshot): Promise<{ ok: true }>
   changeset(runId: string, repoName: string, baseBranch?: string): Promise<ChangesetResult>
   layerChangeset(
     runId: string,
@@ -46,11 +43,7 @@ export interface SessionSandboxStub {
     address: LayerAddress,
     defaultBranch: string,
   ): Promise<StackStatus>
-  checkoutRef(
-    runId: string,
-    repo: LinkedSandboxRepo,
-    ref: CheckoutRefInput,
-  ): Promise<{ root: string }>
+  checkoutRef(runId: string, repo: RepoRef, ref: CheckoutRefInput): Promise<{ root: string }>
   readFile(
     path: string,
     cwd?: string,
@@ -74,6 +67,7 @@ export interface SessionSandboxStub {
     command: string,
     options?: ExecOptions,
   ): Promise<{ stdout: string; stderr: string; exitCode: number }>
+  runSetup(runId: string, request: SetupRequest): Promise<SetupResult>
   gitDiff(cwd?: string): Promise<{ diff: string }>
   workspaceSummary(runId: string, repos: readonly SummaryRepo[]): Promise<WorkspaceSummary>
   fileDiff(runId: string, repo: SummaryRepo, path: string): Promise<{ diff: string }>

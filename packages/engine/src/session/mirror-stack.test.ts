@@ -1,21 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import type { CommitChangesetInput } from '@shuttle/git/github/git-data'
-import type { PullSummary } from '@shuttle/git/github/pulls'
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import { createStackGitFixture, type StackGitFixture } from '@shuttle/sandbox/stack-git-fixture'
-import type { LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
 
-import { mirrorRepoStack, type MirrorGitHub, type MirrorInput } from './mirror-stack'
+import { fakeEnv } from '../testing/fake-env'
+import { githubRepo } from '../testing/repos'
+import { storeChangeHost, type ChangeHost } from './change-host'
+import { mirrorRepoStack, type MirrorInput, type PublishedLayerResult } from './mirror-stack'
 import { stackKey, type SessionStacks } from './stack-state'
+import { storeFake } from './testing/store-fake'
 
-const repo: LinkedSandboxRepo = {
-  installationId: 1,
-  owner: 'acme',
-  name: 'glue',
-  fullName: 'acme/glue',
-  defaultBranch: 'main',
-  private: false,
-}
+const repo = githubRepo('acme', 'glue', { id: 'r1', private: false })
 
 type Tree = Readonly<Record<string, string>>
 
@@ -27,36 +22,8 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
   const stacks: { number: number; pulls: number[] }[] = []
   const calls: string[] = []
 
-  const summary = (number: number): PullSummary => {
-    const pull = pulls.get(number)!
-
-    return {
-      installationId: repo.installationId,
-      fullName: repo.fullName,
-      number,
-      title: pull.title,
-      body: '',
-      url: `https://github.com/acme/glue/pull/${number}`,
-      state: 'open',
-      draft: true,
-      authorLogin: 'shuttle[bot]',
-      authorAvatarUrl: '',
-      headRef: pull.head,
-      headSha: heads.get(pull.head) ?? '',
-      baseRef: pull.base,
-      baseSha: '',
-      additions: 0,
-      deletions: 0,
-      reviewDecision: 'none',
-      checkRollup: 'neutral',
-      updatedAt: 0,
-      isFork: false,
-      stack: null,
-    }
-  }
-
-  const github: MirrorGitHub = {
-    commitChangeset: async (input: CommitChangesetInput) => {
+  const github: ChangeHost = {
+    commit: async (input) => {
       calls.push(
         input.authorUserId === undefined || input.authorUserId === null
           ? `commit ${input.branch}`
@@ -79,32 +46,46 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
         }
       }
 
-      const commitSha = `remote${commits.size}`
-      commits.set(commitSha, tree)
-      heads.set(input.branch, commitSha)
-      return { commitSha, treeSha: `${commitSha}-tree`, branch: input.branch }
+      const sha = `remote${commits.size}`
+      commits.set(sha, tree)
+      heads.set(input.branch, sha)
+      return { sha, treeSha: `${sha}-tree` }
     },
-    createPullRequest: async (input) => {
+    open: async (input) => {
+      if (input.existing?.kind === 'pull_request') {
+        const number = input.existing.number
+        calls.push(`update #${number} -> ${input.base}`)
+        const pull = pulls.get(number)!
+        pulls.set(number, { ...pull, base: input.base, title: input.title ?? pull.title })
+
+        return { ...input.existing }
+      }
+
       const number = pulls.size + 1
-      calls.push(`create #${number} ${input.head} -> ${input.base}`)
-      pulls.set(number, { head: input.head, base: input.base, title: input.title })
-      return summary(number)
+      calls.push(`create #${number} ${input.branch} -> ${input.base}`)
+      pulls.set(number, { head: input.branch, base: input.base, title: input.title ?? '' })
+
+      return {
+        kind: 'pull_request',
+        number,
+        url: `https://github.com/acme/glue/pull/${number}`,
+        draft: true,
+      }
     },
-    updatePullRequest: async (input) => {
-      calls.push(`update #${input.number} -> ${input.base}`)
-      const pull = pulls.get(input.number)!
-      pulls.set(input.number, { ...pull, base: input.base ?? pull.base })
-      return summary(input.number)
-    },
-    createStack: async (_repo, pullNumbers) => {
-      calls.push(`stack ${pullNumbers.join(',')}`)
-      stacks.push({ number: stacks.length + 1, pulls: [...pullNumbers] })
-      return { number: stacks.length, url: `stack/${stacks.length}`, pullNumbers }
-    },
-    addToStack: async (_repo, stackNumber, pullNumbers) => {
-      calls.push(`stack ${stackNumber} += ${pullNumbers.join(',')}`)
-      stacks[stackNumber - 1]!.pulls.push(...pullNumbers)
-      return { number: stackNumber, url: `stack/${stackNumber}`, pullNumbers }
+    stack: async (input) => {
+      const numbers = input.reviews.flatMap((review) =>
+        review.kind === 'pull_request' ? [review.number] : [],
+      )
+
+      if (input.existing === null) {
+        calls.push(`stack ${numbers.join(',')}`)
+        stacks.push({ number: stacks.length + 1, pulls: [...numbers] })
+        return { number: stacks.length, url: `stack/${stacks.length}` }
+      }
+
+      calls.push(`stack ${input.existing.number} += ${numbers.join(',')}`)
+      stacks[input.existing.number - 1]!.pulls.push(...numbers)
+      return input.existing
     },
   }
 
@@ -113,8 +94,14 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
     calls,
     stacks,
     pullBase: (number: number) => pulls.get(number)?.base,
+    pullTitle: (number: number) => pulls.get(number)?.title,
     headTree: (branch: string) => commits.get(heads.get(branch) ?? ''),
   }
+}
+
+/** The pull request number a published layer was reviewed in. */
+function numberOf(layer: PublishedLayerResult): number | null {
+  return layer.review.kind === 'pull_request' ? layer.review.number : null
 }
 
 describe('mirrorRepoStack', () => {
@@ -148,7 +135,7 @@ describe('mirrorRepoStack', () => {
         stacks,
       )
 
-      stacks = { ...stacks, [stackKey(repo.name, result.stackId)]: result.stack }
+      stacks = { ...stacks, [stackKey(repo.id, result.stackId)]: result.stack }
       return result
     }
 
@@ -168,27 +155,27 @@ describe('mirrorRepoStack', () => {
     write('a.txt', 'a\n')
     const first = await publish()
 
-    await ops.newLayer(runId, repo.name, 'main')
+    await ops.newLayer(runId, repo.dir, 'main')
     write('b.txt', 'b\n')
     const second = await publish()
 
     expect(first.stackId).toBe(1)
     expect(second.stackId).toBe(1)
 
-    expect(second.layers.map((layer) => [layer.layer, layer.number, layer.outcome])).toEqual([
+    expect(second.layers.map((layer) => [layer.layer, numberOf(layer), layer.outcome])).toEqual([
       [1, 1, 'unchanged'],
       [2, 2, 'opened'],
     ])
 
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
     const standalone = await publish({ stackId: 2, layer: 1 })
 
     expect(standalone.stackId).toBe(2)
 
-    expect(standalone.layers.map((layer) => [layer.layer, layer.number, layer.outcome])).toEqual([
-      [1, 3, 'opened'],
-    ])
+    expect(standalone.layers.map((layer) => [layer.layer, numberOf(layer), layer.outcome])).toEqual(
+      [[1, 3, 'opened']],
+    )
 
     expect(pullBase(1)).toBe('main')
     expect(pullBase(2)).toBe('shuttle/session_1/glue')
@@ -208,9 +195,9 @@ describe('mirrorRepoStack', () => {
     })
 
     expect(calls.filter((call) => call.startsWith('stack'))).toEqual(['stack 1,2'])
-    expect(Object.keys(stacks()).toSorted()).toEqual(['glue', 'glue#2'])
-    expect(stacks()['glue']!.native).toEqual({ number: 1, url: 'stack/1' })
-    expect(stacks()['glue#2']!.native).toBeNull()
+    expect(Object.keys(stacks()).toSorted()).toEqual(['r1', 'r1#2'])
+    expect(stacks()['r1']!.native).toEqual({ number: 1, url: 'stack/1' })
+    expect(stacks()['r1#2']!.native).toBeNull()
   })
 
   test('editing a lower layer republishes it and cascades onto the new remote commit', async () => {
@@ -218,15 +205,15 @@ describe('mirrorRepoStack', () => {
 
     write('a.txt', 'a\n')
     await publish()
-    await ops.newLayer(runId, repo.name, 'main')
+    await ops.newLayer(runId, repo.dir, 'main')
     write('b.txt', 'b\n')
     await publish()
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
     await publish()
 
     calls.length = 0
-    await ops.checkoutLayer(runId, repo.name, { stack: 1, layer: 1 }, 'main')
+    await ops.checkoutLayer(runId, repo.dir, { stack: 1, layer: 1 }, 'main')
     write('a.txt', 'a fixed\n')
     const result = await publish({ stackId: 1, layer: 1 })
 
@@ -235,7 +222,7 @@ describe('mirrorRepoStack', () => {
       [2, 'updated'],
     ])
 
-    expect(result.layers[1]!.baseSha).toBe(result.layers[0]!.remoteSha)
+    expect(result.layers[1]!.baseSha).toBe(result.layers[0]!.headSha)
 
     expect(headTree('shuttle/session_1-stack/glue/2')).toEqual(
       localTree('shuttle/session_1-stack/glue/2'),
@@ -249,7 +236,7 @@ describe('mirrorRepoStack', () => {
     const { ops, runId, write, publish, pullBase } = setup()
 
     write('a.txt', 'a\n')
-    await ops.newStack(runId, repo.name, 'main')
+    await ops.newStack(runId, repo.dir, 'main')
     write('c.txt', 'c\n')
 
     const result = await publish({ stackId: 1, layer: 1 })
@@ -294,6 +281,108 @@ describe('mirrorRepoStack', () => {
       message = error instanceof Error ? error.message : ''
     }
 
-    expect(message).toContain('Stack 4 does not exist in glue')
+    expect(message).toContain('Stack 4 does not exist in acme/glue')
+  })
+
+  test("a host's change prefix names every published branch: <prefix>-<layer>, and <prefix>-<stack>-<layer> after the first stack", async () => {
+    const { ops, runId, write, publish, pullBase, headTree, localTree } = setup()
+    const changePrefix = 'changes/t1-s1'
+
+    write('a.txt', 'a\n')
+    const first = await publish({ changePrefix })
+    await ops.newLayer(runId, repo.dir, 'main')
+    write('b.txt', 'b\n')
+    const second = await publish({ changePrefix })
+    await ops.newStack(runId, repo.dir, 'main')
+    write('c.txt', 'c\n')
+    const standalone = await publish({ changePrefix, stackId: 2, layer: 1 })
+
+    expect(first.layers.map((layer) => layer.branch)).toEqual(['changes/t1-s1-1'])
+
+    expect(second.layers.map((layer) => layer.branch)).toEqual([
+      'changes/t1-s1-1',
+      'changes/t1-s1-2',
+    ])
+
+    expect(standalone.layers.map((layer) => layer.branch)).toEqual(['changes/t1-s1-2-1'])
+
+    // Each review is based on the published branch below it, not a local one.
+    expect(pullBase(2)).toBe('changes/t1-s1-1')
+    expect(pullBase(3)).toBe('main')
+
+    // The published commits still hold exactly the local layers.
+    expect(headTree('changes/t1-s1-2')).toEqual(localTree('shuttle/session_1-stack/glue/2'))
+    expect(headTree('changes/t1-s1-2-1')).toEqual(localTree('shuttle/session_1-stack2/glue/1'))
+  })
+})
+
+describe('mirrorRepoStack on a repository that lives in its store', () => {
+  let fixture: StackGitFixture | null = null
+
+  afterEach(() => {
+    fixture?.cleanup()
+    fixture = null
+  })
+
+  test('publishes each layer as a branch whose commit holds the local layer, based on the one below', async () => {
+    const current = createStackGitFixture()
+    fixture = current
+    const { ops, runId, baseSha } = current
+
+    const site: RepoRef = {
+      ...repo,
+      id: 'r9',
+      label: 'Site',
+      origin: { kind: 'store' },
+      store: { repoName: 'acme/glue' },
+    }
+
+    const store = storeFake({ baseSha, baseTree: { 'README.md': 'base\n' } })
+
+    const host = storeChangeHost(fakeEnv({ CODE_STORAGE: store.access }), {
+      connect: () => store.client,
+    })
+
+    const input = {
+      title: 'Change',
+      body: '',
+      draft: true,
+      stackId: null,
+      layer: null,
+      changePrefix: 'changes/t1-s1',
+    }
+
+    current.write('a.txt', 'a\n')
+    const first = await mirrorRepoStack(host, ops, runId, site, input, {})
+    await ops.newLayer(runId, site.dir, 'main')
+    current.write('b.txt', 'b\n')
+
+    const second = await mirrorRepoStack(host, ops, runId, site, input, {
+      [stackKey(site.id, 1)]: first.stack,
+    })
+
+    expect(second.layers.map((layer) => [layer.branch, layer.review, layer.outcome])).toEqual([
+      ['changes/t1-s1-1', { kind: 'branch' }, 'unchanged'],
+      ['changes/t1-s1-2', { kind: 'branch' }, 'opened'],
+    ])
+
+    const [bottom, top] = second.layers
+
+    expect(bottom?.baseSha).toBe(baseSha)
+    expect(top?.baseSha).toBe(bottom?.headSha)
+    expect(store.parentOf(top?.headSha ?? '')).toBe(bottom?.headSha ?? null)
+
+    expect(store.treeOf(top?.headSha ?? '')).toEqual({
+      'README.md': 'base\n',
+      'a.txt': 'a\n',
+      'b.txt': 'b\n',
+    })
+
+    expect(second.stack.native).toBeNull()
+
+    expect(second.stack.layers.map((layer) => layer.baseSha)).toEqual([
+      baseSha,
+      bottom?.headSha ?? '',
+    ])
   })
 })

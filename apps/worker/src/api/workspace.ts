@@ -6,10 +6,10 @@ import {
   WorkspaceFolder,
   WorkspaceTree,
   type FolderSyncReport,
-  type LinkedRepo,
   type WorkspaceSnapshot,
 } from '@shuttle/api'
-import { scopedRunId } from '@shuttle/api'
+import { RepoRefZ, scopedRunId } from '@shuttle/api'
+import { githubFullName, githubOrigin, readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import { deleteAsset, putAsset, uploadMediaType, type AssetRef } from '@shuttle/engine/assets/store'
 import {
   ensureNamedWorkspace,
@@ -40,7 +40,15 @@ import {
   requestSession,
   unlinkRepo,
 } from '@shuttle/engine/workspace/module'
+import {
+  codeStorageClient,
+  codeStorageConfigured,
+  codeStorageRepoName,
+  ensureCodeStorageRepo,
+  GithubSyncNotConfiguredError,
+} from '@shuttle/git/codestorage/client'
 import { getInstallation, listInstallationRepos } from '@shuttle/git/github/app'
+import { githubCoordinates } from '@shuttle/git/github/client'
 import {
   commentOnLine,
   getPullRequest,
@@ -63,10 +71,31 @@ function projectionOf<Value extends z.ZodType>(value: Value) {
   return z.object({ value: value.nullish() })
 }
 
+/**
+ * A repository as the workspace's folders hold it: a `RepoRef`, or, linked by a release before
+ * `RepoRef`, the GitHub record it replaced.
+ */
+const PersistedRepoZ = z.union([
+  RepoRefZ,
+  z.object({
+    installationId: z.number(),
+    owner: z.string(),
+    name: z.string(),
+    fullName: z.string(),
+    defaultBranch: z.string(),
+    private: z.boolean(),
+  }),
+])
+
 const FoldersProjection = projectionOf(
   z.object({
     folders: z
-      .record(z.string(), WorkspaceFolder.pick({ repos: true, autoReview: true }))
+      .record(
+        z.string(),
+        WorkspaceFolder.pick({ autoReview: true }).extend({
+          repos: z.array(PersistedRepoZ).readonly().default([]),
+        }),
+      )
       .optional(),
   }),
 )
@@ -245,7 +274,10 @@ async function pullAsPerson(
   await ensurePullsQuietly(env, orgId)
 
   const tree = await readWorkspaceFolders(env, orgId)
-  const repo = tree.folders[input.folderId]?.repos.find((item) => item.fullName === input.fullName)
+
+  const repo = tree.folders[input.folderId]?.repos.find(
+    (item) => githubFullName(item) === input.fullName,
+  )
 
   if (!repo) {
     throw notFound('repository is not linked to this folder')
@@ -263,7 +295,7 @@ async function pullAsPerson(
 
   return {
     repo,
-    target: { repo, number: input.number, userToken },
+    target: { repo: githubCoordinates(repo), number: input.number, userToken },
     pullsStub: loomsStub(env.LOOMS_RUN, pullsRunId(env, orgId)),
   }
 }
@@ -286,7 +318,7 @@ export async function syncRepoPolicy(
   const folders: { folderId: string; autoReview: AutoReviewMode }[] = []
 
   for (const [folderId, folder] of Object.entries(tree.folders)) {
-    if (folder.repos.some((repo) => repo.fullName === fullName)) {
+    if (folder.repos.some((repo) => githubFullName(repo) === fullName)) {
       folders.push({
         folderId,
         autoReview: folder.autoReview ?? 'off',
@@ -305,7 +337,7 @@ async function readWorkspaceFolders(
   folders: Record<
     string,
     {
-      repos: readonly LinkedRepo[]
+      repos: readonly RepoRef[]
       autoReview?: AutoReviewMode
     }
   >
@@ -325,7 +357,87 @@ async function readWorkspaceFolders(
 
   const body = FoldersProjection.parse(await response.json())
 
-  return { folders: body.value?.folders ?? {} }
+  return {
+    folders: Object.fromEntries(
+      Object.entries(body.value?.folders ?? {}).map(([folderId, folder]) => [
+        folderId,
+        { ...folder, repos: folder.repos.flatMap((repo) => readRepoRef(repo) ?? []) },
+      ]),
+    ),
+  }
+}
+
+/** Repositories whose mirror could not be made, so the log says it once each. */
+const reportedUnmirrored = new Set<string>()
+
+/**
+ * Makes the Code Storage mirror Shuttle's app keeps for a GitHub repository linked in an
+ * organization, named as it always has been (`codeStorageRepoName`), and answers the repository
+ * with it as its `store`: where its sessions keep work in progress between sandboxes. Linking is
+ * the only place a mirror is made; a session never makes one. Without Code Storage, or while it
+ * cannot mirror GitHub yet, the repository is answered as it was, with nowhere to keep work.
+ */
+async function withMirror(env: ShuttleEnv, orgId: string, repo: RepoRef): Promise<RepoRef> {
+  const origin = githubOrigin(repo)
+
+  if (origin === null || repo.store !== null || !codeStorageConfigured(env)) {
+    return repo
+  }
+
+  const repoName = codeStorageRepoName(orgId, `${origin.owner}/${origin.name}`)
+
+  try {
+    await ensureCodeStorageRepo(codeStorageClient(env), repoName, {
+      owner: origin.owner,
+      name: origin.name,
+      defaultBranch: repo.defaultBranch,
+    })
+  } catch (cause) {
+    if (!(cause instanceof GithubSyncNotConfiguredError)) {
+      throw cause
+    }
+
+    if (!reportedUnmirrored.has(repoName)) {
+      reportedUnmirrored.add(repoName)
+      console.warn(`[code-storage] ${repo.label} has no mirror: ${cause.message}`)
+    }
+
+    return repo
+  }
+
+  return { ...repo, store: { repoName } }
+}
+
+/**
+ * A repository a folder linked before `RepoRef`, which records no store, given the mirror that
+ * release made for it implicitly (made now if it never was), so the work its sessions saved is
+ * still found. The folder's link is written again with the store, so this happens once.
+ */
+export async function adoptLegacyLink(
+  env: ShuttleEnv,
+  orgId: string,
+  folderId: string,
+  repo: RepoRef,
+): Promise<RepoRef> {
+  const adopted = await withMirror(env, orgId, repo)
+
+  if (adopted !== repo) {
+    await loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId)).signal([
+      linkRepo({ folderId, repo: adopted }),
+    ])
+  }
+
+  return adopted
+}
+
+/** A folder's repositories for a session to start with, each with somewhere to keep its work. */
+async function startingRepos(
+  env: ShuttleEnv,
+  orgId: string,
+  folderId: string,
+  repos: readonly RepoRef[],
+): Promise<RepoRef[]> {
+  return Promise.all(repos.map((repo) => adoptLegacyLink(env, orgId, folderId, repo)))
 }
 
 async function resolveRepo(
@@ -333,7 +445,7 @@ async function resolveRepo(
   installationId: number,
   owner: string,
   name: string,
-): Promise<LinkedRepo | null> {
+): Promise<RepoRef | null> {
   const installation = await getInstallation(env, installationId)
 
   if (!installation) {
@@ -343,9 +455,7 @@ async function resolveRepo(
   const repos = await listInstallationRepos(env, installationId)
 
   const match = repos.find(
-    (repo) =>
-      repo.owner.toLowerCase() === owner.toLowerCase() &&
-      repo.name.toLowerCase() === name.toLowerCase(),
+    (repo) => githubFullName(repo)?.toLowerCase() === `${owner}/${name}`.toLowerCase(),
   )
 
   return match ?? null
@@ -422,7 +532,9 @@ export const workspaceRouter = {
       readWorkspaceFolders(env, orgId),
     ])
 
-    await admitPersonStart(env, actor, tree.folders[folderId]?.repos ?? [])
+    const repos = await startingRepos(env, orgId, folderId, tree.folders[folderId]?.repos ?? [])
+
+    await admitPersonStart(env, actor, repos)
 
     const runId = scopedRunId(orgId, `session_${crypto.randomUUID()}`)
     const stub = loomsStub(env.LOOMS_RUN, personalRunId)
@@ -480,7 +592,7 @@ export const workspaceRouter = {
           playbookRunId: playbook.runId,
           ownerId: actor.userId,
           // The folder lives in the organization's workspace, which this one cannot read.
-          repos: tree.folders[folderId]?.repos ?? [],
+          repos,
         }),
       ])
     } catch (cause) {
@@ -513,32 +625,41 @@ export const workspaceRouter = {
         throw notFound('Repository not found on that installation')
       }
 
+      // The mirror is made here, explicitly, and named in the link as the repository's store.
+      const linked = await withMirror(env, orgId, repo)
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-      await stub.signal([linkRepo({ folderId, repo })])
-      await syncRepoPolicy(env, orgId, repo.fullName, repo.installationId)
+      await stub.signal([linkRepo({ folderId, repo: linked })])
+      await syncRepoPolicy(env, orgId, `${input.owner}/${input.name}`, installationId)
       await syncPullsOfFolder(env, orgId, folderId)
 
-      return { folderId, repo }
+      return { folderId, repo: linked }
     }),
 
     unlink: workspace.repos.unlink.handler(async ({ input, context: { env, actor } }) => {
       const { orgId } = actor
-      const { folderId, fullName } = input
+      const { folderId, repoId } = input
 
       await ensureWorkspaceQuietly(env, orgId)
 
       const tree = await readWorkspaceFolders(env, orgId)
       const folder = tree.folders[folderId]
-      const repo = folder?.repos.find((item) => item.fullName === fullName)
+      const repo = folder?.repos.find((item) => item.id === repoId)
 
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-      await stub.signal([unlinkRepo({ folderId, fullName })])
+      await stub.signal([unlinkRepo({ folderId, repoId })])
 
-      if (repo) {
-        await syncRepoPolicy(env, orgId, fullName, repo.installationId)
+      const origin = repo === undefined ? null : githubOrigin(repo)
+
+      if (origin !== null) {
+        await syncRepoPolicy(
+          env,
+          orgId,
+          `${origin.owner}/${origin.name}`,
+          origin.installationId ?? 0,
+        )
       }
 
-      return { folderId, fullName, unlinked: true as const }
+      return { folderId, repoId, unlinked: true as const }
     }),
   },
 
@@ -563,7 +684,7 @@ export const workspaceRouter = {
       const tree = await readWorkspaceFolders(env, orgId)
 
       const repo = tree.folders[input.folderId]?.repos.find(
-        (item) => item.fullName === input.fullName,
+        (item) => githubFullName(item) === input.fullName,
       )
 
       if (!repo) {
@@ -599,7 +720,12 @@ export const workspaceRouter = {
             comment = await replyToThread(env, { ...target, rootId: input.rootId, body: text })
           } else {
             const { path = '', line = 0, startLine } = input
-            const pull = await getPullRequest(env, repo, number)
+
+            const pull = await getPullRequest(
+              env,
+              { runId: pullsRunId(env, actor.orgId), repo },
+              number,
+            )
 
             comment = await commentOnLine(env, {
               ...target,
@@ -654,7 +780,9 @@ export const workspaceRouter = {
         readWorkspaceFolders(env, orgId),
       ])
 
-      await admitPersonStart(env, actor, tree.folders[folderId]?.repos ?? [])
+      const repos = await startingRepos(env, orgId, folderId, tree.folders[folderId]?.repos ?? [])
+
+      await admitPersonStart(env, actor, repos)
 
       const runId = scopedRunId(orgId, crypto.randomUUID())
       const stub = loomsStub(env.LOOMS_RUN, personalRunId)
@@ -671,8 +799,9 @@ export const workspaceRouter = {
           playbookRunId: null,
           definitionName: 'review',
           ownerId: actor.userId,
-          repos: tree.folders[folderId]?.repos ?? [],
+          repos,
           pull: {
+            repo: repos.find((item) => githubFullName(item) === fullName)?.id,
             fullName,
             number,
             headSha: input.headSha,

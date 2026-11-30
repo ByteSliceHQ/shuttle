@@ -9,7 +9,9 @@ import {
   type SandboxWorkspaceRepo,
 } from '@shuttle/api'
 import { orgOfRun } from '@shuttle/api'
-import { codeStorageClient, codeStorageConfigured } from '@shuttle/git/codestorage/client'
+import { githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+import { codeStorageAccessOf, storeClient, storeToken } from '@shuttle/git/codestorage/access'
+import { scratchPlace } from '@shuttle/git/codestorage/scratch'
 import { LSP_CLI_PATH, LSP_DEFAULT_WAIT_MS } from '@shuttle/sandbox/bridge/lsp/protocol'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import {
@@ -41,10 +43,9 @@ import {
   savedDiffs,
   savedFileDiff,
   savedRepoSummary,
-  type SavedRepo,
-  type SavedWorkClient,
+  type SavedPlace,
 } from '@shuttle/sandbox/saved-work'
-import { worktreeRepoPath, type LinkedSandboxRepo } from '@shuttle/sandbox/workspace'
+import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 import {
   branchesScript,
   fetchBranchScript,
@@ -169,23 +170,23 @@ async function sessionPlace(env: EngineEnv, actor: Actor, runId: string): Promis
     cloud: {
       provider: cloud,
       // Work travels through Code Storage, between sandboxes that have a machine behind them.
-      movable: codeStorageConfigured(env) && sandboxCarriesWork('', env),
+      movable: codeStorageAccessOf(env) !== null && sandboxCarriesWork('', env),
     },
   }
 }
 
 /** The repositories a session works in: the ones linked to its folder, or its scratch one. */
-async function sessionRepos(env: EngineEnv, runId: string): Promise<readonly LinkedSandboxRepo[]> {
+async function sessionRepos(env: EngineEnv, runId: string): Promise<readonly RepoRef[]> {
   const linked = await loomsStub(env.LOOMS_RUN, runId).getSessionRepos()
 
   return linked.length > 0 ? linked : [DEMO_REPO]
 }
 
-/** How a repository is named to the people looking at it. A scratch one has no GitHub name. */
-function describeRepo(repo: LinkedSandboxRepo) {
+/** How a repository is named to the people looking at it. Only one on GitHub has a GitHub name. */
+function describeRepo(repo: RepoRef) {
   return {
-    name: repo.name,
-    fullName: isDemoRepo(repo) ? null : repo.fullName,
+    name: repo.dir,
+    fullName: githubFullName(repo),
     defaultBranch: repo.defaultBranch,
   }
 }
@@ -213,7 +214,7 @@ async function repoFile(env: EngineEnv, runId: string, path: string | undefined)
   const slash = relative?.indexOf('/') ?? -1
 
   const repo = (await sessionRepos(env, runId)).find(
-    (item) => item.name === relative?.slice(0, slash),
+    (item) => item.dir === relative?.slice(0, slash),
   )
 
   return relative !== null && relative !== '' && slash > 0 && repo !== undefined
@@ -254,27 +255,38 @@ function looksBinary(sample: string): boolean {
  * null when nothing was saved: there is nothing to show until someone asks for work.
  */
 async function savedWork(env: EngineEnv, runId: string) {
-  const orgId = orgOfRun(runId)
-  let client: SavedWorkClient | null = null
-  let saved: SavedRepo[] = []
+  const access = codeStorageAccessOf(env)
 
-  if (orgId !== null && orgId !== '' && codeStorageConfigured(env)) {
-    client = codeStorageClient(env)
+  // Where a repository's save may be: its store, read on a token for that store alone; the demo
+  // repository's is in the session's scratch repository.
+  const placesOf = async (repo: RepoRef): Promise<readonly SavedPlace[]> => {
+    if (isDemoRepo(repo)) {
+      const scratch = scratchPlace(env, orgOfRun(runId), runId)
 
-    saved = await findSavedWork(
-      client,
-      orgId,
-      runId,
-      await loomsStub(env.LOOMS_RUN, runId).getSessionRepos(),
-    )
+      return scratch === null ? [] : [scratch]
+    }
+
+    if (access === null || repo.store === null) {
+      return []
+    }
+
+    const answer = await storeToken(access, { runId, repo, purpose: 'read' })
+
+    return [{ repoName: answer.repoName, client: storeClient(answer) }]
   }
+
+  const { saved, client } = await findSavedWork(
+    placesOf,
+    runId,
+    await loomsStub(env.LOOMS_RUN, runId).getSessionRepos(),
+  )
 
   return {
     from: {
       source: saved.length > 0 ? ('saved' as const) : ('asleep' as const),
       savedAt: latestSave(saved),
     },
-    work: client && saved.length > 0 ? { client, saved } : null,
+    work: saved.length > 0 ? { client, saved } : null,
   }
 }
 
@@ -362,8 +374,8 @@ const FETCH_RETRY_MS = 60_000
 const failedFetches = new Map<string, number>()
 
 /** The `-c` option that sends a repository's credential with one git command. */
-async function gitAuth(env: EngineEnv, runId: string, repo: LinkedSandboxRepo): Promise<string> {
-  const { basicAuth } = await repoAccess(env, repo, orgOfRun(runId))
+async function gitAuth(env: EngineEnv, runId: string, repo: RepoRef): Promise<string> {
+  const { basicAuth } = await repoAccess(env, runId, repo)
 
   return `-c http.extraheader=${shellQuote(`Authorization: Basic ${basicAuth}`)}`
 }
@@ -391,7 +403,7 @@ async function fetchForComparison(
   env: EngineEnv,
   stub: SandboxStub,
   runId: string,
-  repo: LinkedSandboxRepo,
+  repo: RepoRef,
   against: string,
 ): Promise<boolean> {
   if (isDemoRepo(repo)) {
@@ -401,7 +413,7 @@ async function fetchForComparison(
   const now = Date.now()
 
   const refs = fetchableRefs(against).filter(
-    (ref) => (failedFetches.get(`${runId}:${repo.name}:${ref}`) ?? 0) < now - FETCH_RETRY_MS,
+    (ref) => (failedFetches.get(`${runId}:${repo.dir}:${ref}`) ?? 0) < now - FETCH_RETRY_MS,
   )
 
   if (refs.length === 0) {
@@ -413,13 +425,13 @@ async function fetchForComparison(
   for (const ref of refs) {
     const result = await stub
       .exec(fetchBranchScript(auth, ref), {
-        cwd: worktreeRepoPath(runId, repo.name),
+        cwd: worktreeRepoPath(runId, repo.dir),
         timeoutMs: FETCH_TIMEOUT_MS,
       })
       .catch(() => ({ exitCode: 1 }))
 
     if (result.exitCode !== 0) {
-      failedFetches.set(`${runId}:${repo.name}:${ref}`, now)
+      failedFetches.set(`${runId}:${repo.dir}:${ref}`, now)
     }
   }
 
@@ -429,21 +441,21 @@ async function fetchForComparison(
 /** What the workspace says about one repository measured in the sandbox. */
 /**
  * What the session last published of each branch of a repository, from the stacks it keeps.
- * A repository's first stack is kept under its name and the others under `name#stack`.
+ * A repository's first stack is kept under its id and the others under `id#stack`.
  */
 export function publishedBranches(
   stacks: SessionStacks,
-  repoName: string,
+  repoId: string,
 ): { branch: string; tree: string }[] {
   return Object.entries(stacks)
-    .filter(([key]) => key === repoName || key.startsWith(`${repoName}#`))
+    .filter(([key]) => key === repoId || key.startsWith(`${repoId}#`))
     .flatMap(([, stack]) => stack.layers)
-    .filter((layer) => layer.pull !== null && layer.publishedTree !== '')
+    .filter((layer) => layer.review !== null && layer.publishedTree !== '')
     .map((layer) => ({ branch: layer.branch, tree: layer.publishedTree }))
 }
 
 function measuredRepo(
-  repo: LinkedSandboxRepo,
+  repo: RepoRef,
   against: string,
   found: WorkspaceRepoSummary | undefined,
   stacks: SessionStacks,
@@ -461,7 +473,7 @@ function measuredRepo(
     dirty: found?.dirty ?? false,
     sessionBaseSha: found?.sessionBaseSha ?? null,
     commits: found?.commits ?? [],
-    published: publishedBranches(stacks, repo.name),
+    published: publishedBranches(stacks, repo.id),
     comparison: {
       against,
       baseSha: measure?.baseSha ?? null,
@@ -528,7 +540,7 @@ export const sandboxRouter = {
         return { ...from, repos, etag }
       }
 
-      const names = (await sessionRepos(env, runId)).map((repo) => repo.name)
+      const names = (await sessionRepos(env, runId)).map((repo) => repo.dir)
 
       const result = await home.stub.exec(worktreePathsScript(runId, names), {
         timeoutMs: PATHS_TIMEOUT_MS,
@@ -695,7 +707,7 @@ export const sandboxRouter = {
       const diffs = []
 
       for (const repo of await sessionRepos(env, runId)) {
-        const cwd = worktreeRepoPath(runId, repo.name)
+        const cwd = worktreeRepoPath(runId, repo.dir)
 
         const result = await home.stub.exec(repoDiffScript(repo.defaultBranch), {
           cwd,
@@ -703,7 +715,7 @@ export const sandboxRouter = {
         })
 
         if (result.exitCode === 0 && result.stdout.trim() !== '') {
-          diffs.push({ cwd, name: repo.name, diff: result.stdout })
+          diffs.push({ cwd, name: repo.dir, diff: result.stdout })
         }
       }
 
@@ -713,7 +725,7 @@ export const sandboxRouter = {
 
   branches: sandbox.branches.handler(async ({ input, context: { env } }) => {
     const runId = input.id
-    const repo = (await sessionRepos(env, runId)).find((item) => item.name === input.repo)
+    const repo = (await sessionRepos(env, runId)).find((item) => item.dir === input.repo)
 
     if (!repo) {
       throw notFound('No such repository in this session')
@@ -730,7 +742,7 @@ export const sandboxRouter = {
       const auth = isDemoRepo(repo) ? '' : await gitAuth(env, runId, repo)
 
       const result = await home.stub.exec(branchesScript(auth), {
-        cwd: worktreeRepoPath(runId, repo.name),
+        cwd: worktreeRepoPath(runId, repo.dir),
         timeoutMs: FETCH_TIMEOUT_MS,
       })
 
@@ -768,10 +780,14 @@ export const sandboxRouter = {
   workspace: sandbox.workspace.handler(async ({ input, context: { env } }) => {
     const runId = input.id
     const home = await sessionSandbox(env, runId)
-    const againstOf = (repo: LinkedSandboxRepo) => input.against?.[repo.name] ?? 'session'
+    const againstOf = (repo: RepoRef) => input.against?.[repo.dir] ?? 'session'
 
-    const asked = (list: readonly LinkedSandboxRepo[]): SummaryRepo[] =>
-      list.map((repo) => ({ ...repo, against: againstOf(repo) }))
+    const asked = (list: readonly RepoRef[]): SummaryRepo[] =>
+      list.map((repo) => ({
+        dir: repo.dir,
+        defaultBranch: repo.defaultBranch,
+        against: againstOf(repo),
+      }))
 
     return reporting(async () => {
       if (await isAsleep(home)) {
@@ -790,8 +806,8 @@ export const sandboxRouter = {
           holderId: null,
           repos: repos.map((repo) => ({
             ...describeRepo(repo),
-            files: summaries.get(repo.name)?.files ?? [],
-            changes: summaries.get(repo.name)?.changes ?? [],
+            files: summaries.get(repo.dir)?.files ?? [],
+            changes: summaries.get(repo.dir)?.changes ?? [],
           })),
           strays: [],
         }
@@ -805,11 +821,11 @@ export const sandboxRouter = {
 
       // A branch compared with may be on GitHub and not in the sandbox yet: fetch it and measure
       // those repositories again.
-      const refetched: LinkedSandboxRepo[] = []
+      const refetched: RepoRef[] = []
 
       for (const repo of repos) {
         if (
-          found.get(repo.name)?.measure?.error === 'missing' &&
+          found.get(repo.dir)?.measure?.error === 'missing' &&
           (await fetchForComparison(env, home.stub, runId, repo, againstOf(repo)))
         ) {
           refetched.push(repo)
@@ -834,7 +850,7 @@ export const sandboxRouter = {
         working: activity?.activity === 'working',
         holderId: home.personal ? userOfSandbox(home.name) : null,
         repos: repos.map((repo) =>
-          measuredRepo(repo, againstOf(repo), found.get(repo.name), stacks),
+          measuredRepo(repo, againstOf(repo), found.get(repo.dir), stacks),
         ),
         strays: summary.strays,
       }
@@ -906,7 +922,7 @@ export const sandboxRouter = {
     }
 
     const { stub } = await sessionSandbox(env, runId)
-    const moved = await stub.adoptStray(runId, repo.name, input.path)
+    const moved = await stub.adoptStray(runId, repo.dir, input.path)
 
     if (!moved.ok) {
       throw new ORPCError('CONFLICT', { message: moved.error ?? 'It could not be moved' })

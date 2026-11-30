@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { githubFullName } from '@shuttle/core/repo-ref'
+import type { GithubTarget } from '@shuttle/git/github/client'
 import { getPullRequest, listPullFiles, listReviewThreads } from '@shuttle/git/github/pulls'
 import { asEffectsTool, defineTool } from '@swirls/looms/agent'
 import { gate } from '@swirls/looms/approval'
@@ -171,9 +173,12 @@ export function createReviewTools(env: EngineEnv, runId: string, storage?: Durab
     } satisfies ReviewDraftState)
   }
 
-  async function resolveRepo(fullName: string) {
+  /** The session's repository on GitHub that `fullName` names, as a target for GitHub calls. */
+  async function resolveRepo(fullName: string): Promise<GithubTarget | null> {
     const binding = await readSandboxBinding(storage, runId)
-    return binding?.repos.find((repo) => repo.fullName === fullName) ?? null
+    const repo = binding?.repos.find((item) => githubFullName(item) === fullName)
+
+    return repo === undefined ? null : { runId, repo }
   }
 
   const prContext = defineTool({

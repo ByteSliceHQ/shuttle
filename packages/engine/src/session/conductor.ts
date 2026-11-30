@@ -1,9 +1,10 @@
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 import type { LoomsIds } from '@swirls/looms/core'
 
 import { attributedWithFiles } from './attribution'
 import type { AttachmentRef } from './scope'
-import type { LinkedSessionRepo, PendingMessage } from './thread'
+import type { PendingMessage } from './thread'
 
 export type ConductorEndReason = 'failed' | 'cancelled' | 'completed'
 
@@ -128,7 +129,7 @@ export interface ConductorPromptInput {
   readonly briefText: string
   readonly briefVersion: number
   readonly repoUrl: string | null
-  readonly repos: readonly LinkedSessionRepo[]
+  readonly repos: readonly RepoRef[]
   readonly lessons: readonly { id: string; text: string; scope?: string }[]
   readonly playbookVersion: number
   readonly conductor: ConductorState
@@ -148,7 +149,7 @@ export function buildConductorInput(input: ConductorPromptInput): string {
   const repoBlock =
     input.repos.length > 0
       ? `\n\nLinked repositories (edit only these session worktrees; Shuttle publishes PRs from them):\n${input.repos
-          .map((repo) => `- ${repo.fullName}: ${worktreeRepoPath(input.runId, repo.name)}`)
+          .map((repo) => `- ${repo.label}: ${worktreeRepoPath(input.runId, repo.dir)}`)
           .join('\n')}`
       : `\n\nRepo: ${input.repoUrl ?? 'local demo workspace'}\nNo repositories are linked, so this session cannot open pull requests. All work goes in the session worktree, ${worktreeRepoPath(input.runId, 'demo')}: name that path in each task. Files written anywhere else are not shown to the people in the session, not saved, and not shared.`
 

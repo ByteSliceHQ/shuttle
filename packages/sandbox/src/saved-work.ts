@@ -1,10 +1,8 @@
 import { NotFoundError } from '@pierre/sdk'
 
-import { codeStorageRepoName, scratchRepoName } from '@shuttle/git/codestorage/client'
-
-import { DEMO_REPO, isDemoRepo } from './names'
+import { DEMO_REPO } from './names'
 import { sessionRemoteRefs } from './session-sync'
-import type { LinkedSandboxRepo } from './workspace'
+import type { RepoRef } from './workspace'
 import { isNeverWork, type WorkspaceRepoSummary } from './workspace-summary'
 
 /**
@@ -87,30 +85,62 @@ async function missingAsNull<T>(read: () => PromiseLike<T>): Promise<T | null> {
   }
 }
 
+/** A Code Storage repository a save may be in, and a client that can read it. */
+export interface SavedPlace {
+  readonly repoName: string
+  readonly client: SavedWorkClient
+}
+
 /**
- * The saves that exist for a session, one per repository it works in. A linked repository's
- * save is on the organization's mirror when there is one, and otherwise in the session's own
- * repository, so both are looked in.
+ * One client over several places, each reached with its own: every call goes to the client of the
+ * repository it names. Saves of a session's repositories are in different stores, each read on a
+ * token for that store alone.
+ */
+export function routedSavedWorkClient(places: readonly SavedPlace[]): SavedWorkClient {
+  const clientOf = (repoName: string): SavedWorkClient => {
+    const place = places.find((item) => item.repoName === repoName)
+
+    if (!place) {
+      throw new Error(`No access to ${repoName}`)
+    }
+
+    return place.client
+  }
+
+  return {
+    repos: {
+      branches: { get: (params) => clientOf(params.repo_name).repos.branches.get(params) },
+      commits: { get: (params) => clientOf(params.repo_name).repos.commits.get(params) },
+      files: {
+        list: (params) => clientOf(params.repo_name).repos.files.list(params),
+        get: (params) => clientOf(params.repo_name).repos.files.get(params),
+      },
+      diff: { get: (params) => clientOf(params.repo_name).repos.diff.get(params) },
+    },
+  }
+}
+
+/**
+ * The saves that exist for a session, one per repository it works in, and a client that reads
+ * them. `placesOf` says where a repository's save may be: its store, or, for the demo repository,
+ * the session's scratch repository. A repository with nowhere to keep work has no save.
  */
 export async function findSavedWork(
-  client: SavedWorkClient,
-  orgId: string,
+  placesOf: (repo: RepoRef) => Promise<readonly SavedPlace[]>,
   runId: string,
-  repos: readonly LinkedSandboxRepo[],
-): Promise<SavedRepo[]> {
+  repos: readonly RepoRef[],
+): Promise<{ readonly saved: SavedRepo[]; readonly client: SavedWorkClient }> {
   const saved: SavedRepo[] = []
+  const reached: SavedPlace[] = []
 
   for (const repo of repos.length > 0 ? repos : [DEMO_REPO]) {
-    const refs = sessionRemoteRefs(runId, repo.name)
+    const refs = sessionRemoteRefs(runId, repo.dir)
     const ref = refs.work.replace(/^refs\/heads\//, '')
     const baseRef = refs.base.replace(/^refs\/heads\//, '')
 
-    const places = [
-      ...(isDemoRepo(repo) ? [] : [codeStorageRepoName(orgId, repo.fullName)]),
-      scratchRepoName(orgId, runId),
-    ]
+    for (const place of await placesOf(repo)) {
+      const { repoName, client } = place
 
-    for (const repoName of places) {
       const found = await missingAsNull(() =>
         client.repos.branches.get({ repo_name: repoName, name: ref, ephemeral: true }),
       )
@@ -132,8 +162,10 @@ export async function findSavedWork(
         client.repos.branches.get({ repo_name: repoName, name: baseRef, ephemeral: true }),
       )
 
+      reached.push(place)
+
       saved.push({
-        name: repo.name,
+        name: repo.dir,
         repoName,
         ref,
         baseRef: hasBase ? baseRef : null,
@@ -145,7 +177,7 @@ export async function findSavedWork(
     }
   }
 
-  return saved
+  return { saved, client: routedSavedWorkClient(reached) }
 }
 
 /** Every saved file, as a path under the session's worktree: `<repository>/<path>`. */

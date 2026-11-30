@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 
 import { NotFoundError } from '@pierre/sdk'
 
-import { codeStorageRepoName, scratchRepoName } from '@shuttle/git/codestorage/client'
+import { scratchRepoName } from '@shuttle/git/codestorage/client'
+import { isDemoRepo, type RepoRef } from '@shuttle/git/repo-ref'
 
 import {
-  findSavedWork,
+  findSavedWork as findSaves,
   latestSave,
   listSavedFiles,
   readSavedBaseFile,
@@ -13,23 +14,52 @@ import {
   savedDiffs,
   savedFileDiff,
   savedRepoSummary,
+  type SavedRepo,
   type SavedWorkClient,
 } from './saved-work'
 
 const ORG = 'orgA'
 const RUN = `o-${ORG}-session_1`
 
-const glue = {
-  installationId: 1,
-  owner: 'acme',
-  name: 'glue',
-  fullName: 'acme/glue',
+const MIRROR = 'org-orgA/acme--glue'
+const SCRATCH = scratchRepoName(ORG, RUN)
+
+const glue: RepoRef = {
+  id: 'github-1',
+  dir: 'glue',
+  label: 'acme/glue',
   defaultBranch: 'main',
   private: true,
+  origin: { kind: 'github', owner: 'acme', name: 'glue', repositoryId: '1', installationId: 1 },
+  store: { repoName: MIRROR },
+  hostRef: null,
 }
 
-const MIRROR = codeStorageRepoName(ORG, glue.fullName)
-const SCRATCH = scratchRepoName(ORG, RUN)
+/**
+ * The saves a session has, read through `client`: a repository's in its store, the demo
+ * repository's in the session's scratch repository.
+ */
+async function findSavedWork(
+  client: SavedWorkClient,
+  orgId: string,
+  runId: string,
+  repos: readonly RepoRef[],
+): Promise<SavedRepo[]> {
+  expect(orgId).toBe(ORG)
+
+  const { saved } = await findSaves(
+    async (repo) =>
+      isDemoRepo(repo)
+        ? [{ repoName: SCRATCH, client }]
+        : repo.store === null
+          ? []
+          : [{ repoName: repo.store.repoName, client }],
+    runId,
+    repos,
+  )
+
+  return saved
+}
 
 const notFound = () => new NotFoundError(404, { message: '404' })
 
@@ -98,7 +128,7 @@ function storage(repos: Record<string, Record<string, string>>, withBase = true)
 }
 
 describe('findSavedWork', () => {
-  test("a linked repository's save is found on the mirror", async () => {
+  test("a repository's save is found in its store", async () => {
     const client = storage({ [MIRROR]: { 'a.ts': 'a' } })
 
     expect(await findSavedWork(client, ORG, RUN, [glue])).toEqual([
@@ -113,11 +143,37 @@ describe('findSavedWork', () => {
     ])
   })
 
-  test("with no mirror, it is found in the session's own repository", async () => {
+  test('a repository with nowhere to keep work has no save, and no scratch is looked in', async () => {
     const client = storage({ [SCRATCH]: { 'a.ts': 'a' } })
-    const [saved] = await findSavedWork(client, ORG, RUN, [glue])
 
-    expect(saved?.repoName).toBe(SCRATCH)
+    expect(await findSavedWork(client, ORG, RUN, [{ ...glue, store: null }])).toEqual([])
+  })
+
+  test("each repository's save is read with its own store's client", async () => {
+    const docs: RepoRef = {
+      ...glue,
+      id: 'repo_docs',
+      dir: 'docs',
+      label: 'Docs',
+      origin: { kind: 'store' },
+      store: { repoName: 'tenant/docs' },
+    }
+
+    const glueStore = storage({ [MIRROR]: { 'a.ts': 'glue' } })
+    const docsStore = storage({ 'tenant/docs': { 'b.md': 'docs' } })
+
+    const { saved, client } = await findSaves(
+      async (repo) =>
+        repo.id === glue.id
+          ? [{ repoName: MIRROR, client: glueStore }]
+          : [{ repoName: 'tenant/docs', client: docsStore }],
+      RUN,
+      [glue, docs],
+    )
+
+    expect(saved.map((repo) => repo.repoName)).toEqual([MIRROR, 'tenant/docs'])
+    expect(await readSavedFile(client, saved, 'glue/a.ts')).toBe('glue')
+    expect(await readSavedFile(client, saved, 'docs/b.md')).toBe('docs')
   })
 
   test('a session with no linked repository saves its demo repository', async () => {

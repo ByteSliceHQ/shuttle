@@ -8,6 +8,7 @@ import { codingSession, reviewSession } from './definitions'
 import { createPreparePrPublishGateEffect } from './prepare-pr-publish-gate'
 import { brief, routing, transcript, work } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
+import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
 import { requestPullRequest, reroute, say } from './signals'
 import { createSubmitReviewEffect } from './submit-review'
@@ -47,6 +48,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       decideReviewGate: createDecideReviewGateEffect(storage, approvals),
       preparePrPublishGate: createPreparePrPublishGateEffect(env, storage, approvals),
       publishPullRequest: createPublishPullRequestEffect(env, storage),
+      runSetup: createRunSetupEffect(env, storage),
       submitReview: createSubmitReviewEffect(env, storage),
     },
     middleware: [thinkingMiddleware],

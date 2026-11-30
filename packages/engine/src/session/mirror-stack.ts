@@ -1,28 +1,12 @@
-import {
-  commitChangeset,
-  type CommitChangesetInput,
-  type CommitChangesetResult,
-} from '@shuttle/git/github/git-data'
-import {
-  addToStack,
-  createPullRequest,
-  createStack,
-  updatePullRequest,
-  type CreatePullRequestInput,
-  type GithubStack,
-  type PullSummary,
-  type UpdatePullRequestInput,
-} from '@shuttle/git/github/pulls'
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import type {
   ChangesetResult,
   LayerChangesetInput,
-  LinkedSandboxRepo,
   SealLayerResult,
   StackStatus,
-  StackStatusLayer,
 } from '@shuttle/sandbox/workspace'
 
-import type { EngineEnv } from '../env'
+import type { ChangeHost, ChangeReview, GithubPullDetails, NativeChangeStack } from './change-host'
 import { planStackPublish } from './plan-stack-publish'
 import {
   stackKey,
@@ -43,52 +27,26 @@ export interface MirrorSandbox {
   ): Promise<ChangesetResult>
 }
 
-export interface MirrorGitHub {
-  commitChangeset(input: CommitChangesetInput): Promise<CommitChangesetResult>
-  createPullRequest(input: CreatePullRequestInput): Promise<PullSummary>
-  updatePullRequest(input: UpdatePullRequestInput): Promise<PullSummary>
-  createStack(repo: LinkedSandboxRepo, pullNumbers: readonly number[]): Promise<GithubStack>
-  addToStack(
-    repo: LinkedSandboxRepo,
-    stackNumber: number,
-    pullNumbers: readonly number[],
-  ): Promise<GithubStack>
-}
-
-export function githubMirror(env: EngineEnv): MirrorGitHub {
-  return {
-    commitChangeset: (input) => commitChangeset(env, input),
-    createPullRequest: (input) => createPullRequest(env, input),
-    updatePullRequest: (input) => updatePullRequest(env, input),
-    createStack: (repo, pullNumbers) => createStack(env, repo, pullNumbers),
-    addToStack: (repo, stackNumber, pullNumbers) => addToStack(env, repo, stackNumber, pullNumbers),
-  }
-}
-
+/** One layer as a publish left it. */
 export interface PublishedLayerResult {
+  /** The id of the repository the layer was published in. */
+  readonly repo: string
+  readonly dir: string
   readonly layer: number
+  /** The branch the layer is published on. */
   readonly branch: string
+  /** The published branch it is based on: the default branch, or the layer below's. */
   readonly parentBranch: string
-  readonly fullName: string
-  readonly number: number
-  readonly url: string
-  readonly draft: boolean
-  readonly remoteSha: string
-  readonly publishedTree: string
-  readonly outcome: PublishOutcome
-  readonly installationId: number
-  readonly title: string
-  readonly body: string
-  readonly headRef: string
-  readonly headSha: string
-  readonly baseRef: string
+  /** The commit it was made on: the session's base for layer 1, the layer below's head otherwise. */
   readonly baseSha: string
+  readonly headSha: string
+  readonly publishedTree: string
+  readonly review: ChangeReview
+  readonly outcome: PublishOutcome
   readonly additions: number
   readonly deletions: number
-  readonly authorLogin: string
-  readonly authorAvatarUrl: string
-  readonly isFork: boolean
-  readonly updatedAt: number
+  /** What GitHub said of the layer's pull request, when the change host is GitHub and opened or updated one. */
+  readonly github?: GithubPullDetails
 }
 
 export interface MirrorInput {
@@ -101,6 +59,25 @@ export interface MirrorInput {
   readonly layer: number | null
   /** Shuttle user who approved the publish; the commits are credited to them. */
   readonly authorUserId?: string | null
+  /**
+   * The host's prefix for published branches: layer n of the first stack is `<prefix>-<n>` and of
+   * stack s after it `<prefix>-<s>-<n>`. Absent: each layer is published on its local branch.
+   */
+  readonly changePrefix?: string | null
+}
+
+/** The branch a layer is published on. */
+export function publishedBranch(
+  changePrefix: string | null | undefined,
+  stackId: number,
+  layer: number,
+  localBranch: string,
+): string {
+  if (changePrefix === undefined || changePrefix === null || changePrefix === '') {
+    return localBranch
+  }
+
+  return stackId === 1 ? `${changePrefix}-${layer}` : `${changePrefix}-${stackId}-${layer}`
 }
 
 export interface MirroredStack {
@@ -109,47 +86,47 @@ export interface MirroredStack {
   readonly stack: SessionRepoStack
 }
 
-/** Where a layer lives on GitHub: the commit and branch the next layer parents onto. */
+/** Where a layer is published: the commit and branch the next layer parents onto. */
 interface RemoteParent {
   readonly sha: string
   readonly branch: string
 }
 
 /**
- * Seal the current layer (restacking above it), then mirror one stack to GitHub.
+ * Seal the current layer (restacking above it), then publish one stack through `host`.
  *
  * Changeset rule: each layer's files are the local diff from its local parent
  * (session base for layer 1, layer n-1 branch otherwise), committed onto the
- * parent's GitHub commit. Layers below the lowest changed layer are unchanged,
+ * parent's published commit. Layers below the lowest changed layer are unchanged,
  * so local and remote parent trees match. Empty deltas are skipped.
  */
 export async function mirrorRepoStack(
-  github: MirrorGitHub,
+  host: ChangeHost,
   sandbox: MirrorSandbox,
   runId: string,
-  repo: LinkedSandboxRepo,
+  repo: RepoRef,
   input: MirrorInput,
   priorStacks: SessionStacks,
 ): Promise<MirroredStack> {
-  await sandbox.sealLayer(runId, repo.name, input.title)
+  await sandbox.sealLayer(runId, repo.dir, input.title)
 
-  const status = await sandbox.stackStatus(runId, repo.name, repo.defaultBranch)
+  const status = await sandbox.stackStatus(runId, repo.dir, repo.defaultBranch)
   const stackId = input.stackId ?? status.currentStack
   const summary = status.stacks.find((entry) => entry.stack === stackId)
   const lastLayer = summary?.layers.at(-1)
 
   if (summary === undefined || lastLayer === undefined) {
-    throw new Error(`Stack ${stackId} does not exist in ${repo.name}`)
+    throw new Error(`Stack ${stackId} does not exist in ${repo.label}`)
   }
 
   if (summary.baseSha === '') {
-    throw new Error(`No session base commit recorded for ${repo.name} stack ${stackId}`)
+    throw new Error(`No session base commit recorded for ${repo.label} stack ${stackId}`)
   }
 
   const targetLayer =
     input.layer ?? (stackId === status.currentStack ? status.currentLayer : lastLayer.layer)
 
-  const prior = priorStacks[stackKey(repo.name, stackId)] ?? null
+  const prior = priorStacks[stackKey(repo.id, stackId)] ?? null
   const priorByLayer = new Map((prior?.layers ?? []).map((layer) => [layer.layer, layer]))
 
   const plan = planStackPublish(
@@ -167,7 +144,7 @@ export async function mirrorRepoStack(
   ])
 
   for (const layer of prior?.layers ?? []) {
-    if (layer.pull) {
+    if (layer.review !== null) {
       remoteByLayer.set(layer.layer, { sha: layer.remoteSha, branch: layer.branch })
     }
   }
@@ -179,7 +156,7 @@ export async function mirrorRepoStack(
 
     if (!remoteParent) {
       throw new Error(
-        `Layer ${planned.layer - 1} of ${repo.name} stack ${stackId} has no published commit to stack on`,
+        `Layer ${planned.layer - 1} of ${repo.label} stack ${stackId} has no published commit to stack on`,
       )
     }
 
@@ -189,10 +166,10 @@ export async function mirrorRepoStack(
         : summary.layers.find((layer) => layer.layer === planned.layer - 1)?.branch
 
     if (localParent === undefined || localParent === '') {
-      throw new Error(`Layer ${planned.layer - 1} of ${repo.name} stack ${stackId} is missing`)
+      throw new Error(`Layer ${planned.layer - 1} of ${repo.label} stack ${stackId} is missing`)
     }
 
-    const { files } = await sandbox.layerChangeset(runId, repo.name, {
+    const { files } = await sandbox.layerChangeset(runId, repo.dir, {
       parentRef: localParent,
       layerRef: planned.branch,
     })
@@ -203,61 +180,57 @@ export async function mirrorRepoStack(
     }
 
     const isTarget = planned.layer === targetLayer
+    const priorLayer = priorByLayer.get(planned.layer)
 
-    const committed = await github.commitChangeset({
+    const branch =
+      priorLayer?.branch ??
+      publishedBranch(input.changePrefix, stackId, planned.layer, planned.branch)
+
+    const committed = await host.commit({
+      runId,
       repo,
       baseSha: remoteParent.sha,
-      branch: planned.branch,
+      branch,
       files,
       message: isTarget ? input.title : `Shuttle layer ${planned.layer}`,
       authorUserId: input.authorUserId ?? null,
     })
 
-    remoteByLayer.set(planned.layer, { sha: committed.commitSha, branch: planned.branch })
-    const priorPull = priorByLayer.get(planned.layer)?.pull
+    remoteByLayer.set(planned.layer, { sha: committed.sha, branch })
 
-    const pull = priorPull
-      ? await github.updatePullRequest({
-          repo,
-          number: priorPull.number,
-          title: isTarget ? input.title : undefined,
-          body: isTarget ? input.body : undefined,
-          base: remoteParent.branch,
-        })
-      : await github.createPullRequest({
-          repo,
-          title: input.title,
-          body: input.body,
-          head: planned.branch,
-          base: remoteParent.branch,
-          draft: input.draft,
-        })
+    const existing = priorLayer?.review ?? null
 
-    published.set(planned.layer, {
+    // A new review takes the publish's title; an existing one is retitled only for the layer
+    // the title describes.
+    const opened = await host.open({
+      runId,
+      repo,
+      branch,
+      base: remoteParent.branch,
+      title: existing === null || isTarget ? input.title : null,
+      body: existing === null || isTarget ? input.body : null,
+      draft: input.draft,
+      existing,
+    })
+
+    const { github, ...review } = opened
+
+    const result: PublishedLayerResult = {
+      repo: repo.id,
+      dir: repo.dir,
       layer: planned.layer,
-      branch: planned.branch,
+      branch,
       parentBranch: remoteParent.branch,
-      fullName: pull.fullName,
-      number: pull.number,
-      url: pull.url,
-      draft: pull.draft,
-      remoteSha: committed.commitSha,
-      publishedTree: planned.localTree,
-      outcome: priorPull ? 'updated' : 'opened',
-      installationId: pull.installationId,
-      title: pull.title,
-      body: pull.body,
-      headRef: pull.headRef,
-      headSha: committed.commitSha,
-      baseRef: pull.baseRef,
       baseSha: remoteParent.sha,
+      headSha: committed.sha,
+      publishedTree: planned.localTree,
+      review: reviewOnly(review),
+      outcome: existing === null ? 'opened' : 'updated',
       additions: files.filter((file) => file.status !== 'deleted').length,
       deletions: files.filter((file) => file.status === 'deleted').length,
-      authorLogin: pull.authorLogin,
-      authorAvatarUrl: pull.authorAvatarUrl,
-      isFork: pull.isFork,
-      updatedAt: pull.updatedAt,
-    })
+    }
+
+    published.set(planned.layer, github === undefined ? result : { ...result, github })
   }
 
   const layers: SessionStackLayer[] = []
@@ -274,93 +247,103 @@ export async function mirrorRepoStack(
         layer: fresh.layer,
         branch: fresh.branch,
         parentBranch: fresh.parentBranch,
-        pull: { number: fresh.number, url: fresh.url, draft: fresh.draft },
-        remoteSha: fresh.remoteSha,
+        review: fresh.review,
+        remoteSha: fresh.headSha,
         publishedTree: fresh.publishedTree,
+        baseSha: fresh.baseSha,
       })
     } else if (priorLayer) {
       layers.push(priorLayer)
 
-      if (priorLayer.pull) {
-        results.push(unchangedResult(layer, priorLayer, priorLayer.pull, repo, input))
+      if (priorLayer.review !== null) {
+        results.push(unchangedResult(priorLayer, priorLayer.review, repo, remoteByLayer))
       }
     }
   }
 
   const native =
-    published.size > 0
-      ? await registerNativeStack(github, repo, prior, layers)
+    published.size > 0 && host.stack !== undefined
+      ? await registerNativeStack(host, runId, repo, prior, layers)
       : (prior?.native ?? null)
 
   return { stackId, layers: results, stack: { layers, native } }
 }
 
+/** A review without anything a change host added beside it. */
+function reviewOnly(review: ChangeReview): ChangeReview {
+  return review.kind === 'pull_request'
+    ? { kind: 'pull_request', number: review.number, url: review.url, draft: review.draft }
+    : { kind: 'branch' }
+}
+
 function unchangedResult(
-  layer: StackStatusLayer,
   priorLayer: SessionStackLayer,
-  pull: NonNullable<SessionStackLayer['pull']>,
-  repo: LinkedSandboxRepo,
-  input: MirrorInput,
+  review: ChangeReview,
+  repo: RepoRef,
+  remoteByLayer: ReadonlyMap<number, RemoteParent>,
 ): PublishedLayerResult {
   return {
-    layer: layer.layer,
-    branch: layer.branch,
+    repo: repo.id,
+    dir: repo.dir,
+    layer: priorLayer.layer,
+    branch: priorLayer.branch,
     parentBranch: priorLayer.parentBranch,
-    fullName: repo.fullName,
-    number: pull.number,
-    url: pull.url,
-    draft: pull.draft,
-    remoteSha: priorLayer.remoteSha,
-    publishedTree: priorLayer.publishedTree,
-    outcome: 'unchanged',
-    installationId: repo.installationId,
-    title: input.title,
-    body: input.body,
-    headRef: layer.branch,
+    baseSha: priorLayer.baseSha ?? remoteByLayer.get(priorLayer.layer - 1)?.sha ?? '',
     headSha: priorLayer.remoteSha,
-    baseRef: priorLayer.parentBranch,
-    baseSha: '',
+    publishedTree: priorLayer.publishedTree,
+    review,
+    outcome: 'unchanged',
     additions: 0,
     deletions: 0,
-    authorLogin: 'shuttle[bot]',
-    authorAvatarUrl: '',
-    isFork: false,
-    updatedAt: Date.now(),
   }
 }
 
-/** One GitHub stack per local stack; a single-PR stack (standalone PR) never registers. */
+function pullNumberOf(layer: SessionStackLayer): number | null {
+  return layer.review?.kind === 'pull_request' ? layer.review.number : null
+}
+
+/** One native stack per local stack, where the host has them; a single review never registers. */
 async function registerNativeStack(
-  github: MirrorGitHub,
-  repo: LinkedSandboxRepo,
+  host: ChangeHost,
+  runId: string,
+  repo: RepoRef,
   prior: SessionRepoStack | null,
   layers: readonly SessionStackLayer[],
 ): Promise<SessionRepoStack['native']> {
-  const pullNumbers = layers.flatMap((layer) => (layer.pull ? [layer.pull.number] : []))
-  const existing = prior?.native && 'number' in prior.native ? prior.native : null
+  const reviews = layers.flatMap((layer) => (layer.review === null ? [] : [layer.review]))
 
-  if (pullNumbers.length < 2) {
+  const existing: NativeChangeStack | null =
+    prior?.native && 'number' in prior.native ? prior.native : null
+
+  if (
+    host.stack === undefined ||
+    reviews.filter((review) => review.kind === 'pull_request').length < 2
+  ) {
     return prior?.native ?? null
   }
 
   try {
     if (existing) {
       const already = new Set(
-        (prior?.layers ?? []).flatMap((layer) => (layer.pull ? [layer.pull.number] : [])),
+        (prior?.layers ?? []).flatMap((layer) => {
+          const number = pullNumberOf(layer)
+
+          return number === null ? [] : [number]
+        }),
       )
 
-      const added = pullNumbers.filter((number) => !already.has(number))
+      const added = reviews.filter(
+        (review) => review.kind === 'pull_request' && !already.has(review.number),
+      )
 
       if (added.length === 0) {
         return existing
       }
 
-      const stack = await github.addToStack(repo, existing.number, added)
-      return { number: stack.number, url: stack.url }
+      return await host.stack({ runId, repo, reviews: added, existing })
     }
 
-    const stack = await github.createStack(repo, pullNumbers)
-    return { number: stack.number, url: stack.url }
+    return await host.stack({ runId, repo, reviews, existing: null })
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }

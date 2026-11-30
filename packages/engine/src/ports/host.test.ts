@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import { fixedGitAccess } from '@shuttle/git/access'
+import type { CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import type { EnvironmentPort } from '@shuttle/sandbox/environment'
+import type { RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
@@ -28,15 +31,21 @@ describe('a host that replaces nothing', () => {
   test('gets what a standalone Shuttle does for every port', async () => {
     const env = fakeEnv()
     const { env: resolved, ports } = resolveHost({ env })
+    const { snapshots, ...rest } = ports
 
     expect(resolved).toBe(env)
 
-    expect(ports).toEqual({
+    // The default snapshot source reads what `env` reaches; there is no other port to compare.
+    expect(snapshots).not.toBeNull()
+
+    expect(rest).toEqual({
       identity: noIdentity,
       sessionStart: openSessionStart,
       credentials: sponsorCredentials,
       approvals: neverExpire,
       git: null,
+      codeStorage: null,
+      environment: null,
       people: noPeople,
       previews: null,
     })
@@ -82,6 +91,32 @@ describe('a host that replaces a port', () => {
 
     expect(ports.git).toBe(git)
     expect(env.GIT_ACCESS).toBe(git)
+  })
+
+  test('its Code Storage access and snapshot source are what the engine and sandbox read', () => {
+    const codeStorage: CodeStorageAccess = {
+      token: async () => ({ org: 'o', repoName: 'r', token: 't', expiresAt: 0 }),
+    }
+
+    const snapshots: RepoSnapshotSource = {
+      snapshot: async () => ({ baseSha: 'a'.repeat(40), files: [], skipped: 0 }),
+    }
+
+    const { env, ports } = resolveHost({ env: fakeEnv(), ports: { codeStorage, snapshots } })
+
+    expect(ports.codeStorage).toBe(codeStorage)
+    expect(ports.snapshots).toBe(snapshots)
+    expect(env.CODE_STORAGE).toBe(codeStorage)
+    expect(env.SNAPSHOT_SOURCE).toBe(snapshots)
+  })
+
+  test("its environment port is what the engine reads for a session's values", () => {
+    const environment: EnvironmentPort = { values: async () => ({}) }
+    const { env, ports } = resolveHost({ env: fakeEnv(), ports: { environment } })
+
+    expect(ports.environment).toBe(environment)
+    expect(env.ENVIRONMENT).toBe(environment)
+    expect(resolveHost({ env: fakeEnv() }).env.ENVIRONMENT).toBeUndefined()
   })
 })
 

@@ -73,6 +73,12 @@ export interface VendorTurnDeps {
   readonly collectShared?: () => Promise<readonly { path: string; result: ShareResult }[]>
   readonly sleep?: (ms: number) => Promise<void>
   readonly newRunKey?: () => string
+  /**
+   * The session's environment values for this turn, asked of the host's port when the turn
+   * starts. They reach the agent's process environment beside the credential's own keys, which
+   * win on a clash, and are kept nowhere.
+   */
+  readonly environmentValues?: () => Promise<Readonly<Record<string, string>>>
 }
 
 /** What a conversation remembers between turns, and across a restart in the middle of one. */
@@ -320,7 +326,10 @@ export async function runVendorTurn(
     }
 
     const started = { runKey, mode: 'turn' as const, request }
-    const withEnv = stored?.env === undefined ? started : { ...started, env: stored.env }
+    const sessionValues = (await deps.environmentValues?.()) ?? {}
+    const processEnv = { ...sessionValues, ...stored?.env }
+
+    const withEnv = Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
 
     await sandbox.startAgentRun(
       deps.signInStaysInSandbox === true || stored?.files === undefined

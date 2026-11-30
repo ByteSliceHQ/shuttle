@@ -1,15 +1,16 @@
 import { z } from 'zod'
 
-import type { LinkedRepo } from '@shuttle/core/workspace'
-
 import type { GitEnv } from '../env'
 import {
-  getInstallationToken,
+  getRepoToken,
+  githubCoordinates,
   githubFetch,
   githubGraphql,
   githubGraphqlWithToken,
   githubUserToken,
   GithubGraphqlError,
+  type GithubCoordinates,
+  type GithubTarget,
 } from './client'
 import { commentFromWebhook, ReviewCommentSchema, type WebhookComment } from './webhooks'
 
@@ -40,7 +41,7 @@ export interface PullSummary {
 }
 
 export interface CreatePullRequestInput {
-  readonly repo: LinkedRepo
+  readonly target: GithubTarget
   readonly title: string
   readonly body: string
   readonly head: string
@@ -56,7 +57,7 @@ export interface PullReviewComment {
 }
 
 export interface SubmitReviewInput {
-  readonly repo: LinkedRepo
+  readonly target: GithubTarget
   readonly number: number
   readonly commitId: string
   readonly body: string
@@ -115,7 +116,7 @@ function mapCheckRollup(state: string | null | undefined): PullSummary['checkRol
 }
 
 export interface UpdatePullRequestInput {
-  readonly repo: LinkedRepo
+  readonly target: GithubTarget
   readonly number: number
   readonly title?: string
   readonly body?: string
@@ -141,6 +142,8 @@ export async function createPullRequest(
   env: GitEnv,
   input: CreatePullRequestInput,
 ): Promise<PullSummary> {
+  const repo = githubCoordinates(input.target.repo)
+
   const payload = JSON.stringify({
     title: input.title,
     body: input.body,
@@ -150,14 +153,14 @@ export async function createPullRequest(
   })
 
   const postPull = (token: string) =>
-    githubFetch(env, `/repos/${input.repo.owner}/${input.repo.name}/pulls`, {
+    githubFetch(env, `/repos/${repo.owner}/${repo.name}/pulls`, {
       method: 'POST',
       token,
       headers: { 'Content-Type': 'application/json' },
       body: payload,
     })
 
-  const appToken = await getInstallationToken(env, input.repo.installationId)
+  const appToken = await getRepoToken(env, input.target, 'write')
   let token = appToken
   let response = await postPull(token)
 
@@ -171,7 +174,7 @@ export async function createPullRequest(
   }
 
   if (response.status === 422) {
-    const existing = await findOpenPullByHead(env, input.repo, input.head, token)
+    const existing = await findOpenPullByHead(env, repo, input.head, token)
 
     if (existing) {
       return existing
@@ -187,7 +190,7 @@ export async function createPullRequest(
     throw new Error(`Failed to create pull request: ${response.status}${detail}`)
   }
 
-  return pullSummaryFromRest(input.repo, GithubPullRestBodySchema.parse(await response.json()))
+  return pullSummaryFromRest(repo, GithubPullRestBodySchema.parse(await response.json()))
 }
 
 const GithubPullRestBodySchema = z.object({
@@ -219,7 +222,7 @@ const GithubPullRestBodySchema = z.object({
 type GithubPullRestBody = z.infer<typeof GithubPullRestBodySchema>
 
 function pullSummaryFromRest(
-  repo: Pick<LinkedRepo, 'installationId' | 'fullName'>,
+  repo: Pick<GithubCoordinates, 'installationId' | 'fullName'>,
   body: GithubPullRestBody,
 ): PullSummary {
   return {
@@ -252,14 +255,15 @@ export async function updatePullRequest(
   env: GitEnv,
   input: UpdatePullRequestInput,
 ): Promise<PullSummary> {
-  const token = await getInstallationToken(env, input.repo.installationId)
+  const repo = githubCoordinates(input.target.repo)
+  const token = await getRepoToken(env, input.target, 'write')
   // Fields left undefined are dropped when the body is serialized. GitHub may handle draft
   // toggling on a separate endpoint on some API versions; it is sent only when it is given.
   const body = { title: input.title, body: input.body, base: input.base, draft: input.draft }
 
   const response = await githubFetch(
     env,
-    `/repos/${input.repo.owner}/${input.repo.name}/pulls/${input.number}`,
+    `/repos/${repo.owner}/${repo.name}/pulls/${input.number}`,
     {
       method: 'PATCH',
       token,
@@ -272,15 +276,16 @@ export async function updatePullRequest(
     throw new Error(`Failed to update pull request #${input.number}: ${response.status}`)
   }
 
-  return pullSummaryFromRest(input.repo, GithubPullRestBodySchema.parse(await response.json()))
+  return pullSummaryFromRest(repo, GithubPullRestBodySchema.parse(await response.json()))
 }
 
 export async function createStack(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   pullNumbers: readonly number[],
 ): Promise<GithubStack> {
-  const token = await getInstallationToken(env, repo.installationId)
+  const repo = githubCoordinates(target.repo)
+  const token = await getRepoToken(env, target, 'write')
 
   const response = await githubFetch(env, `/repos/${repo.owner}/${repo.name}/stacks`, {
     method: 'POST',
@@ -299,11 +304,12 @@ export async function createStack(
 
 export async function addToStack(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   stackNumber: number,
   pullNumbers: readonly number[],
 ): Promise<GithubStack> {
-  const token = await getInstallationToken(env, repo.installationId)
+  const repo = githubCoordinates(target.repo)
+  const token = await getRepoToken(env, target, 'write')
 
   const response = await githubFetch(
     env,
@@ -333,7 +339,7 @@ const StackRestBodySchema = z.object({
 
 type StackRestBody = z.infer<typeof StackRestBodySchema>
 
-function parseStackResponse(repo: LinkedRepo, body: StackRestBody): GithubStack {
+function parseStackResponse(repo: GithubCoordinates, body: StackRestBody): GithubStack {
   return {
     number: body.number,
     url:
@@ -363,7 +369,7 @@ function stackFromRest(body: {
 /** When create returns 422 because the head branch already has a PR, reuse it. */
 async function findOpenPullByHead(
   env: GitEnv,
-  repo: LinkedRepo,
+  repo: GithubCoordinates,
   head: string,
   token: string,
 ): Promise<PullSummary | null> {
@@ -387,10 +393,11 @@ async function findOpenPullByHead(
 
 export async function getPullRequest(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   number: number,
 ): Promise<PullSummary> {
-  const token = await getInstallationToken(env, repo.installationId)
+  const repo = githubCoordinates(target.repo)
+  const token = await getRepoToken(env, target, 'read')
 
   const response = await githubFetch(env, `/repos/${repo.owner}/${repo.name}/pulls/${number}`, {
     token,
@@ -418,10 +425,11 @@ const PullFilesSchema = z.array(
 
 export async function listPullFiles(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   number: number,
 ): Promise<PullFile[]> {
-  const token = await getInstallationToken(env, repo.installationId)
+  const repo = githubCoordinates(target.repo)
+  const token = await getRepoToken(env, target, 'read')
   const files: PullFile[] = []
   let page = 1
 
@@ -485,9 +493,11 @@ const ReviewThreadsSchema = z.object({
 
 export async function listReviewThreads(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   number: number,
 ): Promise<ReviewThread[]> {
+  const repo = githubCoordinates(target.repo)
+
   const data = await githubGraphql(
     env,
     `query($owner: String!, $name: String!, $number: Int!) {
@@ -508,7 +518,7 @@ export async function listReviewThreads(
       }
     }`,
     { owner: repo.owner, name: repo.name, number },
-    repo.installationId,
+    target,
     ReviewThreadsSchema,
   )
 
@@ -650,9 +660,10 @@ export function threadSnapshot(node: ThreadNode): PullThreadSnapshot | null {
 /** Every review thread on a pull request, as GitHub has them now. */
 export async function listPullThreads(
   env: GitEnv,
-  repo: LinkedRepo,
+  target: GithubTarget,
   number: number,
 ): Promise<PullThreadSnapshot[]> {
+  const repo = githubCoordinates(target.repo)
   const threads: PullThreadSnapshot[] = []
   let after: string | null = null
 
@@ -661,7 +672,7 @@ export async function listPullThreads(
       env,
       THREADS_QUERY,
       { owner: repo.owner, name: repo.name, number, after },
-      repo.installationId,
+      target,
       ThreadsPageSchema,
     )
 
@@ -685,7 +696,7 @@ export async function listPullThreads(
 
 /** A comment someone is posting in their own name, with the token that acts as them. */
 interface AsPerson {
-  readonly repo: LinkedRepo
+  readonly repo: Pick<GithubCoordinates, 'owner' | 'name'>
   readonly number: number
   readonly userToken: string
 }
@@ -836,7 +847,8 @@ export async function submitPullReview(
   env: GitEnv,
   input: SubmitReviewInput,
 ): Promise<{ id: number }> {
-  const token = await getInstallationToken(env, input.repo.installationId)
+  const repo = githubCoordinates(input.target.repo)
+  const token = await getRepoToken(env, input.target, 'write')
 
   let event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT'
 
@@ -859,7 +871,7 @@ export async function submitPullReview(
 
   const response = await githubFetch(
     env,
-    `/repos/${input.repo.owner}/${input.repo.name}/pulls/${input.number}/reviews`,
+    `/repos/${repo.owner}/${repo.name}/pulls/${input.number}/reviews`,
     {
       method: 'POST',
       token,
@@ -999,16 +1011,17 @@ export interface OpenPullsResult {
  */
 export async function listOpenPulls(
   env: GitEnv,
-  repo: Pick<LinkedRepo, 'installationId' | 'owner' | 'name' | 'fullName'>,
+  target: GithubTarget,
   limit = MAX_SYNCED_PULLS_PER_REPO,
 ): Promise<OpenPullsResult> {
+  const repo = githubCoordinates(target.repo)
   const pulls: PullSummary[] = []
   let after: string | null = null
   let totalCount = 0
   let checksHidden = false
 
   while (pulls.length < limit) {
-    const { page, partial } = await fetchOpenPullsPage(env, repo, after)
+    const { page, partial } = await fetchOpenPullsPage(env, target, after)
     const connection = page.repository?.pullRequests
 
     if (!connection) {
@@ -1039,15 +1052,17 @@ export async function listOpenPulls(
 /** Without Checks permission GraphQL nulls the rollup and reports FORBIDDEN; the PRs still count. */
 async function fetchOpenPullsPage(
   env: GitEnv,
-  repo: Pick<LinkedRepo, 'installationId' | 'owner' | 'name'>,
+  target: GithubTarget,
   after: string | null,
 ): Promise<{ page: OpenPullsPage; partial: boolean }> {
+  const repo = githubCoordinates(target.repo)
+
   try {
     const page = await githubGraphql(
       env,
       OPEN_PULLS_QUERY,
       { owner: repo.owner, name: repo.name, after },
-      repo.installationId,
+      target,
       OpenPullsPageSchema,
     )
 
@@ -1066,7 +1081,7 @@ async function fetchOpenPullsPage(
 }
 
 function toPullSummary(
-  repo: Pick<LinkedRepo, 'installationId' | 'fullName'>,
+  repo: Pick<GithubCoordinates, 'installationId' | 'fullName'>,
   node: OpenPullNode,
 ): PullSummary {
   const rollup = node.commits?.nodes[0]?.commit?.statusCheckRollup?.state ?? null

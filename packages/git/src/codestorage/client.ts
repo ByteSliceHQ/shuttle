@@ -1,23 +1,25 @@
 import { NotFoundError, Pierre } from '@pierre/sdk'
-import { createToken, type RefPolicy } from '@pierre/sdk/auth'
+import { createToken } from '@pierre/sdk/auth'
 
 import type { GitEnv } from '../env'
+import { sessionRefPolicies } from './access'
+
+export { sessionBranchPrefix, sessionRefPolicies } from './access'
 
 /**
- * Code Storage serves repositories to sandboxes. Each linked GitHub repository has a Code Storage
- * repository that stays in sync with it, and a session's work in progress lives there on branches
- * GitHub never sees.
+ * Shuttle's own Code Storage policy, signed with its own key (`PIERRE_ORG` and
+ * `PIERRE_PRIVATE_KEY`). Shuttle's app gives each GitHub repository it links a Code Storage
+ * mirror, made explicitly when the repository is linked, and names it in the repository's
+ * `store`; a session with no repository carries its work in a scratch repository of its own.
  *
- * Sandboxes get short-lived tokens for one repository. GitHub credentials never enter a sandbox.
+ * Sessions never make a mirror themselves: they reach a repository's store only through the
+ * `CodeStorageAccess` port (`access.ts`), whose default signs with this key.
  */
 
 type CodeStorageEnv = Pick<GitEnv, 'PIERRE_ORG' | 'PIERRE_PRIVATE_KEY'>
 
 /** Longest a token may live, in seconds. Code Storage's own limit. */
 export const TOKEN_TTL_SECONDS = 3600
-
-/** Where Code Storage keeps branches that are never mirrored to GitHub. */
-const EPHEMERAL_REFS = 'refs/namespaces/ephemeral/refs/heads/'
 
 export function codeStorageConfigured(env: CodeStorageEnv): boolean {
   return (env.PIERRE_ORG?.trim() ?? '') !== '' && (env.PIERRE_PRIVATE_KEY?.trim() ?? '') !== ''
@@ -103,22 +105,6 @@ export async function deleteScratchRepo(client: Pierre, repoName: string): Promi
       throw cause
     }
   }
-}
-
-/** The ephemeral branch prefix that holds one session's work. */
-export function sessionBranchPrefix(runId: string): string {
-  return `sessions/${runId}/`
-}
-
-/**
- * What a session's token may push: only its own ephemeral branches. Everything else in the
- * repository, including every normal branch and every other session's, is read-only to it.
- */
-export function sessionRefPolicies(runId: string): RefPolicy[] {
-  return [
-    { pattern: `${EPHEMERAL_REFS}${sessionBranchPrefix(runId)}*` },
-    { pattern: '*', ops: ['no-push'] },
-  ]
 }
 
 /** The repository's git URL, without credentials. `ephemeral` selects the unmirrored branches. */

@@ -1,16 +1,14 @@
 import { Schema } from 'effect'
 
 import { AttachmentRefSchema } from '../session/scope'
-import { SessionActivitySchema, TabKindSchema, workspaceModule } from './scope'
-
-const LinkedRepoSchema = Schema.Struct({
-  installationId: Schema.Finite,
-  owner: Schema.String,
-  name: Schema.String,
-  fullName: Schema.String,
-  defaultBranch: Schema.String,
-  private: Schema.Boolean,
-})
+import {
+  ChangeBranchesSchema,
+  RepoRefSchema,
+  SessionActivitySchema,
+  SessionEnvironmentSchema,
+  TabKindSchema,
+  workspaceModule,
+} from './scope'
 
 const LessonSchema = Schema.Struct({
   id: Schema.String,
@@ -85,21 +83,21 @@ export const disconnectGithub = workspaceModule.signal({
 })
 
 export const linkRepo = workspaceModule.signal({
-  description: 'Link a GitHub repository to a folder.',
+  description: 'Link a repository to a folder.',
   input: Schema.Struct({
     folderId: Schema.String,
-    repo: LinkedRepoSchema,
+    repo: RepoRefSchema,
   }),
   // No idempotency key, for the same reason as `connectGithub`: a repository that was unlinked
-  // has to be linkable again. Linking one a folder already has changes nothing.
+  // has to be linkable again. Linking one a folder already has puts the new record in its place.
   build: (input) => workspaceModule.input('repo.linked', input),
 })
 
 export const unlinkRepo = workspaceModule.signal({
-  description: 'Unlink a GitHub repository from a folder.',
+  description: 'Unlink a repository from a folder, by its id.',
   input: Schema.Struct({
     folderId: Schema.String,
-    fullName: Schema.String,
+    repoId: Schema.String,
   }),
   build: (input) => workspaceModule.input('repo.unlinked', input),
 })
@@ -116,9 +114,11 @@ export const requestSession = workspaceModule.signal({
     playbookRunId: Schema.NullOr(Schema.String),
     definitionName: Schema.optional(Schema.String),
     ownerId: Schema.optional(Schema.String),
-    repos: Schema.optional(Schema.Array(LinkedRepoSchema)),
+    repos: Schema.optional(Schema.Array(RepoRefSchema)),
     pull: Schema.optional(
       Schema.Struct({
+        /** The `RepoRef` id of the pull request's repository. */
+        repo: Schema.optional(Schema.String),
         fullName: Schema.String,
         number: Schema.Finite,
         headSha: Schema.String,
@@ -126,6 +126,9 @@ export const requestSession = workspaceModule.signal({
       }),
     ),
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    environment: Schema.optional(SessionEnvironmentSchema),
+    changeBranches: Schema.optional(ChangeBranchesSchema),
   }),
   build: (input) =>
     workspaceModule.input('session.requested', input, {

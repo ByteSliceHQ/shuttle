@@ -2,6 +2,8 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Check, GitBranch, LoaderCircle, Lock, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { githubFullName } from '@shuttle/core/repo-ref'
+
 import { Button } from '../../components/ui/button'
 import {
   Dialog,
@@ -16,7 +18,7 @@ import { cn } from '../../lib/cn'
 import { Link, useApi, useShuttleHost } from '../../shuttle'
 import { RepoName } from './repo-chip'
 import { useDebounced } from './use-debounced'
-import { linkFolderRepos, type LinkedRepo, type WorkspaceTree } from './workspace'
+import { linkFolderRepos, type RepoRef, type WorkspaceTree } from './workspace'
 
 /** How long typing has to pause before GitHub is asked. */
 const SEARCH_DELAY_MS = 200
@@ -42,19 +44,17 @@ export function LinkRepoDialog({
   folderId: string
   folderName: string
   tree: WorkspaceTree
-  linked: readonly LinkedRepo[]
+  linked: readonly RepoRef[]
 }) {
   const host = useShuttleHost()
   const api = useApi()
   const hasInstall = Object.keys(tree.installations).length > 0
   const [query, setQuery] = useState('')
   const term = useDebounced(query, SEARCH_DELAY_MS)
-  const [selected, setSelected] = useState<Record<string, LinkedRepo>>({})
+  const [selected, setSelected] = useState<Record<string, RepoRef>>({})
 
-  const linkedNames = useMemo(
-    () => new Set(linked.map((repo) => repo.fullName.toLowerCase())),
-    [linked],
-  )
+  // Matched by GitHub name, so a repository linked before ids were GitHub's is still known.
+  const linkedNames = useMemo(() => new Set(linked.map((repo) => keyOf(repo))), [linked])
 
   // The last answer stays on screen, dimmed, while the next one is on its way. A search that
   // fails shows as no matches.
@@ -70,7 +70,7 @@ export function LinkRepoDialog({
   const loading = search.isFetching
 
   const link = useMutation({
-    mutationFn: (picks: readonly LinkedRepo[]) => linkFolderRepos(host, folderId, picks),
+    mutationFn: (picks: readonly RepoRef[]) => linkFolderRepos(host, folderId, picks),
     onSuccess: () => handleOpenChange(false),
   })
 
@@ -155,23 +155,24 @@ export function LinkRepoDialog({
                 </li>
               ) : (
                 repos.map((repo) => {
-                  const already = linkedNames.has(repo.fullName.toLowerCase())
-                  const checked = already || Boolean(selected[repo.fullName])
+                  const key = keyOf(repo)
+                  const already = linkedNames.has(key)
+                  const checked = already || Boolean(selected[key])
 
                   return (
-                    <li key={repo.fullName}>
+                    <li key={key}>
                       <button
                         type="button"
                         disabled={already}
                         onClick={() =>
                           setSelected((prev) => {
-                            if (prev[repo.fullName]) {
+                            if (prev[key]) {
                               const next = { ...prev }
-                              delete next[repo.fullName]
+                              delete next[key]
                               return next
                             }
 
-                            return { ...prev, [repo.fullName]: repo }
+                            return { ...prev, [key]: repo }
                           })
                         }
                         role="checkbox"
@@ -245,4 +246,9 @@ export function LinkRepoDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** How the dialog tells repositories apart: by GitHub name, else by label. */
+function keyOf(repo: RepoRef): string {
+  return (githubFullName(repo) ?? repo.label).toLowerCase()
 }

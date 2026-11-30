@@ -1,9 +1,15 @@
 import { z } from 'zod'
 
-import type { LinkedRepo } from '@shuttle/core/workspace'
+import type { RepoRef } from '@shuttle/core/repo-ref'
 
 import type { GitEnv } from '../env'
-import { getInstallationToken, githubFetch, ShaBodySchema } from './client'
+import {
+  getRepoToken,
+  githubCoordinates,
+  githubFetch,
+  ShaBodySchema,
+  type GithubCoordinates,
+} from './client'
 import { commitIdentityOf, type CommitIdentity } from './commit-identity'
 
 export type ChangesetFileStatus = 'added' | 'modified' | 'deleted'
@@ -18,7 +24,9 @@ export interface ChangesetFile {
 }
 
 export interface CommitChangesetInput {
-  readonly repo: LinkedRepo
+  /** The run committing: the repository token is asked for on its behalf. */
+  readonly runId: string
+  readonly repo: RepoRef
   readonly baseSha: string
   readonly branch: string
   readonly files: readonly ChangesetFile[]
@@ -43,7 +51,7 @@ interface TreeEntry {
 
 async function createBlob(
   env: GitEnv,
-  repo: LinkedRepo,
+  repo: GithubCoordinates,
   token: string,
   content: string,
 ): Promise<string> {
@@ -69,7 +77,7 @@ async function createBlob(
 
 async function createCommit(
   env: GitEnv,
-  repo: LinkedRepo,
+  repo: GithubCoordinates,
   token: string,
   message: string,
   treeSha: string,
@@ -108,7 +116,7 @@ const CommitBodySchema = z.object({ tree: z.object({ sha: z.string().optional() 
 
 async function getCommitTreeSha(
   env: GitEnv,
-  repo: LinkedRepo,
+  repo: GithubCoordinates,
   token: string,
   commitSha: string,
 ): Promise<string> {
@@ -133,7 +141,7 @@ async function getCommitTreeSha(
 
 async function upsertBranchRef(
   env: GitEnv,
-  repo: LinkedRepo,
+  repo: GithubCoordinates,
   token: string,
   branch: string,
   commitSha: string,
@@ -196,8 +204,10 @@ export async function commitChangeset(
     throw new Error('Cannot commit an empty changeset')
   }
 
-  const token = await getInstallationToken(env, input.repo.installationId)
-  const baseTreeSha = await getCommitTreeSha(env, input.repo, token, input.baseSha)
+  const target = { runId: input.runId, repo: input.repo }
+  const repo = githubCoordinates(input.repo)
+  const token = await getRepoToken(env, target, 'write')
+  const baseTreeSha = await getCommitTreeSha(env, repo, token, input.baseSha)
   const entries: TreeEntry[] = []
 
   for (const file of input.files) {
@@ -216,7 +226,7 @@ export async function commitChangeset(
       throw new Error(`Changeset file ${file.path} is missing content`)
     }
 
-    const blobSha = await createBlob(env, input.repo, token, file.content)
+    const blobSha = await createBlob(env, repo, token, file.content)
 
     entries.push({
       path: file.path,
@@ -233,16 +243,12 @@ export async function commitChangeset(
       : { path: entry.path, mode: entry.mode, type: entry.type, sha: entry.sha },
   )
 
-  const response = await githubFetch(
-    env,
-    `/repos/${input.repo.owner}/${input.repo.name}/git/trees`,
-    {
-      method: 'POST',
-      token,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ base_tree: baseTreeSha, tree: treePayload }),
-    },
-  )
+  const response = await githubFetch(env, `/repos/${repo.owner}/${repo.name}/git/trees`, {
+    method: 'POST',
+    token,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_tree: baseTreeSha, tree: treePayload }),
+  })
 
   if (!response.ok) {
     throw new Error(`Failed to create tree: ${response.status}`)
@@ -263,7 +269,7 @@ export async function commitChangeset(
 
   const commitSha = await createCommit(
     env,
-    input.repo,
+    repo,
     token,
     input.message,
     treeSha,
@@ -271,7 +277,7 @@ export async function commitChangeset(
     author,
   )
 
-  await upsertBranchRef(env, input.repo, token, input.branch, commitSha)
+  await upsertBranchRef(env, repo, token, input.branch, commitSha)
 
   return { commitSha, treeSha, branch: input.branch }
 }

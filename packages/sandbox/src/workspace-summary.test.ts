@@ -84,8 +84,8 @@ describe('workspace summary', () => {
   box.write('/workspace/todo/app.js', '\n')
 
   const repos = [
-    { name: 'web', defaultBranch: 'main' },
-    { name: 'api', defaultBranch: 'main' },
+    { dir: 'web', defaultBranch: 'main' },
+    { dir: 'api', defaultBranch: 'main' },
   ]
 
   const summary = parseWorkspaceSummary(box.sh(workspaceSummaryScript(RUN, repos)).stdout)
@@ -137,7 +137,7 @@ describe('workspace summary', () => {
   })
 
   test('a repository missing from the sandbox is left out, not an error', () => {
-    const output = box.sh(workspaceSummaryScript(RUN, [{ name: 'gone', defaultBranch: 'main' }]))
+    const output = box.sh(workspaceSummaryScript(RUN, [{ dir: 'gone', defaultBranch: 'main' }]))
 
     expect(output.exitCode).toBe(0)
     expect(parseWorkspaceSummary(output.stdout).repos).toEqual([])
@@ -182,7 +182,7 @@ describe('comparisons', () => {
 
   const measure = (against: string) => {
     const [repo] = parseWorkspaceSummary(
-      box.sh(workspaceSummaryScript(RUN, [{ name: 'web', defaultBranch: 'main', against }])).stdout,
+      box.sh(workspaceSummaryScript(RUN, [{ dir: 'web', defaultBranch: 'main', against }])).stdout,
     ).repos
 
     if (!repo?.measure || !repo.commits) {
@@ -319,7 +319,7 @@ describe('where work may go', () => {
 
   test('agents start in the repository, or beside the repositories when there are several', () => {
     expect(sessionWorkDir(RUN, [])).toBe(`/workspace/.wt/${RUN}/demo`)
-    expect(sessionWorkDir(RUN, [{ name: 'web' }])).toBe(`/workspace/.wt/${RUN}/web`)
-    expect(sessionWorkDir(RUN, [{ name: 'web' }, { name: 'api' }])).toBe(`/workspace/.wt/${RUN}`)
+    expect(sessionWorkDir(RUN, [{ dir: 'web' }])).toBe(`/workspace/.wt/${RUN}/web`)
+    expect(sessionWorkDir(RUN, [{ dir: 'web' }, { dir: 'api' }])).toBe(`/workspace/.wt/${RUN}`)
   })
 })

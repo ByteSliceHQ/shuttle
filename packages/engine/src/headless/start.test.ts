@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
@@ -73,11 +74,21 @@ function recordingNamespace() {
   return { namespace, runs }
 }
 
-const repo = {
-  installationId: 42,
-  fullName: 'ByteSliceHQ/glue',
+const repo: RepoRef = {
+  id: 'r1',
+  dir: 'glue',
+  label: 'ByteSliceHQ/glue',
   defaultBranch: 'main',
   private: true,
+  origin: {
+    kind: 'github',
+    owner: 'ByteSliceHQ',
+    name: 'glue',
+    repositoryId: '42',
+    installationId: 42,
+  },
+  store: null,
+  hostRef: null,
 }
 
 const person: ActingFor = {
@@ -194,8 +205,22 @@ describe('startHeadlessSession', () => {
       folderId: NO_FOLDER,
       goal: 'Fix the flaky test',
       hostMetadata: { workItem: 'WI-7' },
-      repos: [{ owner: 'ByteSliceHQ', name: 'glue', installationId: 42 }],
+      repos: [{ id: 'r1', dir: 'glue', origin: { owner: 'ByteSliceHQ', installationId: 42 } }],
     })
+  })
+
+  test('base shas travel with the request, as metadata does', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const sha = 'a'.repeat(40)
+
+    await startHeadlessSession({ env }, request({ baseShas: { r1: sha } }))
+
+    const requested = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .find((event) => event.type === 'workspace.session.requested')
+
+    expect(requested?.payload).toMatchObject({ baseShas: { r1: sha } })
   })
 
   test("an organization's session is open to it; a person's is private to them", async () => {
@@ -262,7 +287,7 @@ describe('startHeadlessSession', () => {
         kind: 'host',
         orgId: 'org1',
         acting: organization,
-        repos: ['ByteSliceHQ/glue'],
+        repos: ['r1'],
         metadata: { threadId: 't1' },
       },
     ])
@@ -298,7 +323,18 @@ describe('startHeadlessSession', () => {
     for (const bad of [
       request({ brief: '   ' }),
       request({ repositories: [] }),
-      request({ repositories: [{ ...repo, fullName: 'no-slash' }] }),
+      request({ repositories: [{ ...repo, dir: 'Not/A/Dir' }] }),
+      request({ repositories: [repo, { ...repo, id: 'r2' }] }),
+      request({ repositories: [repo, { ...repo, dir: 'other' }] }),
+      request({
+        repositories: Array.from({ length: 21 }, (_, i) => ({
+          ...repo,
+          id: `r${i}`,
+          dir: `d${i}`,
+        })),
+      }),
+      request({ baseShas: { nope: 'a'.repeat(40) } }),
+      request({ baseShas: { r1: 'main' } }),
       request({ idempotencyKey: 'has space' }),
       request({ metadata: { key: 'x'.repeat(3000) } }),
       // SAFETY: deliberately not a harness, to see it refused.
@@ -306,5 +342,90 @@ describe('startHeadlessSession', () => {
     ]) {
       expect(await rejection(startHeadlessSession(host, bad))).toBeInstanceOf(HeadlessRequestError)
     }
+  })
+
+  test('rejects an environment or a branch prefix the session could not be given', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const host = { env: fakeEnv({ LOOMS_RUN: namespace }) }
+    const environment = { scope: null, setup: [], env: [] }
+
+    const refusals: [HeadlessSessionRequest, string][] = [
+      [
+        request({ environment: { ...environment, setup: [{ repo: 'r2', command: 'make' }] } }),
+        'the setup for "r2" names no repository of this request',
+      ],
+      [
+        request({
+          environment: {
+            ...environment,
+            setup: [
+              { repo: 'r1', command: 'make' },
+              { repo: 'r1', command: 'make again' },
+            ],
+          },
+        }),
+        '"r1" has more than one setup command',
+      ],
+      [
+        request({ environment: { ...environment, setup: [{ repo: 'r1', command: '  ' }] } }),
+        'a setup command is 1 to 4000 characters (the one for "r1" is not)',
+      ],
+      [
+        request({ environment: { ...environment, env: ['NPM_TOKEN', 'not.a.name'] } }),
+        '"not.a.name" is not an environment variable name',
+      ],
+      [
+        request({
+          environment: { ...environment, env: Array.from({ length: 51 }, (_, i) => `N${i}`) },
+        }),
+        'an environment names at most 50 variables',
+      ],
+      [
+        request({ changeBranches: { prefix: 'Changes/x' } }),
+        '"Changes/x" cannot begin a branch name',
+      ],
+      [
+        request({ changeBranches: { prefix: 'changes//x' } }),
+        '"changes//x" cannot begin a branch name',
+      ],
+      [
+        request({ changeBranches: { prefix: 'changes/' } }),
+        '"changes/" cannot begin a branch name',
+      ],
+    ]
+
+    for (const [bad, reason] of refusals) {
+      const refused = await rejection(startHeadlessSession(host, bad))
+
+      expect(refused).toBeInstanceOf(HeadlessRequestError)
+      expect(refused.message).toBe(reason)
+    }
+
+    expect([...runs.values()].flatMap((run) => run.signals)).toEqual([])
+  })
+
+  test('the environment and the branch prefix travel with the request, names and commands only', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+
+    const environment = {
+      scope: 'team-1',
+      setup: [{ repo: 'r1', command: 'bun install' }],
+      env: ['NPM_TOKEN'],
+    }
+
+    await startHeadlessSession(
+      { env },
+      request({ environment, changeBranches: { prefix: 'changes/t1-s1' } }),
+    )
+
+    const requested = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .find((event) => event.type === 'workspace.session.requested')
+
+    expect(requested?.payload).toMatchObject({
+      environment,
+      changeBranches: { prefix: 'changes/t1-s1' },
+    })
   })
 })

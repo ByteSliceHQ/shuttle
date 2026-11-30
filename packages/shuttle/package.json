@@ -32,6 +32,10 @@
       "types": "./dist/core/pulls.d.ts",
       "import": "./dist/core/pulls.js"
     },
+    "./core/repo-ref": {
+      "types": "./dist/core/repo-ref.d.ts",
+      "import": "./dist/core/repo-ref.js"
+    },
     "./core/workspace": {
       "types": "./dist/core/workspace.d.ts",
       "import": "./dist/core/workspace.js"

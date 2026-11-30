@@ -66,7 +66,8 @@ export interface WorkspaceSummary {
 
 /** A repository the summary should describe, with the branch its changes are measured from. */
 export interface SummaryRepo {
-  readonly name: string
+  /** The repository's `dir`. */
+  readonly dir: string
   readonly defaultBranch: string
   /** What its changes are measured against, as `Comparison` in `@shuttle/api` says. The session's start when left out. */
   readonly against?: string
@@ -213,8 +214,8 @@ export function workspaceSummaryScript(runId: string, repos: readonly SummaryRep
   return [
     IGNORE_SETUP,
     ...repos.flatMap((repo) => [
-      `if cd ${shellQuote(worktreeRepoPath(runId, repo.name))} 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1; then`,
-      `echo ${shellQuote(`REPO ${repo.name}`)}`,
+      `if cd ${shellQuote(worktreeRepoPath(runId, repo.dir))} 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1; then`,
+      `echo ${shellQuote(`REPO ${repo.dir}`)}`,
       comparisonScript(repo.defaultBranch, comparisonOf(repo.against)),
       `printf 'MEASURE\\t%s\\t%s\\t%s\\t%s\\n' "$session_base" "$base" "$mode" "$head"`,
       'if [ -n "$err" ]; then echo "ERROR $err"; fi',
@@ -230,7 +231,7 @@ export function workspaceSummaryScript(runId: string, repos: readonly SummaryRep
     // Anything that appeared beside the worktree after the session's own files did.
     ...(first
       ? [
-          `marker=${shellQuote(`${worktreeRepoPath(runId, first.name)}/.git`)}`,
+          `marker=${shellQuote(`${worktreeRepoPath(runId, first.dir)}/.git`)}`,
           `if [ -e "$marker" ]; then`,
           `find /workspace -mindepth 1 -maxdepth 1 ! -name '.*' ${RESERVED.map((name) => `! -name ${shellQuote(name)}`).join(' ')} -newer "$marker" 2>/dev/null | while read -r stray; do`,
           `  echo "STRAY $(find "$stray" -type f 2>/dev/null | head -500 | wc -l | tr -d ' ') $stray"`,

@@ -13,6 +13,7 @@ import { createLooms } from '@swirls/looms/runtime'
 import { intake } from '../agents/intake'
 import { codingSession, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
+import { githubRepo } from '../testing/repos'
 import {
   archiveFolder,
   closeTab,
@@ -120,14 +121,7 @@ describe('workspace module', () => {
         }),
         linkRepo({
           folderId: 'folder-1',
-          repo: {
-            installationId: 42,
-            owner: 'byteslicehq',
-            name: 'shuttle',
-            fullName: 'byteslicehq/shuttle',
-            defaultBranch: 'main',
-            private: false,
-          },
+          repo: githubRepo('byteslicehq', 'shuttle', { id: 'github-42', private: false }),
         }),
         requestSession({
           runId: 'session_1',
@@ -163,9 +157,7 @@ describe('workspace module', () => {
       ).toMatchObject({ input: { attachments: [screenshot] } })
 
       // Unlink must not affect the already-launched session.
-      await looms.signal(runId, [
-        unlinkRepo({ folderId: 'folder-1', fullName: 'byteslicehq/shuttle' }),
-      ])
+      await looms.signal(runId, [unlinkRepo({ folderId: 'folder-1', repoId: 'github-42' })])
 
       for (let i = 0; i < 20; i++) {
         await sleep(10)
@@ -201,14 +193,7 @@ describe('workspace module', () => {
 
     const account = { login: 'byteslicehq', type: 'Organization', avatarUrl: '' }
 
-    const repo = {
-      installationId: 42,
-      owner: 'byteslicehq',
-      name: 'shuttle',
-      fullName: 'byteslicehq/shuttle',
-      defaultBranch: 'main',
-      private: false,
-    }
+    const repo = githubRepo('byteslicehq', 'shuttle', { id: 'github-42', private: false })
 
     try {
       const { runId } = await looms.launchRun({
@@ -229,7 +214,7 @@ describe('workspace module', () => {
       expect(tree.folders['folder-1']?.repos).toHaveLength(1)
 
       await looms.signal(runId, [
-        unlinkRepo({ folderId: 'folder-1', fullName: repo.fullName }),
+        unlinkRepo({ folderId: 'folder-1', repoId: repo.id }),
         disconnectGithub({ installationId: 42 }),
       ])
 
@@ -280,16 +265,7 @@ describe('workspace module', () => {
           playbookVersion: 0,
           playbookRunId: null,
           ownerId: 'alice',
-          repos: [
-            {
-              installationId: 42,
-              owner: 'byteslicehq',
-              name: 'shuttle',
-              fullName: 'byteslicehq/shuttle',
-              defaultBranch: 'main',
-              private: true,
-            },
-          ],
+          repos: [githubRepo('byteslicehq', 'shuttle', { id: 'github-42' })],
         }),
       ])
 

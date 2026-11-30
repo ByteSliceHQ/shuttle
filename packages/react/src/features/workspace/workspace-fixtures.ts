@@ -2,7 +2,7 @@ import type { SessionAccess } from '@shuttle/api'
 
 import type {
   GithubInstallation,
-  LinkedRepo,
+  RepoRef,
   WorkspaceFolder,
   WorkspaceSession,
   WorkspaceTree,
@@ -15,14 +15,16 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-function repo(owner: string, name: string, extra?: Partial<LinkedRepo>): LinkedRepo {
+function repo(owner: string, name: string, extra?: Partial<RepoRef>): RepoRef {
   return {
-    installationId: 1,
-    owner,
-    name,
-    fullName: `${owner}/${name}`,
+    id: `github-${owner}--${name}`.replaceAll(/[^A-Za-z0-9_-]/g, '_'),
+    dir: name.toLowerCase(),
+    label: `${owner}/${name}`,
     defaultBranch: 'main',
     private: false,
+    origin: { kind: 'github', owner, name, repositoryId: null, installationId: 1 },
+    store: null,
+    hostRef: null,
     ...extra,
   }
 }
@@ -30,7 +32,7 @@ function repo(owner: string, name: string, extra?: Partial<LinkedRepo>): LinkedR
 function folder(
   folderId: string,
   name: string,
-  repos: LinkedRepo[],
+  repos: RepoRef[],
   extra?: Partial<WorkspaceFolder>,
 ): WorkspaceFolder {
   return { folderId, name, createdAt: 0, archived: false, repos, ...extra }

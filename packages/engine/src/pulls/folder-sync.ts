@@ -3,7 +3,7 @@ import { listOpenPulls, type PullSummary } from '@shuttle/git/github/pulls'
 
 import type { EngineEnv } from '../env'
 import type { LoomsRunStub } from '../looms-stub'
-import type { LinkedRepo } from '../workspace/scope'
+import { githubOrigin, type RepoRef } from '../workspace/scope'
 import { readProjected } from './projection'
 import { PullInboxStateSchema, type PullInboxState, type PullInboxSummary } from './projections'
 import { pullKey } from './scope'
@@ -187,11 +187,15 @@ async function knownPulls(sink: PullSignalSink, runId: string): Promise<PullInbo
 async function syncRepo(
   env: EngineEnv,
   sink: PullSignalSink,
-  repo: LinkedRepo,
+  runId: string,
+  repo: RepoRef,
   known: PullInboxState['pulls'],
 ): Promise<{ report: RepoSyncReport; upserted: number }> {
+  const origin = githubOrigin(repo)
+  const fullName = origin === null ? repo.label : `${origin.owner}/${origin.name}`
+
   try {
-    const result = await listOpenPulls(env, repo)
+    const result = await listOpenPulls(env, { runId, repo })
 
     const changed = result.pulls.filter(
       (pull) => !alreadyRecorded(known[pullKey(pull.fullName, pull.number)], pull),
@@ -205,7 +209,7 @@ async function syncRepo(
 
     return {
       report: {
-        fullName: repo.fullName,
+        fullName,
         status: 'ok',
         open: result.totalCount,
         synced: result.pulls.length,
@@ -217,7 +221,7 @@ async function syncRepo(
   } catch (cause) {
     return {
       report: {
-        fullName: repo.fullName,
+        fullName,
         open: 0,
         synced: 0,
         checksHidden: false,
@@ -252,12 +256,24 @@ export async function syncFolderRepos(
   sink: PullSignalSink,
   runId: string,
   folderId: string,
-  repos: readonly LinkedRepo[],
+  repos: readonly RepoRef[],
 ): Promise<FolderSyncReport> {
   const known = await knownPulls(sink, runId)
-  const synced = await Promise.all(repos.map((repo) => syncRepo(env, sink, repo, known)))
+
+  // The inbox lists pull requests, which only repositories on GitHub have.
+  const onGithub = repos.filter((repo) => githubOrigin(repo) !== null)
+  const synced = await Promise.all(onGithub.map((repo) => syncRepo(env, sink, runId, repo, known)))
   const reports = synced.map((entry) => entry.report)
-  const installationIds = [...new Set(repos.map((repo) => repo.installationId))]
+
+  const installationIds = [
+    ...new Set(
+      onGithub.flatMap((repo) => {
+        const id = githubOrigin(repo)?.installationId
+
+        return id === null || id === undefined ? [] : [id]
+      }),
+    ),
+  ]
 
   const installations = (
     await Promise.all(installationIds.map((id) => installationAccess(env, id)))

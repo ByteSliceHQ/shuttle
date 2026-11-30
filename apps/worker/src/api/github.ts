@@ -102,25 +102,12 @@ export const githubRouter = {
       console.error('github repos failed', result.reason)
     }
 
+    // `owner/name` holds both the owner and the name, so one match covers all three.
     const filtered =
-      query !== ''
-        ? repos.filter(
-            (repo) =>
-              repo.fullName.toLowerCase().includes(query) ||
-              repo.name.toLowerCase().includes(query) ||
-              repo.owner.toLowerCase().includes(query),
-          )
-        : repos
+      query !== '' ? repos.filter((repo) => repo.label.toLowerCase().includes(query)) : repos
 
     return {
-      repos: filtered.slice(0, 50).map((repo) => ({
-        installationId: repo.installationId,
-        owner: repo.owner,
-        name: repo.name,
-        fullName: repo.fullName,
-        defaultBranch: repo.defaultBranch,
-        private: repo.private,
-      })),
+      repos: filtered.slice(0, 50),
       note:
         failed.length > 0
           ? `${failed.length} of ${settled.length} GitHub accounts could not be reached.`

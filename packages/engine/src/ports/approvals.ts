@@ -7,7 +7,16 @@
  * that runs sessions for agents of its own can also decide a gate itself, by policy, at the
  * moment it opens.
  */
+import type { RepoOrigin } from '@shuttle/core/repo-ref'
+
 export type ApprovalKind = 'publish-pull-request' | 'submit-review'
+
+/** A repository a publish would push to, as the session's `RepoRef` names it. */
+export interface ProposedRepository {
+  readonly id: string
+  readonly label: string
+  readonly origin: RepoOrigin['kind']
+}
 
 export interface ApprovalRequestInfo {
   readonly kind: ApprovalKind
@@ -21,8 +30,11 @@ export interface PullRequestProposal {
   readonly title: string
   readonly body: string
   readonly draft: boolean
-  /** Every repository publishing would push to, as `owner/name`. */
-  readonly repositories: readonly string[]
+  /**
+   * Every repository publishing would push to. On GitHub each layer becomes a pull request; in a
+   * repository that lives in its store, a branch.
+   */
+  readonly repositories: readonly ProposedRepository[]
   /** The branch the pull request is opened from. Null when the session has no worktree yet. */
   readonly branch: string | null
   /** The branch it is opened against: the default branch, or the layer below in a stack. */

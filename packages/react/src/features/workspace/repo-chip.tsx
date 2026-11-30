@@ -1,9 +1,10 @@
 import { GitBranch, Lock, X } from 'lucide-react'
 
-import { cn } from '../../lib/cn'
-import type { LinkedRepo } from './workspace'
+import type { RepoRef } from '@shuttle/core/repo-ref'
 
-type RepoSummary = Pick<LinkedRepo, 'owner' | 'name' | 'fullName' | 'private' | 'defaultBranch'>
+import { cn } from '../../lib/cn'
+
+type RepoSummary = Pick<RepoRef, 'label' | 'private' | 'defaultBranch'>
 
 const OWNER_MAX = 14
 
@@ -12,12 +13,21 @@ function shortOwner(owner: string): string {
   return chars.length > OWNER_MAX ? `${chars.slice(0, OWNER_MAX - 2).join('')}…` : owner
 }
 
-/** Repos sharing an org differ at the end, so the owner is shortened before the name is. */
+/**
+ * A repository's label. One written `owner/name` shows its owner dimmed, and shortened first:
+ * repos sharing an org differ at the end.
+ */
 export function RepoName({ repo, className }: { repo: RepoSummary; className?: string }) {
+  const slash = repo.label.lastIndexOf('/')
+
   return (
-    <span className={cn('flex min-w-0 items-baseline', className)} title={repo.fullName}>
-      <span className="text-muted-foreground shrink-0">{shortOwner(repo.owner)}/</span>
-      <span className="text-foreground min-w-0 truncate">{repo.name}</span>
+    <span className={cn('flex min-w-0 items-baseline', className)} title={repo.label}>
+      {slash > 0 ? (
+        <span className="text-muted-foreground shrink-0">
+          {shortOwner(repo.label.slice(0, slash))}/
+        </span>
+      ) : null}
+      <span className="text-foreground min-w-0 truncate">{repo.label.slice(slash + 1)}</span>
     </span>
   )
 }
@@ -49,7 +59,7 @@ export function RepoChip({
         <button
           type="button"
           onClick={onRemove}
-          aria-label={`Unlink ${repo.fullName}`}
+          aria-label={`Unlink ${repo.label}`}
           className="hover:bg-accent hover:text-foreground flex size-4 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 group-hover/chip:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
         >
           <X className="size-3" />

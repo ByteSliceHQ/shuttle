@@ -16,13 +16,14 @@ import {
   type AgentRunState,
 } from './agent-runs'
 import type { SandboxEnv } from './env'
+import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
-import { isDemoRepo, orgOfSandbox } from './names'
+import { isDemoRepo } from './names'
 import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
-import { sessionRemote } from './repo-access'
+import { NoSessionStoreError, sessionRemote } from './repo-access'
 import { restoreSession, snapshotSession, type SessionSnapshot } from './session-sync'
 import { resolvePath, worktreeRepoPath } from './workspace'
 import type {
@@ -32,7 +33,7 @@ import type {
   ExecResult,
   LayerAddress,
   LayerChangesetInput,
-  LinkedSandboxRepo,
+  RepoRef,
   NewLayerResult,
   SealLayerResult,
   StackStatus,
@@ -84,8 +85,9 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /**
    * What a host adds to the sandbox's environment, as a run's host does with its ports: a
-   * host that mints GitHub tokens itself supplies `GIT_ACCESS` here, so the sandbox clones
-   * and pushes without the App's key. Called once, while the object is being built.
+   * host that mints tokens itself supplies `GIT_ACCESS` and `CODE_STORAGE` here (and
+   * `SNAPSHOT_SOURCE` for a sandbox with no machine), so the sandbox clones and pushes without
+   * Shuttle's own keys. Called once, while the object is being built.
    */
   protected environment(env: Env): SandboxEnv {
     return env
@@ -108,24 +110,33 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return run
   }
 
-  async ensureRepos(repos: readonly LinkedSandboxRepo[]): Promise<{ root: string }> {
+  /**
+   * Checks out each of a run's repositories, read from where it lives on tokens asked for on the
+   * run's behalf. `at`, per `RepoRef` id, is the commit to start from.
+   */
+  async ensureRepos(
+    runId: string,
+    repos: readonly RepoRef[],
+    at?: Readonly<Record<string, string>>,
+  ): Promise<{ root: string }> {
     return this.serializeSetup(async () => {
-      const result = await (await this.workspace()).ensureRepos(repos)
+      const result = await (await this.workspace()).ensureRepos(runId, repos, at)
       this.preparedRepos = true
       return result
     })
   }
 
-  async ensureWorktree(runId: string): Promise<WorktreeResult> {
+  /** Makes the run's worktree of each of its repositories, and of nothing else. */
+  async ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult> {
     return this.serializeSetup(async () => {
       const workspace = await this.workspace()
 
       if (!this.preparedRepos) {
-        await workspace.ensureRepos([])
+        await workspace.ensureRepos(runId, repos)
         this.preparedRepos = true
       }
 
-      return workspace.ensureWorktree(runId)
+      return workspace.ensureWorktree(runId, repos)
     })
   }
 
@@ -168,34 +179,10 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   async checkoutRef(
     runId: string,
-    repo: LinkedSandboxRepo,
+    repo: RepoRef,
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
     return this.serializeSetup(async () => (await this.workspace()).checkoutRef(runId, repo, ref))
-  }
-
-  /** @deprecated Prefer ensureRepos. */
-  async ensureRepo(repoUrl: string | null): Promise<{ root: string }> {
-    if (repoUrl === null || repoUrl === '') {
-      return this.ensureRepos([])
-    }
-
-    const match = repoUrl.match(/github\.com[/:]([^/]+)\/([^/.]+)/)
-
-    if (!match) {
-      return this.ensureRepos([])
-    }
-
-    return this.ensureRepos([
-      {
-        installationId: 0,
-        owner: match[1] ?? '',
-        name: match[2] ?? '',
-        fullName: `${match[1]}/${match[2]}`,
-        defaultBranch: 'main',
-        private: false,
-      },
-    ])
   }
 
   async readFile(
@@ -294,6 +281,11 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return (await this.workspace()).exec(command, options)
   }
 
+  /** Runs one repository's setup once for a run in this sandbox. See `Workspace.runSetup`. */
+  async runSetup(runId: string, request: SetupRequest): Promise<SetupResult> {
+    return this.serializeSetup(async () => (await this.workspace()).runSetup(runId, request))
+  }
+
   /**
    * Whether this sandbox is running right now. Asking never starts it, which is the point: a
    * caller that only wants to look uses this to decide whether to look here or at what was saved.
@@ -338,7 +330,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     const result = await (
       await this.workspace()
     ).exec(fileDiffScript(repo.defaultBranch, path, repo.against), {
-      cwd: worktreeRepoPath(runId, repo.name),
+      cwd: worktreeRepoPath(runId, repo.dir),
       timeoutMs: SUMMARY_TIMEOUT_MS,
     })
 
@@ -358,7 +350,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     const result = await (
       await this.workspace()
     ).exec(baseFileScript(repo.defaultBranch, path, repo.against, version), {
-      cwd: worktreeRepoPath(runId, repo.name),
+      cwd: worktreeRepoPath(runId, repo.dir),
       timeoutMs: SUMMARY_TIMEOUT_MS,
     })
 
@@ -401,19 +393,19 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    */
   async snapshotSession(
     runId: string,
-    repo: LinkedSandboxRepo,
+    repo: RepoRef,
   ): Promise<{ snapshot: SessionSnapshot | null }> {
     return this.serializeSetup(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
 
       const present = await workspace.exec(
-        `test -e ${shellQuote(`${worktreeRepoPath(runId, repo.name)}/.git`)}`,
+        `test -e ${shellQuote(`${worktreeRepoPath(runId, repo.dir)}/.git`)}`,
       )
 
       return {
         snapshot:
           present.exitCode === 0
-            ? await snapshotSession(workspace, runId, repo.name, remote, repo.defaultBranch)
+            ? await snapshotSession(workspace, runId, repo.dir, remote, repo.defaultBranch)
             : null,
       }
     })
@@ -422,15 +414,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   /** Rebuilds a session's worktree for one repository from a snapshot another sandbox pushed. */
   async restoreSession(
     runId: string,
-    repo: LinkedSandboxRepo,
+    repo: RepoRef,
     snapshot: SessionSnapshot,
   ): Promise<{ ok: true }> {
     return this.serializeSetup(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
 
-      // With no linked repository the sandbox seeds its own, which the session's branch is
-      // then fetched into.
-      await workspace.ensureRepos(isDemoRepo(repo) ? [] : [repo])
+      // With no repository the sandbox seeds its own, which the session's branch is then
+      // fetched into.
+      await workspace.ensureRepos(runId, isDemoRepo(repo) ? [] : [repo])
       this.preparedRepos = true
       await restoreSession(workspace, runId, remote, snapshot)
 
@@ -438,18 +430,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     })
   }
 
-  private async syncEnds(runId: string, repo: LinkedSandboxRepo) {
-    const remote = await sessionRemote(
-      this.hosted,
-      repo,
-      orgOfSandbox(this.ctx.id.name ?? ''),
-      runId,
-    )
+  /**
+   * The workspace, and where the run's work on `repo` is kept: the repository's store, reached on
+   * a `session` token asked for on the run's behalf. Refused when the repository has none.
+   */
+  private async syncEnds(runId: string, repo: RepoRef) {
+    const remote = await sessionRemote(this.hosted, runId, repo)
 
     if (!remote) {
-      throw new Error(
-        'Moving a session between sandboxes needs Code Storage (PIERRE_ORG and PIERRE_PRIVATE_KEY).',
-      )
+      throw new NoSessionStoreError()
     }
 
     return { workspace: await this.workspace(), remote }

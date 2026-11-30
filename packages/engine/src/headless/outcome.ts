@@ -1,17 +1,29 @@
 import { Predicate } from 'effect'
 
+import { readRepoRef } from '@shuttle/core/repo-ref'
 import { isJsonObject, type JsonObject, type JsonValue, type RunState } from '@swirls/looms/core'
 
 import type { ApprovalKind } from '../ports/approvals'
+import type { ChangeReview } from '../session/change-host'
+import { sessionStacksOf } from '../session/stack-state'
 import { deriveActivityFromRunState } from '../workspace/activity-state'
 import type { SessionActivity } from '../workspace/module'
 
-/** A pull request the session opened. */
-export interface SessionPullRequest {
+export type { ChangeReview } from '../session/change-host'
+
+/** One branch the session published: a layer of one of its stacks in one repository. */
+export interface SessionChange {
+  /** RepoRef id. */
   readonly repo: string
-  readonly number: number
-  readonly url: string
-  readonly draft: boolean
+  readonly dir: string
+  readonly branch: string
+  /** The commit the change was made on: the session's base for a first layer, the layer below's head otherwise. */
+  readonly baseSha: string
+  readonly headSha: string
+  readonly review: ChangeReview
+  /** The stack, for a repository's second stack and after; null for its first. */
+  readonly stack: string | null
+  readonly layer: number
 }
 
 export type QuestionKind = 'question' | ApprovalKind
@@ -42,7 +54,7 @@ export interface SessionQuestion {
  * Where a headless session stands, in the terms a host cares about:
  *
  * - `working`: it has more to do, and nothing for the host to act on yet.
- * - `completed`: it has finished what it was asked, with the pull requests it opened (possibly
+ * - `completed`: it has finished what it was asked, with the changes it published (possibly
  *   none, when the brief did not call for changes).
  * - `blocked`: it cannot go on until `question` is answered.
  * - `failed`: it stopped on an error.
@@ -53,16 +65,16 @@ export interface SessionQuestion {
  */
 export type SessionOutcome =
   | { readonly state: 'working' }
-  | { readonly state: 'completed'; readonly pullRequests: readonly SessionPullRequest[] }
+  | { readonly state: 'completed'; readonly changes: readonly SessionChange[] }
   | {
       readonly state: 'blocked'
       readonly question: SessionQuestion
-      readonly pullRequests: readonly SessionPullRequest[]
+      readonly changes: readonly SessionChange[]
     }
   | {
       readonly state: 'failed'
       readonly error: string | null
-      readonly pullRequests: readonly SessionPullRequest[]
+      readonly changes: readonly SessionChange[]
     }
 
 /** A question an agent asked with `ask_user`, as the run holds it: a wait on its answer. */
@@ -82,41 +94,49 @@ export interface OutcomeSource {
   readonly asked?: readonly AskedQuestion[]
 }
 
-/** The repository a stack key names: `owner/name`, or `owner/name#2` for a session's second stack. */
-function repoOfStackKey(key: string): string {
-  const mark = key.indexOf('#')
-
-  return mark === -1 ? key : key.slice(0, mark)
-}
-
 function asObject(value: JsonValue | undefined): JsonObject {
   return isJsonObject(value) ? value : {}
 }
 
-export function pullRequestsOf(state: JsonObject): SessionPullRequest[] {
-  const stacks = asObject(state.stacks)
+/** The repository id and stack a stack key names: `<id>`, or `<id>#<stack>` for a later stack. */
+function stackOfKey(key: string): { readonly repo: string; readonly stack: string | null } {
+  const mark = key.indexOf('#')
 
-  return Object.entries(stacks).flatMap(([key, stack]) => {
-    const layers = asObject(stack).layers
+  return mark === -1
+    ? { repo: key, stack: null }
+    : { repo: key.slice(0, mark), stack: key.slice(mark + 1) }
+}
 
-    if (!Array.isArray(layers)) {
-      return []
-    }
+/** Every layer the session has published, with its repository named by id. */
+export function changesOf(state: JsonObject): SessionChange[] {
+  const repos = (Array.isArray(state.repos) ? state.repos : []).flatMap((entry) => {
+    const repo = readRepoRef(entry)
 
-    return layers.flatMap((layer) => {
-      const pull = asObject(asObject(layer).pull)
+    return repo === null ? [] : [repo]
+  })
 
-      return Predicate.isNumber(pull.number) && Predicate.isString(pull.url)
-        ? [
+  return Object.entries(sessionStacksOf(state.stacks)).flatMap(([key, stack]) => {
+    const { repo, stack: stackName } = stackOfKey(key)
+    const dir = repos.find((entry) => entry.id === repo)?.dir ?? repo
+    const layers = stack.layers.toSorted((a, b) => a.layer - b.layer)
+
+    return layers.flatMap((layer, index) =>
+      layer.review === null
+        ? []
+        : [
             {
-              repo: repoOfStackKey(key),
-              number: pull.number,
-              url: pull.url,
-              draft: pull.draft === true,
+              repo,
+              dir,
+              branch: layer.branch,
+              // A layer an earlier release published did not record its base: the layer below's head.
+              baseSha: layer.baseSha ?? layers[index - 1]?.remoteSha ?? '',
+              headSha: layer.remoteSha,
+              review: layer.review,
+              stack: stackName,
+              layer: layer.layer,
             },
-          ]
-        : []
-    })
+          ],
+    )
   })
 }
 
@@ -218,18 +238,18 @@ export function askedOf(run: RunState): AskedQuestion[] {
  * still inside its tool call, and a proposal made from the session itself leaves nothing running.
  */
 export function outcomeOf(source: OutcomeSource): SessionOutcome {
-  const pullRequests = pullRequestsOf(source.state)
+  const changes = changesOf(source.state)
 
   if (source.activity === 'error') {
     const error = asObject(source.state.error).message
 
-    return { state: 'failed', error: Predicate.isString(error) ? error : null, pullRequests }
+    return { state: 'failed', error: Predicate.isString(error) ? error : null, changes }
   }
 
   const question = questionOf(source)
 
   if (question !== null) {
-    return { state: 'blocked', question, pullRequests }
+    return { state: 'blocked', question, changes }
   }
 
   switch (source.activity) {
@@ -246,11 +266,11 @@ export function outcomeOf(source: OutcomeSource): SessionOutcome {
           kind: 'question',
           expiresAt: null,
         },
-        pullRequests,
+        changes,
       }
 
     case 'idle':
-      return { state: 'completed', pullRequests }
+      return { state: 'completed', changes }
 
     default: {
       const exhaustive: never = source.activity

@@ -38,7 +38,8 @@ function readString(bytes: Uint8Array, start: number, length: number): string {
   return new TextDecoder().decode(bytes.subarray(start, end))
 }
 
-function isBinary(bytes: Uint8Array): boolean {
+/** Whether `bytes` look like a file that is not text. */
+export function isBinary(bytes: Uint8Array): boolean {
   const sample = Math.min(bytes.length, 8000)
 
   for (let index = 0; index < sample; index += 1) {
@@ -57,8 +58,20 @@ function isBinary(bytes: Uint8Array): boolean {
  * Skips binaries and files over {@link MAX_FILE_BYTES}; stops after {@link MAX_REPO_BYTES}.
  */
 export function parseTar(buffer: ArrayBuffer): TarEntry[] {
+  return parseTarCounted(buffer).entries
+}
+
+/** A tarball's text files, and how many regular files were left out as binary or too large. */
+export interface TarContents {
+  readonly entries: TarEntry[]
+  readonly skipped: number
+}
+
+/** `parseTar`, with how many regular files it left out as binary or too large. */
+export function parseTarCounted(buffer: ArrayBuffer): TarContents {
   const bytes = new Uint8Array(buffer)
   const entries: TarEntry[] = []
+  let skipped = 0
   let offset = 0
   let totalBytes = 0
   let paxPath: string | null = null
@@ -100,13 +113,19 @@ export function parseTar(buffer: ArrayBuffer): TarEntry[] {
       continue
     }
 
-    if (path === '' || path.endsWith('/') || size > MAX_FILE_BYTES || isBinary(data)) {
+    if (path === '' || path.endsWith('/')) {
+      continue
+    }
+
+    if (size > MAX_FILE_BYTES || isBinary(data)) {
+      skipped += 1
       continue
     }
 
     totalBytes += size
 
     if (totalBytes > MAX_REPO_BYTES) {
+      skipped += 1
       break
     }
 
@@ -116,7 +135,7 @@ export function parseTar(buffer: ArrayBuffer): TarEntry[] {
     })
   }
 
-  return entries
+  return { entries, skipped }
 }
 
 /** Strip the GitHub tarball's leading `<owner>-<repo>-<sha>/` segment. */

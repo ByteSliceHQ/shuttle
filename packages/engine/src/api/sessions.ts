@@ -2,12 +2,8 @@ import { ORPCError } from '@orpc/server'
 
 import { PlaybookState } from '@shuttle/api'
 import { scopedRunId } from '@shuttle/api'
-import {
-  codeStorageClient,
-  codeStorageConfigured,
-  deleteScratchRepo,
-  scratchRepoName,
-} from '@shuttle/git/codestorage/client'
+import { deleteScratchRepo } from '@shuttle/git/codestorage/client'
+import { scratchPlace } from '@shuttle/git/codestorage/scratch'
 import { ACTOR_HEADER } from '@swirls/looms/runtime'
 
 import { headAsset, type AssetRef } from '../assets/store'
@@ -220,12 +216,12 @@ export const sessionsRouter = {
 
     // An archived session is finished with. If it had a repository of its own on Code Storage,
     // only there to carry it between sandboxes, that goes too.
-    if (codeStorageConfigured(env)) {
-      await deleteScratchRepo(codeStorageClient(env), scratchRepoName(actor.orgId, input.id)).catch(
-        (cause: unknown) => {
-          console.warn('could not delete the scratch repository', cause)
-        },
-      )
+    const scratch = scratchPlace(env, actor.orgId, input.id)
+
+    if (scratch !== null) {
+      await deleteScratchRepo(scratch.client, scratch.repoName).catch((cause: unknown) => {
+        console.warn('could not delete the scratch repository', cause)
+      })
     }
 
     return { runId: input.id, archived: true as const }

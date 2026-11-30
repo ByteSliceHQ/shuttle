@@ -2,6 +2,7 @@ import { createTypeSafeAi } from '@ai-sdk/typesafe-ai'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
+import { environmentValues } from '@shuttle/sandbox/environment'
 import { isLocalSandbox, sandboxIsPersonal } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
 import type { LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
@@ -256,6 +257,7 @@ export function resolveLlm(
           sandbox,
           storage,
           choice: choice ?? undefined,
+          environmentValues: () => environmentValues(env.ENVIRONMENT, runId, binding.environment),
           member:
             memberHarness === null
               ? undefined
