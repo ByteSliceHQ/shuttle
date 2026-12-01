@@ -1,10 +1,12 @@
-import { Check, ChevronsUpDown, Copy, LogOut, Plus, UserPlus } from 'lucide-react'
+import { Link, useRouterState } from '@tanstack/react-router'
+import { Check, ChevronsUpDown, Copy, LogOut, Plus, UserPlus, UserRound } from 'lucide-react'
 import { useState, type SubmitEvent } from 'react'
 
 import { shuttleVersion, versionLines, versionReport, type ShuttleVersion } from '@/lib/version'
-import { forgetEventCache, useTenant } from '@shuttle/react'
+import { forgetEventCache, useSidebarCollapsed, useTenant } from '@shuttle/react'
 import {
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -33,6 +35,14 @@ function restart() {
 /** The sidebar's account button: who is signed in, which organization, and how to change both. */
 export function AccountMenu() {
   const tenant = useTenant()
+  // On the collapsed rail there is room for the picture only.
+  const collapsed = useSidebarCollapsed()
+
+  // The menu is the way in to the profile, so it shows when that is the page on screen.
+  const onProfile = useRouterState({
+    select: (state) => state.location.pathname === '/settings/profile',
+  })
+
   const organizations = authClient.useListOrganizations()
   const [dialog, setDialog] = useState<'create' | 'invite' | null>(null)
 
@@ -60,30 +70,60 @@ export function AccountMenu() {
     restart()
   }
 
+  const picture = (
+    <span
+      className={cn(
+        'text-foreground flex shrink-0 items-center justify-center rounded-full font-medium uppercase',
+        collapsed ? 'size-5 text-[10px]' : 'size-6 text-[11px]',
+        // The button behind it takes the accent on the profile page, so the picture gives it up.
+        onProfile ? 'bg-background' : 'bg-accent',
+      )}
+    >
+      {Array.from(accountName)[0] ?? '?'}
+    </span>
+  )
+
   return (
-    <div className="shrink-0 border-t p-2">
+    <div className={cn('shrink-0', !collapsed && 'border-t p-2')}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            className="h-10 w-full justify-start gap-2 px-2 text-left"
-            aria-label="Account and organization"
-          >
-            <span className="bg-accent text-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-medium uppercase">
-              {Array.from(accountName)[0] ?? '?'}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-foreground truncate text-[12.5px] leading-tight font-medium">
-                {accountName}
+          {collapsed ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(onProfile && 'bg-accent')}
+              aria-label="Account and organization"
+              title={accountName}
+            >
+              {picture}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              className={cn(
+                'h-10 w-full justify-start gap-2 px-2 text-left',
+                onProfile && 'bg-accent',
+              )}
+              aria-label="Account and organization"
+            >
+              {picture}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-foreground truncate text-[12.5px] leading-tight font-medium">
+                  {accountName}
+                </span>
+                <span className="text-muted-foreground truncate text-[11px] leading-tight">
+                  {current?.name ?? 'Organization'}
+                </span>
               </span>
-              <span className="text-muted-foreground truncate text-[11px] leading-tight">
-                {current?.name ?? 'Organization'}
-              </span>
-            </span>
-            <ChevronsUpDown className="text-muted-foreground" />
-          </Button>
+              <ChevronsUpDown className="text-muted-foreground" />
+            </Button>
+          )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="w-60">
+        <DropdownMenuContent
+          side={collapsed ? 'right' : 'top'}
+          align={collapsed ? 'end' : 'start'}
+          className="w-60"
+        >
           <DropdownMenuLabel className="truncate">{tenant.user.email}</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={tenant.org.id}
@@ -107,6 +147,12 @@ export function AccountMenu() {
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
+            <Link to="/settings/profile" aria-current={onProfile ? 'page' : undefined}>
+              <UserRound />
+              Profile
+            </Link>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void signOut()}>
             <LogOut />
             Sign out

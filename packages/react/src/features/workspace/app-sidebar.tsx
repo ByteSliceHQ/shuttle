@@ -2,7 +2,6 @@ import { useMutation } from '@tanstack/react-query'
 import {
   Archive,
   BookOpen,
-  ChevronRight,
   FolderPlus,
   PanelLeftClose,
   PanelLeftOpen,
@@ -10,7 +9,7 @@ import {
   Radio,
   SquarePen,
 } from 'lucide-react'
-import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { z } from 'zod'
 
 import { githubFullName } from '@shuttle/core/repo-ref'
@@ -84,8 +83,21 @@ function readExpanded(): Record<string, boolean> {
 export interface SidebarSlots {
   /** Above the GitHub footer: something about where sessions run, such as this machine. */
   readonly status?: React.ReactNode
-  /** At the very bottom: who is signed in, and the way out. */
+  /**
+   * At the very bottom: who is signed in, and the way out. It is drawn on the collapsed rail
+   * too, where it has an icon's width and reads `useSidebarCollapsed()` to fit.
+   */
   readonly account?: React.ReactNode
+}
+
+const SidebarCollapsedContext = createContext(false)
+
+/**
+ * Whether what a host put in the sidebar is being drawn on the collapsed rail, which is as
+ * wide as one icon, and not in the open sidebar.
+ */
+export function useSidebarCollapsed(): boolean {
+  return useContext(SidebarCollapsedContext)
 }
 
 /**
@@ -188,6 +200,7 @@ function AppSidebar({ status, account }: SidebarSlots) {
 
   const rail = (
     <SidebarRail
+      account={account}
       location={location}
       activeRunId={activeRunId}
       workspace={workspace}
@@ -238,12 +251,13 @@ function AppSidebar({ status, account }: SidebarSlots) {
 }
 
 function SidebarRail({
+  account,
   location,
   activeRunId,
   workspace,
   seenSnapshot,
   onExpand,
-}: {
+}: Pick<SidebarSlots, 'account'> & {
   location: ShuttleDestination | null
   activeRunId: string | null
   workspace: WorkspaceValue
@@ -389,6 +403,9 @@ function SidebarRail({
           </Link>
         </Button>
       </IconTip>
+      {account !== undefined ? (
+        <SidebarCollapsedContext value={true}>{account}</SidebarCollapsedContext>
+      ) : null}
     </aside>
   )
 }
@@ -734,7 +751,6 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
             {logins}
           </span>
         </span>
-        <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
       </Link>
     </div>
   )
