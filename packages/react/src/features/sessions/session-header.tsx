@@ -233,7 +233,7 @@ export function SessionHeader({
           <OpenPullRequestButton
             runId={runId}
             feed={feed}
-            hasPulls={sessionPulls.length > 0}
+            hasPulls={sessionPulls.length > 0 || feed.publishedBranches.length > 0}
             working={status === 'working' || status === 'running'}
           />
         ) : null}

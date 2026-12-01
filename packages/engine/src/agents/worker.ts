@@ -32,7 +32,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'HTTP servers must listen on 0.0.0.0 (not 127.0.0.1). Start them in the background with nohup or setsid.',
       'Tell the user to open the Browser tab with the port number (e.g. 3000). If the container restarts, start the server again.',
       'Prefer small, correct edits.',
-      'Leave changes uncommitted in the worktree. Never git push or use gh: the sandbox has no GitHub credentials, and Shuttle publishes pull requests itself.',
+      'Leave changes uncommitted in the worktree. Never git push or use gh: the sandbox has no remote push credentials, and Shuttle publishes changes and pull requests itself.',
       'When the brief is updated via a steer message, follow the new brief.',
       'When finished, summarize what you changed and call it done.',
     ].join(' '),

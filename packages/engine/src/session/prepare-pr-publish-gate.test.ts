@@ -17,6 +17,23 @@ describe('publishQuestion', () => {
     expect(question.title).toBe('Update ByteSliceHQ/demo#13?')
     expect(question.actions.map((action) => action.id)).toEqual(['update', 'discard'])
   })
+
+  test('asks to publish changes without a draft option for store-only repositories', () => {
+    const question = publishQuestion(null, { branchOnly: true })
+
+    expect(question.title).toBe('Publish changes?')
+    expect(question.actions.map((action) => action.id)).toEqual(['publish', 'discard'])
+  })
+
+  test('asks to update an existing store branch when the layer was already published', () => {
+    const question = publishQuestion(null, {
+      branchOnly: true,
+      existingBranch: 'changes/t01-s1-1',
+    })
+
+    expect(question.title).toBe('Update changes/t01-s1-1?')
+    expect(question.actions.map((action) => action.id)).toEqual(['update', 'discard'])
+  })
 })
 
 describe('publishedRepositories', () => {

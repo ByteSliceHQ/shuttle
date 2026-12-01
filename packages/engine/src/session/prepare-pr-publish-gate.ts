@@ -42,6 +42,15 @@ const PUBLISH_ACTIONS = [
 ]
 
 /**
+ * A repository that lives in a Git store publishes a reviewable branch directly, with no draft
+ * toggle.
+ */
+const BRANCH_PUBLISH_ACTIONS = [
+  { id: 'publish', label: 'Publish', outcome: 'approve' as const },
+  { id: 'discard', label: 'Discard', outcome: 'reject' as const },
+]
+
+/**
  * When the layer already has a pull request, publishing pushes to it: GitHub keeps its draft
  * state, so asking "draft or not" would offer a choice that does nothing.
  */
@@ -50,14 +59,36 @@ const UPDATE_ACTIONS = [
   { id: 'discard', label: 'Discard', outcome: 'reject' as const },
 ]
 
-/** What the approval asks: to open pull requests, or to update the one the layer already has. */
-export function publishQuestion(existingPullLabel: string | null): {
+export interface PublishQuestion {
   readonly title: string
-  readonly actions: typeof PUBLISH_ACTIONS | typeof UPDATE_ACTIONS
-} {
-  return existingPullLabel !== null && existingPullLabel !== ''
-    ? { title: `Update ${existingPullLabel}?`, actions: UPDATE_ACTIONS }
-    : { title: 'Publish pull requests?', actions: PUBLISH_ACTIONS }
+  readonly actions: typeof PUBLISH_ACTIONS | typeof BRANCH_PUBLISH_ACTIONS | typeof UPDATE_ACTIONS
+}
+
+/** What the approval asks: to publish changes, open pull requests, or update what the layer already has. */
+export function publishQuestion(
+  existingPullLabel: string | null,
+  options?: {
+    readonly branchOnly?: boolean
+    readonly existingBranch?: string | null
+  },
+): PublishQuestion {
+  if (existingPullLabel !== null && existingPullLabel !== '') {
+    return { title: `Update ${existingPullLabel}?`, actions: UPDATE_ACTIONS }
+  }
+
+  if (
+    options?.existingBranch !== undefined &&
+    options.existingBranch !== null &&
+    options.existingBranch !== ''
+  ) {
+    return { title: `Update ${options.existingBranch}?`, actions: UPDATE_ACTIONS }
+  }
+
+  if (options?.branchOnly === true) {
+    return { title: 'Publish changes?', actions: BRANCH_PUBLISH_ACTIONS }
+  }
+
+  return { title: 'Publish pull requests?', actions: PUBLISH_ACTIONS }
 }
 
 /**
@@ -155,18 +186,28 @@ export function createPreparePrPublishGateEffect(
 
       const parentPullLabel = parentPull ? `${parentPull.fullName}#${parentPull.number}` : ''
 
-      // The pull request this layer already has, which publishing will update instead of opening.
-      const existingPull =
+      // The pull request or branch this layer already has, which publishing will update.
+      const existingLayer =
         stackId !== null && layer !== null && isPresent(repoName)
-          ? layerPull(
-              stacks[stackKey(repoName, stackId)]?.layers.find((entry) => entry.layer === layer),
-            )
-          : null
+          ? stacks[stackKey(repoName, stackId)]?.layers.find((entry) => entry.layer === layer)
+          : undefined
+
+      const existingPull = layerPull(existingLayer)
 
       const existingPullLabel =
         existingPull === null ? '' : `${shownName(linked) ?? repoName}#${existingPull.number}`
 
-      const question = publishQuestion(existingPullLabel === '' ? null : existingPullLabel)
+      const existingBranch = existingLayer?.review?.kind === 'branch' ? existingLayer.branch : ''
+
+      const repositories = publishedRepositories(binding?.repos ?? [], repoName, input.repos)
+
+      const branchOnly =
+        repositories.length > 0 && repositories.every((entry) => entry.origin === 'store')
+
+      const question = publishQuestion(existingPullLabel === '' ? null : existingPullLabel, {
+        branchOnly,
+        existingBranch: existingBranch === '' ? null : existingBranch,
+      })
 
       const restackLabel =
         restacks.length > 0 ? restacks.map((number) => `#${number}`).join(', ') : ''
@@ -198,7 +239,7 @@ export function createPreparePrPublishGateEffect(
                 title: shownTitle,
                 body,
                 draft: input.draft,
-                repositories: publishedRepositories(binding?.repos ?? [], repoName, input.repos),
+                repositories,
                 branch,
                 baseBranch,
                 stack:
@@ -274,6 +315,8 @@ export function createPreparePrPublishGateEffect(
                 existingPullLabel: { type: 'string', default: existingPullLabel },
                 existingPullUrl: { type: 'string', default: existingPull?.url ?? '' },
                 existingPullDraft: { type: 'boolean', default: existingPull?.draft ?? false },
+                existingBranch: { type: 'string', default: existingBranch },
+                branchOnly: { type: 'boolean', default: branchOnly },
               },
             },
             actions: question.actions,

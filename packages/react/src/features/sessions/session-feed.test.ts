@@ -484,6 +484,60 @@ describe('session feed', () => {
 
     expect(feed.publishedPulls).toEqual([])
   })
+
+  test('records branch-only publishes for store-hosted repositories on the approval card', () => {
+    const feed = fold([
+      event(
+        'approval.requested',
+        { approvalId: 'pr_publish_store', title: 'Publish changes?' },
+        'thr_coder',
+      ),
+      event('approval.decided', {
+        approvalId: 'pr_publish_store',
+        actionId: 'approve',
+        outcome: 'approve',
+      }),
+      event('shuttle.pr.published', {
+        approvalId: 'pr_publish_store',
+        repo: 'repo_123',
+        repoLabel: 'granby-cabin',
+        stackId: 1,
+        pulls: [],
+        layers: [
+          {
+            layer: 1,
+            branch: 'changes/t01m8-s1-1',
+            parentBranch: 'main',
+            review: { kind: 'branch' },
+            outcome: 'opened',
+            remoteSha: '3b682c983b511588522294f30282e76803871b6f',
+            publishedTree: 'tree_1',
+          },
+        ],
+      }),
+    ])
+
+    const expectedBranch = {
+      label: 'granby-cabin',
+      branch: 'changes/t01m8-s1-1',
+      parentBranch: 'main',
+      remoteSha: '3b682c983b511588522294f30282e76803871b6f',
+      outcome: 'opened' as const,
+      threadId: 'thr_coder',
+      stack: { id: 1, layer: 1 },
+    }
+
+    expect(feed.publishedPulls).toEqual([])
+    expect(feed.publishedBranches).toEqual([expectedBranch])
+
+    expect(feed.items[0]).toMatchObject({
+      publish: {
+        status: 'published',
+        pulls: [],
+        branches: [expectedBranch],
+      },
+    })
+  })
 })
 
 const turnStarted = (turn: number) =>

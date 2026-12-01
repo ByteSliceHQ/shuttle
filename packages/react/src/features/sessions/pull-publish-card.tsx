@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { ExternalLink, GitPullRequest, LoaderCircle } from 'lucide-react'
+import { ExternalLink, GitBranch, GitPullRequest, LoaderCircle } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '../../components/ui/button'
@@ -11,7 +11,7 @@ import { useNow } from '../../lib/use-now'
 import { useShuttleHost } from '../../shuttle'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
-import type { FeedItem, PublishedPull } from './session-feed'
+import type { FeedItem, PublishedBranch, PublishedPull } from './session-feed'
 import { decideStructuredApproval } from './signals'
 
 export interface PullPublishCardContext {
@@ -37,6 +37,8 @@ export function PullPublishCard({
   const [title, setTitle] = useState(jsonText(item.defaults?.title) ?? '')
   const [body, setBody] = useState(jsonText(item.defaults?.body) ?? '')
   const existing = existingPull(item)
+  const existingBranchName = existingBranch(item)
+  const branchOnly = isBranchOnly(item)
 
   const decide = useMutation({
     mutationFn: (actionId: 'draft' | 'publish' | 'update' | 'discard') =>
@@ -72,13 +74,26 @@ export function PullPublishCard({
         )}
       >
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-          <GitPullRequest
-            className={cn(
-              'size-3.5 shrink-0',
-              !item.decision && 'text-brand',
-              item.publish?.status === 'published' && 'text-status-completed',
-            )}
-          />
+          {branchOnly ||
+          (item.publish?.status === 'published' &&
+            item.publish.pulls.length === 0 &&
+            (item.publish.branches?.length ?? 0) > 0) ? (
+            <GitBranch
+              className={cn(
+                'size-3.5 shrink-0',
+                !item.decision && 'text-brand',
+                item.publish?.status === 'published' && 'text-status-completed',
+              )}
+            />
+          ) : (
+            <GitPullRequest
+              className={cn(
+                'size-3.5 shrink-0',
+                !item.decision && 'text-brand',
+                item.publish?.status === 'published' && 'text-status-completed',
+              )}
+            />
+          )}
           <span className="text-foreground/90 font-medium whitespace-nowrap">
             {publishHeading(item)}
           </span>
@@ -114,6 +129,11 @@ export function PullPublishCard({
                 )}
                 {existing.draft ? ', which stays a draft' : ''}, and replaces its title and
                 description with these.
+              </p>
+            ) : existingBranchName !== null ? (
+              <p className="text-muted-foreground text-[11px]">
+                Pushes this layer’s changes to{' '}
+                <span className="text-foreground/90 font-mono">{existingBranchName}</span>.
               </p>
             ) : null}
             {parentLabel !== undefined && parentLabel !== '' ? (
@@ -156,7 +176,7 @@ export function PullPublishCard({
               >
                 Discard
               </Button>
-              {existing !== null ? (
+              {existing !== null || existingBranchName !== null ? (
                 <Button
                   type="button"
                   variant="brand"
@@ -165,6 +185,16 @@ export function PullPublishCard({
                   onClick={() => decide.mutate('update')}
                 >
                   Push update
+                </Button>
+              ) : branchOnly ? (
+                <Button
+                  type="button"
+                  variant="brand"
+                  size="sm"
+                  disabled={context.readOnly || pending}
+                  onClick={() => decide.mutate('publish')}
+                >
+                  Publish
                 </Button>
               ) : (
                 <>
@@ -211,29 +241,61 @@ function existingPull(
     : null
 }
 
+/** The store branch this card would push to, when the layer already has one. */
+function existingBranch(item: Extract<FeedItem, { kind: 'question' }>): string | null {
+  const branch = jsonText(item.defaults?.existingBranch)
+  return branch !== undefined && branch !== '' ? branch : null
+}
+
+/** Whether this publish targets only Git-store repositories (no GitHub PRs). */
+function isBranchOnly(item: Extract<FeedItem, { kind: 'question' }>): boolean {
+  return item.defaults?.branchOnly === true
+}
+
 function publishHeading(item: Extract<FeedItem, { kind: 'question' }>): string {
   const existing = existingPull(item)
+  const existingBranchName = existingBranch(item)
+  const branchOnly = isBranchOnly(item)
+  const updating = existing !== null || existingBranchName !== null
 
   if (!item.decision) {
-    return existing !== null ? `Update ${existing.label}` : 'Publish pull requests'
+    if (existing !== null) {
+      return `Update ${existing.label}`
+    }
+
+    if (existingBranchName !== null) {
+      return `Update ${existingBranchName}`
+    }
+
+    return branchOnly ? 'Publish changes' : 'Publish pull requests'
   }
 
   if (item.decision.answer === null) {
-    return existing !== null ? 'Update discarded' : 'Pull requests discarded'
+    return updating
+      ? 'Update discarded'
+      : branchOnly
+        ? 'Publish discarded'
+        : 'Pull requests discarded'
   }
 
   if (!item.publish) {
-    return existing !== null ? 'Update approved' : 'Publish approved'
+    return updating ? 'Update approved' : 'Publish approved'
   }
 
   switch (item.publish.status) {
     case 'published':
-      return publishedHeading(item.publish.pulls)
+      return publishedHeading(item.publish.pulls, item.publish.branches ?? [])
 
     case 'failed':
-      return existing !== null
-        ? `Couldn’t update ${existing.label}`
-        : 'Couldn’t publish pull requests'
+      if (existing !== null) {
+        return `Couldn’t update ${existing.label}`
+      }
+
+      if (existingBranchName !== null) {
+        return `Couldn’t update ${existingBranchName}`
+      }
+
+      return branchOnly ? 'Couldn’t publish changes' : 'Couldn’t publish pull requests'
 
     default: {
       const exhaustive: never = item.publish
@@ -246,25 +308,76 @@ function pullCount(n: number): string {
   return `${n} pull request${n === 1 ? '' : 's'}`
 }
 
-function publishedHeading(pulls: readonly PublishedPull[]): string {
-  const opened = pulls.filter((pull) => pull.outcome !== 'updated' && pull.outcome !== 'unchanged')
-  const updated = pulls.filter((pull) => pull.outcome === 'updated')
+function branchCount(n: number): string {
+  return n === 1 ? 'branch' : `${n} branches`
+}
 
-  if (opened.length > 0 && updated.length > 0) {
-    return `Opened ${pullCount(opened.length)}, updated ${pullCount(updated.length)}`
+function publishedHeading(
+  pulls: readonly PublishedPull[],
+  branches: readonly PublishedBranch[],
+): string {
+  const openedPulls = pulls.filter(
+    (pull) => pull.outcome !== 'updated' && pull.outcome !== 'unchanged',
+  )
+
+  const updatedPulls = pulls.filter((pull) => pull.outcome === 'updated')
+
+  if (pulls.length > 0 && branches.length === 0) {
+    if (openedPulls.length > 0 && updatedPulls.length > 0) {
+      return `Opened ${pullCount(openedPulls.length)}, updated ${pullCount(updatedPulls.length)}`
+    }
+
+    if (openedPulls.length > 0) {
+      return `Opened ${pullCount(openedPulls.length)}`
+    }
+
+    if (updatedPulls.length > 0) {
+      return updatedPulls.length === 1
+        ? `Updated #${updatedPulls[0]?.number}`
+        : `Updated ${pullCount(updatedPulls.length)}`
+    }
+
+    return 'Pull requests already up to date'
   }
 
-  if (opened.length > 0) {
-    return `Opened ${pullCount(opened.length)}`
+  const openedBranches = branches.filter(
+    (branch) => branch.outcome !== 'updated' && branch.outcome !== 'unchanged',
+  )
+
+  const updatedBranches = branches.filter((branch) => branch.outcome === 'updated')
+
+  const parts: string[] = []
+
+  if (openedPulls.length > 0) {
+    parts.push(`Opened ${pullCount(openedPulls.length)}`)
   }
 
-  if (updated.length > 0) {
-    return updated.length === 1
-      ? `Updated #${updated[0]?.number}`
-      : `Updated ${pullCount(updated.length)}`
+  if (updatedPulls.length > 0) {
+    parts.push(
+      updatedPulls.length === 1
+        ? `updated #${updatedPulls[0]?.number}`
+        : `updated ${pullCount(updatedPulls.length)}`,
+    )
   }
 
-  return 'Pull requests already up to date'
+  if (openedBranches.length > 0) {
+    parts.push(
+      `${parts.length === 0 ? 'Published' : 'published'} ${branchCount(openedBranches.length)}`,
+    )
+  }
+
+  if (updatedBranches.length > 0) {
+    parts.push(
+      `${parts.length === 0 ? 'Updated' : 'updated'} ${branchCount(updatedBranches.length)}`,
+    )
+  }
+
+  if (parts.length > 0) {
+    const joined = parts.join(', ')
+    return joined.charAt(0).toUpperCase() + joined.slice(1)
+  }
+
+  return 'Changes already up to date'
 }
 
 /** Publishing commits and opens PRs in a few seconds; minutes of silence means no result is coming. */
@@ -282,17 +395,21 @@ function PublishPending({
   if (now - decidedAt > PUBLISH_STALE_MS) {
     return (
       <p className="text-muted-foreground mt-2 text-xs">
-        No publish result was recorded. Ask the conductor to propose the pull request again.
+        No publish result was recorded. Ask the conductor to propose publishing again.
       </p>
     )
   }
 
+  const updating = existingPull(item) !== null || existingBranch(item) !== null
+
   return (
     <p className="text-muted-foreground mt-2 flex items-center gap-1.5 text-xs">
       <LoaderCircle className="size-3 animate-spin" />
-      {existingPull(item) !== null
+      {updating
         ? 'Pushing changes…'
-        : 'Committing changes and opening pull requests…'}
+        : isBranchOnly(item)
+          ? 'Committing and publishing changes…'
+          : 'Committing changes and opening pull requests…'}
     </p>
   )
 }
@@ -318,10 +435,30 @@ function PublishOutcome({
     return <p className="text-status-failed mt-2 text-xs break-words">{item.publish.error}</p>
   }
 
+  const pulls = item.publish.pulls
+  const branches = item.publish.branches ?? []
+  const onlyBranches = pulls.length === 0 && branches.length > 0
+
+  const allUpdated =
+    pulls.every((pull) => pull.outcome === 'updated') &&
+    branches.every((branch) => branch.outcome === 'updated')
+
+  const allUnchanged =
+    pulls.every((pull) => pull.outcome === 'unchanged') &&
+    branches.every((branch) => branch.outcome === 'unchanged')
+
+  const verb = allUnchanged
+    ? 'Checked'
+    : allUpdated
+      ? 'Updated'
+      : onlyBranches
+        ? 'Published'
+        : 'Opened'
+
   return (
     <div className="mt-2 flex flex-col gap-1">
       <ul className="-mx-1 flex flex-col">
-        {item.publish.pulls.map((pull) => (
+        {pulls.map((pull) => (
           <li key={`${pull.fullName}#${pull.number}`}>
             <a
               href={pull.url}
@@ -340,9 +477,24 @@ function PublishOutcome({
             </a>
           </li>
         ))}
+        {branches.map((branch) => (
+          <li key={`${branch.label}:${branch.branch}`}>
+            <div className="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1 py-1 text-[13px]">
+              <span className="text-muted-foreground shrink-0 truncate">{branch.label}</span>
+              <span className="text-foreground min-w-0 truncate font-mono text-[12px]">
+                {branch.branch}
+              </span>
+              {branch.remoteSha !== '' ? (
+                <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11px]">
+                  {branch.remoteSha.slice(0, 7)}
+                </span>
+              ) : null}
+            </div>
+          </li>
+        ))}
       </ul>
       <p className="text-muted-foreground text-[11px]">
-        {item.publish.pulls.every((pull) => pull.outcome === 'updated') ? 'Updated' : 'Opened'} by{' '}
+        {verb} by{' '}
         <button
           type="button"
           onClick={onInspect}
@@ -350,7 +502,10 @@ function PublishOutcome({
         >
           {agentLabel}
         </button>
-        . The folder’s pull request inbox links back here.
+        .{' '}
+        {onlyBranches
+          ? 'Ready to review and merge.'
+          : 'The folder’s pull request inbox links back here.'}
       </p>
     </div>
   )
