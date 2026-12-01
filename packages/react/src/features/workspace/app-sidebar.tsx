@@ -2,13 +2,12 @@ import { useMutation } from '@tanstack/react-query'
 import {
   Archive,
   BookOpen,
+  ChevronRight,
   FolderPlus,
-  GitBranch,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
   Radio,
-  Settings2,
   SquarePen,
 } from 'lucide-react'
 import { useEffect, useEffectEvent, useMemo, useState } from 'react'
@@ -35,6 +34,7 @@ import {
   useTenant,
 } from '../../shuttle'
 import { GithubAvatar } from '../github/github-avatar'
+import { GithubMark } from '../github/github-mark'
 import {
   attentionPullCount,
   authoredPullCounts,
@@ -292,8 +292,13 @@ function SidebarRail({
       ? `Expand sidebar · ${totalPullAttention} PRs need attention`
       : 'Expand sidebar'
 
+  const installations = byLogin(Object.values(workspace.tree.installations))
+  const firstInstallation = installations[0]
+
   const githubLabel =
-    Object.keys(workspace.tree.installations).length === 0 ? 'Connect GitHub' : 'GitHub access'
+    firstInstallation === undefined
+      ? 'Connect GitHub'
+      : `GitHub access · ${installations.map((installation) => installation.account.login).join(', ')}`
 
   return (
     <aside className="bg-sidebar flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2">
@@ -375,7 +380,12 @@ function SidebarRail({
           asChild
         >
           <Link to={{ page: 'github' }} aria-label={githubLabel}>
-            <GitBranch />
+            {firstInstallation === undefined ? (
+              <GithubMark />
+            ) : (
+              // The same picture the open sidebar's footer leads with.
+              <GithubAvatar account={firstInstallation.account} />
+            )}
           </Link>
         </Button>
       </IconTip>
@@ -664,6 +674,11 @@ function FolderTree({
   )
 }
 
+/** The order the sidebar shows GitHub accounts in, open or collapsed. */
+function byLogin(installations: readonly GithubInstallation[]): GithubInstallation[] {
+  return installations.toSorted((a, b) => a.account.login.localeCompare(b.account.login))
+}
+
 /**
  * Which GitHub accounts the organization can reach, as a way in to the page that manages them.
  */
@@ -683,7 +698,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
           asChild
         >
           <Link to={{ page: 'github' }}>
-            <GitBranch />
+            <GithubMark />
             Connect GitHub
           </Link>
         </Button>
@@ -691,7 +706,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
     )
   }
 
-  const sorted = installations.toSorted((a, b) => a.account.login.localeCompare(b.account.login))
+  const sorted = byLogin(installations)
   const logins = sorted.map((installation) => installation.account.login).join(', ')
 
   return (
@@ -719,7 +734,7 @@ function GithubFooter({ installations }: { installations: readonly GithubInstall
             {logins}
           </span>
         </span>
-        <Settings2 className="text-muted-foreground size-3.5 shrink-0" />
+        <ChevronRight className="text-muted-foreground size-3.5 shrink-0" />
       </Link>
     </div>
   )
