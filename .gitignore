@@ -25,6 +25,7 @@ out
 
 # Claude Code, per machine and per session. Shared settings, commands and skills in .claude/
 # may still be committed.
+.worktrees
 .claude/worktrees
 .claude/launch.json
 .claude/settings.local.json

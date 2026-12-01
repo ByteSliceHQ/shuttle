@@ -141,7 +141,12 @@ export type FeedItem =
       readonly defaults?: Readonly<Record<string, JsonValue>>
       /** What happened after a PR publish approval. */
       readonly publish?:
-        | { readonly status: 'published'; readonly pulls: readonly PublishedPull[] }
+        | {
+            readonly status: 'published'
+            readonly pulls: readonly PublishedPull[]
+            /** Branches published to a Git store (without a GitHub pull request). */
+            readonly branches?: readonly PublishedBranch[]
+          }
         | { readonly status: 'failed'; readonly error: string }
     }
   | {
@@ -172,6 +177,21 @@ export interface PublishedPull {
   /** Agent thread that proposed the PR. */
   readonly threadId?: string
   /** Shuttle stack membership; absent when the PR can't be placed in a stack. */
+  readonly stack?: PullStackPosition
+}
+
+/** A layer published directly as a branch in a Git store (such as a Swirls-hosted repository). */
+export interface PublishedBranch {
+  /** Repository label (or id when no label was recorded). */
+  readonly label: string
+  readonly branch: string
+  readonly parentBranch: string
+  readonly remoteSha: string
+  /** What publishing did to it. Absent in events from before it was recorded. */
+  readonly outcome?: 'opened' | 'updated' | 'unchanged'
+  /** Agent thread that proposed the publish. */
+  readonly threadId?: string
+  /** Shuttle stack membership; absent when the branch can't be placed in a stack. */
   readonly stack?: PullStackPosition
 }
 
@@ -237,6 +257,8 @@ export interface SessionFeed {
   readonly repos: readonly RepoRef[]
   /** PRs this session opened (from shuttle.pr.published). */
   readonly publishedPulls: readonly PublishedPull[]
+  /** Branches this session published to a Git store (from shuttle.pr.published). */
+  readonly publishedBranches: readonly PublishedBranch[]
   /** Inline review comments drafted during a review session. */
   readonly draftReviewComments: readonly DraftReviewComment[]
   /** Open submit-review approval, if any. */
@@ -289,6 +311,7 @@ const initialFeed: SessionFeed = {
   media: [],
   repos: [],
   publishedPulls: [],
+  publishedBranches: [],
   draftReviewComments: [],
   items: [],
   routes: {},
@@ -340,7 +363,20 @@ function withPublishOutcome(
   }
 
   const items = [...feed.items]
-  items[index] = { ...question, publish }
+  const prior = question.publish
+  let next: PublishOutcome = publish
+
+  if (publish.status === 'published' && prior?.status === 'published') {
+    const pulls = [...prior.pulls, ...publish.pulls]
+    const branches = [...(prior.branches ?? []), ...(publish.branches ?? [])]
+
+    next =
+      branches.length > 0
+        ? { status: 'published', pulls, branches }
+        : { status: 'published', pulls }
+  }
+
+  items[index] = { ...question, publish: next }
   return { ...feed, items }
 }
 
@@ -1104,12 +1140,20 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'shuttle.pr.published': {
       const pullsRaw = Array.isArray(payload.pulls) ? payload.pulls : []
+      const layersRaw = Array.isArray(payload.layers) ? payload.layers : []
       const approvalId = jsonText(payload.approvalId)
       const index = hasText(approvalId) ? feed.questionIndex[approvalId] : undefined
       const question = index === undefined ? undefined : feed.items[index]
       const proposedBy = question?.kind === 'question' ? question.threadId : undefined
       const threadId = jsonText(payload.threadId) ?? proposedBy
       const stackId = jsonNumber(payload.stackId) ?? 1
+      const repoId = jsonText(payload.repo)
+
+      const repoLabel =
+        jsonText(payload.repoLabel) ??
+        (hasText(repoId)
+          ? (feed.repos.find((repo) => repo.id === repoId || repo.dir === repoId)?.label ?? repoId)
+          : undefined)
 
       const published = pullsRaw.flatMap((entry) => {
         const pull = jsonFields(entry)
@@ -1136,13 +1180,46 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ]
       })
 
-      if (published.length === 0) {
+      const publishedBranches = layersRaw.flatMap((entry) => {
+        const layerObj = jsonFields(entry)
+        const review = jsonFields(layerObj.review)
+        const branch = jsonText(layerObj.branch)
+        const parentBranch = jsonText(layerObj.parentBranch) ?? ''
+        const remoteSha = jsonText(layerObj.remoteSha) ?? ''
+        const layer = jsonNumber(layerObj.layer)
+        const outcome = jsonText(layerObj.outcome)
+
+        if (jsonText(review.kind) !== 'branch' || !hasText(branch)) {
+          return []
+        }
+
+        return [
+          {
+            label: hasText(repoLabel) ? repoLabel : branch,
+            branch,
+            parentBranch,
+            remoteSha,
+            outcome: publishOutcome(outcome),
+            threadId: hasText(threadId) ? threadId : undefined,
+            stack: layer === undefined ? undefined : { id: stackId, layer },
+          } satisfies PublishedBranch,
+        ]
+      })
+
+      if (published.length === 0 && publishedBranches.length === 0) {
         return feed
       }
 
       return {
-        ...withPublishOutcome(feed, index, { status: 'published', pulls: published }),
+        ...withPublishOutcome(
+          feed,
+          index,
+          publishedBranches.length > 0
+            ? { status: 'published', pulls: published, branches: publishedBranches }
+            : { status: 'published', pulls: published },
+        ),
         publishedPulls: [...feed.publishedPulls, ...published],
+        publishedBranches: [...feed.publishedBranches, ...publishedBranches],
       }
     }
 

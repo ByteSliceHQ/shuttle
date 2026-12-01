@@ -212,6 +212,8 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     ),
     /** The `RepoRef` id of the repository published. */
     repo: Schema.optional(Schema.String),
+    /** How the repository is named to people: `owner/name` on GitHub, else its label. */
+    repoLabel: Schema.optional(Schema.String),
     /** Independent stack within the repo; absent means stack 1 (legacy). */
     stackId: Schema.optional(Schema.Finite),
     layers: Schema.optional(
@@ -231,6 +233,14 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
                 draft: Schema.Boolean,
               }),
             ),
+          ),
+          /** What publishing did to this layer. Absent in earlier releases. */
+          outcome: Schema.optional(
+            Schema.Union([
+              Schema.Literal('opened'),
+              Schema.Literal('updated'),
+              Schema.Literal('unchanged'),
+            ]),
           ),
           remoteSha: Schema.String,
           publishedTree: Schema.String,

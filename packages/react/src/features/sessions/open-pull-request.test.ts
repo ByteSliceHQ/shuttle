@@ -52,6 +52,35 @@ describe('pullRequestState', () => {
     })
   })
 
+  test('approved and publishing, then published as a store branch', () => {
+    const approved = event('approval.decided', { approvalId: 'pr_publish_1', outcome: 'approve' })
+
+    expect(pullRequestState(fold([gate, approved]))).toEqual({ awaiting: null, publishing: true })
+
+    const published = event('shuttle.pr.published', {
+      approvalId: 'pr_publish_1',
+      repo: 'repo_1',
+      repoLabel: 'granby-cabin',
+      pulls: [],
+      layers: [
+        {
+          layer: 1,
+          branch: 'changes/t01-s1-1',
+          parentBranch: 'main',
+          review: { kind: 'branch' },
+          outcome: 'opened',
+          remoteSha: 'abc1234',
+          publishedTree: 'tree1',
+        },
+      ],
+    })
+
+    expect(pullRequestState(fold([gate, approved, published]))).toEqual({
+      awaiting: null,
+      publishing: false,
+    })
+  })
+
   test('discarded', () => {
     const discarded = event('approval.decided', { approvalId: 'pr_publish_1', outcome: 'reject' })
 

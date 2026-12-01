@@ -192,6 +192,12 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
             return []
           }
 
+          const outcomeByLayer = new Map(
+            result.layers.map((layer) => [layer.layer, layer.outcome] as const),
+          )
+
+          const label = githubFullName(repo) ?? repo.label
+
           return [
             shuttleModule.input('pr.published', {
               approvalId: input.approvalId,
@@ -200,7 +206,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
                 layer.review.kind === 'pull_request'
                   ? [
                       {
-                        fullName: githubFullName(repo) ?? repo.label,
+                        fullName: label,
                         number: layer.review.number,
                         url: layer.review.url,
                         draft: layer.review.draft,
@@ -211,12 +217,14 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
                   : [],
               ),
               repo: repo.id,
+              repoLabel: label,
               stackId: result.stackId,
               layers: result.stack.layers.map((layer) => ({
                 layer: layer.layer,
                 branch: layer.branch,
                 parentBranch: layer.parentBranch,
                 review: layer.review,
+                outcome: outcomeByLayer.get(layer.layer),
                 remoteSha: layer.remoteSha,
                 publishedTree: layer.publishedTree,
                 baseSha: layer.baseSha,
