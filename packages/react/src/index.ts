@@ -44,7 +44,7 @@ export {
 } from './features/sessions/session-activity'
 export { sessionQueries } from './features/sessions/session-queries'
 export { ActivityDot } from './features/workspace/activity-dot'
-export { AppSidebarShell } from './features/workspace/app-sidebar'
+export { AppSidebarShell, useSidebarCollapsed } from './features/workspace/app-sidebar'
 export { LinkRepoDialog } from './features/workspace/link-repo-dialog'
 export { RepoChip } from './features/workspace/repo-chip'
 export { StartAttachments, useStartAttachments } from './features/workspace/start-attachments'

@@ -19,6 +19,7 @@ import { Route as AppFoldersFolderIdRouteImport } from './routes/_app/folders.$f
 import { Route as AppSessionsSessionIdRouteImport } from './routes/_app/sessions.$sessionId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
 import { Route as AppSettingsGithubRouteImport } from './routes/_app/settings.github'
+import { Route as AppSettingsProfileRouteImport } from './routes/_app/settings.profile'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -69,6 +70,11 @@ const AppSettingsGithubRoute = AppSettingsGithubRouteImport.update({
   path: '/settings/github',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsProfileRoute = AppSettingsProfileRouteImport.update({
+  id: '/settings/profile',
+  path: '/settings/profile',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -79,6 +85,7 @@ export interface FileRoutesByFullPath {
   '/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/github': typeof AppSettingsGithubRoute
+  '/settings/profile': typeof AppSettingsProfileRoute
   '/settings/': typeof AppSettingsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -90,6 +97,7 @@ export interface FileRoutesByTo {
   '/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/settings/github': typeof AppSettingsGithubRoute
+  '/settings/profile': typeof AppSettingsProfileRoute
   '/settings': typeof AppSettingsIndexRoute
 }
 export interface FileRoutesById {
@@ -103,6 +111,7 @@ export interface FileRoutesById {
   '/_app/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/_app/sessions/$sessionId': typeof AppSessionsSessionIdRoute
   '/_app/settings/github': typeof AppSettingsGithubRoute
+  '/_app/settings/profile': typeof AppSettingsProfileRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
 }
 export interface FileRouteTypes {
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | '/folders/$folderId'
     | '/sessions/$sessionId'
     | '/settings/github'
+    | '/settings/profile'
     | '/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -127,6 +137,7 @@ export interface FileRouteTypes {
     | '/folders/$folderId'
     | '/sessions/$sessionId'
     | '/settings/github'
+    | '/settings/profile'
     | '/settings'
   id:
     | '__root__'
@@ -139,6 +150,7 @@ export interface FileRouteTypes {
     | '/_app/folders/$folderId'
     | '/_app/sessions/$sessionId'
     | '/_app/settings/github'
+    | '/_app/settings/profile'
     | '/_app/settings/'
   fileRoutesById: FileRoutesById
 }
@@ -219,6 +231,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsGithubRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/profile': {
+      id: '/_app/settings/profile'
+      path: '/settings/profile'
+      fullPath: '/settings/profile'
+      preLoaderRoute: typeof AppSettingsProfileRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -230,6 +249,7 @@ interface AppRouteChildren {
   AppFoldersFolderIdRoute: typeof AppFoldersFolderIdRoute
   AppSessionsSessionIdRoute: typeof AppSessionsSessionIdRoute
   AppSettingsGithubRoute: typeof AppSettingsGithubRoute
+  AppSettingsProfileRoute: typeof AppSettingsProfileRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
@@ -241,6 +261,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppFoldersFolderIdRoute: AppFoldersFolderIdRoute,
   AppSessionsSessionIdRoute: AppSessionsSessionIdRoute,
   AppSettingsGithubRoute: AppSettingsGithubRoute,
+  AppSettingsProfileRoute: AppSettingsProfileRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
 
