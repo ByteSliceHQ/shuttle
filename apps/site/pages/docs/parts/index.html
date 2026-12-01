@@ -72,6 +72,7 @@
           <li><a href="#own-part">A part of your own</a></li>
           <li><a href="#artifacts">Your own kinds of tab</a></li>
           <li><a href="#read-only">Watching a session</a></li>
+          <li><a href="#shell">Your pieces in the sidebar</a></li>
           <li><a href="#host">Fitting it into your app</a></li>
           <li><a href="#cross-origin">A backend elsewhere</a></li>
           <li><a href="#capabilities">What the backend serves</a></li>
@@ -333,6 +334,62 @@ const designs: ArtifactType = {
   &lt;Shuttle.Conversation /&gt;
   &lt;Shuttle.Composer /&gt;
 &lt;/Shuttle.Session&gt;</code></pre>
+
+        <h2 id="shell">Your pieces in the sidebar</h2>
+        <p>
+          <code>Shuttle.Shell</code> draws the sidebar and puts your page beside it. Three of its
+          props are slots for what is your app's own. Each is left out when not given.
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Slot</th>
+                <th>Where it is drawn</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>account</code></td>
+                <td>
+                  At the very bottom: who is signed in, and the way out. Drawn in the open sidebar
+                  and on the collapsed rail.
+                </td>
+              </tr>
+              <tr>
+                <td><code>status</code></td>
+                <td>
+                  Above the GitHub row in the open sidebar: something about where sessions run, such
+                  as this machine.
+                </td>
+              </tr>
+              <tr>
+                <td><code>background</code></td>
+                <td>
+                  Nowhere. It is for things that draw nothing but read the workspace, such as a
+                  badge on the app's icon.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The collapsed rail is as wide as one icon, and <code>account</code> is the same element in
+          both places. <code>useSidebarCollapsed()</code> tells it which one it is in:
+        </p>
+        <pre><code class="language-tsx">import { Shuttle, useSidebarCollapsed } from '@swirls/shuttle/react'
+
+function AccountButton() {
+  const collapsed = useSidebarCollapsed()
+
+  return collapsed ? &lt;Avatar /&gt; : &lt;AvatarWithName /&gt;
+}
+
+&lt;Shuttle.Shell account={&lt;AccountButton /&gt;}&gt;{page}&lt;/Shuttle.Shell&gt;</code></pre>
+        <p>
+          An <code>account</code> element that does not read the hook is drawn at its full width on
+          the rail, where it will not fit.
+        </p>
 
         <h2 id="host">Fitting it into your app</h2>
         <p>The parts never assume where they are running. Your app gives them three things.</p>
