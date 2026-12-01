@@ -1,5 +1,16 @@
 # @swirls/shuttle
 
+## 0.15.0
+
+### Minor Changes
+
+- 203b229: Draw the host's `account` slot on the collapsed sidebar rail as well as in the open sidebar, so the account menu can be reached without expanding it. The new `useSidebarCollapsed()` hook tells what is in the slot which of the two it is being drawn in; a host's account element should render at an icon's width when it returns true.
+
+### Patch Changes
+
+- 203b229: Drop the chevron from the end of the GitHub access row in the open sidebar, so it reads like the sidebar's other links.
+- 4715a60: Make the sidebar's way in to GitHub access look the same open and collapsed. The collapsed rail now shows the connected account's avatar, as the open footer does, and GitHub's mark where nothing is connected; the branch and sliders icons are gone from both.
+
 ## 0.14.1
 
 ### Patch Changes
