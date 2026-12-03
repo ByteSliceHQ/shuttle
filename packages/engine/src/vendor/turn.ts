@@ -16,7 +16,7 @@ import type { VendorHarnessId } from '../harness'
 import { getStepObserver, getThinkingObserver, type VendorStep } from '../llm'
 import { present } from '../present'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
-import { vendorHarnessInfo } from './harnesses'
+import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
 
 /**
@@ -526,7 +526,7 @@ export async function runVendorTurn(
   // would start from a stale one.
   if (info.credentialFiles.length > 0 && deps.signInStaysInSandbox !== true) {
     try {
-      const { files } = await sandbox.collectAgentFiles(info.credentialFiles)
+      const { files } = await sandbox.collectAgentFiles(storedSignInFiles(info))
 
       if (Object.keys(files).length > 0 && !sameFiles(stored?.files, files)) {
         await deps.credentials.put(harness, { ...stored, files })

@@ -21,6 +21,7 @@ export interface Team {
   readonly codex: boolean
   readonly claudeCode: boolean
   readonly cursor: boolean
+  readonly antigravity: boolean
   /** Standing roles for the agents, or `none` to let the conductor decide. */
   readonly preset: PresetId
 }
@@ -30,6 +31,7 @@ export const DEFAULT_TEAM: Team = {
   codex: false,
   claudeCode: false,
   cursor: false,
+  antigravity: false,
   preset: 'none',
 }
 export const TEAM_STORAGE_KEY = 'shuttle:team'
@@ -43,6 +45,7 @@ export interface TeamInput {
   readonly codex?: boolean
   readonly claudeCode?: boolean
   readonly cursor?: boolean
+  readonly antigravity?: boolean
   readonly preset?: string
 }
 
@@ -57,13 +60,15 @@ const TeamSchema = z
     codex: z.boolean().catch(false),
     claudeCode: z.boolean().catch(false),
     cursor: z.boolean().catch(false),
+    antigravity: z.boolean().catch(false),
     preset: z.enum(PRESETS).catch('none'),
   })
-  .transform(({ workers, codex, claudeCode, cursor, preset }): Team => ({
-    workers: workers || (!codex && !claudeCode && !cursor),
+  .transform(({ workers, codex, claudeCode, cursor, antigravity, preset }): Team => ({
+    workers: workers || (!codex && !claudeCode && !cursor && !antigravity),
     codex,
     claudeCode,
     cursor,
+    antigravity,
     preset: codex && claudeCode ? preset : 'none',
   }))
 
@@ -76,7 +81,8 @@ export function onTeam(team: Team, harness: VendorHarnessId): boolean {
   return (
     (harness === 'codex' && team.codex) ||
     (harness === 'claude-code' && team.claudeCode) ||
-    (harness === 'cursor' && team.cursor)
+    (harness === 'cursor' && team.cursor) ||
+    (harness === 'antigravity' && team.antigravity)
   )
 }
 

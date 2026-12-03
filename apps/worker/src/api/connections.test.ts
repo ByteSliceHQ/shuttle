@@ -55,7 +55,15 @@ const actor: Actor = {
   email: 'ada@example.com',
 }
 
-const TEAM = { workers: true, codex: false, claudeCode: false, cursor: false, preset: 'none' }
+const TEAM = {
+  workers: true,
+  codex: false,
+  claudeCode: false,
+  cursor: false,
+  antigravity: false,
+  preset: 'none',
+}
+
 const DEVICE = 'device_123456'
 
 /** What the connection routes answer with, reading only the parts these tests look into. */
@@ -210,6 +218,14 @@ describe('GET /workspace/connections', () => {
       {
         harness: 'cursor',
         label: 'Cursor',
+        connected: false,
+        cloud: false,
+        local: null,
+        updatedAt: null,
+      },
+      {
+        harness: 'antigravity',
+        label: 'Antigravity',
         connected: false,
         cloud: false,
         local: null,

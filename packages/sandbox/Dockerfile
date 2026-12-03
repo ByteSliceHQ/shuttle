@@ -32,6 +32,11 @@ RUN curl -fsS https://cursor.com/install | bash \
   && ln -sf /root/.local/bin/agent /usr/local/bin/agent \
   && ln -sf /root/.local/bin/cursor-agent /usr/local/bin/cursor-agent \
   && agent --version
+# Google publishes the Antigravity CLI (`agy`) through this installer only; it also installs to
+# ~/.local/bin. Its sign-in runs on a terminal made by `script`, which Debian always ships.
+RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
+  && ln -sf /root/.local/bin/agy /usr/local/bin/agy \
+  && agy --version
 ENV PATH="/root/.local/bin:${PATH}"
 
 # Language servers for shuttle-lsp, which reports type errors back to agents as they edit.

@@ -18,7 +18,7 @@ import {
   type JsonValue,
 } from './json'
 
-export type BridgeHarness = 'codex' | 'claude-code' | 'cursor' | `acp:${string}`
+export type BridgeHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity' | `acp:${string}`
 
 export interface BridgeTurnRequest {
   readonly harness: BridgeHarness
@@ -38,6 +38,17 @@ export interface BridgeTurnRequest {
     readonly proposePullRequest?: boolean
   }
 }
+
+/**
+ * Where the Antigravity CLI keeps its Google sign-in when it has no keyring, as in a container,
+ * relative to the home directory.
+ */
+export const ANTIGRAVITY_TOKEN_FILE = '.gemini/antigravity-cli/antigravity-oauth-token'
+
+/** Written beside that sign-in by current versions of the CLI, which want it back with it. */
+export const ANTIGRAVITY_COMPANION_FILES: readonly string[] = [
+  '.config/antigravity/credential-user-scope',
+]
 
 /** The name of Shuttle's tool, for the agent and for the Looms conductor alike. */
 export const SHUTTLE_PROPOSE_PULL_REQUEST = 'propose_pull_request'
@@ -181,6 +192,7 @@ function isHarness(value: string | undefined): value is BridgeHarness {
     value === 'codex' ||
     value === 'claude-code' ||
     value === 'cursor' ||
+    value === 'antigravity' ||
     (value !== undefined && value.startsWith('acp:'))
   )
 }

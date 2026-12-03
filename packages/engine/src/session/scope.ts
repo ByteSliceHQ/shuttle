@@ -326,6 +326,8 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     claudeCode: Schema.Boolean,
     // Optional so team-change events recorded before Cursor was a teammate still validate.
     cursor: Schema.optional(Schema.Boolean),
+    // Optional for the same reason, for events from before Antigravity was a teammate.
+    antigravity: Schema.optional(Schema.Boolean),
     preset: Schema.String,
   }),
   'vendor.turn_started': Schema.Struct({

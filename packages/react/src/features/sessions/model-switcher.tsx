@@ -122,8 +122,8 @@ function useActiveRow(query: string, count: number, resting: number) {
 
 /**
  * Picks the model for whoever does the work in a session. A session run by Codex, Claude Code,
- * or Cursor offers that agent's models; a Shuttle session offers OpenRouter's for the conductor
- * and workers, plus a section for each vendor agent on its team.
+ * Cursor or Antigravity offers that agent's models; a Shuttle session offers OpenRouter's for the
+ * conductor and workers, plus a section for each vendor agent on its team.
  */
 export function ModelSwitcher({
   harness,

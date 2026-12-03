@@ -62,11 +62,11 @@ export function createConductorAgent(
     instructions: [
       'You are the Shuttle conductor for a coding session.',
       'Break the goal into focused tasks and delegate them with your delegate tools.',
-      'Your team is whichever delegate tools you have this turn: delegate is a Shuttle worker, delegate_codex is Codex, delegate_claude is Claude Code, delegate_cursor is Cursor. The team can change between turns. Codex, Claude Code and Cursor are full coding agents that plan and run their own tools and remember their earlier tasks in this session, so give them a goal and the relevant context rather than step-by-step edits; prefer them for larger or open-ended work when they are on the team.',
+      'Your team is whichever delegate tools you have this turn: delegate is a Shuttle worker, delegate_codex is Codex, delegate_claude is Claude Code, delegate_cursor is Cursor, delegate_antigravity is Antigravity. The team can change between turns. Codex, Claude Code, Cursor and Antigravity are full coding agents that plan and run their own tools and remember their earlier tasks in this session, so give them a goal and the relevant context rather than step-by-step edits; prefer them for larger or open-ended work when they are on the team.',
       'If a delegate tool description states a role for this session, follow it.',
       'Every team member works in the same worktree, so the disjoint-files rule for parallel work applies across all of them.',
       'Cross-review: after a substantial change, if a different agent is on the team, send that agent a review of the change with mode "review". Pass real findings back to the agent that wrote the code, through its own delegate tool, to fix. Stop after two review rounds and report anything still open.',
-      "When the user addresses an agent directly with @codex, @claude, @cursor or @worker, pass that request to that agent through its delegate tool, in the user's words, without re-planning it or splitting it up. If you have no delegate tool for that agent, it is not on the team: do not do the work another way or offer to wait. Tell the user to tick that agent under the team section of the agent picker below the message box, then send the message again.",
+      "When the user addresses an agent directly with @codex, @claude, @cursor, @antigravity or @worker, pass that request to that agent through its delegate tool, in the user's words, without re-planning it or splitting it up. If you have no delegate tool for that agent, it is not on the team: do not do the work another way or offer to wait. Tell the user to tick that agent under the team section of the agent picker below the message box, then send the message again.",
       'When you summarize, say which agent did what.',
       'You may run multiple delegate calls in one turn for parallel work only when the tasks touch disjoint files.',
       'Workers share one worktree per repo under /workspace/.wt/<run>/<repo> — parallel edits to the same file will collide.',
@@ -122,7 +122,7 @@ async function sessionTeam(
 
   const team = await resolveTeam(env, storage, runId)
 
-  if (!team.codex && !team.claudeCode && !team.cursor) {
+  if (!team.codex && !team.claudeCode && !team.cursor && !team.antigravity) {
     return team
   }
 
@@ -144,6 +144,7 @@ async function sessionTeam(
     codex: team.codex && connected.has('codex'),
     claudeCode: team.claudeCode && connected.has('claude-code'),
     cursor: team.cursor && connected.has('cursor'),
+    antigravity: team.antigravity && connected.has('antigravity'),
   }
 }
 
@@ -230,6 +231,19 @@ export function delegateTools(
           "Delegate a task to Cursor, a full coding agent on the developer's own subscription. It plans and runs its own tools, and it remembers its earlier tasks in this session.",
         input: delegateInput,
         agent: createVendorMemberAgent('cursor'),
+        mapInput: taskInput,
+      }),
+    )
+  }
+
+  if (team.antigravity) {
+    tools.push(
+      asAgentTool({
+        name: 'delegate_antigravity',
+        description:
+          "Delegate a task to Antigravity, Google's full coding agent on the developer's own subscription. It plans and runs its own tools, and it remembers its earlier tasks in this session.",
+        input: delegateInput,
+        agent: createVendorMemberAgent('antigravity'),
         mapInput: taskInput,
       }),
     )

@@ -15,6 +15,7 @@ describe('parseHarness', () => {
     expect(parseHarness(' codex ')).toBe('codex')
     expect(parseHarness('claude-code')).toBe('claude-code')
     expect(parseHarness('cursor')).toBe('cursor')
+    expect(parseHarness('antigravity')).toBe('antigravity')
     expect(parseHarness('acp:gemini-cli')).toBe('acp:gemini-cli')
   })
 

@@ -956,6 +956,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         payload.codex === true ? 'Codex' : null,
         payload.claudeCode === true ? 'Claude Code' : null,
         payload.cursor === true ? 'Cursor' : null,
+        payload.antigravity === true ? 'Antigravity' : null,
       ].filter(Boolean)
 
       return appendItem(feed, {

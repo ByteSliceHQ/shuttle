@@ -1,3 +1,7 @@
+import {
+  ANTIGRAVITY_COMPANION_FILES,
+  ANTIGRAVITY_TOKEN_FILE,
+} from '@shuttle/sandbox/bridge/protocol'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 
 import type { VendorHarnessId } from '../harness'
@@ -9,6 +13,11 @@ export interface VendorHarnessInfo {
    * placed again before each turn, because the container disk does not survive a restart.
    */
   readonly credentialFiles: readonly string[]
+  /**
+   * Files the agent writes beside its sign-in and wants back with it. They are saved and placed
+   * with the sign-in when they exist, but a sign-in without them still counts.
+   */
+  readonly companionFiles?: readonly string[]
   /** Whether Shuttle can run this agent yet. */
   readonly supported: boolean
 }
@@ -35,6 +44,16 @@ const HARNESSES = new Map<string, VendorHarnessInfo>([
       supported: true,
     },
   ],
+  [
+    'antigravity',
+    {
+      label: 'Antigravity',
+      // With no keyring, as in a container, `agy` keeps its Google sign-in in plain files.
+      credentialFiles: [ANTIGRAVITY_TOKEN_FILE],
+      companionFiles: ANTIGRAVITY_COMPANION_FILES,
+      supported: true,
+    },
+  ],
 ])
 
 export function vendorHarnessInfo(harness: VendorHarnessId): VendorHarnessInfo {
@@ -46,7 +65,13 @@ export const CONNECTABLE_HARNESSES = [
   'codex',
   'claude-code',
   'cursor',
+  'antigravity',
 ] as const satisfies VendorHarnessId[]
+
+/** Every file Shuttle saves and places for an agent's sign-in, companions included. */
+export function storedSignInFiles(info: VendorHarnessInfo): readonly string[] {
+  return [...info.credentialFiles, ...(info.companionFiles ?? [])]
+}
 
 /** A command that succeeds when every sign-in file exists and is not empty. Reads none of them. */
 export function signInFilesPresent(homeRelativePaths: readonly string[]): string {

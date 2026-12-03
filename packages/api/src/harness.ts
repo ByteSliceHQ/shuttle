@@ -1,6 +1,12 @@
 import { z } from 'zod'
 
-export const BUILT_IN_HARNESSES = ['shuttle', 'codex', 'claude-code', 'cursor'] as const
+export const BUILT_IN_HARNESSES = [
+  'shuttle',
+  'codex',
+  'claude-code',
+  'cursor',
+  'antigravity',
+] as const
 
 export const BuiltInHarness = z.enum(BUILT_IN_HARNESSES)
 export type BuiltInHarness = z.infer<typeof BuiltInHarness>
@@ -38,6 +44,7 @@ export const Team = z.object({
   codex: z.boolean(),
   claudeCode: z.boolean(),
   cursor: z.boolean(),
+  antigravity: z.boolean(),
   /** Standing roles for the agents, or `none` to let the conductor decide. */
   preset: TeamPreset,
 })

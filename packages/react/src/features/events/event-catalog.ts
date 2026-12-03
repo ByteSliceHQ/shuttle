@@ -221,6 +221,7 @@ function summarizeShuttle(event: SessionEvent): EventSummary | undefined {
           payload.codex === true ? 'codex' : null,
           payload.claudeCode === true ? 'claude-code' : null,
           payload.cursor === true ? 'cursor' : null,
+          payload.antigravity === true ? 'antigravity' : null,
         ]
           .filter(Boolean)
           .join(', '),

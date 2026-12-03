@@ -276,7 +276,7 @@ export class MicrosandboxBackend implements LocalBackend {
     const tools = toolsDigest()
 
     if ((await this.marker('tools')) !== tools) {
-      this.spec.log('Installing Claude Code, Codex and Cursor in the sandbox')
+      this.spec.log('Installing Claude Code, Codex, Cursor and Antigravity in the sandbox')
 
       await this.must(['exec', '--quiet', '--no-tty', this.name, '--', 'bash'], 'install tools', {
         stdin: new TextEncoder().encode(TOOLS_SCRIPT),

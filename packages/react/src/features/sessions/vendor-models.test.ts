@@ -16,6 +16,7 @@ const team = (change: Partial<Team> = {}): Team => ({
   codex: false,
   claudeCode: false,
   cursor: false,
+  antigravity: false,
   preset: 'none',
   ...change,
 })

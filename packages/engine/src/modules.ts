@@ -49,6 +49,7 @@ export function shuttleModules(
         createVendorMemberAgent('codex'),
         createVendorMemberAgent('claude-code'),
         createVendorMemberAgent('cursor'),
+        createVendorMemberAgent('antigravity'),
         narrator,
         reflector,
         reviewer,
