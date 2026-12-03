@@ -1,5 +1,15 @@
 # @swirls/shuttle
 
+## 0.16.0
+
+### Minor Changes
+
+- 27557ff: Antigravity, Google's coding agent, joins Codex, Claude Code and Cursor as an agent people sign in to with their own subscription. A session can run on it (`harness: 'antigravity'`), or a Shuttle session's conductor can delegate to it (`delegate_antigravity`, `@antigravity`). The sandbox runs Google's unmodified `agy` CLI in headless print mode; sign-in is the CLI's own Google OAuth flow, where the person opens a link and pastes back the code it shows. Its models are the ones `agy models` lists for the account; when that list cannot be fetched, no models are guessed and the agent's own default is used.
+
+  This is a breaking release for hosts that build a `Team` themselves: `Team` gains a required `antigravity` boolean. Team-change events recorded before it are still read.
+
+- 96f3327: Shuttle runs on `@swirls/looms` 0.33.0, which it pins exactly. A host on Shuttle moves to Looms 0.33.0 with it, and takes on Looms's breaking changes since 0.31.1: a function tool's context has the required `toolCallId`, `effectId`, `ids` and `progress`, the `conversation` and `tokenUsage` projections changed shape, and `defaultAgentCompactor` returns a promise. Shuttle's session and playbook threads read the agent events Looms added (`agent.reply`, `agent.tool.progress`, `agent.turn.retrying`), and the session header says "Signed out" when the host refuses a session's log, instead of failing on a connection state it did not know.
+
 ## 0.15.0
 
 ### Minor Changes
