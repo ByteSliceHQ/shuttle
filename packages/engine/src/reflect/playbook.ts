@@ -134,6 +134,7 @@ export function createPlaybookThread(): ThreadDefinition<PlaybookState> {
         case 'agent.lineage':
         case 'agent.message':
         case 'agent.message.received':
+        case 'agent.reply':
         case 'agent.session.cancel.requested':
         case 'agent.session.message.submitted':
         case 'agent.session.steer.delivered':
@@ -142,7 +143,9 @@ export function createPlaybookThread(): ThreadDefinition<PlaybookState> {
         case 'agent.spawn.requested':
         case 'agent.steered':
         case 'agent.tool.result':
+        case 'agent.tool.progress':
         case 'agent.tool_call.requested':
+        case 'agent.turn.retrying':
         case 'agent.turn.settled':
         case 'agent.turn.started':
         case 'agent.turn.stopped':
