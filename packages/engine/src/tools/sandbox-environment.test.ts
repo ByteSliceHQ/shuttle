@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { EnvironmentPort, SetupRequest } from '@shuttle/sandbox/environment'
 import type { ExecOptions } from '@shuttle/sandbox/workspace'
+import { typeIds } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
 import { SANDBOX_BINDING_KEY } from '../session/bind-sandbox'
@@ -63,6 +64,10 @@ function setup(environment: EnvironmentPort | undefined) {
     turn: 1,
     attributes: {},
     secrets: {},
+    toolCallId: 'call_1',
+    effectId: 'thr_1:tool_call_1',
+    ids: typeIds,
+    progress: () => Promise.resolve(),
   }
 
   return { tools, context, execs, setups, storage }

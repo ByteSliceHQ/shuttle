@@ -405,6 +405,18 @@ function ConnectionIndicator({ connection }: { connection: LoomsConnectionStatus
         </span>
       )
 
+    // The host refused this session's log, so the page stopped following it until it is opened again.
+    case 'unauthorized':
+      return (
+        <span
+          title="Signed out of this session. Reload to follow it again."
+          className="text-status-failed inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px]"
+        >
+          <span className="bg-status-failed size-1.5 rounded-full" />
+          <span className="hidden @md:inline">Signed out</span>
+        </span>
+      )
+
     default: {
       const exhaustive: never = connection
       return exhaustive
