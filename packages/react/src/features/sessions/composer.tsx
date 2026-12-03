@@ -54,16 +54,17 @@ import { effectiveTeam } from './team'
 const AUTO = 'auto'
 const STEERABLE = new Set(['conductor', 'worker'])
 /** Team members a message can be addressed to, as `@<mention>` for the conductor to route. */
-type Mention = 'worker' | 'codex' | 'claude' | 'cursor'
+type Mention = 'worker' | 'codex' | 'claude' | 'cursor' | 'antigravity'
 
 const MENTION_LABELS: Record<Mention, string> = {
   worker: 'Shuttle worker',
   codex: 'Codex',
   claude: 'Claude Code',
   cursor: 'Cursor',
+  antigravity: 'Antigravity',
 }
 
-const ADDRESSED = /^@(worker|codex|claude|cursor)\b/i
+const ADDRESSED = /^@(worker|codex|claude|cursor|antigravity)\b/i
 
 function teamMentions(team: Team): Mention[] {
   const mentions: Mention[] = []
@@ -82,6 +83,10 @@ function teamMentions(team: Team): Mention[] {
 
   if (team.cursor) {
     mentions.push('cursor')
+  }
+
+  if (team.antigravity) {
+    mentions.push('antigravity')
   }
 
   return mentions

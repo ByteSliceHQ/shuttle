@@ -26,6 +26,7 @@ describe('parseTeam', () => {
       codex: true,
       claudeCode: true,
       cursor: false,
+      antigravity: false,
       preset: 'codex-builds-claude-reviews',
     })
   })
@@ -36,6 +37,18 @@ describe('parseTeam', () => {
       codex: false,
       claudeCode: false,
       cursor: true,
+      antigravity: false,
+      preset: 'none',
+    })
+  })
+
+  test('reads a team that includes Antigravity', () => {
+    expect(parseTeam({ workers: false, antigravity: true })).toEqual({
+      workers: false,
+      codex: false,
+      claudeCode: false,
+      cursor: false,
+      antigravity: true,
       preset: 'none',
     })
   })
@@ -63,6 +76,8 @@ describe('onTeam', () => {
     expect(onTeam(team, 'claude-code')).toBe(false)
     expect(onTeam(team, 'cursor')).toBe(false)
     expect(onTeam({ ...DEFAULT_TEAM, cursor: true }, 'cursor')).toBe(true)
+    expect(onTeam(team, 'antigravity')).toBe(false)
+    expect(onTeam({ ...DEFAULT_TEAM, antigravity: true }, 'antigravity')).toBe(true)
   })
 })
 

@@ -78,4 +78,8 @@ describe('vendor model lists', () => {
     expect(builtInVendorModels('claude-code').map((model) => model.id)).toContain('opus')
     expect(builtInVendorModels('cursor').map((model) => model.id)).toContain('composer-2.5')
   })
+
+  test('offers no guessed models for Antigravity, whose models depend on the plan', () => {
+    expect(builtInVendorModels('antigravity')).toEqual([])
+  })
 })

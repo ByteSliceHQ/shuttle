@@ -58,6 +58,12 @@ const roles = {
     tone: 'text-route-idea',
     blurb: 'Cursor on your subscription, taking tasks from the conductor.',
   },
+  antigravity: {
+    label: 'Antigravity',
+    icon: Bot,
+    tone: 'text-route-constraint',
+    blurb: 'Antigravity on your Google subscription, taking tasks from the conductor.',
+  },
   narrator: {
     label: 'Narrator',
     icon: MessageCircleQuestion,
@@ -150,6 +156,7 @@ const HARNESS_LABELS = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
   cursor: 'Cursor',
+  antigravity: 'Antigravity',
 } satisfies Readonly<Record<string, string>>
 
 function isHarnessName(name: string): name is keyof typeof HARNESS_LABELS {

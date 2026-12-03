@@ -4,7 +4,13 @@ import { z } from 'zod'
  * Which agent runs a session. `shuttle` is the Looms loop on OpenRouter; every other harness is a
  * vendor agent that runs inside the sandbox container under the developer's own subscription.
  */
-export const BUILT_IN_HARNESSES = ['shuttle', 'codex', 'claude-code', 'cursor'] as const
+export const BUILT_IN_HARNESSES = [
+  'shuttle',
+  'codex',
+  'claude-code',
+  'cursor',
+  'antigravity',
+] as const
 
 export type BuiltInHarness = (typeof BUILT_IN_HARNESSES)[number]
 export type AcpHarness = `acp:${string}`

@@ -86,7 +86,7 @@ machine's runner as that person in that organization. Only the token's hash is s
 operating system's keychain. `GET /runners` lists a person's machines; `DELETE /runners/<id>`
 forgets one, which ends its token and cuts its runner off.
 
-Vendor agent sign-ins (Claude Code, Codex, Cursor) are per sandbox. In the desktop app the
+Vendor agent sign-ins (Claude Code, Codex, Cursor, Antigravity) are per sandbox. In the desktop app the
 Connections page has a This machine / Cloud switch; a sign-in made on the machine stays in its
 sandbox there.
 

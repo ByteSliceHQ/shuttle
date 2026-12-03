@@ -123,12 +123,14 @@ export function builtInVendorModels(harness: VendorHarnessId): readonly VendorMo
     return CODEX_FALLBACK_MODELS
   }
 
+  // Antigravity has none: which models it offers depends on the account's plan (one may have no
+  // Gemini 4 Neon at all), and a model it does not offer fails the turn. Its own default stands.
   return harness === 'cursor' ? CURSOR_FALLBACK_MODELS : []
 }
 
 /** Whether the agent can report its own models, which then replace the built-in list. */
 export function listsOwnModels(harness: VendorHarnessId): boolean {
-  return harness === 'codex' || harness === 'cursor'
+  return harness === 'codex' || harness === 'cursor' || harness === 'antigravity'
 }
 
 /** A choice as a caller may state it. Either part may be absent or blank. */

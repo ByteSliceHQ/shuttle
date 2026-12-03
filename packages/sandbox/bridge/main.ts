@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { listAntigravityModels, runAntigravityLogin, runAntigravityTurn } from './antigravity'
 import { runClaudeLogin, runClaudeTurn } from './claude'
 import { listCodexModels, runCodexLogin, runCodexTurn } from './codex'
 import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor'
@@ -142,6 +143,10 @@ async function runTurn(
     if (request.harness === 'cursor') {
       return await runCursorTurn(request, emit, signal, mcp ? { mcp } : {})
     }
+
+    if (request.harness === 'antigravity') {
+      return await runAntigravityTurn(request, emit, signal, mcp ? { mcp } : {})
+    }
   } finally {
     stop()
   }
@@ -170,6 +175,10 @@ async function runLogin(
 
   if (request.harness === 'cursor') {
     return runCursorLogin(emit, signal)
+  }
+
+  if (request.harness === 'antigravity') {
+    return runAntigravityLogin(emit, signal, readInput)
   }
 
   emit({
@@ -215,13 +224,19 @@ async function main(): Promise<void> {
       return
     }
 
-    console.error('models: only the codex and cursor harnesses list their models')
+    if (harness === 'antigravity') {
+      await print(JSON.stringify({ models: await listAntigravityModels() }))
+      return
+    }
+
+    console.error('models: only the codex, cursor and antigravity harnesses list their models')
     process.exitCode = 2
     return
   }
 
   if (mode === 'mcp') {
-    // Cursor cannot pass arguments per turn, so it passes the run directory in the environment.
+    // Cursor and Antigravity cannot pass arguments per turn, so they pass the run directory in
+    // the environment.
     const fromEnv = process.env[SHUTTLE_RUN_DIR_ENV]?.trim()
 
     await serveMcp(dir ?? (fromEnv && !fromEnv.startsWith('${') ? fromEnv : ''))

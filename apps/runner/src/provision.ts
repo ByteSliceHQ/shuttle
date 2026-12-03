@@ -44,6 +44,9 @@ curl -fsS https://cursor.com/install | bash
 ln -sf /root/.local/bin/agent /usr/local/bin/agent
 ln -sf /root/.local/bin/cursor-agent /usr/local/bin/cursor-agent
 agent --version
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+ln -sf /root/.local/bin/agy /usr/local/bin/agy
+agy --version
 `
 
 export function toolsDigest(): string {

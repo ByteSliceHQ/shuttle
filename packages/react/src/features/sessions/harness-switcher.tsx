@@ -48,10 +48,16 @@ function teamLabel(team: Team | undefined): string {
     members.push('Cursor')
   }
 
+  if (team?.antigravity === true) {
+    members.push('Antigravity')
+  }
+
   return members.length > 0 ? `${SHUTTLE_LABEL} + ${members.join(' + ')}` : SHUTTLE_LABEL
 }
 
-function teamKey(harness: Connection['harness']): 'codex' | 'claudeCode' | 'cursor' {
+function teamKey(
+  harness: Connection['harness'],
+): 'codex' | 'claudeCode' | 'cursor' | 'antigravity' {
   switch (harness) {
     case 'codex':
       return 'codex'
@@ -59,6 +65,8 @@ function teamKey(harness: Connection['harness']): 'codex' | 'claudeCode' | 'curs
       return 'claudeCode'
     case 'cursor':
       return 'cursor'
+    case 'antigravity':
+      return 'antigravity'
 
     default: {
       const exhaustive: never = harness

@@ -34,7 +34,7 @@ Cloudflare Worker that hosts Shuttle sessions on Looms Durable Objects.
    through `GET /sessions/:id/assets/:assetId`. Agents get attached files two ways: images and
    PDFs are sent to the model itself, and every file is copied into the sandbox at the path the
    message lists, so any agent can open it. An agent shows a file with the `share_file` tool; a
-   vendor agent (Codex, Claude Code, Cursor) copies it into `/workspace/.shuttle/<run>/share`.
+   vendor agent (Codex, Claude Code, Cursor, Antigravity) copies it into `/workspace/.shuttle/<run>/share`.
 
 4. For real Linux sandboxes (terminal + browser preview ports), install Docker,
    set `SHUTTLE_WORKSPACE_MODE=container` in `.dev.vars`, and enable the

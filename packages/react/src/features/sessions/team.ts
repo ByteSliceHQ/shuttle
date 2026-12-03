@@ -8,13 +8,16 @@ export const DEFAULT_TEAM: Team = {
   codex: false,
   claudeCode: false,
   cursor: false,
+  antigravity: false,
   preset: 'none',
 }
 
 /** A team always has someone to do the work, and a preset needs both agents it names. */
 export function withTeamChange(team: Team, change: Partial<Team>): Team {
   const next = { ...team, ...change }
-  const workers = next.workers || (!next.codex && !next.claudeCode && !next.cursor)
+
+  const workers =
+    next.workers || (!next.codex && !next.claudeCode && !next.cursor && !next.antigravity)
 
   return { ...next, workers, preset: next.codex && next.claudeCode ? next.preset : 'none' }
 }
@@ -46,5 +49,6 @@ export function effectiveTeam(
     codex: team.codex && connected.has('codex'),
     claudeCode: team.claudeCode && connected.has('claude-code'),
     cursor: team.cursor && connected.has('cursor'),
+    antigravity: team.antigravity && connected.has('antigravity'),
   })
 }

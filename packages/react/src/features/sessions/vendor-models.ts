@@ -18,6 +18,7 @@ const BUILT_IN_LABELS: Record<'openrouter' | Exclude<BuiltInHarness, 'shuttle'>,
   codex: 'Codex',
   'claude-code': 'Claude Code',
   cursor: 'Cursor',
+  antigravity: 'Antigravity',
 }
 
 function isBuiltInSection(section: ModelSection): section is keyof typeof BUILT_IN_LABELS {
@@ -46,6 +47,7 @@ export function modelSections(harness: HarnessId, team: Team): ModelSection[] {
     ...(team.codex ? (['codex'] as const) : []),
     ...(team.claudeCode ? (['claude-code'] as const) : []),
     ...(team.cursor ? (['cursor'] as const) : []),
+    ...(team.antigravity ? (['antigravity'] as const) : []),
   ]
 }
 

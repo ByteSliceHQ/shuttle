@@ -9,6 +9,7 @@ import type { Actor } from '@shuttle/engine/tenancy/access'
 import {
   CONNECTABLE_HARNESSES,
   signInFilesPresent,
+  storedSignInFiles,
   vendorHarnessInfo,
 } from '@shuttle/engine/vendor/harnesses'
 import {
@@ -275,7 +276,7 @@ async function followLogin(
 
   // The CLI is signed in inside this container only. Store its sign-in files so sessions, which
   // run in other containers, can use them.
-  const { files } = await deps.sandbox.collectAgentFiles(info.credentialFiles)
+  const { files } = await deps.sandbox.collectAgentFiles(storedSignInFiles(info))
 
   if (Object.keys(files).length === 0) {
     return {
@@ -375,7 +376,7 @@ export const connectionsRouter = {
     // Where the sign-in lives in the person's sandbox, disconnecting deletes it there.
     if (personal) {
       await sandbox
-        .exec(removeSignInFiles(vendorHarnessInfo(harness).credentialFiles))
+        .exec(removeSignInFiles(storedSignInFiles(vendorHarnessInfo(harness))))
         .catch(() => {})
     }
 

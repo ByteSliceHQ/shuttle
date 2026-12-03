@@ -11,6 +11,7 @@ describe('vendor member agents', () => {
     expect(vendorHarnessOfModel(codex.model)).toBe('codex')
     expect(vendorHarnessOfModel(createVendorMemberAgent('claude-code').model)).toBe('claude-code')
     expect(vendorHarnessOfModel(createVendorMemberAgent('cursor').model)).toBe('cursor')
+    expect(vendorHarnessOfModel(createVendorMemberAgent('antigravity').model)).toBe('antigravity')
   })
 
   test('ordinary model ids are not vendor agents', () => {
