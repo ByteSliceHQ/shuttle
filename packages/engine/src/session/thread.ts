@@ -854,11 +854,11 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         case 'agent.message':
         case 'agent.message.received':
         case 'agent.reply':
-        case 'agent.session.cancel.requested':
-        case 'agent.session.message.submitted':
-        case 'agent.session.steer.delivered':
-        case 'agent.session.turn.closed':
-        case 'agent.session.turn.started':
+        case 'agent.inbox.cancel.requested':
+        case 'agent.inbox.message.submitted':
+        case 'agent.inbox.steer.delivered':
+        case 'agent.inbox.turn.closed':
+        case 'agent.inbox.turn.started':
         case 'agent.spawn.requested':
         case 'agent.steered':
         case 'agent.tool.result':
