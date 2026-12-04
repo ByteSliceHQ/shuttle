@@ -26,6 +26,19 @@ export const SessionAccess = z.object({
 })
 export type SessionAccess = z.infer<typeof SessionAccess>
 
+/** Who opens a pull request: the person who approves it, or Shuttle (the host's GitHub App). */
+export const PullRequestOpener = z.enum(['you', 'shuttle'])
+export type PullRequestOpener = z.infer<typeof PullRequestOpener>
+
+/** Who someone can open a session's pull requests as. */
+export const PullRequestOpeners = z.object({
+  /** Their GitHub account, when the host can open a pull request as them. */
+  you: z.object({ login: z.string() }).nullable(),
+  /** Whether the host can act as a person at all, so connecting GitHub would let them. */
+  connectable: z.boolean(),
+})
+export type PullRequestOpeners = z.infer<typeof PullRequestOpeners>
+
 export const INTERJECTION_KINDS = [
   'question',
   'idea',
@@ -157,6 +170,16 @@ export const sessionsContract = {
       }),
     )
     .output(z.object({ approvalId: z.string() })),
+
+  /**
+   * Who the person asking can open this session's pull requests as. `you` is their GitHub
+   * account, when the host can act as them there; without it Shuttle opens them. `connectable`
+   * says whether connecting a GitHub account would change that.
+   */
+  pullRequestOpener: oc
+    .route({ method: 'GET', path: '/sessions/{id}/pull-request/opener' })
+    .input(SessionParams)
+    .output(PullRequestOpeners),
 
   rename: oc
     .route({ method: 'POST', path: '/sessions/{id}/rename' })

@@ -1,6 +1,8 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLink, GitBranch, GitPullRequest, LoaderCircle } from 'lucide-react'
 import { useState } from 'react'
+
+import type { JsonObject } from '@swirls/looms/core'
 
 import { Button } from '../../components/ui/button'
 import { Textarea } from '../../components/ui/textarea'
@@ -8,9 +10,10 @@ import { cn } from '../../lib/cn'
 import { jsonText } from '../../lib/json'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
-import { useShuttleHost } from '../../shuttle'
+import { useApi, useShuttleHost } from '../../shuttle'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
+import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
 import type { FeedItem, PublishedBranch, PublishedPull } from './session-feed'
 import { decideStructuredApproval } from './signals'
 
@@ -40,22 +43,46 @@ export function PullPublishCard({
   const existingBranchName = existingBranch(item)
   const branchOnly = isBranchOnly(item)
 
+  // Who opens it is only a question for a pull request that does not exist yet: GitHub keeps
+  // whoever opened one, and a store branch has no opener.
+  const opensPull = existing === null && existingBranchName === null && !branchOnly
+  const api = useApi()
+
+  const openers = useQuery({
+    ...api.sessions.pullRequestOpener.queryOptions({ input: { id: context.runId } }),
+    enabled: opensPull && item.decision === undefined && !context.readOnly,
+    staleTime: 60_000,
+    retry: false,
+  }).data
+
+  const [picked, setPicked] = useState<OpenAs | null>(null)
+  const openAs = opensPull ? openAsChoice(openers, picked) : null
+
   const decide = useMutation({
-    mutationFn: (actionId: 'draft' | 'publish' | 'update' | 'discard') =>
-      actionId === 'discard'
-        ? decideStructuredApproval(host, context.runId, item.approvalId, {
-            actionId: 'discard',
-            outcome: 'reject',
-          })
-        : decideStructuredApproval(host, context.runId, item.approvalId, {
-            actionId,
-            outcome: 'approve',
-            payload: {
-              title: title.trim() === '' ? 'Shuttle changes' : title.trim(),
-              body,
-              draft: actionId === 'update' ? (existing?.draft ?? true) : actionId === 'draft',
-            },
-          }),
+    mutationFn: (actionId: 'draft' | 'publish' | 'update' | 'discard') => {
+      if (actionId === 'discard') {
+        return decideStructuredApproval(host, context.runId, item.approvalId, {
+          actionId: 'discard',
+          outcome: 'reject',
+        })
+      }
+
+      const fields = {
+        title: title.trim() === '' ? 'Shuttle changes' : title.trim(),
+        body,
+        draft: actionId === 'update' ? (existing?.draft ?? true) : actionId === 'draft',
+      }
+
+      // The choice is left out when there is none to make: the session then opens it as the
+      // approver if it can, and as Shuttle if not.
+      const payload: JsonObject = openAs === null ? fields : { ...fields, openAs }
+
+      return decideStructuredApproval(host, context.runId, item.approvalId, {
+        actionId,
+        outcome: 'approve',
+        payload,
+      })
+    },
   })
 
   // Once the session has the decision the card stays locked: the feed replaces it with the outcome.
@@ -161,6 +188,14 @@ export function PullPublishCard({
               placeholder="Summary, testing, risks…"
               className="min-h-24 resize-none text-[13px]"
             />
+            {opensPull ? (
+              <OpenAsChoice
+                openers={openers}
+                value={openAs}
+                disabled={context.readOnly || pending}
+                onChange={setPicked}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {error !== undefined && error !== '' ? (
                 <span className="text-status-failed mr-auto min-w-0 text-xs break-words">
@@ -222,6 +257,77 @@ export function PullPublishCard({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Who the pull request is opened by: the person approving it, or Shuttle. Whoever opens it is
+ * who GitHub credits a squash merge to; the commits are Shuttle's either way.
+ */
+function OpenAsChoice({
+  openers,
+  value,
+  disabled,
+  onChange,
+}: {
+  openers: PullRequestOpeners | undefined
+  value: OpenAs | null
+  disabled: boolean
+  onChange: (value: OpenAs) => void
+}) {
+  if (openers === undefined) {
+    return null
+  }
+
+  if (openers.you === null) {
+    return openers.connectable ? (
+      <p className="text-muted-foreground text-[11px]">
+        Shuttle will open this pull request. Connect your GitHub account to open pull requests as
+        yourself.
+      </p>
+    ) : null
+  }
+
+  const options: readonly { value: OpenAs; label: string }[] = [
+    { value: 'you', label: `@${openers.you.login}` },
+    { value: 'shuttle', label: 'Shuttle' },
+  ]
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <span className="text-muted-foreground" id="open-pull-request-as">
+        Open as
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby="open-pull-request-as"
+        className="bg-background inline-flex rounded-md border p-0.5"
+      >
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={value === option.value}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'focus-visible:ring-ring/50 h-6 rounded px-2 transition-colors duration-100 outline-none focus-visible:ring-2 disabled:opacity-50',
+              value === option.value
+                ? 'bg-accent text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <span className="text-muted-foreground">
+        {value === 'you'
+          ? 'A squash merge is credited to you, with Shuttle as co-author.'
+          : 'A squash merge is credited to Shuttle.'}
+      </span>
     </div>
   )
 }

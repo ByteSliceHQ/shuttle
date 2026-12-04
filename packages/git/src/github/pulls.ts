@@ -7,7 +7,6 @@ import {
   githubFetch,
   githubGraphql,
   githubGraphqlWithToken,
-  githubUserToken,
   GithubGraphqlError,
   type GithubCoordinates,
   type GithubTarget,
@@ -47,6 +46,11 @@ export interface CreatePullRequestInput {
   readonly head: string
   readonly base: string
   readonly draft?: boolean
+  /**
+   * The host's user who opens it, with their own GitHub token (`GithubPeople`). Absent or null:
+   * the App opens it. A person the host cannot act as fails the call.
+   */
+  readonly openAsUserId?: string | null
 }
 
 export interface PullReviewComment {
@@ -138,6 +142,29 @@ export interface GithubStack {
 
 const STACKS_API_VERSION = '2026-03-10'
 
+/** What a pull request that was to be opened as a person says when Shuttle cannot act as them. */
+export const GITHUB_NOT_CONNECTED_TO_OPEN =
+  'Your GitHub account is not connected, so the pull request cannot be opened as you. Connect it, or open the pull request as Shuttle.'
+
+/** True for a string that is neither missing nor empty. */
+function isPresent(value: string | undefined | null): value is string {
+  return value !== undefined && value !== null && value !== ''
+}
+
+/**
+ * The GitHub token of the host's user `userId`, to open a pull request as them. Throws when the
+ * host cannot act as them: they asked to open it themselves, so the App does not stand in.
+ */
+async function personTokenOf(env: GitEnv, userId: string): Promise<string> {
+  const token = (await env.GITHUB_PEOPLE?.tokenOf(userId))?.trim() ?? ''
+
+  if (token === '') {
+    throw new Error(GITHUB_NOT_CONNECTED_TO_OPEN)
+  }
+
+  return token
+}
+
 export async function createPullRequest(
   env: GitEnv,
   input: CreatePullRequestInput,
@@ -160,18 +187,12 @@ export async function createPullRequest(
       body: payload,
     })
 
-  const appToken = await getRepoToken(env, input.target, 'write')
-  let token = appToken
-  let response = await postPull(token)
+  const person = isPresent(input.openAsUserId) ? await personTokenOf(env, input.openAsUserId) : null
 
-  if (response.status === 403) {
-    const user = githubUserToken(env)
-
-    if (user !== null) {
-      token = user
-      response = await postPull(user)
-    }
-  }
+  // Opened by the App, or by the person who asked to open it themselves. One is never swapped
+  // for the other here: whoever opens a pull request is who a squash merge of it is credited to.
+  const token = person ?? (await getRepoToken(env, input.target, 'write'))
+  const response = await postPull(token)
 
   if (response.status === 422) {
     const existing = await findOpenPullByHead(env, repo, input.head, token)
@@ -182,6 +203,12 @@ export async function createPullRequest(
   }
 
   if (!response.ok) {
+    if (person !== null) {
+      throw new Error(
+        `GitHub would not open the pull request as you (${response.status}). Check that your GitHub account can open pull requests in ${repo.owner}/${repo.name}, or open it as Shuttle.`,
+      )
+    }
+
     const detail =
       response.status === 403
         ? ' — grant the GitHub App Pull requests (read/write) permission and approve the install update'

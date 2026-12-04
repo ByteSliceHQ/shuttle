@@ -60,8 +60,6 @@ export interface ChangeCommitInput {
   readonly branch: string
   readonly files: readonly ChangesetFile[]
   readonly message: string
-  /** The host's user to credit the commit to, where the change host can. */
-  readonly authorUserId?: string | null
 }
 
 export interface ChangeOpenInput {
@@ -75,6 +73,11 @@ export interface ChangeOpenInput {
   readonly draft: boolean
   /** The review the branch had before this publish. */
   readonly existing: ChangeReview | null
+  /**
+   * The host's user who opens a new review in their own name, where the change host can. Null:
+   * the host's own identity opens it. An existing review keeps whoever opened it.
+   */
+  readonly openAsUserId?: string | null
 }
 
 /** A host's native stack of reviews. */
@@ -105,7 +108,10 @@ function pullNumbers(reviews: readonly ChangeReview[]): number[] {
   return reviews.flatMap((review) => (review.kind === 'pull_request' ? [review.number] : []))
 }
 
-/** GitHub: commits through the Git Data API and pull requests, on tokens from `repoToken(write)`. */
+/**
+ * GitHub: commits through the Git Data API and pull requests, on tokens from `repoToken(write)`.
+ * A pull request someone opens in their own name is opened with their token (`GithubPeople`).
+ */
 export function githubChangeHost(env: GitEnv): ChangeHost {
   return {
     async commit(input) {
@@ -116,7 +122,6 @@ export function githubChangeHost(env: GitEnv): ChangeHost {
         branch: input.branch,
         files: input.files,
         message: input.message,
-        authorUserId: input.authorUserId ?? null,
       })
 
       return { sha: committed.commitSha, treeSha: committed.treeSha }
@@ -141,6 +146,7 @@ export function githubChangeHost(env: GitEnv): ChangeHost {
               head: input.branch,
               base: input.base,
               draft: input.draft,
+              openAsUserId: input.openAsUserId ?? null,
             })
 
       return {

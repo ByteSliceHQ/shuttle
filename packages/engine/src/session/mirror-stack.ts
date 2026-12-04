@@ -57,8 +57,11 @@ export interface MirrorInput {
   readonly stackId: number | null
   /** Layer the title and body describe; null means the current (or top) layer. */
   readonly layer: number | null
-  /** Shuttle user who approved the publish; the commits are credited to them. */
-  readonly authorUserId?: string | null
+  /**
+   * The host's user who opens the new pull requests in their own name. Null: the host's own
+   * identity (the App) opens them. The commits are the App's either way.
+   */
+  readonly openAsUserId?: string | null
   /**
    * The host's prefix for published branches: layer n of the first stack is `<prefix>-<n>` and of
    * stack s after it `<prefix>-<s>-<n>`. Absent: each layer is published on its local branch.
@@ -193,7 +196,6 @@ export async function mirrorRepoStack(
       branch,
       files,
       message: isTarget ? input.title : `Shuttle layer ${planned.layer}`,
-      authorUserId: input.authorUserId ?? null,
     })
 
     remoteByLayer.set(planned.layer, { sha: committed.sha, branch })
@@ -211,6 +213,7 @@ export async function mirrorRepoStack(
       body: existing === null || isTarget ? input.body : null,
       draft: input.draft,
       existing,
+      openAsUserId: input.openAsUserId ?? null,
     })
 
     const { github, ...review } = opened

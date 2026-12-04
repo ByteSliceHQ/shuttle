@@ -1,10 +1,16 @@
-import { personIdentity, type IdentityPort, type ShuttleHost } from '@shuttle/engine'
+import {
+  personIdentity,
+  type GithubPeople,
+  type IdentityPort,
+  type ShuttleHost,
+} from '@shuttle/engine'
 import type { PeoplePort } from '@shuttle/engine/ports/people'
 import type { PreviewKeys } from '@shuttle/engine/ports/previews'
 
 import { resolveActor } from './auth/actor'
 import { getAuth } from './auth/auth'
 import type { ShuttleEnv } from './env'
+import { githubTokenOfUser } from './github/user-token'
 import { previewKeyFor, runOfPreviewKey } from './tenancy/previews'
 
 /** Shuttle's own Worker acts for the person signed in to the request. */
@@ -36,8 +42,21 @@ export function workerPreviews(env: ShuttleEnv): PreviewKeys | null {
 }
 
 /**
+ * The GitHub token of each person who signed in with GitHub or linked it, so a pull request they
+ * approve can be opened in their name. Null without the sign-in database.
+ */
+export function workerGithubPeople(env: ShuttleEnv): GithubPeople | null {
+  const db = env.AUTH_DB
+
+  return db === undefined
+    ? null
+    : { tokenOf: (userId) => githubTokenOfUser(getAuth(env), db, userId) }
+}
+
+/**
  * Shuttle's own Worker as a host of the engine: its environment, the signed-in person as the one
- * it acts for, and its sign-in database for who is in an organization and for preview keys.
+ * it acts for, and its sign-in database for who is in an organization, for their GitHub tokens
+ * and for preview keys.
  * Every other port is left to the engine's standalone behaviour.
  */
 export function workerHost(env: ShuttleEnv): ShuttleHost {
@@ -46,6 +65,7 @@ export function workerHost(env: ShuttleEnv): ShuttleHost {
     ports: {
       identity: workerIdentity(env),
       people: workerPeople(env),
+      githubPeople: workerGithubPeople(env),
       previews: workerPreviews(env),
     },
   }
