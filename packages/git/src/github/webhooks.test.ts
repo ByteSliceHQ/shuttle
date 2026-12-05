@@ -106,6 +106,28 @@ describe('github webhooks', () => {
     ).toBe('ignored')
   })
 
+  test("repositories taken out of the App's access are named, and ones added are left alone", () => {
+    expect(
+      normalizeWebhook('installation_repositories', 'del-6', {
+        action: 'removed',
+        installation: { id: 9 },
+        repositories_removed: [{ full_name: 'acme/glue' }, { full_name: 'acme/tape' }, {}],
+      }),
+    ).toEqual({
+      kind: 'installation.repos.removed',
+      deliveryId: 'del-6',
+      installationId: 9,
+      fullNames: ['acme/glue', 'acme/tape'],
+    })
+
+    expect(
+      normalizeWebhook('installation_repositories', 'del-7', {
+        action: 'added',
+        installation: { id: 9 },
+      }).kind,
+    ).toBe('ignored')
+  })
+
   test('ignores unknown events', () => {
     const result = normalizeWebhook('issues', 'del-4', { action: 'opened' })
     expect(result.kind).toBe('ignored')

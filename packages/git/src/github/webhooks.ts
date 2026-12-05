@@ -10,6 +10,14 @@ export type NormalizedWebhook =
       readonly deliveryId: string
       readonly installationId: number
     }
+  /** Repositories were taken out of what the App may access on an account, which it stays on. */
+  | {
+      readonly kind: 'installation.repos.removed'
+      readonly deliveryId: string
+      readonly installationId: number
+      /** Each as `owner/name`. */
+      readonly fullNames: readonly string[]
+    }
   | {
       readonly kind: 'pull.upserted'
       readonly deliveryId: string
@@ -188,6 +196,10 @@ export const WebhookPayloadSchema = z.object({
   action: Text,
   installation: lenientObject({ id: Count }),
   repository: lenientObject({ full_name: Text }),
+  repositories_removed: z
+    .array(lenientObject({ full_name: Text }))
+    .optional()
+    .catch(undefined),
   pull_request: lenientObject({
     number: Count,
     title: Text,
@@ -510,7 +522,25 @@ export function normalizeWebhook(
       return { kind: 'installation.removed', deliveryId, installationId }
     }
 
-    case 'installation_repositories':
+    case 'installation_repositories': {
+      const installationId = installationIdFrom(body)
+
+      const fullNames = (body.repositories_removed ?? []).flatMap((repo) =>
+        repo?.full_name === undefined || repo.full_name === '' ? [] : [repo.full_name],
+      )
+
+      // Repositories added change nothing here: one is linked by a person, from the app.
+      if (body.action !== 'removed' || installationId <= 0 || fullNames.length === 0) {
+        return {
+          kind: 'ignored',
+          deliveryId,
+          reason: `installation_repositories:${body.action ?? ''}`,
+        }
+      }
+
+      return { kind: 'installation.repos.removed', deliveryId, installationId, fullNames }
+    }
+
     case 'ping':
       return { kind: 'ignored', deliveryId, reason: eventName }
 

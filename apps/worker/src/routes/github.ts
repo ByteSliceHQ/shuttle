@@ -19,7 +19,7 @@ import {
 import { resolveActor } from '../auth/actor'
 import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
-import { connectAccount, disconnectAccount } from '../github/accounts'
+import { connectAccount, disconnectAccount, removeRepos } from '../github/accounts'
 import {
   exchangeGithubCode,
   githubAuthorizeUrl,
@@ -136,6 +136,26 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
     return failed === 0
       ? Response.json({ ok: true })
       : Response.json({ error: 'could not disconnect every organization' }, { status: 500 })
+  }
+
+  // The App may no longer access these repositories, so every organization that linked them
+  // loses the links, and its copy of each.
+  if (normalized.kind === 'installation.repos.removed') {
+    let failed = 0
+
+    for (const orgId of orgIds) {
+      try {
+        await removeRepos(env, orgId, normalized.installationId, normalized.fullNames)
+      } catch (error) {
+        failed += 1
+        console.error('github repositories removed: unlink failed', orgId, error)
+      }
+    }
+
+    // As for an uninstall: reported, so the delivery can be sent again, which is safe to do.
+    return failed === 0
+      ? Response.json({ ok: true })
+      : Response.json({ error: 'could not unlink from every organization' }, { status: 500 })
   }
 
   let signals: (
