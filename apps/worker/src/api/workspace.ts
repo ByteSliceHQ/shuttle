@@ -59,6 +59,7 @@ import { DEVICE_ID } from '@shuttle/runner-protocol'
 
 import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
+import { deleteMirrors, readFolderLinks, unlinkedMirrors } from '../github/repo-links'
 import { GITHUB_NOT_CONNECTED, githubTokenOf } from '../github/user-token'
 import { installationConnected } from '../tenancy/installations'
 import { api, badRequest, notFound } from './base'
@@ -635,15 +636,27 @@ export const workspaceRouter = {
       return { folderId, repo: linked }
     }),
 
+    /**
+     * Unlinks a repository from a folder. If that was the organization's last link to it, its
+     * Code Storage mirror is deleted first, with the work sessions saved there: a mirror that
+     * cannot be deleted leaves the link in place, to be tried again.
+     */
     unlink: workspace.repos.unlink.handler(async ({ input, context: { env, actor } }) => {
       const { orgId } = actor
       const { folderId, repoId } = input
 
       await ensureWorkspaceQuietly(env, orgId)
 
-      const tree = await readWorkspaceFolders(env, orgId)
-      const folder = tree.folders[folderId]
-      const repo = folder?.repos.find((item) => item.id === repoId)
+      const links = await readFolderLinks(env, orgId)
+      const link = links.find((item) => item.folderId === folderId && item.repo.id === repoId)
+      const repo = link?.repo
+      const fullName = repo === undefined ? null : githubFullName(repo)
+
+      if (fullName !== null) {
+        const kept = links.filter((item) => item !== link).map((item) => item.repo)
+
+        await deleteMirrors(env, unlinkedMirrors(orgId, [fullName], kept))
+      }
 
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
       await stub.signal([unlinkRepo({ folderId, repoId })])
