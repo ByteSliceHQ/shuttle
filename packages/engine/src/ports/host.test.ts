@@ -44,6 +44,7 @@ describe('a host that replaces nothing', () => {
       credentials: sponsorCredentials,
       approvals: neverExpire,
       git: null,
+      githubPeople: null,
       codeStorage: null,
       environment: null,
       people: noPeople,

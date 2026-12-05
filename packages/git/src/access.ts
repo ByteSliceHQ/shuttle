@@ -35,10 +35,27 @@ export interface GitAccess {
    */
   installationToken?(installationId: number): Promise<string>
   /**
-   * A person's own token, tried when the repository token is refused: pull request sync and
-   * creation where the App lacks scopes. Null when there is none.
+   * A person's own token, tried when the repository token is refused: reading pull requests
+   * where the App lacks scopes. Null when there is none. Never used to open a pull request:
+   * that is the App, or the person who approved it (`GithubPeople`).
    */
   userToken?(): string | null
+}
+
+/**
+ * The GitHub tokens of the host's own people: the host port for acting on GitHub as one of them.
+ *
+ * Shuttle makes a pull request's commits itself, with a repository token, so they are the App's.
+ * The pull request is opened by whoever approved it, when they chose to and the host can act as
+ * them here; GitHub then credits a squash merge to that person, with the App as co-author.
+ * Without this port, or for someone it has no token for, the App opens the pull request.
+ */
+export interface GithubPeople {
+  /**
+   * A token that acts on GitHub as the host's user `userId`, or null when they have no GitHub
+   * account connected. Asked for when it is needed and never kept by Shuttle.
+   */
+  tokenOf(userId: string): Promise<string | null>
 }
 
 /** A `GitAccess` that answers every repository with `token`. For tests and single-token hosts. */

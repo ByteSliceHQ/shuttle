@@ -14,6 +14,7 @@ export type { Actor, SessionAccess } from './tenancy/access'
 export {
   fixedGitAccess,
   type GitAccess,
+  type GithubPeople,
   type RepoAccessLevel,
   type RepoTokenRequest,
 } from '@shuttle/git/access'

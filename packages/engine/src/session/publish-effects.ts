@@ -4,7 +4,7 @@ import { emit, invoke, isJsonObject, type JsonValue, type RuntimeEffect } from '
 
 import { hasExpired, POLICY_DECIDER } from '../ports/approvals'
 import { shuttleModule } from './scope'
-import { stacksAsJson, type PendingPrPublish } from './stack-state'
+import { pullRequestOpenerOf, stacksAsJson, type PendingPrPublish } from './stack-state'
 
 function asObject(value: JsonValue | undefined): { [key: string]: JsonValue } {
   return isJsonObject(value) ? value : {}
@@ -79,8 +79,8 @@ export function withPrApprovalDecision<S extends PublishSessionSlice>(
   state: S,
   payload: ApprovalDecision,
   /**
-   * When the decision was recorded, to hold it against the approval's expiry, and the Shuttle user
-   * who made it, whose GitHub account then authors the commits.
+   * When the decision was recorded, to hold it against the approval's expiry, and the host's user
+   * who made it, who may open the pull request in their own name.
    */
   { at = Date.now(), approvedBy = null, byPolicy = false }: ApprovalContext = {},
 ): S | null {
@@ -142,6 +142,7 @@ export function withPrApprovalDecision<S extends PublishSessionSlice>(
       restacks: pending.restacks,
       status: 'publishing',
       approvedBy,
+      openAs: pullRequestOpenerOf(fields.openAs),
     },
   }
 }
@@ -174,6 +175,7 @@ export function appendPrPublishEffects(state: PublishSessionSlice, effects: Runt
           layer: pending.layer,
           stacks: stacksAsJson(state.stacks),
           approvedBy: pending.approvedBy ?? null,
+          openAs: pending.openAs ?? null,
         },
         `publish_pr_${pending.approvalId}`,
       ),

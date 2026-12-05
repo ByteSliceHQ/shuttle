@@ -1,5 +1,6 @@
 import { Predicate } from 'effect'
 
+import type { PullRequestOpener } from '@shuttle/api'
 import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
 import { asJson, isJsonObject, type JsonObject, type JsonValue } from '@swirls/looms/core'
 
@@ -154,8 +155,20 @@ export interface PendingPrPublish {
   readonly status: 'awaiting_approval' | 'publishing'
   /** When a decision stops being accepted. Absent or null: never. */
   readonly expiresAt?: number | null
-  /** Shuttle user who approved the publish; their GitHub account authors the commits. */
+  /** The host's user who approved the publish. Null when the host's policy did. */
   readonly approvedBy?: string | null
+  /**
+   * Who the approver chose to open new pull requests as: themselves, or Shuttle (the App).
+   * Absent or null: themselves when the host can act as them on GitHub, else Shuttle.
+   */
+  readonly openAs?: PullRequestOpener | null
+}
+
+export type { PullRequestOpener }
+
+/** Reads a {@link PullRequestOpener} from an approval's payload. Anything else is no choice. */
+export function pullRequestOpenerOf(value: JsonValue | undefined): PullRequestOpener | null {
+  return value === 'you' || value === 'shuttle' ? value : null
 }
 
 export interface StackSessionSlice {

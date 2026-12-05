@@ -116,8 +116,36 @@ describe("a decision by the host's approval policy", () => {
     expect(decidedByPolicy({ origin: { type: 'external', actorId: 'user_1' } })).toBe(false)
   })
 
-  test('has no person behind it to author the commits', () => {
+  test('has no person behind it to open the pull request as', () => {
     expect(actorOfEvent(decided)).toBeNull()
+  })
+})
+
+function choosing(openAs: string) {
+  return withPrApprovalDecision(
+    awaiting(),
+    { ...approve, payload: { openAs } },
+    { approvedBy: 'user_1' },
+  )
+}
+
+describe('who the approver chose to open the pull request as', () => {
+  test('their choice is kept and passed to the publish effect', () => {
+    for (const openAs of ['you', 'shuttle'] as const) {
+      const next = choosing(openAs)
+      const effects: RuntimeEffect[] = []
+
+      expect(next?.pendingPrPublish?.openAs).toBe(openAs)
+
+      appendPrPublishEffects(next ?? awaiting(), effects)
+
+      expect(JSON.stringify(effects[0])).toContain(`"openAs":"${openAs}"`)
+    }
+  })
+
+  test('no choice, or one that is not a choice, is left for the publish to settle', () => {
+    expect(withPrApprovalDecision(awaiting(), approve)?.pendingPrPublish?.openAs).toBeNull()
+    expect(choosing('someone-else')?.pendingPrPublish?.openAs).toBeNull()
   })
 })
 

@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 
 import { orgOfRun } from '@shuttle/api'
 import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+import { GITHUB_NOT_CONNECTED_TO_OPEN } from '@shuttle/git/github/pulls'
 import { asJson } from '@swirls/looms/core'
 
 import { pullsRunId } from '../config'
@@ -15,7 +16,12 @@ import { prepareSessionSandbox } from './handoff'
 import { mirrorRepoStack, type MirroredStack } from './mirror-stack'
 import { ChangeReviewSchema, shuttleModule } from './scope'
 import { writeSessionStacks } from './session-stacks'
-import { sessionStacksOf, stackKey, type SessionStacks } from './stack-state'
+import {
+  sessionStacksOf,
+  stackKey,
+  type PullRequestOpener,
+  type SessionStacks,
+} from './stack-state'
 
 /** A published layer as the session's state holds it: this release's `review`, or an earlier one's `pull`. */
 const StackLayerSchema = Schema.Struct({
@@ -48,6 +54,9 @@ const PublishPullSchema = Schema.Struct({
   stackId: Schema.optional(Schema.NullOr(Schema.Finite)),
   layer: Schema.optional(Schema.NullOr(Schema.Finite)),
   approvedBy: Schema.optional(Schema.NullOr(Schema.String)),
+  openAs: Schema.optional(
+    Schema.NullOr(Schema.Union([Schema.Literal('you'), Schema.Literal('shuttle')])),
+  ),
   stacks: Schema.optional(
     Schema.Record(
       Schema.String,
@@ -67,6 +76,34 @@ const PublishPullSchema = Schema.Struct({
 /** True for a string that is neither missing nor empty. */
 function isPresent(value: string | undefined | null): value is string {
   return value !== undefined && value !== null && value !== ''
+}
+
+/**
+ * Who opens the new pull requests of a publish: the host's user `approvedBy`, with their own
+ * GitHub token, or the App (`userId: null`).
+ *
+ * The App opens them when the approver chose `shuttle`, or when no person approved (the host's
+ * policy did). An approver who chose `you` and has no GitHub account connected gets an error
+ * rather than a pull request in the App's name. With no choice made, the approver opens them
+ * when the host can act as them, and the App otherwise.
+ */
+export async function pullRequestOpener(
+  env: Pick<EngineEnv, 'GITHUB_PEOPLE'>,
+  openAs: PullRequestOpener | null,
+  approvedBy: string | null,
+): Promise<{ readonly userId: string | null } | { readonly error: string }> {
+  if (openAs === 'shuttle' || !isPresent(approvedBy)) {
+    return { userId: null }
+  }
+
+  const token = await env.GITHUB_PEOPLE?.tokenOf(approvedBy).catch(() => null)
+  const connected = isPresent(token?.trim())
+
+  if (connected) {
+    return { userId: approvedBy }
+  }
+
+  return openAs === 'you' ? { error: GITHUB_NOT_CONNECTED_TO_OPEN } : { userId: null }
 }
 
 export function createPublishPullRequestEffect(env: EngineEnv, storage?: DurableObjectStorage) {
@@ -104,6 +141,16 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
         return publishFailed(input.approvalId, 'No matching linked repositories to publish')
       }
 
+      // Settled before anything is pushed: someone who asked to open the pull request themselves
+      // and cannot is told so, with no branch left behind.
+      const opener = selected.some((repo) => repo.origin.kind === 'github')
+        ? await pullRequestOpener(env, input.openAs ?? null, input.approvedBy ?? null)
+        : { userId: null }
+
+      if ('error' in opener) {
+        return publishFailed(input.approvalId, opener.error)
+      }
+
       try {
         await prepareSessionSandbox(env, storage, ctx.runId, binding)
 
@@ -126,7 +173,7 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
               draft: input.draft,
               stackId: stamped ? (input.stackId ?? null) : null,
               layer: stamped ? (input.layer ?? null) : null,
-              authorUserId: input.approvedBy ?? null,
+              openAsUserId: opener.userId,
               changePrefix: binding.changeBranches?.prefix ?? null,
             },
             priorStacks,

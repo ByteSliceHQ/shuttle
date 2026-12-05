@@ -1,4 +1,4 @@
-import type { GitAccess } from '@shuttle/git/access'
+import type { GitAccess, GithubPeople } from '@shuttle/git/access'
 import { keyCodeStorageAccess, type CodeStorageAccess } from '@shuttle/git/codestorage/access'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
@@ -34,6 +34,12 @@ export interface HostPorts {
    * narrowed to the repository.
    */
   readonly git: GitAccess | null
+  /**
+   * GitHub tokens of the host's own people, so someone who approves a pull request can open it
+   * in their own name. Standalone: none, so the App opens every pull request (Shuttle's own app
+   * supplies the tokens its sign-in keeps).
+   */
+  readonly githubPeople?: GithubPeople | null
   /**
    * Code Storage tokens for a repository's `store`, by purpose. Standalone: signed with
    * `PIERRE_ORG` and `PIERRE_PRIVATE_KEY` when both are set (`keyCodeStorageAccess`).
@@ -89,9 +95,9 @@ export function projectorsFor(
 
 export interface ResolvedHost {
   /**
-   * `host.env`, with the host's Git access, Code Storage access, snapshot source and environment
-   * in place (`GIT_ACCESS`, `CODE_STORAGE`, `SNAPSHOT_SOURCE`, `ENVIRONMENT`) when it supplied
-   * them.
+   * `host.env`, with the host's Git access, its people's GitHub tokens, Code Storage access,
+   * snapshot source and environment in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `CODE_STORAGE`,
+   * `SNAPSHOT_SOURCE`, `ENVIRONMENT`) when it supplied them.
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -110,6 +116,10 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
 
   if (git !== null) {
     env = { ...env, GIT_ACCESS: git }
+  }
+
+  if (supplied.githubPeople !== undefined && supplied.githubPeople !== null) {
+    env = { ...env, GITHUB_PEOPLE: supplied.githubPeople }
   }
 
   if (supplied.codeStorage !== undefined && supplied.codeStorage !== null) {
@@ -135,6 +145,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       credentials: supplied.credentials ?? sponsorCredentials,
       approvals: supplied.approvals ?? neverExpire,
       git,
+      githubPeople: supplied.githubPeople ?? null,
       codeStorage,
       snapshots,
       environment: supplied.environment ?? null,

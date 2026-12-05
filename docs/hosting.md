@@ -168,7 +168,10 @@ front of routes of its own. A host whose own routes share Shuttle's paths (a `/r
 `/sessions` of its own) mounts Shuttle under a path with `basePath`:
 
 ```ts
-const shuttle = serveShuttle(host(env), { modules: shuttleApiModules, basePath: '/shuttle' })
+const shuttle = serveShuttle(host(env), {
+  modules: shuttleApiModules,
+  basePath: '/shuttle',
+})
 ```
 
 It then answers every path under `/shuttle` and `null` for the rest. It takes `/shuttle` off before
@@ -251,6 +254,7 @@ A port is a small interface. Leave it out and Shuttle does what it does standalo
 | `credentials`  | Whose credential a vendor agent turn runs on, and the API keys the host holds.            | The person it works for, on their own sign-in.       |
 | `approvals`    | How long an approval waits before a decision is refused, and whether the host decides it. | A person decides, whenever they do.                  |
 | `git`          | A token for one GitHub repository at one access, and the user token.                      | Shuttle's own GitHub App, narrowed per repository.   |
+| `githubPeople` | A GitHub token that acts as one of the host's people, to open a pull request as them.     | None: the App opens every pull request.              |
 | `codeStorage`  | A token for a repository's Code Storage repository (`store`) and one purpose.             | Signed with `PIERRE_ORG` and `PIERRE_PRIVATE_KEY`.   |
 | `snapshots`    | A repository's files at a commit, for a sandbox with no machine.                          | GitHub through `git`, a store through `codeStorage`. |
 | `environment`  | The values of a session's environment variable names, when a process of it starts.        | None: the names get no values.                       |
@@ -268,7 +272,13 @@ const repo: RepoRef = {
   label: 'acme/shop', // what people read
   defaultBranch: 'main',
   private: true,
-  origin: { kind: 'github', owner: 'acme', name: 'shop', repositoryId: '42', installationId: 7 },
+  origin: {
+    kind: 'github',
+    owner: 'acme',
+    name: 'shop',
+    repositoryId: '42',
+    installationId: 7,
+  },
   store: { repoName: 'acme/shop' }, // where session work is kept, or null
   hostRef: null, // opaque to Shuttle, handed back to the host's ports
 }
@@ -303,6 +313,29 @@ repository by `changeHostFor(env, repo)`:
 - `githubChangeHost(env)` for `origin.kind === 'github'`: one commit per layer through the Git Data
   API and a pull request per layer, based on the layer below's, with a native GitHub stack when a
   stack has two or more. Its tokens come from `git.repoToken(write)`.
+
+### Who a pull request is by
+
+Shuttle makes a pull request's commits itself, with the token from `git.repoToken(write)` and no
+author, so GitHub credits them to whoever that token belongs to: the App, which GitHub also signs
+them as. The person behind a pull request is whoever opens it, and GitHub credits a squash merge
+to the opener, adding the commits' author as `Co-authored-by`.
+
+- **Opened by the person who approved it.** The publish card offers "Open as" to someone the host
+  can act as on GitHub, and it starts on them. The pull request is then opened with
+  `githubPeople.tokenOf(userId)`, their own token, and a squash merge is theirs with the App as
+  co-author. Someone who chose this and cannot be acted as, or whom GitHub refuses, gets an error
+  naming the reason: the App never opens it in their place.
+- **Opened by the App.** When they choose Shuttle, when they have no GitHub account connected,
+  when the host supplies no `githubPeople`, and whenever the host's approval policy decided the
+  gate (no person approved it). A squash merge is then the App's alone.
+- **An existing pull request keeps its opener.** GitHub fixes it when the pull request is opened,
+  so a later push to it, by anyone, changes nothing.
+
+`git.userToken()` is only a fallback for reading pull requests where the App lacks a scope. It
+never opens one. Shuttle's own app supplies `githubPeople` from the GitHub tokens its sign-in
+keeps; `GET /sessions/{id}/pull-request/opener` tells the card who the person asking is on GitHub.
+
 - `storeChangeHost(env)` for `origin.kind === 'store'`: one commit per layer on its branch in the
   repository's store, on a `codeStorage` token of purpose `publish` for that one branch. The branch
   is started at the layer's base commit first, a re-published layer moves only its own branch back
