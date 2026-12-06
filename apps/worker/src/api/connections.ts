@@ -121,6 +121,30 @@ export function removeSignInFiles(homeRelativePaths: readonly string[]): string 
     : `rm -f ${homeRelativePaths.map((path) => `"$HOME"/${shellQuote(path)}`).join(' ')}`
 }
 
+/**
+ * Whether any agent is still signed in in the sandbox, by looking for its sign-in files without
+ * reading them. A sandbox that cannot be asked counts as signed in, so nothing is deleted blind.
+ */
+async function anySignInLeft(sandbox: Pick<Places['sandbox'], 'exec'>): Promise<boolean> {
+  for (const harness of CONNECTABLE_HARNESSES) {
+    const files = vendorHarnessInfo(harness).credentialFiles
+
+    if (files.length === 0) {
+      continue
+    }
+
+    try {
+      if ((await sandbox.exec(signInFilesPresent(files))).exitCode === 0) {
+        return true
+      }
+    } catch {
+      return true
+    }
+  }
+
+  return false
+}
+
 /** Says why a connections request failed, where the reason is one someone can act on. */
 const explainFailures = api.middleware(async ({ next }) => {
   try {
@@ -385,7 +409,15 @@ export const connectionsRouter = {
       return { removed: true }
     }
 
-    return { removed: await credentials.removeCredential(context.actor.userId, harness) }
+    const removed = await credentials.removeCredential(context.actor.userId, harness)
+
+    // A person's cloud sandbox with no agent left signed in is deleted, disk and all, where the
+    // provider deletes machines (Archil). Its work is already saved to Code Storage.
+    if (personal && !(await anySignInLeft(sandbox))) {
+      await sandbox.destroy()
+    }
+
+    return { removed }
   }),
 
   models: connections.models.handler(async ({ input, context }) => {

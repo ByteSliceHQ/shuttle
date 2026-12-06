@@ -5,6 +5,11 @@ import { isLocal } from '@shuttle/sandbox/https'
  * becomes a secret, so a credential added there stays secret while nobody updates this list.
  */
 export const PUBLIC_DEPLOY_VARS: ReadonlySet<string> = new Set([
+  'ARCHIL_API_URL',
+  'ARCHIL_IMAGE',
+  'ARCHIL_MEMORY_MIB',
+  'ARCHIL_REGION',
+  'ARCHIL_VCPUS',
   'DAYTONA_API_URL',
   'DAYTONA_SNAPSHOT',
   'DAYTONA_TARGET',
