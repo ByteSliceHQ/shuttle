@@ -1,5 +1,36 @@
 # @swirls/shuttle
 
+## 0.18.0
+
+### Minor Changes
+
+- e43dfcb: Sandboxes can run on Archil (`SHUTTLE_WORKSPACE_MODE=archil`): a Firecracker microVM per person per organization whose root disk survives a stop and a start, so a subscription sign-in made there stays there and Shuttle only checks that it exists. The host passes `ARCHIL_API_KEY`, `ARCHIL_REGION` and `ARCHIL_IMAGE` (by digest), and optionally `ARCHIL_VCPUS`, `ARCHIL_MEMORY_MIB`, `ARCHIL_API_URL`, and `ARCHIL_SANDBOXES` to give the machine (image, size, egress policy, labels, time limits) for sandboxes it runs on its own key. A person's sandbox is stopped after 30 idle minutes by Shuttle's own alarm, never paused, forked or snapshotted; its egress allows everything with no rule that could decrypt or rewrite traffic; no disk may be mounted over its home or the vendors' config directories; and it is deleted, and read back as gone, when its person disconnects their last agent. Previews reach its ports through private port tokens held by the sandbox object. The control-plane and `archil.connect.v2` process client (`@swirls/shuttle/sandbox/archil-client`, `/archil-process`) runs in a Worker or Durable Object and has no fork, pause or resume call. Install `@archildata/api-types` and `@bufbuild/protobuf` beside the package to use it.
+
+  This is a breaking release for hosts that implement the sandbox interfaces themselves. `SandboxHost.exec` takes `onOutput`, which receives a command's output as it arrives (Archil) or once per stream when it ends (Cloudflare, Daytona, a person's machine). `SandboxProviderId` gains `archil`. `SandboxMachine` gains optional `alarm()` and `destroy()`, and `SessionSandbox` answers `destroy()` and forwards its alarm to the provider. `collectAgentFiles` refuses a personal sandbox, whose sign-ins are never read out.
+
+- a13e2a2: Shuttle runs on `@swirls/looms` 0.35.0, which it pins exactly. A host on Shuttle moves to Looms 0.35.0 with it, and takes on its breaking changes: `WaitOutcome.cause` is required and `waitOutcome` returns null for a payload whose `output` is null; `WorkflowNodeContext` has required `attempt`, `steps`, `polling` and `poll`, and `NodeResult` a `poll` case; workflow views gain a `waiting` status and `failure`; the `nodes` projection records `skipCause`; and an agent that reaches its turn limit says "The agent stopped after N turns without finishing: its limit is maxTurns: N" instead of "Max turns exceeded (N)". Shuttle itself needed no change for these.
+
+  The Archil process client returns flow-control credit when `onOutput` has taken a piece of output, not when it arrives, and waits for a promise `onOutput` returns before handing over the next piece, so a slow reader slows the sandbox's output instead of piling it up in memory; a process's exit is reported after the output before it. Archil's `detached` answer to a `detach()` now ends the process's output cleanly, and `wait()` then rejects with "Process is disconnected" instead of never settling; a `detached` nobody asked for fails the process as lost before its exit, as Archil's SDK reads it.
+
+- 6d0ab0b: A repository's git store is any git host, not Code Storage by name. Breaking for hosts:
+
+  - **`HostPorts.store`** (`StoreAccess`) replaces `HostPorts.codeStorage`, and the sandbox's `STORE` replaces `CODE_STORAGE`. For a repository and a purpose (`read`, `session`, `publish`) a store answers a smart-HTTP remote, the headers that authenticate to it, when they expire, and the refs the purpose may write; it reads a ref's head, a commit, a tree, a file and a diff without a sandbox (`reader`), and publishes a layer's commit (`publish`). `RepoRef.store.repoName` is the host's name for the repository there.
+  - **`gitRemoteStore(options)`** is a store for any plain smart-HTTP git remote, such as a host's own git at its own domain with its own short-lived tokens. Session work goes under refs the host names (`refs/heads/sessions/<runId>/` by default). With `movesBranches: false` a layer published again on a new base goes to a fresh branch instead of moving one. Reads and publishes run plain git through a `GitRunner` (`sandboxGitRunner(host)` on any sandbox host), or the host's own `reader`.
+  - **`codeStorageStore(tokens)`** keeps today's Code Storage behaviour on `CodeStorageTokens` (formerly `CodeStorageAccess`); `keyCodeStorageStore(env)` replaces `keyCodeStorageAccess(env)`.
+  - `ChangeHost.commit` answers the branch it wrote (`ChangeCommitted.branch`); `storeChangeHost` takes a `StoreAccess`.
+  - **`checkoutRepos(host, repos, { root })`** checks out working copies (URL, auth headers, branch or commit, path, shallow or full, submodules, large files) on any sandbox host. Sessions use it too.
+  - Git credentials reach git only through a command's environment (`GIT_CONFIG_*` with an `http.<origin>/.extraHeader`, `gitAuthEnv`), never as a `-c` argument, so a sandbox's process list no longer shows a token.
+
+- bfc5274: A pull request can be opened by the person who approves it. The publish card has an "Open as" choice between them and Shuttle, starting on them when their GitHub account is connected; `GET /sessions/{id}/pull-request/opener` (`api.sessions.pullRequestOpener`) says who they are on GitHub, and the approval's payload carries `openAs: 'you' | 'shuttle'`. A host lets its people open pull requests by supplying the new `githubPeople` port (`GithubPeople`, `tokenOf(userId)`); without it the App opens every pull request, as before. An approval decided by the host's policy is always opened by the App.
+
+  Published commits are the App's again: Shuttle no longer sets the approver as a commit's author and committer, so GitHub credits and signs them as the App, and a squash merge of a pull request someone opened is theirs with the App as `Co-authored-by`. `GitEnv.AUTH_DB` is gone with it. `GitAccess.userToken()` and `GITHUB_TOKEN` are no longer tried when the App is refused opening a pull request; they remain a fallback for reading pull requests only.
+
+  Once published, the card says the agent proposed the pull request and who opened it ("Opened as @login" or "Opened as Shuttle"), from the new optional `openedBy` login on each pull request of `shuttle.pr.published`.
+
+  A publish that failed has a "Try again" button on its card, which asks for a new publish card with the same title and description (`api.sessions.pullRequest`). The note shown to someone with no GitHub account connected links to the host's `github` destination.
+
+  The pull request inbox shows the author of a pull request from a Shuttle session, as it does for any other, and marks it with an icon whose tooltip names the session; its lane is "From Shuttle", since such a pull request may be opened by a person.
+
 ## 0.17.0
 
 ### Minor Changes
