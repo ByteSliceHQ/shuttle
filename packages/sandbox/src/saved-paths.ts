@@ -2,13 +2,13 @@ import { z } from 'zod'
 
 import type { SandboxPathsRepo } from '@shuttle/api'
 
-import { listSavedFiles, type SavedRepo, type SavedWorkClient } from './saved-work'
+import { listSavedFiles, type SavedRepo } from './saved-work'
 import { isNeverWork } from './workspace-summary'
 import { MAX_PATHS_PER_REPO } from './worktree-paths'
 
 /**
- * A session's paths while its sandbox sleeps, read from what it last saved to Code Storage.
- * Listing a large repository there takes many pages, so each save's list is kept in the edge
+ * A session's paths while its sandbox sleeps, read from what it last saved to its git store.
+ * Listing a large repository there can take many pages, so each save's list is kept in the edge
  * cache by its commit: a commit never changes, so neither does its list, and every later look at
  * the same save is one cache read.
  *
@@ -53,7 +53,6 @@ function hasDefaultCache(value: unknown): value is { readonly default: PathsCach
 
 /** Each saved repository's paths, from the cache where a list for its commit is there. */
 export async function savedPaths(
-  client: SavedWorkClient,
   saved: readonly SavedRepo[],
   cache: PathsCache | null,
 ): Promise<SandboxPathsRepo[]> {
@@ -64,7 +63,7 @@ export async function savedPaths(
 
         // The commit itself, not the save's ref: the ref may have moved on since, and the list
         // is kept under this commit.
-        return (await listSavedFiles(client, [{ ...repo, ref: repo.sha }]))
+        return (await listSavedFiles([{ ...repo, ref: repo.sha }]))
           .map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path))
           .filter((path) => !isNeverWork(path))
       })

@@ -12,7 +12,7 @@ import type { Workspace } from '../workspace'
  * and one line in `registry.ts`. Nothing outside this folder names a provider.
  *
  * A session moves between providers the same way it moves between two sandboxes of one provider:
- * its work is pushed to Code Storage from where it was and rebuilt where it is going (see
+ * its work is pushed to the git store from where it was and rebuilt where it is going (see
  * `session/handoff.ts`). A provider only has to offer a `SandboxHost` for that to work.
  */
 export interface SandboxProvider {

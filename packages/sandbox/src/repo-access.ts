@@ -1,22 +1,26 @@
-import { orgOfRun } from '@shuttle/api'
-import {
-  codeStorageAccessOf,
-  storeBasicAuth,
-  storeGitUrl,
-  storeToken,
-} from '@shuttle/git/codestorage/access'
-import { scratchRemote } from '@shuttle/git/codestorage/scratch'
+import { basicAuthHeaders } from '@shuttle/git/git-auth'
 import { getRepoToken } from '@shuttle/git/github/client'
 import { githubFullName, isDemoRepo, type RepoRef } from '@shuttle/git/repo-ref'
+import type { StoreAccess } from '@shuttle/git/store/port'
 
 import type { SandboxEnv } from './env'
+import { scratchOf, storeOf } from './stores'
 
 /** Where a sandbox clones a repository from, and the credential for that one request. */
 export interface RepoAccess {
   /** The clone URL. It holds no credential, so it is safe to store as the remote. */
   readonly url: string
-  /** Sent as `Authorization: Basic …` on each git command. Never written to disk. */
-  readonly basicAuth: string
+  /**
+   * Sent with each git request to the URL's origin, through the command's environment
+   * (`gitAuthEnv`). Never on a command line, in a URL or written to disk.
+   */
+  readonly headers: Readonly<Record<string, string>>
+}
+
+/** Where a session's work is kept between sandboxes: a remote, and the refs it goes under there. */
+export interface SessionRemote extends RepoAccess {
+  /** The prefix the session's refs are pushed under on `url`, ending in `/`. */
+  readonly refs: string
 }
 
 /** Thrown when a session's work has nowhere to be kept. */
@@ -33,13 +37,9 @@ function githubUrl(repo: RepoRef): string | null {
   return fullName === null ? null : `https://github.com/${fullName}.git`
 }
 
-/** A read token for `repo`'s store, or null when it has none or Code Storage is not reachable. */
-async function storeRead(env: SandboxEnv, runId: string, repo: RepoRef) {
-  const access = codeStorageAccessOf(env)
-
-  return access === null || repo.store === null
-    ? null
-    : storeToken(access, { runId, repo, purpose: 'read' })
+/** The store that keeps `repo`, or null when it has none or the deployment has no store. */
+function storeFor(env: SandboxEnv, repo: RepoRef): StoreAccess | null {
+  return repo.store === null ? null : storeOf(env)
 }
 
 /**
@@ -49,16 +49,18 @@ async function storeRead(env: SandboxEnv, runId: string, repo: RepoRef) {
  */
 export async function repoUrls(env: SandboxEnv, runId: string, repo: RepoRef): Promise<string[]> {
   const github = githubUrl(repo)
-  const store = await storeRead(env, runId, repo).catch(() => null)
+  const store = storeFor(env, repo)
 
-  return [...(github === null ? [] : [github]), ...(store === null ? [] : [storeGitUrl(store)])]
+  const stored =
+    store === null ? null : await store.remote({ runId, repo, purpose: 'read' }).catch(() => null)
+
+  return [...(github === null ? [] : [github]), ...(stored === null ? [] : [stored.url])]
 }
 
 /**
  * How a sandbox reaches a repository: from where it lives. A GitHub repository is read from GitHub
  * on a token the host's `GitAccess` gives for reading that repository; a repository kept only in
- * Code Storage is read from its store on a read token from `CODE_STORAGE`. No repository is ever
- * created here.
+ * its store is read from the store's `read` remote. No repository is ever created here.
  */
 export async function repoAccess(
   env: SandboxEnv,
@@ -69,17 +71,19 @@ export async function repoAccess(
     case 'github': {
       const token = await getRepoToken(env, { runId, repo }, 'read')
 
-      return { url: githubUrl(repo) ?? '', basicAuth: btoa(`x-access-token:${token}`) }
+      return { url: githubUrl(repo) ?? '', headers: basicAuthHeaders('x-access-token', token) }
     }
 
     case 'store': {
-      const answer = await storeRead(env, runId, repo)
+      const store = storeFor(env, repo)
 
-      if (answer === null) {
-        throw new Error(`${repo.label} is kept in Code Storage, which is not configured`)
+      if (store === null) {
+        throw new Error(`${repo.label} is kept in a git store, and none is configured`)
       }
 
-      return { url: storeGitUrl(answer), basicAuth: storeBasicAuth(answer.token) }
+      const remote = await store.remote({ runId, repo, purpose: 'read' })
+
+      return { url: remote.url, headers: remote.headers }
     }
 
     case 'demo':
@@ -88,27 +92,38 @@ export async function repoAccess(
 }
 
 /**
- * Where a session's work in progress is kept between sandboxes, on a token that may push only
- * that session's branches: the repository's store, on a `session` token from `CODE_STORAGE`. The
- * demo repository's work goes to a scratch repository of the session's own, where Shuttle's own
- * Code Storage key is configured. Null when the work has nowhere to go.
+ * Where a session's work in progress is kept between sandboxes, on a remote that may push only
+ * that session's refs: the repository's store, on its `session` remote. The demo repository's
+ * work goes to a scratch repository of the session's own, made here when it is first needed.
+ * Null when the work has nowhere to go.
  */
 export async function sessionRemote(
   env: SandboxEnv,
   runId: string,
   repo: RepoRef,
-): Promise<RepoAccess | null> {
+): Promise<SessionRemote | null> {
   if (isDemoRepo(repo)) {
-    return scratchRemote(env, orgOfRun(runId), runId)
+    const scratches = scratchOf(env)
+    const scratch = scratches?.of(runId) ?? null
+
+    if (scratches === null || scratch === null) {
+      return null
+    }
+
+    await scratches.ensure(runId)
+
+    const remote = await scratch.store.remote({ runId, repo: scratch.repo, purpose: 'session' })
+
+    return { url: remote.url, headers: remote.headers, refs: scratch.store.sessionRefs(runId).push }
   }
 
-  const access = codeStorageAccessOf(env)
+  const store = storeFor(env, repo)
 
-  if (access === null || repo.store === null) {
+  if (store === null) {
     return null
   }
 
-  const answer = await storeToken(access, { runId, repo, purpose: 'session' })
+  const remote = await store.remote({ runId, repo, purpose: 'session' })
 
-  return { url: storeGitUrl(answer, 'ephemeral'), basicAuth: storeBasicAuth(answer.token) }
+  return { url: remote.url, headers: remote.headers, refs: store.sessionRefs(runId).push }
 }

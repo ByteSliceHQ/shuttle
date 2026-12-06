@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { $ } from 'bun'
 
-import { settleOriginScript } from './container-workspace'
+import { settleOriginScript } from './checkout'
 
 const GITHUB = 'https://github.com/acme/glue.git'
 const MIRROR = 'https://acme.code.storage/org-a/acme--glue.git'

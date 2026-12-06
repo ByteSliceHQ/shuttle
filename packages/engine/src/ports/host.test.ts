@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { fixedGitAccess } from '@shuttle/git/access'
-import type { CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import { gitRemoteStore } from '@shuttle/git/store/git-remote'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import type { RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import type { LoomsIds } from '@swirls/looms/core'
@@ -45,7 +45,7 @@ describe('a host that replaces nothing', () => {
       approvals: neverExpire,
       git: null,
       githubPeople: null,
-      codeStorage: null,
+      store: null,
       environment: null,
       people: noPeople,
       previews: null,
@@ -94,20 +94,30 @@ describe('a host that replaces a port', () => {
     expect(env.GIT_ACCESS).toBe(git)
   })
 
-  test('its Code Storage access and snapshot source are what the engine and sandbox read', () => {
-    const codeStorage: CodeStorageAccess = {
-      token: async () => ({ org: 'o', repoName: 'r', token: 't', expiresAt: 0 }),
-    }
+  test('its git store and snapshot source are what the engine and sandbox read', () => {
+    const store = gitRemoteStore({
+      movesBranches: false,
+      git: {
+        root: '/tmp',
+        git: async () => ({ exitCode: 1, stdout: new Uint8Array(), stderr: '' }),
+      },
+      remote: async () => ({
+        url: 'https://git.example.test/r.git',
+        headers: {},
+        expiresAt: 0,
+        writableRefs: [],
+      }),
+    })
 
     const snapshots: RepoSnapshotSource = {
       snapshot: async () => ({ baseSha: 'a'.repeat(40), files: [], skipped: 0 }),
     }
 
-    const { env, ports } = resolveHost({ env: fakeEnv(), ports: { codeStorage, snapshots } })
+    const { env, ports } = resolveHost({ env: fakeEnv(), ports: { store, snapshots } })
 
-    expect(ports.codeStorage).toBe(codeStorage)
+    expect(ports.store).toBe(store)
     expect(ports.snapshots).toBe(snapshots)
-    expect(env.CODE_STORAGE).toBe(codeStorage)
+    expect(env.STORE).toBe(store)
     expect(env.SNAPSHOT_SOURCE).toBe(snapshots)
   })
 

@@ -19,12 +19,43 @@ export {
   type RepoTokenRequest,
 } from '@shuttle/git/access'
 export {
-  keyCodeStorageAccess,
-  type CodeStorageAccess,
-  type CodeStoragePurpose,
+  mayWrite,
+  NoStoreError,
+  type ScratchStores,
+  type StoreAccess,
+  type StoreCommit,
+  type StoreDiffFile,
+  type StorePublished,
+  type StorePublishRequest,
+  type StorePurpose,
+  type StoreReader,
+  type StoreRemote,
+  type StoreRemoteRequest,
+  type StoreTreeEntry,
+} from '@shuttle/git/store/port'
+export {
+  defaultSessionRefs,
+  gitRemoteStore,
+  type GitRemoteStoreOptions,
+} from '@shuttle/git/store/git-remote'
+export type { GitRunner, GitRunResult } from '@shuttle/git/store/git-runner'
+export { basicAuthHeaders, gitAuthEnv, type GitCredential } from '@shuttle/git/git-auth'
+export {
+  codeStorageStore,
+  keyCodeStorageStore,
+  keyCodeStorageTokens,
+  type CodeStorageStoreOptions,
   type CodeStorageToken,
-  type CodeStorageTokenRequest,
-} from '@shuttle/git/codestorage/access'
+  type CodeStorageTokens,
+} from '@shuttle/git/codestorage/store'
+export {
+  CheckoutError,
+  checkoutRepos,
+  type CheckedOut,
+  type CheckoutOptions,
+  type CheckoutRepo,
+} from '@shuttle/sandbox/checkout'
+export { sandboxGitRunner } from '@shuttle/sandbox/git-runner'
 export {
   defaultSnapshotSource,
   type RepoSnapshot,
@@ -132,10 +163,8 @@ export {
   type ChangeStackInput,
   type GithubPullDetails,
   type NativeChangeStack,
+  type ChangeCommitted,
   type OpenedChange,
-  type StoreChangeClient,
-  type StoreChangeHostOptions,
-  type StoreCommitFile,
 } from './session/change-host'
 
 export { noPeople, type PeoplePort } from './ports/people'

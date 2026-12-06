@@ -1,8 +1,9 @@
-import { storeClient, storeToken, codeStorageAccessOf } from '@shuttle/git/codestorage/access'
 import { fetchRepoTarball, resolveRefSha } from '@shuttle/git/github/client'
 import type { RepoRef } from '@shuttle/git/repo-ref'
+import type { StoreReader } from '@shuttle/git/store/port'
 
 import type { SandboxEnv } from './env'
+import { storeOf } from './stores'
 import { isBinary, MAX_FILE_BYTES, MAX_REPO_BYTES, parseTarCounted, stripTarRoot } from './tar'
 
 /**
@@ -32,103 +33,41 @@ export interface RepoSnapshotSource {
   snapshot(request: RepoSnapshotRequest): Promise<RepoSnapshot>
 }
 
-/** The part of the Code Storage client a store snapshot reads with. The SDK's `Pierre` satisfies it. */
-export interface SnapshotStoreClient {
-  readonly repos: {
-    readonly branches: {
-      get(params: {
-        repo_name: string
-        name: string
-        ephemeral: boolean
-      }): PromiseLike<{ branch: { head_sha: string } }>
-    }
-    readonly files: {
-      list(params: {
-        repo_name: string
-        ref: string
-        recursive: boolean
-        limit: number
-        cursor: string | undefined
-      }): PromiseLike<{
-        readonly data: readonly { readonly path: string; readonly type: string }[]
-        readonly next_cursor: string | undefined
-      }>
-      get(params: {
-        repo_name: string
-        ref: string
-        ephemeral: boolean
-        path: string
-      }): PromiseLike<Response>
-    }
-  }
-}
-
-/** Paths a store page lists at once. */
-const STORE_PAGE = 1000
-
 /** Why a commit could not be read. */
 export function noCommit(repo: RepoRef, sha: string): Error {
   return new Error(`${repo.label} has no commit ${sha}`)
 }
 
-/**
- * Every text file of a store repository at `sha`, or at its default branch's head, following the
- * listing's `next_cursor` until it is absent.
- */
+/** Symbolic links are not read as files. */
+const SYMLINK = '120000'
+
+/** Every text file of a store repository at `sha`, or at its default branch's head. */
 export async function storeSnapshot(
-  client: SnapshotStoreClient,
-  repoName: string,
+  reader: StoreReader,
   request: RepoSnapshotRequest,
 ): Promise<RepoSnapshot> {
   const { repo, sha } = request
+  const baseSha = sha ?? (await reader.head(`refs/heads/${repo.defaultBranch}`))
 
-  const baseSha =
-    sha ??
-    (
-      await client.repos.branches.get({
-        repo_name: repoName,
-        name: repo.defaultBranch,
-        ephemeral: false,
-      })
-    ).branch.head_sha
+  if (baseSha === null) {
+    throw new Error(`${repo.label} has no branch ${repo.defaultBranch}`)
+  }
 
-  const paths: string[] = []
-  let cursor: string | undefined
+  const tree = await reader.tree(baseSha)
 
-  for (;;) {
-    const page = await client.repos.files
-      .list({ repo_name: repoName, ref: baseSha, recursive: true, limit: STORE_PAGE, cursor })
-      .then(
-        (listed) => listed,
-        (cause: unknown) => {
-          throw sha === null ? cause : noCommit(repo, sha)
-        },
-      )
-
-    paths.push(...page.data.filter((entry) => entry.type === 'blob').map((entry) => entry.path))
-
-    if (page.next_cursor === undefined || page.next_cursor === '') {
-      break
-    }
-
-    cursor = page.next_cursor
+  if (tree === null) {
+    throw noCommit(repo, baseSha)
   }
 
   const files: { path: string; text: string }[] = []
   let skipped = 0
   let total = 0
 
-  for (const path of paths) {
-    const response = await client.repos.files.get({
-      repo_name: repoName,
-      ref: baseSha,
-      ephemeral: false,
-      path,
-    })
-
-    const bytes = new Uint8Array(await response.arrayBuffer())
+  for (const entry of tree) {
+    const bytes = entry.mode === SYMLINK ? null : await reader.file(baseSha, entry.path)
 
     if (
+      bytes === null ||
       bytes.byteLength > MAX_FILE_BYTES ||
       isBinary(bytes) ||
       total + bytes.byteLength > MAX_REPO_BYTES
@@ -138,7 +77,7 @@ export async function storeSnapshot(
     }
 
     total += bytes.byteLength
-    files.push({ path, text: new TextDecoder().decode(bytes) })
+    files.push({ path: entry.path, text: new TextDecoder().decode(bytes) })
   }
 
   return { baseSha, files, skipped }
@@ -184,8 +123,7 @@ const DEMO_SNAPSHOT: RepoSnapshot = {
 
 /**
  * GitHub: the tarball at `sha` (or the default branch's head) through GIT_ACCESS.repoToken(read).
- * store: the store's files at `sha` (or the default branch) through CODE_STORAGE (read), following
- * `next_cursor` until it is absent. demo: the seeded README. A `sha` that cannot be read fails with
+ * store: the store's files at `sha` (or the default branch) through the store's reader. demo: the seeded README. A `sha` that cannot be read fails with
  * "<label> has no commit <sha>".
  */
 export function defaultSnapshotSource(env: SandboxEnv): RepoSnapshotSource {
@@ -196,21 +134,15 @@ export function defaultSnapshotSource(env: SandboxEnv): RepoSnapshotSource {
           return githubSnapshot(env, request)
 
         case 'store': {
-          const access = codeStorageAccessOf(env)
+          const store = storeOf(env)
 
-          if (access === null) {
-            throw new Error(
-              `${request.repo.label} is kept in Code Storage, which is not configured`,
-            )
+          if (store === null) {
+            throw new Error(`${request.repo.label} is kept in a git store, and none is configured`)
           }
 
-          const answer = await storeToken(access, {
-            runId: request.runId,
-            repo: request.repo,
-            purpose: 'read',
-          })
+          const reader = await store.reader({ runId: request.runId, repo: request.repo })
 
-          return storeSnapshot(storeClient(answer), answer.repoName, request)
+          return storeSnapshot(reader, request)
         }
 
         case 'demo':

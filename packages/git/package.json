@@ -2,7 +2,7 @@
   "name": "@shuttle/git",
   "version": "0.0.1",
   "private": true,
-  "description": "Git and GitHub access for Shuttle: GitHub App tokens, pull requests, Git data, webhooks, and Code Storage",
+  "description": "Git and GitHub access for Shuttle: GitHub App tokens, pull requests, Git data, webhooks, and git stores (any smart-HTTP remote, or Code Storage)",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

@@ -49,7 +49,7 @@ export interface HeadlessSessionRequest {
   readonly brief: string
   /**
    * 1..20, decoded with `decodeRepoRefs`: the repositories the session works in, as the host
-   * names them. Shuttle reaches each through the host's ports (`git`, `codeStorage`,
+   * names them. Shuttle reaches each through the host's ports (`git`, `store`,
    * `snapshots`), never by a name or a token it derives itself.
    */
   readonly repositories: readonly RepoRef[]

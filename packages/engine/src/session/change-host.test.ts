@@ -1,13 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { RepoRef } from '@shuttle/core/repo-ref'
+import { codeStorageStore } from '@shuttle/git/codestorage/store'
+import { codeStorageFake } from '@shuttle/git/codestorage/testing/fake'
 
 import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
 import { changeHostFor, storeChangeHost } from './change-host'
-import { storeFake } from './testing/store-fake'
-
-const BASE = 'b'.repeat(40)
 
 const site: RepoRef = {
   id: 'r9',
@@ -20,14 +19,23 @@ const site: RepoRef = {
   hostRef: null,
 }
 
-function setup(baseTree: Readonly<Record<string, string>>, pageSize?: number) {
-  const store = storeFake({ baseSha: BASE, baseTree, pageSize })
+/** A change host over a Code Storage fake; `movesBranches` false stands for a store that never moves one. */
+function setup(
+  baseTree: Readonly<Record<string, string>>,
+  pageSize?: number,
+  movesBranches = true,
+) {
+  const store = codeStorageFake({ repoName: 'acme/site', baseTree, pageSize })
+  const access = codeStorageStore(store.tokens, { connect: () => store.client })
+  const host = storeChangeHost({ ...access, movesBranches })
 
-  const host = storeChangeHost(fakeEnv({ CODE_STORAGE: store.access }), {
-    connect: () => store.client,
-  })
+  return { store, host, BASE: store.baseSha }
+}
 
-  return { store, host }
+function codeStorageFakeStore() {
+  const fake = codeStorageFake({ repoName: 'acme/site', baseTree: {} })
+
+  return { fake, store: codeStorageStore(fake.tokens, { connect: () => fake.client }) }
 }
 
 const commit = (
@@ -49,7 +57,7 @@ const commit = (
 
 describe('the store change host', () => {
   test('starts a new branch at the base, then commits on it, moving no other ref', async () => {
-    const { store, host } = setup({ 'README.md': 'base\n' })
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' })
 
     const made = await host.commit(
       commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a\n' }]),
@@ -66,18 +74,19 @@ describe('the store change host', () => {
     expect(store.branches.get('main')).toBe(BASE)
   })
 
-  test('asks for a publish token for that one branch, with the run id', async () => {
-    const { store, host } = setup({ 'README.md': 'base\n' })
+  test('reads on read access, and publishes on access for that one branch, with the run id', async () => {
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' })
 
     await host.commit(commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a\n' }]))
 
-    expect(store.tokens).toEqual([
+    expect(store.asked).toEqual([
+      { runId: 'o-org1-session_1', repo: site, purpose: 'read' },
       { runId: 'o-org1-session_1', repo: site, purpose: 'publish', branch: 'changes/t1-s1-1' },
     ])
   })
 
   test("reads a branch that someone else started first: the store's plain 409 is not a failure", async () => {
-    const { store, host } = setup({ 'README.md': 'base\n' })
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' })
 
     store.raceNextCreate(() => store.setBranch('changes/t1-s1-1', BASE))
 
@@ -90,7 +99,7 @@ describe('the store change host', () => {
   })
 
   test('a re-published layer moves only its own branch back to its new base before committing', async () => {
-    const { store, host } = setup({ 'README.md': 'base\n' })
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' })
 
     const first = await host.commit(
       commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a\n' }]),
@@ -112,9 +121,46 @@ describe('the store change host', () => {
     expect(store.treeOf(second.sha)?.['a.txt']).toBe('a fixed\n')
   })
 
+  test('a store that never moves branches puts a re-published layer on a fresh branch', async () => {
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' }, undefined, false)
+
+    const first = await host.commit(
+      commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a\n' }]),
+    )
+
+    // Another layer already took the next name.
+    store.setBranch('changes/t1-s1-1-2', first.sha)
+
+    const second = await host.commit(
+      commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a fixed\n' }]),
+    )
+
+    expect(first.branch).toBe('changes/t1-s1-1')
+    expect(second.branch).toBe('changes/t1-s1-1-3')
+    expect(store.branches.get('changes/t1-s1-1')).toBe(first.sha)
+    expect(store.branches.get('changes/t1-s1-1-3')).toBe(second.sha)
+    expect(store.parentOf(second.sha)).toBe(BASE)
+    expect(store.calls.some((call) => call.includes('(force)'))).toBe(false)
+  })
+
+  test('a store that never moves branches still commits on top of a branch that is at the base', async () => {
+    const { store, host, BASE } = setup({ 'README.md': 'base\n' }, undefined, false)
+
+    store.setBranch('changes/t1-s1-1', BASE)
+
+    const made = await host.commit(
+      commit('changes/t1-s1-1', BASE, [{ path: 'a.txt', content: 'a\n' }]),
+    )
+
+    expect(made.branch).toBe('changes/t1-s1-1')
+  })
+
   test('refuses a file under a path that is a file at the base, which the store would accept', async () => {
     // A small page, so the file in the way is found on a page after the first.
-    const { store, host } = setup({ 'README.md': 'base\n', docs: 'a file\n', 'z.txt': 'z\n' }, 1)
+    const { store, host, BASE } = setup(
+      { 'README.md': 'base\n', docs: 'a file\n', 'z.txt': 'z\n' },
+      1,
+    )
 
     const refused = await host
       .commit(commit('changes/t1-s1-1', BASE, [{ path: 'docs/guide.md', content: 'guide\n' }]))
@@ -129,7 +175,7 @@ describe('the store change host', () => {
   })
 
   test('allows a file under a path whose file the same change deletes', async () => {
-    const { store, host } = setup({ 'README.md': 'base\n', docs: 'a file\n' })
+    const { store, host, BASE } = setup({ 'README.md': 'base\n', docs: 'a file\n' })
 
     const made = await host.commit(
       commit('changes/t1-s1-1', BASE, [
@@ -163,10 +209,17 @@ describe('the store change host', () => {
 
 describe('changeHostFor', () => {
   test('is GitHub for a GitHub repository and the store for one that lives there', () => {
-    const env = fakeEnv()
+    const { store } = codeStorageFakeStore()
+    const env = fakeEnv({ STORE: store })
 
     expect('stack' in changeHostFor(env, githubRepo('acme', 'shop'))).toBe(true)
     expect('stack' in changeHostFor(env, site)).toBe(false)
+  })
+
+  test('refuses a store repository when there is no store', () => {
+    expect(() => changeHostFor(fakeEnv(), site)).toThrow(
+      'Site has no git store to keep its work in',
+    )
   })
 
   test('refuses the demo repository', () => {
