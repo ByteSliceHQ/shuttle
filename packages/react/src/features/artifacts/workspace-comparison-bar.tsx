@@ -14,11 +14,12 @@ import {
   TriangleAlert,
   Undo2,
 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import { parseComparison, type SandboxWorkspace } from '@shuttle/api'
 
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
+import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { ScrollArea } from '../../components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
@@ -399,8 +400,9 @@ export function RepoTabs({
   )
 }
 
-/** One choice in the comparison picker. */
+/** One choice in the comparison picker: a radio of the picker's group, named by its comparison. */
 function Choice({
+  value,
   icon,
   title,
   detail,
@@ -409,20 +411,21 @@ function Choice({
   disabled,
   onSelect,
 }: {
+  value: string
   icon: ReactNode
   title: ReactNode
   detail?: ReactNode
   aside?: ReactNode
   selected: boolean
   disabled?: boolean
+  /** Picking the one already chosen, which the group does not report as a change. */
   onSelect: () => void
 }) {
   return (
-    <button
-      type="button"
-      aria-current={selected ? 'true' : undefined}
+    <RadioGroupItem
+      value={value}
       disabled={disabled}
-      onClick={onSelect}
+      onClick={selected ? onSelect : undefined}
       className="hover:bg-accent focus-visible:bg-accent grid w-full grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left outline-none disabled:pointer-events-none disabled:opacity-45"
     >
       <span className="text-muted-foreground flex [&_svg]:size-3.5">
@@ -435,7 +438,7 @@ function Choice({
           {detail}
         </span>
       ) : null}
-    </button>
+    </RadioGroupItem>
   )
 }
 
@@ -461,6 +464,7 @@ function BranchChoices({
 }) {
   const api = useApi()
   const [query, setQuery] = useState('')
+  const listRef = useRef<HTMLDivElement>(null)
 
   const { data, isPending, error } = useQuery(
     api.sandbox.branches.queryOptions({ input: { id: runId, repo: repo.name }, staleTime: 30_000 }),
@@ -484,12 +488,20 @@ function BranchChoices({
         id="workspace-compare-branch"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
+        // The field is a tab stop of its own among the choices; Down steps into what it found.
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            listRef.current?.querySelector<HTMLElement>('[role="radio"]:not(:disabled)')?.focus()
+          }
+        }}
+        aria-label={`Find a branch in ${repoLabel(repo)}`}
         placeholder={`Find a branch in ${repoLabel(repo)}…`}
         autoComplete="off"
         spellCheck={false}
         className="bg-background focus-visible:ring-ring/50 mx-1 mt-0.5 mb-1 h-7 w-[calc(100%-8px)] rounded-md border px-2 text-[12px] outline-none focus-visible:ring-2"
       />
-      <div className="max-h-48 overflow-y-auto">
+      <div ref={listRef} className="max-h-48 overflow-y-auto">
         {isPending ? (
           <p className="text-muted-foreground px-2 py-1.5 text-[11.5px]">Reading branches…</p>
         ) : error ? (
@@ -498,6 +510,7 @@ function BranchChoices({
         {branches.map((branch) => (
           <Choice
             key={branch.name}
+            value={`ref:${branch.name}`}
             icon={<GitBranch />}
             title={<RefName name={branch.name} className="font-mono text-[12px]" />}
             aside={
@@ -509,6 +522,7 @@ function BranchChoices({
         ))}
         {offerTyped ? (
           <Choice
+            value={`ref:${typed}`}
             icon={<GitBranch />}
             title={`Compare with ${typed}`}
             detail="Fetched from GitHub if the sandbox does not have it"
@@ -561,9 +575,18 @@ function ComparisonPicker({
         className="w-[min(380px,calc(100vw-24px))] p-1"
         aria-label="What to compare with"
       >
-        <div className="max-h-[min(520px,70vh)] overflow-y-auto">
+        {/* Picking acts at once and closes, so the arrows only move and Enter or Space picks. */}
+        <RadioGroup
+          activation="manual"
+          orientation="vertical"
+          aria-label="Comparison"
+          value={against}
+          onValueChange={pick}
+          className="max-h-[min(520px,70vh)] overflow-y-auto outline-none"
+        >
           <Heading>This session</Heading>
           <Choice
+            value={SESSION}
             icon={<CircleDot />}
             title="All changes in this session"
             detail={`Since it started from ${repo.defaultBranch}, committed or not`}
@@ -571,6 +594,7 @@ function ComparisonPicker({
             onSelect={() => pick(SESSION)}
           />
           <Choice
+            value="uncommitted"
             icon={<CircleDashed />}
             title="Uncommitted changes"
             detail="Since the last commit"
@@ -587,6 +611,7 @@ function ComparisonPicker({
                 return (
                   <Choice
                     key={run.pull.number}
+                    value={value}
                     icon={<GitPullRequest />}
                     title={`#${run.pull.number} ${run.pull.title}`}
                     detail={`${shortRef(run.pull.headRef)} into ${shortRef(run.pull.baseRef)}`}
@@ -604,6 +629,7 @@ function ComparisonPicker({
               {repo.commits.slice(0, 12).map((commit) => (
                 <Choice
                   key={commit.sha}
+                  value={`ref:${commit.sha}`}
                   icon={<GitCommitHorizontal />}
                   title={commit.subject !== '' ? commit.subject : shortSha(commit.sha)}
                   detail={shortSha(commit.sha)}
@@ -622,7 +648,7 @@ function ComparisonPicker({
               The sandbox is asleep. Send a message to wake it, then compare with any branch.
             </p>
           )}
-        </div>
+        </RadioGroup>
       </PopoverContent>
     </Popover>
   )
