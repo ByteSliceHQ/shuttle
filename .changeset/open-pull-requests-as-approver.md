@@ -9,3 +9,5 @@ Published commits are the App's again: Shuttle no longer sets the approver as a 
 Once published, the card says the agent proposed the pull request and who opened it ("Opened as @login" or "Opened as Shuttle"), from the new optional `openedBy` login on each pull request of `shuttle.pr.published`.
 
 A publish that failed has a "Try again" button on its card, which asks for a new publish card with the same title and description (`api.sessions.pullRequest`). The note shown to someone with no GitHub account connected links to the host's `github` destination.
+
+The pull request inbox shows every pull request's author, with the App named Shuttle, and marks one from a Shuttle session with an icon whose tooltip names the session; its lane is "From Shuttle", since such a pull request may be opened by a person.
