@@ -19,7 +19,7 @@ import type { SandboxEnv } from './env'
 import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
-import { isDemoRepo } from './names'
+import { isDemoRepo, sandboxIsPersonal } from './names'
 import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
@@ -316,6 +316,19 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { ok: true }
   }
 
+  /**
+   * Deletes the machine behind this sandbox and its disk, sign-ins included, and checks that it is
+   * gone. `destroyed` is false where the provider keeps its machines.
+   */
+  async destroy(): Promise<{ destroyed: boolean }> {
+    return { destroyed: (await this.machine.destroy?.()) ?? false }
+  }
+
+  /** The provider's own timer, such as stopping an idle machine. */
+  override async alarm(): Promise<void> {
+    await this.machine.alarm?.()
+  }
+
   /** The session's files and what it has changed, repository by repository. */
   async workspaceSummary(runId: string, repos: readonly SummaryRepo[]): Promise<WorkspaceSummary> {
     const result = await (
@@ -478,7 +491,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   /** Reads an agent's sign-in files so they can be stored and placed again in a new container. */
+  /**
+   * Reads sign-in files back out, for a sandbox that is not a person's. A person's own sandbox
+   * keeps its sign-ins on its disk, and they are never read out of it.
+   */
   async collectAgentFiles(paths: readonly string[]): Promise<{ files: Record<string, string> }> {
+    if (sandboxIsPersonal(this.ctx.id.name ?? '', this.hosted)) {
+      throw new Error('Sign-ins in a personal sandbox stay there; Shuttle does not read them')
+    }
+
     return { files: await collectAgentFiles(await this.agentContainer(), paths) }
   }
 

@@ -8,7 +8,7 @@ move between sandboxes, and so between providers, with its work intact.
 ```text
 session (LoomsRun DO)          decides which sandbox a turn runs in, and moves the work
   └─ SessionSandbox DO          one per sandbox; the same class for every provider
-       └─ SandboxProvider       memory | cloudflare | daytona | local
+       └─ SandboxProvider       memory | cloudflare | daytona | archil | local
             └─ SandboxHost      exec + files: all a workspace, agent run or stack op needs
 ```
 
@@ -19,6 +19,103 @@ session (LoomsRun DO)          decides which sandbox a turn runs in, and moves t
 - `session/handoff.ts` moves a session whenever the sandbox it should run in is not the one that
   holds its files. The work travels through Code Storage as git refs: the session's branches plus
   a snapshot commit of the uncommitted and untracked files. Ignored files are rebuilt on arrival.
+
+## Providers
+
+| Provider     | Selected by                    | Machine                                    | A person's own | Disk when stopped              | Idle stop                          | Output              | Previews                           |
+| ------------ | ------------------------------ | ------------------------------------------ | -------------- | ------------------------------ | ---------------------------------- | ------------------- | ---------------------------------- |
+| `memory`     | `SHUTTLE_WORKSPACE_MODE` unset | none: files in the Durable Object          | no             | kept in Durable Object storage | n/a                                | n/a                 | none                               |
+| `cloudflare` | `container` (or `cloudflare`)  | the Durable Object's own container         | no             | gone; work is rebuilt from git | the container's inactivity timeout | whole, at the end   | the container's ports, in process  |
+| `daytona`    | `daytona`                      | a Daytona sandbox                          | yes            | kept, sign-ins included        | Daytona's auto-stop, 30 minutes    | whole, at the end   | Daytona preview links with a token |
+| `archil`     | `archil`                       | a Firecracker microVM on Archil            | yes            | kept, sign-ins included        | Shuttle's own alarm, 30 minutes    | streamed as printed | private port tokens, never public  |
+| `local`      | the sandbox's name (`local:…`) | a person's own machine, through the runner | yes            | kept on the machine            | stopped when the runner stops      | whole, at the end   | one `exec` per request             |
+
+`SandboxHost.exec` takes `onOutput`, which every provider calls: Archil with each piece of output
+as the command prints it, the others once per stream when the command ends.
+
+## Archil
+
+`SHUTTLE_WORKSPACE_MODE=archil` runs the deployment's sandboxes on
+[Archil](https://docs.archil.com/compute/sandboxes/introduction): each is a Firecracker microVM
+whose root disk (the image plus a copy-on-write layer) survives a stop and a start. The host
+passes:
+
+| Setting             | What it is                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `ARCHIL_API_KEY`    | The API key. A secret.                                                                    |
+| `ARCHIL_REGION`     | `aws-us-east-1`, `aws-us-west-2` or `aws-eu-west-1`, the regions with sandboxes.          |
+| `ARCHIL_IMAGE`      | The image, by digest: `name@sha256:<digest>` or the id of an image built in Archil.       |
+| `ARCHIL_VCPUS`      | Optional; vCPUs for a person's sandbox. Default 2.                                        |
+| `ARCHIL_MEMORY_MIB` | Optional; memory for a person's sandbox in MiB. Default 4096.                             |
+| `ARCHIL_API_URL`    | Optional; the control plane's address in place of the region's.                           |
+| `ARCHIL_SANDBOXES`  | Optional; the host's machine for sandboxes that are not a person's (below). Not a string. |
+
+The image is built from `packages/sandbox/Dockerfile`, pushed to a registry Archil can pull from,
+and named by its digest (Archil images are amd64 only).
+
+**A person's sandbox** (`user:<org>:<user>`) is one per person per organization, named
+deterministically (`shuttle-user-<org>-<user>`, shortened with a hash past Archil's 63
+characters) and found by that name before anything is created. What it keeps and what it never
+does:
+
+- Its root disk keeps whatever the person signed in to. Shuttle checks the sign-in with `test -s`
+  and nothing else: its host refuses to read the vendors' sign-in directories, and the sandbox
+  object refuses `collectAgentFiles`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are set to
+  `/root/.claude` and `/root/.codex` on the machine and on every command, so they stay on the
+  root disk.
+- No disk is mounted at, over or inside `/root`, `/home` or a vendor's config directory; the
+  client refuses such a mount for any sandbox.
+- Its egress policy is `{ default: "allow" }` with no rule at all: no transform, forward or drain
+  rule, so Archil has no reason to decrypt the vendors' sign-in and API traffic.
+- It is stopped after 30 minutes without a command, a terminal or a preview, by the sandbox
+  object's own alarm. Archil's idle timeout is turned off (`idle_ttl_seconds: 0`) because it
+  pauses, and a pause keeps a copy of memory. A stopped sandbox is started cold on next use,
+  which also discards any memory snapshot.
+- The client has no fork, pause, resume, public-port or network-policy call, and reads no disk
+  checkpoint back; a test holds it to that.
+- When its person disconnects an agent and no other agent is signed in there, it is stopped,
+  deleted with its disk, and read back as gone. Its work was saved to Code Storage at the end of
+  each turn.
+
+Previews reach a port through a port token the sandbox object mints and keeps (`X-Archil-Token`),
+behind Shuttle's own preview host; the port is never exposed publicly and the token never
+reaches the browser. The terminal is a process with a terminal over Archil's process protocol.
+
+**A sandbox a host runs on its own key** (any other name) gets the machine the host's
+`ARCHIL_SANDBOXES.sandboxFor(name)` returns: image, vCPUs, memory, an egress policy (required;
+there is no default), labels, mounts, and time limits with what happens when they run out. Size
+applies when the sandbox is created; Archil keeps it for the sandbox's life. With no
+`ARCHIL_SANDBOXES`, such a sandbox is refused by name.
+
+**The client** (`archil-client.ts`, `archil-process.ts`) is Shuttle's own and runs in a Worker or
+Durable Object: `fetch` for the control plane, and the standard outbound WebSocket for
+`archil.connect.v2`, with the connection token as a subprotocol and protobuf frames from
+`@archildata/api-types/process`. Archil's own `disk` package was tried first: in workerd its
+default build sees `process.versions.node` and loads `undici` for every control-plane request,
+and the first call fails with `No such module "undici"`. Shuttle's client was run in workerd
+(`wrangler dev`) against a local stand-in for Archil: a control-plane call, a process connection
+with the token as a subprotocol, a command's streamed output and its exit.
+
+Tests run against an in-memory Archil (`testing/archil-fake.ts`) built from Archil's API spec and
+its SDK's protocol scenarios. `archil.live.test.ts` runs against the real service when
+`ARCHIL_API_KEY` is set, and is skipped by name otherwise.
+
+**Not proven yet, without an Archil account:**
+
+- How long a sandbox takes to start, from nothing or from stopped. Archil publishes no figure.
+- Archil's documentation disagrees with itself on TLS: its firewall guide says plain allow rules
+  never decrypt, while its API spec says port 443 is terminated when domain rules are present.
+  A person's policy has no rules at all, which should keep it out of both readings; that has not
+  been checked with a certificate seen from inside a sandbox.
+- How long Archil keeps a stopped sandbox, and what its disk costs while stopped. Whether a
+  deleted sandbox's earlier stop checkpoints are purged, and when.
+- A sandbox kept busy for 24 hours is paused by Archil (the session limit), which Shuttle cannot
+  turn off.
+- Port tokens serve HTTP/1.1 only, so previews have no WebSockets (no hot reload).
+- Whether Archil's own error pages for a port with nothing listening can be told apart from an
+  app's own; they are passed through as they come.
+- The process protocol from inside a Durable Object rather than a Worker, and against Archil's
+  real runtime: flow control, a drain, and a reconnect after a sandbox moves host.
 
 ## Local sandboxes
 
@@ -102,7 +199,7 @@ first launch builds the sandbox image from `apps/worker/Dockerfile` if the machi
 `shuttle-sandbox:dev`.
 `SHUTTLE_SANDBOX_CPUS` and `SHUTTLE_SANDBOX_MEMORY_MB` cap what a new sandbox may use. Moving
 needs Code Storage (`PIERRE_ORG`, `PIERRE_PRIVATE_KEY`) and a cloud provider with a machine
-behind it (`container` or `daytona`, not `memory`).
+behind it (`container`, `daytona` or `archil`, not `memory`).
 
 The runner on its own: `SHUTTLE_URL=… SHUTTLE_RUNNER_TOKEN=… bun apps/runner/src/main.ts`, or
 the single binary from `bun run --cwd apps/runner build`. `--remove` deletes the machine's

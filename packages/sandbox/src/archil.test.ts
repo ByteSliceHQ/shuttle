@@ -1,0 +1,593 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import {
+  archilImage,
+  archilSandboxName,
+  checkMounts,
+  deleteArchilSandbox,
+  ensureArchilSandbox,
+  hostSandboxRequest,
+  isSignInPath,
+  personalEgress,
+  personalSandboxRequest,
+  PINNED_CONFIG_ENV,
+  type ArchilSandboxSpec,
+} from './archil'
+import { ArchilClient } from './archil-client'
+import { archilHost } from './archil-host'
+import { providerIdForSandbox, sandboxesArePersonal, sandboxIsPersonal } from './names'
+import { ARCHIL_IDLE_MS, ArchilMachine, type AlarmStorage } from './providers/archil'
+import { failureOf } from './test-failure'
+import { FakeArchil } from './testing/archil-fake'
+import { fakeEnv } from './testing/fake-env'
+
+const DIGEST = `registry.example.com/shuttle-sandbox@sha256:${'a'.repeat(64)}`
+const PERSON = 'user:org_1:user_1'
+
+const env = fakeEnv({
+  SHUTTLE_WORKSPACE_MODE: 'archil',
+  ARCHIL_API_KEY: 'archil-test-key',
+  ARCHIL_REGION: 'aws-us-east-1',
+  ARCHIL_IMAGE: DIGEST,
+})
+
+const decoder = new TextDecoder()
+
+/** A Durable Object's alarm, kept in memory. */
+function alarms(): AlarmStorage & { at: number | null } {
+  const storage: AlarmStorage & { at: number | null } = {
+    at: null,
+    async setAlarm(time: number) {
+      storage.at = time
+    },
+    async deleteAlarm() {
+      storage.at = null
+    },
+  }
+
+  return storage
+}
+
+/** Calls Shuttle must never make to Archil. */
+function forbiddenCalls(fake: FakeArchil) {
+  return fake.calls.filter((call) => {
+    const path = call.path.split('?')[0] ?? ''
+
+    return (
+      path.endsWith('/fork') ||
+      path.endsWith('/pause') ||
+      path.endsWith('/resume') ||
+      path.endsWith('/network') ||
+      path.includes('/ports') ||
+      (call.body?.includes('checkpoint') ?? false)
+    )
+  })
+}
+
+/** A mount at `path`, checked. */
+function mountAt(path: string) {
+  return () => checkMounts([{ diskId: 'dsk-0123456789abcdef', path }])
+}
+
+async function running() {
+  const fake = new FakeArchil()
+  const client = fake.client()
+  const sandbox = await ensureArchilSandbox(client, personalSandboxRequest(env, PERSON), 1)
+
+  return { fake, client, sandbox, processes: client.processes(sandbox.id) }
+}
+
+async function hostFor(personal: boolean) {
+  const fake = new FakeArchil()
+  const client = fake.client()
+  const sandbox = await ensureArchilSandbox(client, personalSandboxRequest(env, PERSON), 1)
+  const disk = fake.sandboxes.get(sandbox.id)?.disk ?? ''
+
+  return { fake, disk, host: archilHost(client.processes(sandbox.id), { personal }) }
+}
+
+function machine(fake: FakeArchil, storage = alarms(), name = PERSON, settings = env) {
+  return new ArchilMachine(storage, settings, name, () => fake.client())
+}
+
+describe('names and settings', () => {
+  test('archil is the provider for the deployment, and per person', () => {
+    expect(providerIdForSandbox(PERSON, env)).toBe('archil')
+    expect(sandboxesArePersonal(env)).toBe(true)
+    expect(sandboxIsPersonal(PERSON, env)).toBe(true)
+    // A sandbox the host runs on its own key.
+    expect(sandboxIsPersonal('run:abc', env)).toBe(false)
+  })
+
+  test('sandbox names are deterministic and fit Archil', () => {
+    const long = `user:org_01jzzzzzzzzzzzzzzzzzzzzzzz:user_01jzzzzzzzzzzzzzzzzzzzzzzz`
+    const name = archilSandboxName(long)
+
+    expect(name).toBe(archilSandboxName(long))
+    expect(name.length).toBeLessThanOrEqual(63)
+    expect(name).toMatch(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/)
+    expect(archilSandboxName(`${long}x`)).not.toBe(name)
+    expect(archilSandboxName(PERSON)).toBe('shuttle-user-org-1-user-1')
+  })
+
+  test('the image must be given by digest', () => {
+    expect(archilImage(DIGEST)).toEqual({ kind: 'reference', reference: DIGEST })
+    expect(archilImage('b'.repeat(64))).toEqual({ kind: 'built', imageId: 'b'.repeat(64) })
+    expect(() => archilImage('node:24-bookworm')).toThrow('by digest')
+    expect(() => archilImage(undefined)).toThrow('ARCHIL_IMAGE is not set')
+  })
+
+  test("a person's sandbox: allow-all egress with no rules, no idle pause, nothing mounted", () => {
+    const request = personalSandboxRequest(env, PERSON)
+
+    expect(request.egress).toEqual({ default: 'allow' })
+    expect(personalEgress()).toEqual({ default: 'allow' })
+    expect(request.egress.allow).toBeUndefined()
+    expect(request.egress.deny).toBeUndefined()
+    expect(request.egress.drain_on_pause).toBeUndefined()
+    expect(request.idleTtlSeconds).toBe(0)
+    expect(request.mounts).toEqual([])
+    expect(request.env).toEqual({ CLAUDE_CONFIG_DIR: '/root/.claude', CODEX_HOME: '/root/.codex' })
+    expect(request.labels).toMatchObject({ app: 'shuttle', kind: 'personal' })
+  })
+
+  test('mounts over a home or a sign-in directory are refused', () => {
+    for (const path of [
+      '/',
+      '/root',
+      '/root/.claude',
+      '/root/.codex/x',
+      '/root/.config',
+      '/home',
+      '/home/ada',
+    ]) {
+      expect(mountAt(path)).toThrow('where sign-ins live')
+    }
+
+    expect(mountAt('/mnt/data')).not.toThrow()
+    expect(mountAt('/workspace/data')).not.toThrow()
+  })
+
+  test('the sign-in paths are known', () => {
+    expect(isSignInPath('/root/.claude/.credentials.json')).toBe(true)
+    expect(isSignInPath('/root/.codex/auth.json')).toBe(true)
+    expect(isSignInPath('/root/.config/cursor/auth.json')).toBe(true)
+    expect(isSignInPath('/workspace/repo/README.md')).toBe(false)
+  })
+
+  test('a host sandbox has no default egress: the policy is required', () => {
+    const spec: ArchilSandboxSpec = {
+      image: { kind: 'reference', reference: DIGEST },
+      vcpuCount: 4,
+      memoryMib: 8192,
+      egress: { default: 'deny', allow: ['api.example.com'] },
+      labels: { owner: 'host' },
+      maxTtlSeconds: 3600,
+      idleTtlSeconds: 600,
+      onTimeout: 'delete',
+    }
+
+    // @ts-expect-error a spec without an egress policy does not type-check
+    const missing: ArchilSandboxSpec = { ...spec, egress: undefined }
+
+    expect(missing.image).toEqual(spec.image)
+
+    const request = hostSandboxRequest(spec, 'run:abc')
+
+    expect(request.egress).toEqual({ default: 'deny', allow: ['api.example.com'] })
+    expect(request.labels).toMatchObject({ owner: 'host', app: 'shuttle', kind: 'hosted' })
+
+    expect(() =>
+      hostSandboxRequest(
+        { ...spec, mounts: [{ diskId: 'dsk-0123456789abcdef', path: '/root/.claude' }] },
+        'run:abc',
+      ),
+    ).toThrow('where sign-ins live')
+  })
+})
+
+describe('client', () => {
+  test('creates a sandbox once and finds it by name after', async () => {
+    const fake = new FakeArchil()
+    const client = fake.client()
+    const request = personalSandboxRequest(env, PERSON)
+    const first = await ensureArchilSandbox(client, request, 1)
+    const second = await ensureArchilSandbox(client, request, 1)
+
+    expect(second.id).toBe(first.id)
+    expect(fake.sandboxes.size).toBe(1)
+
+    const sent = fake.callsTo('/api/sandboxes').find((call) => call.method === 'POST')
+
+    expect(JSON.parse(sent?.body ?? '{}')).toMatchObject({
+      name: 'shuttle-user-org-1-user-1',
+      base_image: DIGEST,
+      network: { egress: { default: 'allow' } },
+      idle_ttl_seconds: 0,
+      mounts: [],
+      ports: [],
+      enable_service_ingress: false,
+      env: PINNED_CONFIG_ENV,
+    })
+  })
+
+  test('a name already taken returns the sandbox that has it', async () => {
+    const fake = new FakeArchil()
+    const client = fake.client()
+    const request = personalSandboxRequest(env, PERSON)
+    const first = await client.createSandbox(request)
+    const again = await client.createSandbox(request)
+
+    expect(again.id).toBe(first.id)
+  })
+
+  test('a stopped sandbox is started cold; its checkpoint is never read back', async () => {
+    const fake = new FakeArchil()
+    const client = fake.client()
+    const request = personalSandboxRequest(env, PERSON)
+    const sandbox = await ensureArchilSandbox(client, request, 1)
+    const stopped = await client.stopSandbox(sandbox.id)
+
+    expect(stopped.status).toBe('stopped')
+    expect(Object.keys(stopped)).not.toContain('checkpoint')
+    // Archil keeps one; Shuttle's view of the sandbox does not carry it.
+    expect(fake.sandboxes.get(sandbox.id)?.checkpoint).not.toBeNull()
+
+    const started = await ensureArchilSandbox(client, request, 1)
+
+    expect(started.status).toBe('running')
+    expect(fake.sandboxes.get(sandbox.id)?.starts).toBe(2)
+    expect(forbiddenCalls(fake)).toEqual([])
+  })
+
+  test('the client has no fork, pause, resume, public port or network call', () => {
+    const methods = Object.getOwnPropertyNames(ArchilClient.prototype).join(' ').toLowerCase()
+
+    for (const word of ['fork', 'pause', 'resume', 'expose', 'network', 'checkpoint']) {
+      expect(methods).not.toContain(word)
+    }
+  })
+
+  test('delete stops first, deletes, and reads the sandbox back as gone', async () => {
+    const fake = new FakeArchil()
+    const client = fake.client()
+    const request = personalSandboxRequest(env, PERSON)
+    const sandbox = await ensureArchilSandbox(client, request, 1)
+
+    await deleteArchilSandbox(client, request.name)
+
+    expect(await client.getSandbox(sandbox.id)).toBeNull()
+    expect(await client.findSandbox(request.name)).toBeNull()
+    expect(fake.callsTo('/stop')).toHaveLength(1)
+  })
+})
+
+describe('process protocol', () => {
+  test('output streams in order while the process runs, then it exits', async () => {
+    const { processes } = await running()
+    const seen: string[] = []
+    let exited = false
+
+    const process = await processes.run('printf one; sleep 0.2; printf two >&2; exit 3', {
+      onOutput: (chunk) =>
+        seen.push(`${chunk.stream}:${decoder.decode(chunk.data)}@${String(exited)}`),
+    })
+
+    const exit = await process.wait()
+
+    exited = true
+
+    expect(exit).toMatchObject({ status: 'completed', exitCode: 3 })
+    expect(seen).toEqual(['stdout:one@false', 'stderr:two@false'])
+    expect(process.cursor()).toBe(6)
+  })
+
+  test('stdin reaches the process, and end of input ends it', async () => {
+    const { processes } = await running()
+    const out: Uint8Array[] = []
+    const process = await processes.run('cat', { onOutput: (chunk) => out.push(chunk.data) })
+
+    await process.write(new TextEncoder().encode('hello '))
+    await process.write(new TextEncoder().encode('there'))
+    await process.closeStdin()
+    await process.wait()
+
+    expect(out.map((part) => decoder.decode(part)).join('')).toBe('hello there')
+  })
+
+  test('large output flows through the window without loss', async () => {
+    const { processes } = await running()
+    let total = 0
+
+    const process = await processes.run('head -c 1500000 /dev/zero', {
+      onOutput: (chunk) => {
+        total += chunk.data.length
+      },
+    })
+
+    await process.wait()
+
+    expect(total).toBe(1_500_000)
+  })
+
+  test('a process can be followed again from an offset with nothing repeated', async () => {
+    const { processes, fake } = await running()
+    const first: string[] = []
+
+    const process = await processes.run('printf abc', {
+      onOutput: (c) => first.push(decoder.decode(c.data)),
+    })
+
+    await process.wait()
+
+    const again: string[] = []
+
+    const attached = await processes.attach(process.id, {
+      offset: 1,
+      onOutput: (c) => again.push(decoder.decode(c.data)),
+    })
+
+    const exit = await attached.wait()
+
+    expect(first.join('')).toBe('abc')
+    expect(again.join('')).toBe('bc')
+    expect(exit.cursor).toBe(3)
+    expect(decoder.decode(fake.outputOf(process.id))).toBe('abc')
+  })
+
+  test('a process that leaves a child holding its output is reported when it exits', async () => {
+    const { processes } = await running()
+    const process = await processes.run('sleep 2 & echo done')
+
+    expect(await process.wait()).toMatchObject({ status: 'completed', exitCode: 0 })
+  })
+
+  test('kill ends a running process and what it started', async () => {
+    const { processes } = await running()
+    const process = await processes.run('sleep 30 & wait')
+
+    await processes.kill(process.id)
+
+    expect((await process.wait()).status).toBe('cancelled')
+  })
+})
+
+describe('host', () => {
+  test('exec streams output to onOutput and returns it all', async () => {
+    const { host } = await hostFor(false)
+    const chunks: string[] = []
+
+    const process = await host.exec(['sh', '-c', 'printf out; printf err >&2'], {
+      onOutput: (chunk) => chunks.push(`${chunk.stream}:${decoder.decode(chunk.data)}`),
+    })
+
+    const output = await process.output()
+
+    expect(decoder.decode(output.stdout)).toBe('out')
+    expect(decoder.decode(output.stderr)).toBe('err')
+    expect(output.exitCode).toBe(0)
+    expect(chunks.toSorted()).toEqual(['stderr:err', 'stdout:out'])
+  })
+
+  test('stdin, files and directories work', async () => {
+    const { host, disk } = await hostFor(false)
+    const dir = join(disk, 'work/a/b')
+
+    await host.mkdir(dir)
+    await host.writeFile(join(dir, 'note.txt'), 'kept on the disk')
+
+    expect(await host.readFile(join(dir, 'note.txt'))).toBe('kept on the disk')
+
+    await host.writeBytes(join(dir, 'bytes'), new Uint8Array([0, 1, 2, 255]))
+
+    expect([...(await host.readBytes(join(dir, 'bytes')))]).toEqual([0, 1, 2, 255])
+    expect(readFileSync(join(dir, 'note.txt'), 'utf8')).toBe('kept on the disk')
+    expect(await failureOf(host.readFile(join(dir, 'missing')))).toContain('ENOENT')
+
+    const piped = await host.exec(['cat'], { stdin: new Blob(['piped']).stream() })
+
+    expect(decoder.decode((await piped.output()).stdout)).toBe('piped')
+  })
+
+  test("a person's host never reads a sign-in, and only checks that one is there", async () => {
+    const { host, disk } = await hostFor(true)
+
+    expect(await failureOf(host.readFile('/root/.claude/.credentials.json'))).toContain(
+      'does not read',
+    )
+
+    expect(await failureOf(host.readBytes('/root/.codex/auth.json'))).toContain('does not read')
+
+    expect(await failureOf(host.readFile('/root/.config/cursor/auth.json'))).toContain(
+      'does not read',
+    )
+
+    // The check Shuttle makes, in the fake's home folder.
+    mkdirSync(join(disk, 'home/.claude'), { recursive: true })
+    writeFileSync(join(disk, 'home/.claude/.credentials.json'), 'secret')
+
+    const check = await host.exec(['sh', '-c', 'test -s "$HOME"/.claude/.credentials.json'])
+
+    expect((await check.output()).exitCode).toBe(0)
+  })
+
+  test("a person's commands keep the vendors' config directories on the root disk", async () => {
+    const { host } = await hostFor(true)
+
+    const process = await host.exec(
+      ['sh', '-c', 'printf "%s %s" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"'],
+      {
+        env: { CLAUDE_CONFIG_DIR: '/mnt/disk/.claude', CODEX_HOME: '/mnt/disk/.codex' },
+      },
+    )
+
+    expect(decoder.decode((await process.output()).stdout)).toBe('/root/.claude /root/.codex')
+  })
+})
+
+describe('machine', () => {
+  test('one sandbox per person per organization', async () => {
+    const fake = new FakeArchil()
+
+    await (await machine(fake).host()).exec(['true'])
+    await (await machine(fake).host()).exec(['true'])
+    await (await machine(fake, alarms(), 'user:org_2:user_1').host()).exec(['true'])
+
+    expect([...fake.sandboxes.values()].map((s) => s.name).toSorted()).toEqual([
+      'shuttle-user-org-1-user-1',
+      'shuttle-user-org-2-user-1',
+    ])
+  })
+
+  test('stopped by its own idle timer, never paused, and started again on use', async () => {
+    const fake = new FakeArchil()
+    const storage = alarms()
+    const sandboxMachine = machine(fake, storage)
+    const host = await sandboxMachine.host()
+
+    await (await host.exec(['true'])).output()
+
+    expect(storage.at).toBeGreaterThan(Date.now() + ARCHIL_IDLE_MS - 120_000)
+
+    // Not idle yet: looked at again later.
+    await sandboxMachine.alarm()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(sandbox?.status).toBe('running')
+
+    // Idle for longer than the limit.
+    const realNow = Date.now
+    const later = realNow() + ARCHIL_IDLE_MS + 1000
+
+    Date.now = () => later
+
+    try {
+      await sandboxMachine.alarm()
+    } finally {
+      Date.now = realNow
+    }
+
+    expect(sandbox?.status).toBe('stopped')
+    expect(sandbox?.memorySnapshot).toBe(false)
+    expect(fake.callsTo('/stop')).toHaveLength(1)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    expect(sandbox?.status).toBe('running')
+    expect(forbiddenCalls(fake)).toEqual([])
+  })
+
+  test('previews go through a private port token, never a public port', async () => {
+    const seen: Request[] = []
+
+    const fake = new FakeArchil(async (_port, request) => {
+      seen.push(request)
+
+      return new Response('page')
+    })
+
+    const sandboxMachine = machine(fake)
+
+    const response = await sandboxMachine.preview(
+      new Request('https://preview.example.com/app?x=1', { headers: { cookie: 'a=b' } }),
+      3000,
+    )
+
+    expect(await response.text()).toBe('page')
+    expect(fake.portRequests[0]?.url).toContain('3000-')
+    expect(fake.portRequests[0]?.url).toEndWith('/app?x=1')
+    expect(seen[0]?.headers.get('x-archil-token')).toStartWith('port-')
+    expect(forbiddenCalls(fake)).toEqual([])
+  })
+
+  test('destroy deletes the sandbox and its disk, and it reads back as gone', async () => {
+    const fake = new FakeArchil()
+    const storage = alarms()
+    const sandboxMachine = machine(fake, storage)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(await sandboxMachine.destroy()).toBe(true)
+    expect(sandbox?.status).toBe('deleted')
+    expect(storage.at).toBeNull()
+    expect(await fake.client().getSandbox(sandbox?.id ?? '')).toBeNull()
+  })
+
+  test("a sandbox that is not a person's needs the host's choice of machine", async () => {
+    const fake = new FakeArchil()
+
+    expect(await failureOf(machine(fake, alarms(), 'run:abc').host())).toContain('ARCHIL_SANDBOXES')
+
+    const hosted = fakeEnv({
+      ...env,
+      ARCHIL_SANDBOXES: {
+        sandboxFor: (name) =>
+          name === 'run:abc'
+            ? {
+                image: { kind: 'built', imageId: 'c'.repeat(64) },
+                vcpuCount: 8,
+                memoryMib: 16_384,
+                egress: { default: 'deny' },
+                labels: { test: 'true' },
+                maxTtlSeconds: 600,
+                idleTtlSeconds: 300,
+                onTimeout: 'delete',
+              }
+            : null,
+      },
+    })
+
+    await (await (await machine(fake, alarms(), 'run:abc', hosted).host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(sandbox?.body).toMatchObject({
+      image_id: 'c'.repeat(64),
+      vcpu_count: 8,
+      mem_size_mib: 16_384,
+      network: { egress: { default: 'deny' } },
+      on_timeout: 'delete',
+      idle_ttl_seconds: 300,
+    })
+
+    expect(sandbox?.labels).toMatchObject({ test: 'true', kind: 'hosted' })
+  })
+})
+
+describe('source', () => {
+  const files = [
+    'archil.ts',
+    'archil-client.ts',
+    'archil-host.ts',
+    'archil-process.ts',
+    'providers/archil.ts',
+  ]
+
+  const dir = join(import.meta.dir)
+
+  test('no Archil module names a fork, pause or resume endpoint, or a sign-in file', () => {
+    for (const file of files) {
+      const source = readFileSync(join(dir, file), 'utf8')
+
+      for (const forbidden of [
+        "'/fork",
+        '/fork`',
+        '/pause`',
+        '/resume`',
+        '/ports/',
+        '.credentials.json',
+        'auth.json',
+        "'collect'",
+      ]) {
+        expect(`${file}: ${source.includes(forbidden) ? forbidden : 'clean'}`).toBe(
+          `${file}: clean`,
+        )
+      }
+    }
+  })
+})

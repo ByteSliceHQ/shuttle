@@ -228,9 +228,13 @@ try {
     // The engine's types name a Worker's bindings, which a host's own tsconfig supplies.
     '@cloudflare/workers-types',
     // What a host that runs the engine installs beside the package: its optional peers.
-    ...['ai', '@cloudflare/sandbox', '@daytona/sdk'].map(
-      (peer) => `${peer}@${published.peerDependencies?.[peer] ?? 'latest'}`,
-    ),
+    ...[
+      'ai',
+      '@cloudflare/sandbox',
+      '@daytona/sdk',
+      '@archildata/api-types',
+      '@bufbuild/protobuf',
+    ].map((peer) => `${peer}@${published.peerDependencies?.[peer] ?? 'latest'}`),
     // Looms takes any `effect` from the one we pin upwards. A host installs ours, as it has to
     // for the two to share one copy.
     ...(published.dependencies?.effect === undefined
@@ -258,6 +262,7 @@ try {
     '@swirls/shuttle/engine/workspace/module',
     '@swirls/shuttle/git/access',
     '@swirls/shuttle/sandbox/names',
+    '@swirls/shuttle/sandbox/archil-client',
     '@swirls/shuttle/sandbox/bridge/protocol',
     '@swirls/shuttle/runner-protocol',
   ]
