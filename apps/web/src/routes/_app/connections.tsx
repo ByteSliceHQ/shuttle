@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { host } from '@/host'
 import type { Connection, HarnessId } from '@shuttle/api'
 import { ConnectionsPanel, connectionsQuery } from '@shuttle/react'
-import { cn } from '@shuttle/react/ui'
+import { cn, RadioGroup, RadioGroupItem } from '@shuttle/react/ui'
 
 export const Route = createFileRoute('/_app/connections')({
   loader: ({ context }) =>
@@ -112,18 +112,26 @@ function ConnectionsPage() {
               New sessions start on this agent. You can switch any session from its message box.
             </p>
           </div>
-          <div role="radiogroup" aria-label="Default agent" className="flex flex-col gap-1.5">
+          <RadioGroup
+            aria-label="Default agent"
+            value={state.defaultHarness}
+            onValueChange={(next) => {
+              const picked = options.find((option) => option.harness === next)
+
+              if (picked) {
+                setDefault.mutate({ harness: picked.harness })
+              }
+            }}
+            className="flex flex-col gap-1.5"
+          >
             {options.map((option) => {
               const selected = state.defaultHarness === option.harness
 
               return (
-                <button
+                <RadioGroupItem
                   key={option.harness}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
+                  value={option.harness}
                   disabled={!option.enabled}
-                  onClick={() => setDefault.mutate({ harness: option.harness })}
                   className={cn(
                     'bg-card ease-snappy flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-150 outline-none',
                     'focus-visible:ring-ring/50 hover:bg-accent/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50',
@@ -137,10 +145,10 @@ function ConnectionsPage() {
                     <span className="text-muted-foreground block text-xs">{option.detail}</span>
                   </span>
                   {selected ? <Check className="text-foreground size-4 shrink-0" /> : null}
-                </button>
+                </RadioGroupItem>
               )
             })}
-          </div>
+          </RadioGroup>
           {setDefault.error ? (
             <p className="text-status-failed text-xs wrap-anywhere">{setDefault.error.message}</p>
           ) : null}

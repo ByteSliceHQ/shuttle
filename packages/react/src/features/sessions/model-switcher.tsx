@@ -26,6 +26,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
+import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { cn } from '../../lib/cn'
 import { useApi } from '../../shuttle'
 import {
@@ -205,42 +206,56 @@ export function ModelSwitcher({
         }}
       >
         {sections.length > 1 ? (
-          <div
-            role="tablist"
-            aria-label="Models for"
-            aria-orientation="vertical"
-            className="border-border flex w-36 shrink-0 flex-col gap-0.5 border-r p-1"
+          <Tabs
+            variant="plain"
+            orientation="vertical"
+            // Arrows walk the agents; Enter or Space opens one, which puts the caret in its search.
+            activationMode="manual"
+            value={section}
+            onValueChange={(next) => {
+              const entry = sections.find((candidate) => candidate === next)
+
+              if (entry !== undefined) {
+                setPicked(entry)
+                setQuery('')
+              }
+            }}
+            className="contents"
           >
-            {sections.map((entry) => (
-              <button
-                key={entry}
-                type="button"
-                role="tab"
-                aria-selected={entry === section}
-                onClick={() => {
-                  setPicked(entry)
-                  setQuery('')
-                }}
-                className={cn(
-                  'flex w-full cursor-default flex-col rounded-sm px-2 py-1.5 text-left outline-none select-none',
-                  entry === section
-                    ? 'bg-accent text-accent-foreground'
-                    : 'text-popover-foreground hover:bg-accent/50',
-                )}
-              >
-                <span className="text-xs font-medium">{sectionLabel(entry)}</span>
-                <span className="text-muted-foreground truncate text-[10px]">
-                  {sectionHint(entry)}
-                </span>
-                <span
-                  title={summary(entry)}
-                  className="text-muted-foreground/80 mt-0.5 truncate text-[10px]"
+            <TabsList
+              variant="plain"
+              aria-label="Models for"
+              // The menu would otherwise swallow Tab, which goes on to the search from here.
+              onKeyDown={(event) => {
+                if (event.key === 'Tab') {
+                  event.stopPropagation()
+                }
+              }}
+              className="border-border flex w-36 shrink-0 flex-col gap-0.5 border-r p-1"
+            >
+              {sections.map((entry) => (
+                <TabsTrigger
+                  key={entry}
+                  variant="plain"
+                  value={entry}
+                  // The models of the agent in front are the pane beside this list.
+                  aria-controls={undefined}
+                  className="text-popover-foreground hover:bg-accent/50 focus-visible:ring-ring/50 data-[state=active]:bg-accent data-[state=active]:text-accent-foreground flex w-full cursor-default flex-col rounded-sm px-2 py-1.5 text-left select-none focus-visible:ring-2"
                 >
-                  {summary(entry)}
-                </span>
-              </button>
-            ))}
-          </div>
+                  <span className="text-xs font-medium">{sectionLabel(entry)}</span>
+                  <span className="text-muted-foreground truncate text-[10px]">
+                    {sectionHint(entry)}
+                  </span>
+                  <span
+                    title={summary(entry)}
+                    className="text-muted-foreground/80 mt-0.5 truncate text-[10px]"
+                  >
+                    {summary(entry)}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         ) : null}
         {section === 'openrouter' ? (
           <OpenRouterPane
@@ -752,6 +767,7 @@ function OptionRow({
   return (
     <button
       type="button"
+      // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the list's search field walks these rows with the arrow keys (`ModelList`), so focus never rests on one
       role="menuitemradio"
       aria-checked={selected}
       data-active={active}

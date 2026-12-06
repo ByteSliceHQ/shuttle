@@ -45,6 +45,12 @@
       }
     },
     {
+      "files": ["packages/react/src/components/ui/**"],
+      "rules": {
+        "anti-slop/no-hand-built-composite-widgets": "off"
+      }
+    },
+    {
       "files": ["**/*.config.ts", "scripts/**/*.ts"],
       "rules": {
         "anti-slop/no-object-parameters": "off"
@@ -88,6 +94,7 @@
   "rules": {
     "anti-slop/no-chained-type-assertions": "error",
     "anti-slop/no-conditional-empty-object-spread": "error",
+    "anti-slop/no-hand-built-composite-widgets": "error",
     "anti-slop/no-known-value-widening": "error",
     "anti-slop/no-module-mocking": "error",
     "anti-slop/no-object-parameters": "error",

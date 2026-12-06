@@ -20,6 +20,9 @@ import { Button } from '../../components/ui/button'
 import { EmptyState, Kbd } from '../../components/ui/panel'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../components/ui/resizable'
 import { ScrollArea } from '../../components/ui/scroll-area'
+import { SegmentedControl } from '../../components/ui/segmented-control'
+import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { Tree, TreeItem } from '../../components/ui/tree'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { useWidthBucket } from '../../lib/use-width-bucket'
@@ -363,7 +366,8 @@ export function WorkspaceViewer({
           <span className="min-w-0 flex-1 truncate">Go to file…</span>
           <Kbd>{quickOpenShortcut()}</Kbd>
         </button>
-        <Segmented
+        <SegmentedControl
+          className="mr-1.5"
           label="Files to show"
           value={shown}
           onChange={(next) => {
@@ -388,7 +392,7 @@ export function WorkspaceViewer({
                   : 'Nothing differs in this comparison.'}
           </p>
         ) : (
-          <ul className="py-1.5 text-[12px]" role="tree" aria-label="Workspace files">
+          <Tree className="py-1.5 text-[12px]" aria-label="Workspace files">
             {roots.map((node) => (
               <TreeNode
                 key={node.path}
@@ -400,7 +404,7 @@ export function WorkspaceViewer({
                 onOpenFile={openFile}
               />
             ))}
-          </ul>
+          </Tree>
         )}
       </ScrollArea>
     </div>
@@ -549,48 +553,6 @@ export function WorkspaceViewer({
   )
 }
 
-/** A two- or three-way switch drawn as one control. */
-function Segmented<T extends string>({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string
-  value: T
-  onChange: (value: T) => void
-  options: readonly { readonly value: T; readonly label: string; readonly count?: number }[]
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={label}
-      className="mr-1.5 flex shrink-0 rounded-md border p-px"
-    >
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={option.value === value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'focus-visible:ring-ring/50 flex h-[18px] items-center gap-1 rounded-[5px] px-1.5 text-[11px] outline-none focus-visible:ring-2',
-            option.value === value
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {option.label}
-          {option.count !== undefined && option.count > 0 ? (
-            <span className="tabular-nums opacity-70">{option.count}</span>
-          ) : null}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 /** Says an agent left work outside the workspace, where nobody else can see it, and offers to move it in. */
 function StrayNotice({
   runId,
@@ -667,60 +629,68 @@ function OpenFileStrip({
   const names = open.paths.map((path) => path.split('/').pop() ?? path)
 
   return (
-    <div ref={stripRef} className="flex h-8 shrink-0 items-stretch border-b">
-      <ScrollArea
-        horizontal
-        vertical={false}
-        barClassName="h-1.5"
-        className="min-w-0 flex-1"
-        viewportClassName="[&>div]:flex! [&>div]:h-8 [&>div]:w-max [&>div]:items-stretch"
-      >
-        {open.paths.map((path, index) => {
-          const active = path === open.active
-          const name = names[index] ?? path
-          const twin = names.indexOf(name) !== names.lastIndexOf(name)
-          const folder = path.split('/').slice(-2, -1)[0]
+    <Tabs
+      ref={stripRef}
+      variant="plain"
+      value={open.active ?? ''}
+      onValueChange={onSelect}
+      className="flex h-8 shrink-0 items-stretch border-b"
+    >
+      <TabsList variant="plain" asChild>
+        <ScrollArea
+          horizontal
+          vertical={false}
+          barClassName="h-1.5"
+          className="min-w-0 flex-1"
+          viewportClassName="[&>div]:flex! [&>div]:h-8 [&>div]:w-max [&>div]:items-stretch"
+        >
+          {open.paths.map((path, index) => {
+            const active = path === open.active
+            const name = names[index] ?? path
+            const twin = names.indexOf(name) !== names.lastIndexOf(name)
+            const folder = path.split('/').slice(-2, -1)[0]
 
-          return (
-            <div
-              key={path}
-              data-path={path}
-              role="presentation"
-              className={cn(
-                'group flex shrink-0 items-center border-r text-[11.5px]',
-                active
-                  ? 'bg-accent/50 text-foreground'
-                  : 'text-muted-foreground hover:bg-accent/25',
-              )}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={active}
-                title={path}
-                onClick={() => onSelect(path)}
-                className="focus-visible:ring-ring/50 h-full max-w-48 truncate py-0 pr-1 pl-2.5 font-mono outline-none focus-visible:ring-2 focus-visible:ring-inset"
-              >
-                {name}
-                {twin && hasText(folder) ? (
-                  <span className="text-muted-foreground"> · {folder}</span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                aria-label={`Close ${name}`}
-                onClick={() => onClose(path)}
+            return (
+              <div
+                key={path}
+                data-path={path}
+                role="presentation"
                 className={cn(
-                  'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 mr-1 flex size-4 items-center justify-center rounded-sm outline-none focus-visible:opacity-100 focus-visible:ring-2',
-                  active ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
+                  'group flex shrink-0 items-center border-r text-[11.5px]',
+                  active
+                    ? 'bg-accent/50 text-foreground'
+                    : 'text-muted-foreground hover:bg-accent/25',
                 )}
               >
-                <X className="size-3" />
-              </button>
-            </div>
-          )
-        })}
-      </ScrollArea>
+                <TabsTrigger
+                  variant="plain"
+                  value={path}
+                  // The file in front is drawn by the viewer, not in a panel of this strip.
+                  aria-controls={undefined}
+                  title={path}
+                  className="focus-visible:ring-ring/50 h-full max-w-48 truncate py-0 pr-1 pl-2.5 font-mono focus-visible:ring-2 focus-visible:ring-inset"
+                >
+                  {name}
+                  {twin && hasText(folder) ? (
+                    <span className="text-muted-foreground"> · {folder}</span>
+                  ) : null}
+                </TabsTrigger>
+                <button
+                  type="button"
+                  aria-label={`Close ${name}`}
+                  onClick={() => onClose(path)}
+                  className={cn(
+                    'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 mr-1 flex size-4 items-center justify-center rounded-sm outline-none focus-visible:opacity-100 focus-visible:ring-2',
+                    active ? 'opacity-70' : 'opacity-0 group-hover:opacity-70',
+                  )}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            )
+          })}
+        </ScrollArea>
+      </TabsList>
       <button
         type="button"
         onClick={onToggleTree}
@@ -730,7 +700,7 @@ function OpenFileStrip({
       >
         <PanelRight className="size-3.5" />
       </button>
-    </div>
+    </Tabs>
   )
 }
 
@@ -758,73 +728,71 @@ function TreeNode({
     const active = node.path === activePath
 
     return (
-      <li role="treeitem" aria-selected={active}>
-        <button
-          type="button"
-          onClick={() => onOpenFile(node.path)}
-          className={cn(
-            rowClass,
-            active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
-          )}
-          // Files line up with the names of the folders beside them, past the folder chevron.
-          style={{ paddingLeft: 8 + depth * 12 + 14 }}
-          title={node.path}
-        >
-          <File className="size-3.5 shrink-0 opacity-60" />
-          <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
-            {node.name}
+      <TreeItem
+        level={depth + 1}
+        selected={active}
+        onActivate={() => onOpenFile(node.path)}
+        className={cn(
+          rowClass,
+          active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
+        )}
+        // Files line up with the names of the folders beside them, past the folder chevron.
+        style={{ paddingLeft: 8 + depth * 12 + 14 }}
+        title={node.path}
+      >
+        <File className="size-3.5 shrink-0 opacity-60" />
+        <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
+          {node.name}
+        </span>
+        {node.status !== undefined ? (
+          <span
+            className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
+            title={STATUS_LABEL[node.status]}
+          >
+            {node.status}
           </span>
-          {node.status !== undefined ? (
-            <span
-              className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
-              title={STATUS_LABEL[node.status]}
-            >
-              {node.status}
-            </span>
-          ) : null}
-        </button>
-      </li>
+        ) : null}
+      </TreeItem>
     )
   }
 
   const FolderIcon = open ? FolderOpen : Folder
 
   return (
-    <li role="treeitem" aria-expanded={open}>
-      <button
-        type="button"
-        onClick={() => onToggle(node.path)}
-        className={cn(rowClass, 'hover:bg-accent/50')}
-        style={{ paddingLeft: 8 + depth * 12 }}
-        title={node.path}
-      >
-        <ChevronRight
-          className={cn(
-            'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
-            open && 'rotate-90',
-          )}
-        />
-        <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        {node.changed > 0 ? (
-          <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
-        ) : null}
-      </button>
-      {open ? (
-        <ul role="group">
-          {node.children.map((child) => (
-            <TreeNode
-              key={child.path}
-              node={child}
-              depth={depth + 1}
-              expanded={expanded}
-              activePath={activePath}
-              onToggle={onToggle}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-        </ul>
+    <TreeItem
+      level={depth + 1}
+      expanded={open}
+      onActivate={() => onToggle(node.path)}
+      className={cn(rowClass, 'hover:bg-accent/50')}
+      style={{ paddingLeft: 8 + depth * 12 }}
+      title={node.path}
+      group={
+        open
+          ? node.children.map((child) => (
+              <TreeNode
+                key={child.path}
+                node={child}
+                depth={depth + 1}
+                expanded={expanded}
+                activePath={activePath}
+                onToggle={onToggle}
+                onOpenFile={onOpenFile}
+              />
+            ))
+          : undefined
+      }
+    >
+      <ChevronRight
+        className={cn(
+          'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
+          open && 'rotate-90',
+        )}
+      />
+      <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{node.name}</span>
+      {node.changed > 0 ? (
+        <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
       ) : null}
-    </li>
+    </TreeItem>
   )
 }

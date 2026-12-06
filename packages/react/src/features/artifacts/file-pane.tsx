@@ -16,6 +16,7 @@ import {
 
 import { Button } from '../../components/ui/button'
 import { EmptyState } from '../../components/ui/panel'
+import { SegmentedControl } from '../../components/ui/segmented-control'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { statusOf, useApi, useShuttleHost } from '../../shuttle'
@@ -538,7 +539,7 @@ export default function FilePane({
           ) : (
             <>
               {view === 'diff' ? (
-                <Switch
+                <SegmentedControl
                   label="Layout"
                   value={diffStyle}
                   onChange={setDiffStyle}
@@ -549,7 +550,7 @@ export default function FilePane({
                 />
               ) : null}
               {status !== undefined && status !== 'D' ? (
-                <Switch
+                <SegmentedControl
                   label="Show"
                   value={view}
                   onChange={setChosenView}
@@ -640,41 +641,6 @@ export default function FilePane({
           </p>
         ) : null}
       </div>
-    </div>
-  )
-}
-
-/** A two-way switch drawn as one control. */
-function Switch<T extends string>({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string
-  value: T
-  onChange: (value: T) => void
-  options: readonly { readonly value: T; readonly label: string }[]
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex shrink-0 rounded-md border p-px">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={option.value === value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            'focus-visible:ring-ring/50 flex h-[18px] items-center rounded-[5px] px-1.5 text-[11px] outline-none focus-visible:ring-2',
-            option.value === value
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
     </div>
   )
 }

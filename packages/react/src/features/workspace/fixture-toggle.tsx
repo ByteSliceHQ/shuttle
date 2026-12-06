@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { useFixtureMode } from './workspace-context'
 import { FIXTURE_MODES, type FixtureMode } from './workspace-fixtures'
 
@@ -81,27 +82,31 @@ export function FixtureToggle() {
 
   return (
     <div
-      role="radiogroup"
-      aria-label="Workspace data (Shift+F to hide)"
       title="Shift+F to hide"
       className="fixed bottom-3 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-neutral-300 p-0.5 font-[system-ui] text-[11px] whitespace-nowrap text-neutral-700 shadow-lg"
     >
-      {FIXTURE_MODES.map((option) => (
-        <button
-          key={option}
-          type="button"
-          role="radio"
-          aria-checked={mode === option}
-          onClick={() => setMode(option)}
-          className={
-            mode === option
-              ? 'rounded-full bg-white px-2.5 py-1 text-neutral-900 shadow-sm'
-              : 'rounded-full px-2.5 py-1 hover:text-neutral-900'
+      <RadioGroup
+        aria-label="Workspace data (Shift+F to hide)"
+        value={mode}
+        onValueChange={(next) => {
+          const picked = FIXTURE_MODES.find((option) => option === next)
+
+          if (picked !== undefined) {
+            setMode(picked)
           }
-        >
-          {LABELS[option]}
-        </button>
-      ))}
+        }}
+        className="flex items-center gap-0.5"
+      >
+        {FIXTURE_MODES.map((option) => (
+          <RadioGroupItem
+            key={option}
+            value={option}
+            className="rounded-full px-2.5 py-1 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-neutral-500 data-[state=checked]:bg-white data-[state=checked]:text-neutral-900 data-[state=checked]:shadow-sm"
+          >
+            {LABELS[option]}
+          </RadioGroupItem>
+        ))}
+      </RadioGroup>
       <button
         type="button"
         onClick={() => {

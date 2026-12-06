@@ -5,6 +5,7 @@ import { useId, useState } from 'react'
 import type { JsonObject } from '@swirls/looms/core'
 
 import { Button } from '../../components/ui/button'
+import { SegmentedControl } from '../../components/ui/segmented-control'
 import { Textarea } from '../../components/ui/textarea'
 import { cn } from '../../lib/cn'
 import { jsonText } from '../../lib/json'
@@ -331,30 +332,14 @@ function OpenAsChoice({
       <span className="text-muted-foreground" id={labelId}>
         Open as
       </span>
-      <div
-        role="radiogroup"
+      <SegmentedControl
         aria-labelledby={labelId}
-        className="bg-background inline-flex rounded-md border p-0.5"
-      >
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={value === option.value}
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
-            className={cn(
-              'focus-visible:ring-ring/50 h-6 rounded px-2 transition-colors duration-100 outline-none focus-visible:ring-2 disabled:opacity-50',
-              value === option.value
-                ? 'bg-accent text-foreground font-medium'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+        size="md"
+        value={value}
+        onChange={onChange}
+        options={options}
+        disabled={disabled}
+      />
       <span className="text-muted-foreground">
         {value === 'you'
           ? 'You open the pull request; Shuttle authors the commits.'

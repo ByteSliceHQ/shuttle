@@ -20,6 +20,7 @@ import { parseComparison, type SandboxWorkspace } from '@shuttle/api'
 
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { ScrollArea } from '../../components/ui/scroll-area'
+import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import { hasText, hasNode } from '../../lib/text'
@@ -346,53 +347,55 @@ export function RepoTabs({
   pulls: readonly RunPull[]
 }) {
   return (
-    <div className="flex h-8 shrink-0 items-stretch border-b pr-2.5" role="tablist">
-      <ScrollArea
-        horizontal
-        vertical={false}
-        barClassName="h-1"
-        className="min-w-0 flex-1"
-        viewportClassName="[&>div]:flex! [&>div]:h-8 [&>div]:w-max [&>div]:items-stretch [&>div]:px-1"
-      >
-        {repos.map((repo) => {
-          const on = repo.name === active.name
-          const against = repo.comparison?.against ?? SESSION
-          const Icon = hasText(repo.fullName) ? GitBranch : Package
+    <Tabs
+      variant="plain"
+      value={active.name}
+      onValueChange={onActive}
+      className="flex h-8 shrink-0 items-stretch border-b pr-2.5"
+    >
+      <TabsList variant="plain" asChild>
+        <ScrollArea
+          horizontal
+          vertical={false}
+          barClassName="h-1"
+          className="min-w-0 flex-1"
+          viewportClassName="[&>div]:flex! [&>div]:h-8 [&>div]:w-max [&>div]:items-stretch [&>div]:px-1"
+        >
+          {repos.map((repo) => {
+            const on = repo.name === active.name
+            const against = repo.comparison?.against ?? SESSION
+            const Icon = hasText(repo.fullName) ? GitBranch : Package
 
-          return (
-            <button
-              key={repo.name}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => onActive(repo.name)}
-              className={cn(
-                'focus-visible:ring-ring/50 flex items-center gap-1.5 border-b-2 px-2 text-[11.5px] outline-none focus-visible:ring-2 focus-visible:ring-inset',
-                on
-                  ? 'border-foreground text-foreground'
-                  : 'text-muted-foreground hover:text-foreground border-transparent',
-              )}
-            >
-              <Icon aria-hidden className="size-3 shrink-0" />
-              <span className="max-w-48 truncate">{repoLabel(repo)}</span>
-              <span
-                className="text-muted-foreground tabular-nums"
-                title={`${repo.changes.length} ${repo.changes.length === 1 ? 'file' : 'files'} listed`}
+            return (
+              <TabsTrigger
+                key={repo.name}
+                variant="plain"
+                value={repo.name}
+                // The changes of the repository in front are drawn by the viewer, not in a panel here.
+                aria-controls={undefined}
+                className="focus-visible:ring-ring/50 text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:text-foreground flex items-center gap-1.5 border-b-2 border-transparent px-2 text-[11.5px] focus-visible:ring-2 focus-visible:ring-inset"
               >
-                {repo.changes.length}
-              </span>
-              {/* The repository in front says what it is compared with just below. */}
-              {against !== SESSION && !on ? (
-                <span className="bg-ring/15 text-ring flex max-w-64 min-w-0 gap-1 rounded-full px-1.5 text-[10.5px]">
-                  <ComparisonName against={against} repo={repo} pulls={pulls} />
+                <Icon aria-hidden className="size-3 shrink-0" />
+                <span className="max-w-48 truncate">{repoLabel(repo)}</span>
+                <span
+                  className="text-muted-foreground tabular-nums"
+                  title={`${repo.changes.length} ${repo.changes.length === 1 ? 'file' : 'files'} listed`}
+                >
+                  {repo.changes.length}
                 </span>
-              ) : null}
-            </button>
-          )
-        })}
-      </ScrollArea>
+                {/* The repository in front says what it is compared with just below. */}
+                {against !== SESSION && !on ? (
+                  <span className="bg-ring/15 text-ring flex max-w-64 min-w-0 gap-1 rounded-full px-1.5 text-[10.5px]">
+                    <ComparisonName against={against} repo={repo} pulls={pulls} />
+                  </span>
+                ) : null}
+              </TabsTrigger>
+            )
+          })}
+        </ScrollArea>
+      </TabsList>
       <SourceState workspace={workspace} />
-    </div>
+    </Tabs>
   )
 }
 
@@ -417,8 +420,7 @@ function Choice({
   return (
     <button
       type="button"
-      role="menuitemradio"
-      aria-checked={selected}
+      aria-current={selected ? 'true' : undefined}
       disabled={disabled}
       onClick={onSelect}
       className="hover:bg-accent focus-visible:bg-accent grid w-full grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left outline-none disabled:pointer-events-none disabled:opacity-45"
@@ -557,7 +559,6 @@ function ComparisonPicker({
       <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
         className="w-[min(380px,calc(100vw-24px))] p-1"
-        role="menu"
         aria-label="What to compare with"
       >
         <div className="max-h-[min(520px,70vh)] overflow-y-auto">

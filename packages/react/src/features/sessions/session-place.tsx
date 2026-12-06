@@ -2,7 +2,14 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { Check, Cloud, Laptop, LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioRow,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
 import {
   type DeviceRunnerStatus,
@@ -23,10 +30,13 @@ function isKnownProvider(provider: string): provider is keyof typeof PROVIDERS {
   return Object.hasOwn(PROVIDERS, provider)
 }
 
-const rowClass =
-  'hover:bg-accent focus-visible:ring-ring/50 flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50'
+const rowClass = 'flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left'
+
+/** The rows of the menu: this machine, another machine the session is on, and the cloud. */
+type Place = 'local' | 'elsewhere' | 'cloud'
 
 function Row({
+  value,
   icon,
   title,
   detail,
@@ -35,6 +45,7 @@ function Row({
   disabled,
   onSelect,
 }: {
+  value: Place
   icon: ReactNode
   title: string
   detail: string
@@ -44,12 +55,17 @@ function Row({
   onSelect: () => void
 }) {
   return (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={current}
+    <DropdownMenuRadioRow
+      value={value}
       disabled={disabled || busy}
-      onClick={current ? undefined : onSelect}
+      onSelect={(event) => {
+        // The menu stays open to say how the move went.
+        event.preventDefault()
+
+        if (!current) {
+          onSelect()
+        }
+      }}
       className={rowClass}
     >
       <span className="text-muted-foreground mt-0.5 shrink-0 [&>svg]:size-3.5">{icon}</span>
@@ -66,7 +82,7 @@ function Row({
           <Check className="size-3.5" />
         ) : null}
       </span>
-    </button>
+    </DropdownMenuRadioRow>
   )
 }
 
@@ -166,7 +182,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
       : `${backend?.label ?? 'Local sandbox'}, ${isolationLabel(backend?.isolation)}. Files and sign-ins stay on this machine.`
 
   return (
-    <Popover
+    <DropdownMenu
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
@@ -176,7 +192,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
         }
       }}
     >
-      <PopoverTrigger asChild>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={`Runs ${local ? `on ${onThisMachine ? 'this machine' : deviceName}` : 'in the cloud'}. Change where this session runs`}
@@ -202,14 +218,15 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
                 : 'Cloud'}
           </span>
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-1.5">
-        <p className="text-muted-foreground px-2 pt-1.5 pb-1 text-[11px]">
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-80 rounded-xl p-1.5">
+        <DropdownMenuLabel className="pt-1.5 font-normal">
           Where this session runs
-        </p>
-        <div role="menu">
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={onThisMachine ? 'local' : elsewhere ? 'elsewhere' : 'cloud'}>
           {app ? (
             <Row
+              value="local"
               icon={<Laptop />}
               title="This machine"
               detail={localDetail}
@@ -221,6 +238,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
           ) : null}
           {elsewhere ? (
             <Row
+              value="elsewhere"
               icon={<Laptop />}
               title={deviceName}
               detail={
@@ -235,6 +253,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
             />
           ) : null}
           <Row
+            value="cloud"
             icon={<Cloud />}
             title="Cloud"
             detail={`${cloudName}. Keeps working when this machine is closed, and teammates can join.`}
@@ -245,7 +264,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
             }
             onSelect={() => move.mutate({ id: runId, to: 'cloud' })}
           />
-        </div>
+        </DropdownMenuRadioGroup>
         <p
           role={hasError ? 'alert' : undefined}
           className={cn(
@@ -264,7 +283,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
                     ? 'Moving carries the branches and uncommitted files. Installed dependencies are rebuilt where it lands.'
                     : 'Moving needs Code Storage and a cloud sandbox that runs Linux.')}
         </p>
-      </PopoverContent>
-    </Popover>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
