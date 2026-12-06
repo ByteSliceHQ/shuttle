@@ -10,7 +10,6 @@ import {
   ShaBodySchema,
   type GithubCoordinates,
 } from './client'
-import { commitIdentityOf, type CommitIdentity } from './commit-identity'
 
 export type ChangesetFileStatus = 'added' | 'modified' | 'deleted'
 
@@ -31,8 +30,6 @@ export interface CommitChangesetInput {
   readonly branch: string
   readonly files: readonly ChangesetFile[]
   readonly message: string
-  /** Shuttle user to credit the commit to, through their linked GitHub account. */
-  readonly authorUserId?: string | null
 }
 
 export interface CommitChangesetResult {
@@ -82,20 +79,17 @@ async function createCommit(
   message: string,
   treeSha: string,
   parentSha: string,
-  author: CommitIdentity | null,
 ): Promise<string> {
-  // Without an author GitHub credits the commit to the App the token belongs to.
-  const credit = author === null ? {} : { author, committer: author }
-
   const response = await githubFetch(env, `/repos/${repo.owner}/${repo.name}/git/commits`, {
     method: 'POST',
     token,
     headers: { 'Content-Type': 'application/json' },
+    // No author is sent: GitHub credits the commit to whoever the token belongs to (the App,
+    // on Shuttle's own tokens) and signs it. The person behind a pull request is its opener.
     body: JSON.stringify({
       message,
       tree: treeSha,
       parents: [parentSha],
-      ...credit,
     }),
   })
 
@@ -262,20 +256,7 @@ export async function commitChangeset(
 
   const treeSha = treeBody.sha
 
-  const author =
-    input.authorUserId === undefined || input.authorUserId === null || input.authorUserId === ''
-      ? null
-      : await commitIdentityOf(env, input.authorUserId, token)
-
-  const commitSha = await createCommit(
-    env,
-    repo,
-    token,
-    input.message,
-    treeSha,
-    input.baseSha,
-    author,
-  )
+  const commitSha = await createCommit(env, repo, token, input.message, treeSha, input.baseSha)
 
   await upsertBranchRef(env, repo, token, input.branch, commitSha)
 

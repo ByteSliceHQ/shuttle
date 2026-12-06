@@ -1,4 +1,4 @@
-import type { GitAccess } from './access'
+import type { GitAccess, GithubPeople } from './access'
 import type { CodeStorageAccess } from './codestorage/access'
 
 /**
@@ -12,8 +12,8 @@ export interface GitEnv {
   readonly GITHUB_STATE_SECRET?: string
   readonly GITHUB_WEBHOOK_SECRET?: string
   /**
-   * Optional user/PAT token. Used when the GitHub App lacks `pull_requests`
-   * (and related) scopes so local inbox sync and PR create still work.
+   * Optional user/PAT token. Used when the GitHub App lacks `pull_requests` (and related) scopes
+   * so local inbox sync still works. Reads only: a pull request is never opened with it.
    */
   readonly GITHUB_TOKEN?: string
   /**
@@ -34,8 +34,8 @@ export interface GitEnv {
    */
   readonly CODE_STORAGE?: CodeStorageAccess
   /**
-   * Shuttle's sign-in database, where a person's linked GitHub account is found so the commits
-   * they approve are credited to them. Without it commits are credited to the GitHub App.
+   * The GitHub tokens of the host's own people, for a pull request someone opens in their own
+   * name. Unset: every pull request is opened by the App. See `access.ts`.
    */
-  readonly AUTH_DB?: D1Database
+  readonly GITHUB_PEOPLE?: GithubPeople
 }

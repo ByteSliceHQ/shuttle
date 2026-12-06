@@ -349,6 +349,8 @@ describe('session feed', () => {
             number: 7,
             url: 'https://github.com/acme/api/pull/7',
             draft: false,
+            outcome: 'opened',
+            openedBy: 'octocat',
           },
         ],
       }),
@@ -359,8 +361,10 @@ describe('session feed', () => {
       number: 7,
       url: 'https://github.com/acme/api/pull/7',
       draft: false,
+      outcome: 'opened',
+      openedBy: 'octocat',
       threadId: 'thr_coder',
-    }
+    } as const
 
     expect(feed.publishedPulls).toEqual([pull])
 

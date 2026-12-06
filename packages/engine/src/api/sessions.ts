@@ -4,6 +4,7 @@ import { PlaybookState } from '@shuttle/api'
 import { scopedRunId } from '@shuttle/api'
 import { deleteScratchRepo } from '@shuttle/git/codestorage/client'
 import { scratchPlace } from '@shuttle/git/codestorage/scratch'
+import { githubLoginOf } from '@shuttle/git/github/person'
 import { ACTOR_HEADER } from '@swirls/looms/runtime'
 
 import { headAsset, type AssetRef } from '../assets/store'
@@ -197,6 +198,25 @@ export const sessionsRouter = {
 
     return { approvalId: `pr_publish_${requestId}` }
   }),
+
+  /**
+   * Who the person asking can open a pull request as: themselves, when the host has a GitHub
+   * token for them that GitHub still accepts, or only Shuttle.
+   */
+  pullRequestOpener: sessions.pullRequestOpener.handler(
+    async ({ context: { env, actor, ports } }) => {
+      const people = ports?.githubPeople ?? env.GITHUB_PEOPLE ?? null
+
+      if (people === null) {
+        return { you: null, connectable: false }
+      }
+
+      const token = await people.tokenOf(actor.userId).catch(() => null)
+      const login = token === null ? null : await githubLoginOf(env, token).catch(() => null)
+
+      return { you: login === null ? null : { login }, connectable: true }
+    },
+  ),
 
   /** Renames a session wherever it is listed. Anyone who can open the session may. */
   rename: sessions.rename.handler(async ({ input, context: { env, actor } }) => {

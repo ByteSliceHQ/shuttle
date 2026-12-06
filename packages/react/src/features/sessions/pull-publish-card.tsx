@@ -1,6 +1,8 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLink, GitBranch, GitPullRequest, LoaderCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
+
+import type { JsonObject } from '@swirls/looms/core'
 
 import { Button } from '../../components/ui/button'
 import { Textarea } from '../../components/ui/textarea'
@@ -8,10 +10,11 @@ import { cn } from '../../lib/cn'
 import { jsonText } from '../../lib/json'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
-import { useShuttleHost } from '../../shuttle'
+import { Link, useApi, useShuttleHost } from '../../shuttle'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
-import type { FeedItem, PublishedBranch, PublishedPull } from './session-feed'
+import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
+import type { FeedItem, PublishedBranch, PublishedPull, SessionFeed } from './session-feed'
 import { decideStructuredApproval } from './signals'
 
 export interface PullPublishCardContext {
@@ -20,6 +23,8 @@ export interface PullPublishCardContext {
   readonly readOnly: boolean
   readonly identities: ReadonlyMap<string, AgentIdentity>
   readonly onInspect: (threadId: string, seq?: number) => void
+  /** The session's feed, so a failed publish is only offered again from its latest card. */
+  readonly feed?: SessionFeed
 }
 
 export function PullPublishCard({
@@ -40,23 +45,67 @@ export function PullPublishCard({
   const existingBranchName = existingBranch(item)
   const branchOnly = isBranchOnly(item)
 
+  // Who opens it is only a question for a pull request that does not exist yet: GitHub keeps
+  // whoever opened one, and a store branch has no opener.
+  const opensPull = existing === null && existingBranchName === null && !branchOnly
+  const api = useApi()
+
+  const openers = useQuery({
+    ...api.sessions.pullRequestOpener.queryOptions({ input: { id: context.runId } }),
+    enabled: opensPull && item.decision === undefined && !context.readOnly,
+    staleTime: 60_000,
+    retry: false,
+  }).data
+
+  const [picked, setPicked] = useState<OpenAs | null>(null)
+  const openAs = opensPull ? openAsChoice(openers, picked) : null
+
   const decide = useMutation({
-    mutationFn: (actionId: 'draft' | 'publish' | 'update' | 'discard') =>
-      actionId === 'discard'
-        ? decideStructuredApproval(host, context.runId, item.approvalId, {
-            actionId: 'discard',
-            outcome: 'reject',
-          })
-        : decideStructuredApproval(host, context.runId, item.approvalId, {
-            actionId,
-            outcome: 'approve',
-            payload: {
-              title: title.trim() === '' ? 'Shuttle changes' : title.trim(),
-              body,
-              draft: actionId === 'update' ? (existing?.draft ?? true) : actionId === 'draft',
-            },
-          }),
+    mutationFn: (actionId: 'draft' | 'publish' | 'update' | 'discard') => {
+      if (actionId === 'discard') {
+        return decideStructuredApproval(host, context.runId, item.approvalId, {
+          actionId: 'discard',
+          outcome: 'reject',
+        })
+      }
+
+      const fields = {
+        title: title.trim() === '' ? 'Shuttle changes' : title.trim(),
+        body,
+        draft: actionId === 'update' ? (existing?.draft ?? true) : actionId === 'draft',
+      }
+
+      // The choice is left out when there is none to make: the session then opens it as the
+      // approver if it can, and as Shuttle if not.
+      const payload: JsonObject = openAs === null ? fields : { ...fields, openAs }
+
+      return decideStructuredApproval(host, context.runId, item.approvalId, {
+        actionId,
+        outcome: 'approve',
+        payload,
+      })
+    },
   })
+
+  // A publish that failed is asked for again the way the session's PR button asks: a new card,
+  // with what this one said, for someone to approve. Nothing is published without that.
+  const retry = useMutation(api.sessions.pullRequest.mutationOptions())
+  const repo = jsonText(item.defaults?.repo)
+
+  const tryAgain =
+    context.readOnly || !isLatestPublishCard(context.feed, item.approvalId)
+      ? null
+      : {
+          pending: retry.isPending || retry.isSuccess,
+          error: retry.error?.message ?? null,
+          run: () =>
+            retry.mutate({
+              id: context.runId,
+              title: title.trim(),
+              body,
+              repo: repo !== undefined && repo !== '' ? repo : undefined,
+            }),
+        }
 
   // Once the session has the decision the card stays locked: the feed replaces it with the outcome.
   const pending = decide.isPending || decide.isSuccess
@@ -109,6 +158,7 @@ export function PullPublishCard({
             item={item}
             agentLabel={identity?.label ?? 'this agent'}
             onInspect={() => context.onInspect(item.threadId, item.seq)}
+            tryAgain={tryAgain}
           />
         ) : (
           <div className="mt-3 flex flex-col gap-2">
@@ -161,6 +211,14 @@ export function PullPublishCard({
               placeholder="Summary, testing, risks…"
               className="min-h-24 resize-none text-[13px]"
             />
+            {opensPull ? (
+              <OpenAsChoice
+                openers={openers}
+                value={openAs}
+                disabled={context.readOnly || pending}
+                onChange={setPicked}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {error !== undefined && error !== '' ? (
                 <span className="text-status-failed mr-auto min-w-0 text-xs break-words">
@@ -222,6 +280,86 @@ export function PullPublishCard({
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Who the pull request is opened by: the person approving it, or Shuttle. Whoever opens it is
+ * who GitHub credits a squash merge to; the commits are Shuttle's either way.
+ */
+function OpenAsChoice({
+  openers,
+  value,
+  disabled,
+  onChange,
+}: {
+  openers: PullRequestOpeners | undefined
+  value: OpenAs | null
+  disabled: boolean
+  onChange: (value: OpenAs) => void
+}) {
+  // Two proposals can be on screen at once, so the label's id is the card's own.
+  const labelId = useId()
+
+  if (openers === undefined) {
+    return null
+  }
+
+  if (openers.you === null) {
+    return openers.connectable ? (
+      <p className="text-muted-foreground text-[11px]">
+        Shuttle will open this pull request.{' '}
+        <Link
+          to={{ page: 'github' }}
+          className="text-foreground/90 underline underline-offset-2 hover:no-underline"
+        >
+          Connect GitHub
+        </Link>{' '}
+        to open pull requests as yourself.
+      </p>
+    ) : null
+  }
+
+  const options: readonly { value: OpenAs; label: string }[] = [
+    { value: 'you', label: `@${openers.you.login}` },
+    { value: 'shuttle', label: 'Shuttle' },
+  ]
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <span className="text-muted-foreground" id={labelId}>
+        Open as
+      </span>
+      <div
+        role="radiogroup"
+        aria-labelledby={labelId}
+        className="bg-background inline-flex rounded-md border p-0.5"
+      >
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={value === option.value}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'focus-visible:ring-ring/50 h-6 rounded px-2 transition-colors duration-100 outline-none focus-visible:ring-2 disabled:opacity-50',
+              value === option.value
+                ? 'bg-accent text-foreground font-medium'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <span className="text-muted-foreground">
+        {value === 'you'
+          ? 'You open the pull request; Shuttle authors the commits.'
+          : 'Shuttle opens the pull request and authors the commits.'}
+      </span>
     </div>
   )
 }
@@ -414,14 +552,66 @@ function PublishPending({
   )
 }
 
+/** Asking for a failed publish again: null where it cannot be asked for. */
+interface TryAgain {
+  /** Asked, and the new card is on its way. */
+  readonly pending: boolean
+  readonly error: string | null
+  readonly run: () => void
+}
+
+/**
+ * Whether `approvalId` is the last publish card of the feed. Only that one can be asked for
+ * again: a later card is either waiting already or has settled what this one could not.
+ */
+function isLatestPublishCard(feed: SessionFeed | undefined, approvalId: string): boolean {
+  if (feed === undefined) {
+    return true
+  }
+
+  const latest = feed.items.findLast(
+    (entry) => entry.kind === 'question' && entry.approvalId.startsWith('pr_publish_'),
+  )
+
+  return latest?.kind === 'question' && latest.approvalId === approvalId
+}
+
+function PublishFailed({ error, tryAgain }: { error: string; tryAgain: TryAgain | null }) {
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <p className="text-status-failed text-xs break-words">{error}</p>
+      {tryAgain === null ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={tryAgain.pending}
+            onClick={tryAgain.run}
+          >
+            {tryAgain.pending ? <LoaderCircle className="size-3 animate-spin" /> : null}
+            Try again
+          </Button>
+          <span className="text-muted-foreground min-w-0 text-[11px]">
+            {tryAgain.error ??
+              'Opens a new card to review. Nothing is published until you approve it.'}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PublishOutcome({
   item,
   agentLabel,
   onInspect,
+  tryAgain,
 }: {
   item: Extract<FeedItem, { kind: 'question' }>
   agentLabel: string
   onInspect: () => void
+  tryAgain: TryAgain | null
 }) {
   if (item.decision?.answer === null) {
     return <p className="text-muted-foreground mt-2 text-xs">Nothing was pushed.</p>
@@ -432,7 +622,7 @@ function PublishOutcome({
   }
 
   if (item.publish.status === 'failed') {
-    return <p className="text-status-failed mt-2 text-xs break-words">{item.publish.error}</p>
+    return <PublishFailed error={item.publish.error} tryAgain={tryAgain} />
   }
 
   const pulls = item.publish.pulls
@@ -447,13 +637,16 @@ function PublishOutcome({
     pulls.every((pull) => pull.outcome === 'unchanged') &&
     branches.every((branch) => branch.outcome === 'unchanged')
 
+  // An agent proposes a pull request; who opened it is the person who approved it, or Shuttle.
   const verb = allUnchanged
     ? 'Checked'
     : allUpdated
       ? 'Updated'
       : onlyBranches
         ? 'Published'
-        : 'Opened'
+        : 'Proposed'
+
+  const opener = openerLabel(pulls)
 
   return (
     <div className="mt-2 flex flex-col gap-1">
@@ -502,13 +695,32 @@ function PublishOutcome({
         >
           {agentLabel}
         </button>
-        .{' '}
+        .{opener === null ? '' : ` Opened as ${opener}.`}{' '}
         {onlyBranches
           ? 'Ready to review and merge.'
           : 'The folder’s pull request inbox links back here.'}
       </p>
     </div>
   )
+}
+
+/**
+ * Who opened the pull requests a publish opened, as the card names them: `@login` for a person,
+ * Shuttle for the App. Null when none was opened, GitHub's answer was not recorded, or they
+ * differ.
+ */
+function openerLabel(pulls: readonly PublishedPull[]): string | null {
+  const logins = new Set(
+    pulls.flatMap((pull) => (pull.openedBy === undefined ? [] : [pull.openedBy])),
+  )
+
+  const [login] = logins
+
+  if (logins.size !== 1 || login === undefined) {
+    return null
+  }
+
+  return login.endsWith('[bot]') ? 'Shuttle' : `@${login}`
 }
 
 function AgentAvatar({ identity, threadId }: { identity?: AgentIdentity; threadId: string }) {

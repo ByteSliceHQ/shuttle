@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 
 import { z } from 'zod'
 
@@ -227,5 +227,89 @@ describe('serveShuttle', () => {
 
       expect(() => serveShuttle(hostWith(), { modules: [], basePath: '/shuttle/' })).not.toThrow()
     })
+  })
+})
+
+function hostWithPeople(tokens: Readonly<Record<string, string>>): ShuttleHost {
+  const host = hostWith()
+
+  return {
+    ...host,
+    ports: {
+      ...host.ports,
+      githubPeople: { tokenOf: async (userId) => tokens[userId] ?? null },
+    },
+  }
+}
+
+function opener(init: RequestInit, host: ShuttleHost) {
+  return ask(`/sessions/${RUN}/pull-request/opener`, init, {}, host)
+}
+
+describe('who someone can open a session’s pull requests as', () => {
+  const realFetch = globalThis.fetch
+
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  /** GitHub answering `GET /user` for each token it knows, and recording the tokens it was asked with. */
+  function github(logins: Readonly<Record<string, string>>): string[] {
+    const tokens: string[] = []
+
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        const token = (request.headers.get('authorization') ?? '').replace('Bearer ', '')
+        const login = logins[token]
+
+        tokens.push(token)
+
+        return new URL(request.url).pathname === '/user' && login !== undefined
+          ? Response.json({ login })
+          : new Response('{}', { status: 401 })
+      },
+      { preconnect: realFetch.preconnect },
+    )
+
+    return tokens
+  }
+
+  test('themselves, by their GitHub login, when the host has a token GitHub accepts', async () => {
+    const asked = github({ ghu_ada: 'ada-on-github' })
+    const response = await opener(asAda, hostWithPeople({ ada: 'ghu_ada' }))
+
+    expect(Body.parse(await response?.json())).toEqual({
+      you: { login: 'ada-on-github' },
+      connectable: true,
+    })
+
+    expect(asked).toEqual(['ghu_ada'])
+  })
+
+  test('only Shuttle, when they have no GitHub account connected', async () => {
+    github({})
+
+    const response = await opener(asAda, hostWithPeople({ grace: 'ghu_grace' }))
+
+    expect(Body.parse(await response?.json())).toEqual({ you: null, connectable: true })
+  })
+
+  test('only Shuttle, when GitHub no longer accepts their token', async () => {
+    github({})
+
+    const response = await opener(asAda, hostWithPeople({ ada: 'ghu_revoked' }))
+
+    expect(Body.parse(await response?.json())).toEqual({ you: null, connectable: true })
+  })
+
+  test('only Shuttle, and nothing to connect, on a host that cannot act as its people', async () => {
+    const response = await opener(asAda, hostWith())
+
+    expect(Body.parse(await response?.json())).toEqual({ you: null, connectable: false })
+  })
+
+  test('nobody is told anything without being signed in', async () => {
+    expect((await opener({}, hostWithPeople({ ada: 'ghu_ada' })))?.status).toBe(401)
   })
 })

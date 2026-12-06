@@ -174,6 +174,8 @@ export interface PublishedPull {
   readonly draft: boolean
   /** What publishing did to it. Absent in events from before it was recorded. */
   readonly outcome?: 'opened' | 'updated' | 'unchanged'
+  /** The GitHub login that opened it, for one this publish opened. Absent in earlier events. */
+  readonly openedBy?: string
   /** Agent thread that proposed the PR. */
   readonly threadId?: string
   /** Shuttle stack membership; absent when the PR can't be placed in a stack. */
@@ -1163,6 +1165,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         const url = jsonText(pull.url)
         const layer = jsonNumber(pull.layer)
         const outcome = jsonText(pull.outcome)
+        const openedBy = jsonText(pull.openedBy)
 
         if (!hasText(fullName) || number === undefined || !hasText(url)) {
           return []
@@ -1175,6 +1178,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
             url,
             draft: pull.draft === true,
             outcome: publishOutcome(outcome),
+            openedBy: hasText(openedBy) ? openedBy : undefined,
             threadId: hasText(threadId) ? threadId : undefined,
             stack: layer === undefined ? undefined : { id: stackId, layer },
           } satisfies PublishedPull,

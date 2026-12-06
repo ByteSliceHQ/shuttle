@@ -24,11 +24,7 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
 
   const github: ChangeHost = {
     commit: async (input) => {
-      calls.push(
-        input.authorUserId === undefined || input.authorUserId === null
-          ? `commit ${input.branch}`
-          : `commit ${input.branch} as ${input.authorUserId}`,
-      )
+      calls.push(`commit ${input.branch}`)
 
       const parent = commits.get(input.baseSha)
 
@@ -62,7 +58,13 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
       }
 
       const number = pulls.size + 1
-      calls.push(`create #${number} ${input.branch} -> ${input.base}`)
+
+      calls.push(
+        input.openAsUserId === undefined || input.openAsUserId === null
+          ? `create #${number} ${input.branch} -> ${input.base}`
+          : `create #${number} ${input.branch} -> ${input.base} as ${input.openAsUserId}`,
+      )
+
       pulls.set(number, { head: input.branch, base: input.base, title: input.title ?? '' })
 
       return {
@@ -259,15 +261,25 @@ describe('mirrorRepoStack', () => {
     expect(calls).toEqual([])
   })
 
-  test('commits are credited to the person who approved the publish', async () => {
+  test('a pull request is opened as the person who chose to open it, and its commit is not theirs', async () => {
     const { write, publish, calls } = setup()
 
     write('a.txt', 'a\n')
-    await publish({ authorUserId: 'user_1' })
+    await publish({ openAsUserId: 'user_1' })
 
-    expect(calls.filter((call) => call.startsWith('commit '))).toEqual([
-      'commit shuttle/session_1/glue as user_1',
+    expect(calls.filter((call) => !call.startsWith('stack '))).toEqual([
+      'commit shuttle/session_1/glue',
+      'create #1 shuttle/session_1/glue -> main as user_1',
     ])
+  })
+
+  test('with nobody to open it as, the pull request is opened by the host itself', async () => {
+    const { write, publish, calls } = setup()
+
+    write('a.txt', 'a\n')
+    await publish()
+
+    expect(calls).toContain('create #1 shuttle/session_1/glue -> main')
   })
 
   test('publishing a stack that does not exist fails clearly', async () => {

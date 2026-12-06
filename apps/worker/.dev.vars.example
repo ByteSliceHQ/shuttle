@@ -24,7 +24,8 @@ GITHUB_APP_SLUG=
 GITHUB_APP_PRIVATE_KEY=
 # Optional user/PAT. Auto-filled from `gh auth token` by `bun run dev` when empty.
 # Used when the App lacks Pull requests / Checks / Commit statuses so private
-# inbox sync and PR create still work locally.
+# inbox sync still works locally. Reads only: a pull request is opened by the App,
+# or by the person who approves it, never with this token.
 GITHUB_TOKEN=
 # Auto-filled by `bun run dev` when empty; also pushed to the App hook config.
 GITHUB_STATE_SECRET=

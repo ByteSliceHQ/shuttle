@@ -10,7 +10,7 @@ const LANE_LABEL = {
   changes_requested: 'Changes requested',
   ready: 'Ready',
   drafts: 'Drafts',
-  opened_by_shuttle: 'Opened by Shuttle',
+  opened_by_shuttle: 'From Shuttle',
 } satisfies Record<PullLaneId, string>
 
 export function StackLadder({
