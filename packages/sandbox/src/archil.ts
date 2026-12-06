@@ -62,18 +62,31 @@ const SESSION_LIMIT_SECONDS = 86_400
 
 /** What the host decides for a sandbox that is not a person's, each time it is started. */
 export interface ArchilSandboxSpec {
+  /**
+   * The machine's name at Archil, when the host names its machines itself: lower case letters,
+   * digits and hyphens, at most 63 characters, starting with a letter or digit. Left out, the name
+   * is made from the Shuttle sandbox's (`archilSandboxName`). It must stay the same for the
+   * sandbox's whole life, since the sandbox is found again by it.
+   */
+  readonly name?: string
   readonly image: ArchilImage
   /** Applies when the sandbox is created. Archil keeps a sandbox's size for its whole life. */
   readonly vcpuCount: number
   readonly memoryMib: number
   /** Required: there is no default policy. */
   readonly egress: ArchilEgressPolicy
+  /** The host's labels. Where one has the same key as a label Shuttle adds, the host's is kept. */
   readonly labels: Readonly<Record<string, string>>
   readonly maxTtlSeconds: number
   readonly idleTtlSeconds: number
   readonly onTimeout: 'pause' | 'delete'
   readonly env?: Readonly<Record<string, string>>
   readonly mounts?: readonly ArchilMount[]
+  /**
+   * How long the sandbox may go without a command, a terminal or a preview before Shuttle's own
+   * timer stops it, keeping its disk. Left out, `ARCHIL_IDLE_MS` (30 minutes).
+   */
+  readonly idleStopSeconds?: number
 }
 
 /** The host's choice of machine for Archil sandboxes that are not a person's own. */
@@ -189,6 +202,27 @@ function shortHash(text: string): string {
 /** Archil's longest sandbox name. */
 const NAME_LIMIT = 63
 
+/** A name a host may give its machine. */
+const HOST_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+/** The machine name a host chose, checked, or the one made from the Shuttle sandbox's name. */
+export function hostMachineName(
+  spec: Pick<ArchilSandboxSpec, 'name'>,
+  shuttleName: string,
+): string {
+  if (spec.name === undefined) {
+    return archilSandboxName(shuttleName)
+  }
+
+  if (!HOST_NAME.test(spec.name)) {
+    throw new Error(
+      `An Archil sandbox name is lower case letters, digits and hyphens, at most 63 characters, not ${spec.name}`,
+    )
+  }
+
+  return spec.name
+}
+
 /**
  * The deterministic Archil name for a Shuttle sandbox: lower case letters, digits and hyphens,
  * at most 63 characters, shortened with a hash of the full name when it is longer.
@@ -224,9 +258,29 @@ function sizeSetting(value: string | undefined, fallback: number, name: string):
   return parsed
 }
 
+/**
+ * A label value Archil takes: 1 to 63 letters, digits, `.`, `_` or `-`. Anything else becomes
+ * `-`, and a longer value keeps its start and ends with a hash of the whole.
+ */
+export function archilLabelValue(text: string): string {
+  const plain = text.replaceAll(/[^A-Za-z0-9._-]/g, '-')
+
+  if (plain.length === 0) {
+    return '-'
+  }
+
+  if (plain.length <= NAME_LIMIT) {
+    return plain
+  }
+
+  const hash = shortHash(text)
+
+  return `${plain.slice(0, NAME_LIMIT - hash.length - 1)}-${hash}`
+}
+
 /** Labels every Shuttle sandbox carries, so they can be found and told apart. */
 function shuttleLabels(shuttleName: string, kind: 'personal' | 'hosted') {
-  return { app: 'shuttle', kind, 'shuttle.sandbox': shuttleName.slice(0, 256) }
+  return { app: 'shuttle', kind, 'shuttle.sandbox': archilLabelValue(shuttleName) }
 }
 
 /** The machine for a person's own sandbox. */
@@ -258,14 +312,14 @@ export function hostSandboxRequest(
   checkMounts(mounts)
 
   return {
-    name: archilSandboxName(shuttleName),
+    name: hostMachineName(spec, shuttleName),
     image: spec.image,
     vcpuCount: spec.vcpuCount,
     memoryMib: spec.memoryMib,
     env: { ...spec.env },
     egress: spec.egress,
     mounts,
-    labels: { ...spec.labels, ...shuttleLabels(shuttleName, 'hosted') },
+    labels: { ...shuttleLabels(shuttleName, 'hosted'), ...spec.labels },
     maxTtlSeconds: spec.maxTtlSeconds,
     idleTtlSeconds: spec.idleTtlSeconds,
     onTimeout: spec.onTimeout,

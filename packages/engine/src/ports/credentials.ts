@@ -74,6 +74,11 @@ export interface TurnCredentials {
   get(harness: VendorHarnessId): Promise<CredentialPayload | null>
   /** Stores what a turn learned, such as a refreshed sign-in. */
   put(harness: VendorHarnessId, payload: CredentialPayload): Promise<void>
+  /**
+   * Whether a sign-in the turn refreshes could be kept: only a person's is. For anyone else the
+   * sandbox's sign-in files are never read back.
+   */
+  readonly keepsSignIn: boolean
 }
 
 /**
@@ -94,6 +99,7 @@ export function turnCredentials(
 
   return {
     owner,
+    keepsSignIn: owner?.kind === 'person',
     get: async (harness) => {
       if (owner === null) {
         return null

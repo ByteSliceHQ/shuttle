@@ -8,6 +8,8 @@ import {
   checkMounts,
   deleteArchilSandbox,
   ensureArchilSandbox,
+  archilLabelValue,
+  hostMachineName,
   hostSandboxRequest,
   isSignInPath,
   personalEgress,
@@ -17,7 +19,12 @@ import {
 } from './archil'
 import { ArchilClient } from './archil-client'
 import { archilHost } from './archil-host'
-import { providerIdForSandbox, sandboxesArePersonal, sandboxIsPersonal } from './names'
+import {
+  personalSandboxesAllowed,
+  providerIdForSandbox,
+  sandboxesArePersonal,
+  sandboxIsPersonal,
+} from './names'
 import { ARCHIL_IDLE_MS, ArchilMachine, type AlarmStorage } from './providers/archil'
 import { failureOf } from './test-failure'
 import { FakeArchil } from './testing/archil-fake'
@@ -566,6 +573,91 @@ describe('machine', () => {
     })
 
     expect(sandbox?.labels).toMatchObject({ test: 'true', kind: 'hosted' })
+  })
+})
+
+describe('host-named machines', () => {
+  const spec: ArchilSandboxSpec = {
+    name: 'acme-session-7',
+    image: { kind: 'built', imageId: 'c'.repeat(64) },
+    vcpuCount: 2,
+    memoryMib: 4096,
+    egress: { default: 'allow' },
+    labels: { kind: 'session', owner: 'host' },
+    maxTtlSeconds: 3600,
+    idleTtlSeconds: 0,
+    onTimeout: 'pause',
+    idleStopSeconds: 120,
+  }
+
+  const hosted = fakeEnv({
+    ...env,
+    ARCHIL_SANDBOXES: { sandboxFor: (name) => (name === 'session:abc' ? spec : null) },
+  })
+
+  test("the host's name and labels are kept; Shuttle's other labels are added", () => {
+    const request = hostSandboxRequest(spec, 'session:abc')
+
+    // Archil takes label values of letters, digits, `.`, `_` and `-`, at most 63 of them.
+    expect(request.labels['shuttle.sandbox']).toBe('session-abc')
+    expect(personalSandboxRequest(env, PERSON).labels['shuttle.sandbox']).toBe('user-org_1-user_1')
+    expect(archilLabelValue(`session:${'x'.repeat(80)}`)).toMatch(/^[A-Za-z0-9._-]{1,63}$/)
+
+    expect(request.name).toBe('acme-session-7')
+    expect(request.labels).toMatchObject({ kind: 'session', owner: 'host', app: 'shuttle' })
+    expect(hostMachineName({}, 'session:abc')).toBe(archilSandboxName('session:abc'))
+    expect(() => hostMachineName({ name: 'Not A Name' }, 'session:abc')).toThrow('lower case')
+    expect(() => hostMachineName({ name: 'a'.repeat(64) }, 'session:abc')).toThrow('lower case')
+  })
+
+  test("stopped after the host's idle time, found and deleted by the host's name", async () => {
+    const fake = new FakeArchil()
+    const storage = alarms()
+    const sandboxMachine = machine(fake, storage, 'session:abc', hosted)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(sandbox?.name).toBe('acme-session-7')
+    expect(storage.at).toBeLessThan(Date.now() + 121_000)
+
+    const realNow = Date.now
+    const later = realNow() + 121_000
+
+    Date.now = () => later
+
+    try {
+      await sandboxMachine.alarm()
+    } finally {
+      Date.now = realNow
+    }
+
+    expect(sandbox?.status).toBe('stopped')
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    expect(sandbox?.status).toBe('running')
+    expect(await sandboxMachine.destroy()).toBe(true)
+    expect(sandbox?.status).toBe('deleted')
+    expect(forbiddenCalls(fake)).toEqual([])
+  })
+
+  test("with personal sandboxes off, sessions stay put and no person's sandbox is made", async () => {
+    const off = fakeEnv({ ...hosted, SHUTTLE_PERSONAL_SANDBOXES: 'off' })
+
+    expect(sandboxesArePersonal(off)).toBe(false)
+    expect(sandboxesArePersonal(hosted)).toBe(true)
+    expect(personalSandboxesAllowed(off)).toBe(false)
+
+    const fake = new FakeArchil()
+
+    expect(await failureOf(machine(fake, alarms(), PERSON, off).host())).toContain(
+      'SHUTTLE_PERSONAL_SANDBOXES',
+    )
+
+    expect(fake.calls).toEqual([])
+    expect(fake.sandboxes.size).toBe(0)
   })
 })
 
