@@ -436,6 +436,7 @@ function RepoScope({
 }) {
   return (
     <ToggleGroup
+      type="single"
       aria-label="Filter by repository"
       // Up and Down stay with the list under it, which walks its rows with them.
       orientation="horizontal"

@@ -41,14 +41,59 @@ function TabsList({
   )
 }
 
+/** After a tab is closed from the keyboard, focus goes to the tab now in front. */
+function focusAfterClose(tabs: HTMLElement) {
+  if (tabs.contains(document.activeElement)) {
+    return
+  }
+
+  // With no tab left, whatever else the strip holds (a button that opens one) takes it.
+  const next =
+    tabs.querySelector<HTMLElement>('[role="tab"][data-state="active"]') ??
+    tabs.querySelector<HTMLElement>('[role="tab"], button:not([disabled])')
+
+  next?.focus()
+}
+
 function TabsTrigger({
   className,
   variant = 'pill',
+  onClose,
+  onKeyDown,
   ...props
-}: ComponentProps<typeof TabsPrimitive.Trigger> & { variant?: Variant }) {
+}: ComponentProps<typeof TabsPrimitive.Trigger> & {
+  variant?: Variant
+  /**
+   * For a tab that can be closed: Delete or Backspace on it calls this, so a close button
+   * beside it can stay out of the tab order.
+   */
+  onClose?: () => void
+}) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
+      aria-keyshortcuts={onClose === undefined ? undefined : 'Delete'}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+
+        if (
+          onClose === undefined ||
+          event.defaultPrevented ||
+          (event.key !== 'Delete' && event.key !== 'Backspace')
+        ) {
+          return
+        }
+
+        const tabs = event.currentTarget.closest<HTMLElement>('[data-slot="tabs"]')
+
+        event.preventDefault()
+        onClose()
+
+        // The closed tab is gone by the next frame, and focus with it.
+        if (tabs !== null) {
+          requestAnimationFrame(() => focusAfterClose(tabs))
+        }
+      }}
       className={cn(
         variant === 'pill'
           ? 'focus-visible:ring-ring/50 hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground inline-flex h-6 items-center justify-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-[3px] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=active]:shadow-sm [&_svg]:size-3.5'
