@@ -412,7 +412,7 @@ export const connectionsRouter = {
     const removed = await credentials.removeCredential(context.actor.userId, harness)
 
     // A person's cloud sandbox with no agent left signed in is deleted, disk and all, where the
-    // provider deletes machines (Archil). Its work is already saved to Code Storage.
+    // provider deletes machines (Archil). Its work is already saved to the git store.
     if (personal && !(await anySignInLeft(sandbox))) {
       await sandbox.destroy()
     }

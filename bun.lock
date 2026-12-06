@@ -316,6 +316,8 @@
         "@shuttle/sandbox": "workspace:*",
       },
       "peerDependencies": {
+        "@archildata/api-types": "0.0.114",
+        "@bufbuild/protobuf": "^2.16.0",
         "@cloudflare/sandbox": "^1.0.3",
         "@cloudflare/workers-types": "^5.20260914.1",
         "@daytona/sdk": "^0.231.1",
@@ -326,6 +328,8 @@
         "tailwindcss": "^4.3.3",
       },
       "optionalPeers": [
+        "@archildata/api-types",
+        "@bufbuild/protobuf",
         "@cloudflare/sandbox",
         "@cloudflare/workers-types",
         "@daytona/sdk",

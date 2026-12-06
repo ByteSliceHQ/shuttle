@@ -10,9 +10,24 @@ import {
   type GitServer,
 } from '@shuttle/git/store/testing/smart-http'
 
+import { ensureArchilSandbox, hostSandboxRequest, type ArchilSandboxSpec } from './archil'
+import { archilHost } from './archil-host'
 import { CheckoutError, checkoutRepos, type CheckoutRepo } from './checkout'
 import type { SandboxHost } from './host'
 import { failureOf } from './test-failure'
+import { FakeArchil } from './testing/archil-fake'
+
+/** A sandbox a host runs on its own Archil key, as the fake creates it. */
+const ARCHIL_SANDBOX: ArchilSandboxSpec = {
+  image: { kind: 'reference', reference: `registry.example.com/sandbox@sha256:${'a'.repeat(64)}` },
+  vcpuCount: 2,
+  memoryMib: 4096,
+  egress: { default: 'allow' },
+  labels: {},
+  maxTtlSeconds: 3600,
+  idleTtlSeconds: 600,
+  onTimeout: 'delete',
+}
 
 const roots: string[] = []
 const servers: GitServer[] = []
@@ -248,5 +263,72 @@ describe('checkoutRepos', () => {
     expect(seen.filter((snapshot) => snapshot.includes(token))).toEqual([])
     expect(config).not.toContain(token)
     expect(config).toContain(`url = ${origin.server.url('acme/shop')}`)
+  })
+})
+
+describe('checkoutRepos on an Archil sandbox', () => {
+  test("no credential is in the command Archil is sent, the machine's process list, or the git config", async () => {
+    const token = `secret-${crypto.randomUUID()}`
+    const root = tempDir('shuttle-archil-checkout-')
+    const seen: string[] = []
+
+    // The fake runs commands under `timeout`, as the sandbox image has it; this machine may not.
+    const bin = tempDir('shuttle-bin-')
+    const path = Bun.env.PATH
+
+    writeFileSync(join(bin, 'timeout'), '#!/bin/sh\nshift 3\nexec "$@"\n', { mode: 0o755 })
+
+    if (Bun.spawnSync(['sh', '-c', 'command -v timeout']).exitCode !== 0) {
+      Bun.env.PATH = `${bin}:${path ?? ''}`
+    }
+
+    try {
+      const origin = served(token, () => {
+        seen.push(Bun.spawnSync(['ps', '-axww', '-o', 'args=']).stdout.toString())
+
+        for (const config of [
+          `${root}/repos/shop.cloning/.git/config`,
+          `${root}/repos/shop/.git/config`,
+        ]) {
+          if (existsSync(config)) {
+            seen.push(readFileSync(config, 'utf8'))
+          }
+        }
+      })
+
+      const fake = new FakeArchil()
+      const client = fake.client()
+
+      const machine = await ensureArchilSandbox(
+        client,
+        hostSandboxRequest(ARCHIL_SANDBOX, 'run:checkout'),
+        1,
+      )
+
+      const processes = client.processes(machine.id)
+      const sent: string[] = []
+
+      const host = archilHost(
+        {
+          run: async (command, options) => {
+            sent.push(command, JSON.stringify(Object.keys(options?.env ?? {})))
+
+            return processes.run(command, options)
+          },
+        },
+        { personal: false },
+      )
+
+      const [done] = await checkoutRepos(host, [origin.repo()], { root })
+
+      expect(done?.commit).toBe(origin.second)
+      expect(sent.some((command) => command.includes(origin.server.url('acme/shop')))).toBe(true)
+      expect(sent.filter((command) => command.includes(token))).toEqual([])
+      expect(seen.filter((snapshot) => snapshot.includes(token))).toEqual([])
+      expect(readFileSync(`${root}/repos/shop/.git/config`, 'utf8')).not.toContain(token)
+      expect(origin.server.requests.every((request) => request.authorized)).toBe(true)
+    } finally {
+      Bun.env.PATH = path
+    }
   })
 })
