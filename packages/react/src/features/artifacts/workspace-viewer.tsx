@@ -738,6 +738,7 @@ function OpenFileStrip({
                   value={path}
                   // The file in front is drawn by the viewer, not in a panel of this strip.
                   aria-controls={undefined}
+                  onClose={() => onClose(path)}
                   title={path}
                   className="focus-visible:ring-ring/50 h-full max-w-48 truncate py-0 pr-1 pl-2.5 font-mono focus-visible:ring-2 focus-visible:ring-inset"
                 >
@@ -749,6 +750,8 @@ function OpenFileStrip({
                 <button
                   type="button"
                   aria-label={`Close ${name}`}
+                  // Delete on the tab closes it, so the strip stays one stop to tab past.
+                  tabIndex={-1}
                   onClick={() => onClose(path)}
                   className={cn(
                     'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 mr-1 flex size-4 items-center justify-center rounded-sm outline-none focus-visible:opacity-100 focus-visible:ring-2',
