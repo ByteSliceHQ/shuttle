@@ -1,5 +1,5 @@
 import type { GitAccess, GithubPeople } from './access'
-import type { CodeStorageAccess } from './codestorage/access'
+import type { ScratchStores, StoreAccess } from './store/port'
 
 /**
  * What the Git and GitHub code reads from a host's configuration. All of it is optional: a host
@@ -18,7 +18,8 @@ export interface GitEnv {
   readonly GITHUB_TOKEN?: string
   /**
    * Code Storage organization name and signing key: Shuttle's own. Read only by the standalone
-   * `keyCodeStorageAccess` and Shuttle's own app's mirrors, never when `CODE_STORAGE` is set.
+   * store (`keyCodeStorageStore`), the scratch repositories of sessions with no repository, and
+   * Shuttle's own app's mirrors; never for a repository's store when `STORE` is set.
    */
   readonly PIERRE_ORG?: string
   readonly PIERRE_PRIVATE_KEY?: string
@@ -28,11 +29,16 @@ export interface GitEnv {
    */
   readonly GIT_ACCESS?: GitAccess
   /**
-   * The host's own Code Storage access: tokens for a repository's `store`, by purpose. When unset,
-   * tokens are signed with `PIERRE_ORG` and `PIERRE_PRIVATE_KEY` when both are set. See
-   * `codestorage/access.ts`.
+   * The host's git store: remotes for a repository's `store` by purpose, reads, and publishes.
+   * When unset, Shuttle's own Code Storage key is used when `PIERRE_ORG` and `PIERRE_PRIVATE_KEY`
+   * are both set. See `store/port.ts`.
    */
-  readonly CODE_STORAGE?: CodeStorageAccess
+  readonly STORE?: StoreAccess
+  /**
+   * Where sessions with no repository of their own keep their work. When unset, a scratch
+   * repository per session on Shuttle's own Code Storage key, when it is set.
+   */
+  readonly SCRATCH_STORES?: ScratchStores
   /**
    * The GitHub tokens of the host's own people, for a pull request someone opens in their own
    * name. Unset: every pull request is opened by the App. See `access.ts`.

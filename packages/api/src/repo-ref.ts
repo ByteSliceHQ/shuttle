@@ -39,7 +39,7 @@ export const RepoRefZ = z.object({
   defaultBranch: z.string().min(1).max(255),
   private: z.boolean(),
   origin: RepoOriginZ,
-  /** The Code Storage repository holding session work. Null: none. */
+  /** The host's name for the repository in its git store, which keeps session work. Null: none. */
   store: z.object({ repoName: z.string().min(1).max(255) }).nullable(),
   /** Opaque to Shuttle; handed back to the host's ports. */
   hostRef: z.string().max(200).nullable(),

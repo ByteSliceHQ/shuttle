@@ -136,6 +136,11 @@ function fakeWorker(
 
       return { ok: true }
     },
+    destroy: async () => {
+      calls.push(['destroy', name])
+
+      return { destroyed: true }
+    },
   })
 
   const env = fakeEnv({
@@ -316,6 +321,34 @@ describe('DELETE /workspace/connections/{harness}', () => {
     expect(calls).toEqual([
       ['exec', `local:org1:user_1:${DEVICE}`, `rm -f "$HOME"/'.codex/auth.json'`],
     ])
+  })
+
+  test("deletes a person's sandbox once no agent is signed in there", async () => {
+    const { call, calls } = fakeWorker({ env: { SHUTTLE_WORKSPACE_MODE: 'archil' } })
+
+    expect((await call('DELETE', '/codex')).body).toEqual({ removed: false })
+
+    expect(calls[0]).toEqual(['exec', 'user:org1:user_1', `rm -f "$HOME"/'.codex/auth.json'`])
+    // Each agent's sign-in is looked for with `test -s` and never read.
+
+    expect(
+      calls
+        .slice(1, -1)
+        .every(([kind, , command]) => kind === 'exec' && String(command).startsWith('test -s')),
+    ).toBe(true)
+
+    expect(calls.at(-1)).toEqual(['destroy', 'user:org1:user_1'])
+  })
+
+  test("keeps a person's sandbox while another agent is signed in there", async () => {
+    const { call, calls } = fakeWorker({
+      env: { SHUTTLE_WORKSPACE_MODE: 'archil' },
+      signedInOnDisk: true,
+    })
+
+    await call('DELETE', '/codex')
+
+    expect(calls.some(([kind]) => kind === 'destroy')).toBe(false)
   })
 
   test('an agent Shuttle cannot sign in to is not found', async () => {

@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
 import type { RepoRef } from '@shuttle/core/repo-ref'
+import { codeStorageStore } from '@shuttle/git/codestorage/store'
+import { codeStorageFake } from '@shuttle/git/codestorage/testing/fake'
 import { createStackGitFixture, type StackGitFixture } from '@shuttle/sandbox/stack-git-fixture'
 
-import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
 import { storeChangeHost, type ChangeHost } from './change-host'
 import { mirrorRepoStack, type MirrorInput, type PublishedLayerResult } from './mirror-stack'
 import { stackKey, type SessionStacks } from './stack-state'
-import { storeFake } from './testing/store-fake'
 
 const repo = githubRepo('acme', 'glue', { id: 'r1', private: false })
 
@@ -45,7 +45,7 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
       const sha = `remote${commits.size}`
       commits.set(sha, tree)
       heads.set(input.branch, sha)
-      return { sha, treeSha: `${sha}-tree` }
+      return { sha, treeSha: `${sha}-tree`, branch: input.branch }
     },
     open: async (input) => {
       if (input.existing?.kind === 'pull_request') {
@@ -349,11 +349,13 @@ describe('mirrorRepoStack on a repository that lives in its store', () => {
       store: { repoName: 'acme/glue' },
     }
 
-    const store = storeFake({ baseSha, baseTree: { 'README.md': 'base\n' } })
-
-    const host = storeChangeHost(fakeEnv({ CODE_STORAGE: store.access }), {
-      connect: () => store.client,
+    const store = codeStorageFake({
+      repoName: 'acme/glue',
+      baseSha,
+      baseTree: { 'README.md': 'base\n' },
     })
+
+    const host = storeChangeHost(codeStorageStore(store.tokens, { connect: () => store.client }))
 
     const input = {
       title: 'Change',

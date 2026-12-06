@@ -1,3 +1,6 @@
+import { gitAuthEnv } from '@shuttle/git/git-auth'
+
+import { CheckoutError, checkoutRepos } from './checkout'
 import type { SandboxEnv } from './env'
 import {
   readSetupResult,
@@ -59,26 +62,25 @@ function recordBaseCommand(worktree: string, branch: string): string {
  * Shell that makes `target` the session's worktree of the repository cloned at `source`, on
  * `branch` at the commit `sha`, replacing any worktree already there. `baseSha` is fetched too
  * when given and recorded as what the branch's changes are measured from, so the session's
- * changes are the pull request's; failing to fetch it is not an error.
+ * changes are the pull request's; failing to fetch it is not an error. The credential is given
+ * to the script's environment (`gitAuthEnv`), never written into it.
  */
 export function checkoutRefScript(input: {
   readonly source: string
   readonly target: string
   readonly branch: string
   readonly cloneUrl: string
-  readonly basicAuth: string
   readonly sha: string
   readonly baseSha?: string
 }): string {
   const source = shellQuote(input.source)
   const target = shellQuote(input.target)
-  const auth = `-c http.extraheader=${shellQuote(`Authorization: Basic ${input.basicAuth}`)}`
-  const fetch = `git -C ${source} ${auth} fetch --depth 1 origin`
+  const fetch = `git -C ${source} fetch --depth 1 origin`
   const baseSha = nonEmpty(input.baseSha)
 
   return [
     `mkdir -p "$(dirname ${source})" "$(dirname ${target})"`,
-    `if [ ! -d ${source}/.git ]; then git ${auth} clone --depth 1 ${shellQuote(input.cloneUrl)} ${source}; fi`,
+    `if [ ! -d ${source}/.git ]; then git clone --depth 1 ${shellQuote(input.cloneUrl)} ${source}; fi`,
     `${fetch} ${shellQuote(input.sha)}`,
     ...(baseSha === undefined ? [] : [`{ ${fetch} ${shellQuote(baseSha)} || true; }`]),
     `if [ -d ${target} ]; then git -C ${source} worktree remove --force ${target} || rm -rf ${target}; fi`,
@@ -104,36 +106,6 @@ export function checkoutRefScript(input: {
             .join(' && ')}; fi`,
         ]),
   ].join(' && ')
-}
-
-/**
- * Shell that makes an existing checkout at `target` safe to fetch `cloneUrl` into.
- *
- * The same repository cloned from somewhere else (GitHub, before its Code Storage mirror existed)
- * stays where it is and is pointed at the new source: sessions have worktrees in it. A checkout
- * of some other repository under this name (the seeded demo repo, which has no origin) is moved
- * to `aside`, so the linked repository is the one sessions work in.
- */
-export function settleOriginScript(input: {
-  readonly target: string
-  readonly cloneUrl: string
-  /** Every URL this repository may have been cloned from. */
-  readonly sameRepo: readonly string[]
-  readonly aside: string
-}): string {
-  const target = shellQuote(input.target)
-  const cloneUrl = shellQuote(input.cloneUrl)
-  const parent = shellQuote(input.aside.slice(0, input.aside.lastIndexOf('/')))
-
-  return [
-    `origin=$(git -C ${target} config --get remote.origin.url 2>/dev/null || true);`,
-    `if [ -d ${target}/.git ] && [ "$origin" != ${cloneUrl} ]; then`,
-    `case "$origin" in`,
-    `${input.sameRepo.map(shellQuote).join('|')}) git -C ${target} remote set-url origin ${cloneUrl};;`,
-    `*) mkdir -p ${parent} && mv ${target} ${shellQuote(input.aside)}-$(date +%s);;`,
-    `esac;`,
-    `fi`,
-  ].join(' ')
 }
 
 /**
@@ -178,67 +150,38 @@ export class ContainerWorkspace implements Workspace {
     }
 
     for (const repo of real) {
-      const target = repoCheckoutPath(repo.dir)
-      const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, runId, repo)
-      const sameRepo = await repoUrls(this.env, runId, repo)
-      const cloning = `${target}.cloning`
-
-      const process = await host.exec([
-        'bash',
-        '-lc',
-        [
-          `${settleOriginScript({ target, cloneUrl, sameRepo, aside: `/workspace/.replaced/${repo.dir}` })};`,
-          `if [ -d ${shellQuote(target)}/.git ]; then`,
-          `  git -C ${shellQuote(target)} -c http.extraheader=${shellQuote(`Authorization: Basic ${basic}`)} fetch --depth 1 origin ${shellQuote(repo.defaultBranch)} &&`,
-          `  git -C ${shellQuote(target)} checkout -B ${shellQuote(repo.defaultBranch)} FETCH_HEAD;`,
-          `else`,
-          // Clone beside the target and rename when done, so a `.git` directory at the target
-          // always means a finished clone with a real HEAD.
-          `  mkdir -p /workspace/repos && rm -rf ${shellQuote(cloning)} &&`,
-          `  git -c http.extraheader=${shellQuote(`Authorization: Basic ${basic}`)} clone --depth 1 --branch ${shellQuote(repo.defaultBranch)} ${shellQuote(cloneUrl)} ${shellQuote(cloning)} &&`,
-          `  rm -rf ${shellQuote(target)} && mv ${shellQuote(cloning)} ${shellQuote(target)};`,
-          `fi`,
-        ].join(' '),
-      ])
-
-      await process.output()
-
+      const access = await repoAccess(this.env, runId, repo)
       const sha = at[repo.id]
 
-      if (sha !== undefined) {
-        await this.checkoutAt(host, repo, target, basic, sha)
+      try {
+        await checkoutRepos(
+          host,
+          [
+            {
+              url: access.url,
+              headers: access.headers,
+              // The default branch's name points at the commit, so the session's branch starts there.
+              branch: repo.defaultBranch,
+              commit: sha ?? null,
+              path: repo.dir,
+              depth: 'shallow',
+              submodules: false,
+              lfs: false,
+              formerUrls: await repoUrls(this.env, runId, repo),
+            },
+          ],
+          { root: '/workspace/repos', timeoutMs: MAX_EXEC_TIMEOUT_MS },
+        )
+      } catch (cause) {
+        if (cause instanceof CheckoutError && cause.missingCommit !== null) {
+          throw new Error(`${repo.label} has no commit ${cause.missingCommit}`, { cause })
+        }
+
+        throw cause
       }
     }
 
     return { root: '/workspace' }
-  }
-
-  /**
-   * Puts the checkout at `target` on `sha`, fetching that commit when the clone does not hold it,
-   * with the default branch's name pointing at it so the session's branch starts there.
-   */
-  private async checkoutAt(
-    host: SandboxHost,
-    repo: RepoRef,
-    target: string,
-    basic: string,
-    sha: string,
-  ): Promise<void> {
-    const git = `git -C ${shellQuote(target)}`
-
-    const checkedOut = await this.execWithTimeout(
-      [
-        `{ ${git} cat-file -e ${shellQuote(`${sha}^{commit}`)} 2>/dev/null ||`,
-        `${git} -c http.extraheader=${shellQuote(`Authorization: Basic ${basic}`)} fetch --depth 1 origin ${shellQuote(sha)}; } &&`,
-        `${git} checkout -B ${shellQuote(repo.defaultBranch)} ${shellQuote(sha)}`,
-      ].join(' '),
-      { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS },
-      host,
-    )
-
-    if (checkedOut.exitCode !== 0) {
-      throw new Error(`${repo.label} has no commit ${sha}`)
-    }
   }
 
   async ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult> {
@@ -421,7 +364,7 @@ export class ContainerWorkspace implements Workspace {
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
     const host = await this.host()
-    const { url: cloneUrl, basicAuth: basic } = await repoAccess(this.env, runId, repo)
+    const access = await repoAccess(this.env, runId, repo)
     const source = repoCheckoutPath(repo.dir)
     const target = worktreeRepoPath(runId, repo.dir)
     const branch = ref.branch ?? `shuttle/${runId}/${repo.dir}`
@@ -431,12 +374,11 @@ export class ContainerWorkspace implements Workspace {
         source,
         target,
         branch,
-        cloneUrl,
-        basicAuth: basic,
+        cloneUrl: access.url,
         sha: ref.sha,
         baseSha: nonEmpty(ref.baseSha),
       }),
-      { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS },
+      { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS, env: gitAuthEnv([access]) },
       host,
     )
 

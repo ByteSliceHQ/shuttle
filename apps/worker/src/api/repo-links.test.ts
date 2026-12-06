@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 
 import { readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
-import type { CodeStorageTokenRequest } from '@shuttle/git/codestorage/access'
+import { codeStorageStore } from '@shuttle/git/codestorage/store'
+import type { StoreRemoteRequest } from '@shuttle/git/store/port'
 import { sessionRemote } from '@shuttle/sandbox/repo-access'
 import type { EventInput } from '@swirls/looms/core'
 
@@ -122,11 +123,11 @@ describe('a repository linked before RepoRef', () => {
     expect(signals).toHaveLength(1)
 
     // A session on it saves its work to that store.
-    const asked: CodeStorageTokenRequest[] = []
+    const asked: StoreRemoteRequest[] = []
 
     await sessionRemote(
       fakeEnv({
-        CODE_STORAGE: {
+        STORE: codeStorageStore({
           token: async (request) => {
             asked.push(request)
             return {
@@ -136,7 +137,7 @@ describe('a repository linked before RepoRef', () => {
               expiresAt: 0,
             }
           },
-        },
+        }),
       }),
       'o-org1-session_1',
       adopted,

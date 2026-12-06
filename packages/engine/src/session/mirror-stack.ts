@@ -185,7 +185,7 @@ export async function mirrorRepoStack(
     const isTarget = planned.layer === targetLayer
     const priorLayer = priorByLayer.get(planned.layer)
 
-    const branch =
+    const wanted =
       priorLayer?.branch ??
       publishedBranch(input.changePrefix, stackId, planned.layer, planned.branch)
 
@@ -193,10 +193,13 @@ export async function mirrorRepoStack(
       runId,
       repo,
       baseSha: remoteParent.sha,
-      branch,
+      branch: wanted,
       files,
       message: isTarget ? input.title : `Shuttle layer ${planned.layer}`,
     })
+
+    // A store that does not move branches may have put the layer on a fresh one.
+    const branch = committed.branch
 
     remoteByLayer.set(planned.layer, { sha: committed.sha, branch })
 

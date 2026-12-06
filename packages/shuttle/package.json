@@ -1,6 +1,6 @@
 {
   "name": "@swirls/shuttle",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Shuttle as parts: React components for a development environment built around coding agents, the API contract and run events they speak, and the engine a host runs their sessions on",
   "homepage": "https://github.com/ByteSliceHQ/shuttle#readme",
   "bugs": {
@@ -93,7 +93,7 @@
     "@pierre/highlights": "0.5.1",
     "@pierre/sdk": "^0.1.2",
     "@pierre/words": "0.2.2",
-    "@swirls/looms": "0.34.0",
+    "@swirls/looms": "0.35.0",
     "@tanstack/react-virtual": "^3.14.26",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-webgl": "^0.19.0",
@@ -117,6 +117,8 @@
     "@shuttle/sandbox": "workspace:*"
   },
   "peerDependencies": {
+    "@archildata/api-types": "0.0.114",
+    "@bufbuild/protobuf": "^2.16.0",
     "@cloudflare/sandbox": "^1.0.3",
     "@cloudflare/workers-types": "^5.20260914.1",
     "@daytona/sdk": "^0.231.1",
@@ -127,6 +129,12 @@
     "tailwindcss": "^4.3.3"
   },
   "peerDependenciesMeta": {
+    "@archildata/api-types": {
+      "optional": true
+    },
+    "@bufbuild/protobuf": {
+      "optional": true
+    },
     "@cloudflare/sandbox": {
       "optional": true
     },

@@ -1,13 +1,13 @@
 /**
  * Names of sandbox Durable Objects, and what a name says about where the sandbox runs.
  *
- * A folder's sandbox is `folder:<folderId>`; on Daytona each person has one of their own in each
- * organization, `user:<orgId>:<userId>`. A sandbox on a person's own machine is
+ * A folder's sandbox is `folder:<folderId>`; on Daytona and Archil each person has one of their own
+ * in each organization, `user:<orgId>:<userId>`. A sandbox on a person's own machine is
  * `local:<orgId>:<userId>:<deviceId>`, whatever the deployment runs its other sandboxes on.
  */
 
 /** The providers a sandbox can run on. See `providers/registry.ts`. */
-export type SandboxProviderId = 'memory' | 'cloudflare' | 'daytona' | 'local'
+export type SandboxProviderId = 'memory' | 'cloudflare' | 'daytona' | 'archil' | 'local'
 
 /** The sandbox a person keeps on one of their own machines. */
 export function localSandboxName(orgId: string, userId: string, deviceId: string): string {
@@ -44,6 +44,8 @@ export function providerIdForSandbox(
       return 'cloudflare'
     case 'daytona':
       return 'daytona'
+    case 'archil':
+      return 'archil'
     case undefined:
     default:
       return 'memory'
@@ -61,12 +63,23 @@ export function sandboxCarriesWork(
   return providerIdForSandbox(sandboxName, env) !== 'memory'
 }
 
-/** Whether this sandbox is one person's, with their sign-ins in it. */
+/**
+ * Whether this sandbox is one person's, with their sign-ins in it. On Archil that is a person's
+ * own sandbox (`user:<orgId>:<userId>`); any other name there is one a host runs on its own key.
+ */
 export function sandboxIsPersonal(
   sandboxName: string,
   env: { readonly SHUTTLE_WORKSPACE_MODE?: string },
 ): boolean {
-  return isLocalSandbox(sandboxName) || sandboxesArePersonal(env)
+  if (isLocalSandbox(sandboxName)) {
+    return true
+  }
+
+  if (env.SHUTTLE_WORKSPACE_MODE === 'archil') {
+    return sandboxName.startsWith('user:') && orgOfSandbox(sandboxName) !== null
+  }
+
+  return sandboxesArePersonal(env)
 }
 
 /** The sandbox that belongs to one person in an organization. */
@@ -100,9 +113,9 @@ export function userOfSandbox(sandboxName: string): string | null {
     : null
 }
 
-/** Whether the deployment's own sandboxes are per person, which they are on Daytona. */
+/** Whether the deployment's own sandboxes are per person, which they are on Daytona and Archil. */
 export function sandboxesArePersonal(env: { readonly SHUTTLE_WORKSPACE_MODE?: string }): boolean {
-  return env.SHUTTLE_WORKSPACE_MODE === 'daytona'
+  return env.SHUTTLE_WORKSPACE_MODE === 'daytona' || env.SHUTTLE_WORKSPACE_MODE === 'archil'
 }
 
 /** The seeded demo repository, and how to tell it apart. Defined with `RepoRef`. */

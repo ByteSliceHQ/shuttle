@@ -67,7 +67,7 @@
         "@fontsource-variable/jetbrains-mono": "^5.3.0",
         "@shuttle/api": "workspace:*",
         "@shuttle/react": "workspace:*",
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "@tanstack/react-query": "^5.107.1",
         "@tanstack/react-router": "^1.170.32",
         "better-auth": "1.7.23",
@@ -109,7 +109,7 @@
         "@shuttle/git": "workspace:*",
         "@shuttle/runner-protocol": "workspace:*",
         "@shuttle/sandbox": "workspace:*",
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "ai": "^7.0.0",
         "better-auth": "^1.7.23",
         "effect": "4.1.4",
@@ -160,7 +160,7 @@
       "name": "@shuttle/core",
       "version": "0.0.1",
       "dependencies": {
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "effect": "4.1.4",
       },
       "devDependencies": {
@@ -179,7 +179,7 @@
         "@shuttle/core": "workspace:*",
         "@shuttle/git": "workspace:*",
         "@shuttle/sandbox": "workspace:*",
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "ai": "^7.0.0",
         "effect": "4.1.4",
         "zod": "^4.6.7",
@@ -220,7 +220,7 @@
         "@pierre/words": "0.2.2",
         "@shuttle/api": "workspace:*",
         "@shuttle/core": "workspace:*",
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "@tanstack/react-virtual": "^3.14.26",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/addon-webgl": "^0.19.0",
@@ -260,6 +260,8 @@
       "name": "@shuttle/sandbox",
       "version": "0.0.1",
       "dependencies": {
+        "@archildata/api-types": "0.0.114",
+        "@bufbuild/protobuf": "^2.16.0",
         "@cloudflare/sandbox": "^1.0.3",
         "@daytona/sdk": "^0.231.1",
         "@pierre/sdk": "^0.1.2",
@@ -276,7 +278,7 @@
     },
     "packages/shuttle": {
       "name": "@swirls/shuttle",
-      "version": "0.17.0",
+      "version": "0.18.0",
       "dependencies": {
         "@ai-sdk/typesafe-ai": "^3.0.35",
         "@openrouter/ai-sdk-provider": "^3.0.0",
@@ -290,7 +292,7 @@
         "@pierre/highlights": "0.5.1",
         "@pierre/sdk": "^0.1.2",
         "@pierre/words": "0.2.2",
-        "@swirls/looms": "0.34.0",
+        "@swirls/looms": "0.35.0",
         "@tanstack/react-virtual": "^3.14.26",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/addon-webgl": "^0.19.0",
@@ -314,6 +316,8 @@
         "@shuttle/sandbox": "workspace:*",
       },
       "peerDependencies": {
+        "@archildata/api-types": "0.0.114",
+        "@bufbuild/protobuf": "^2.16.0",
         "@cloudflare/sandbox": "^1.0.3",
         "@cloudflare/workers-types": "^5.20260914.1",
         "@daytona/sdk": "^0.231.1",
@@ -324,6 +328,8 @@
         "tailwindcss": "^4.3.3",
       },
       "optionalPeers": [
+        "@archildata/api-types",
+        "@bufbuild/protobuf",
         "@cloudflare/sandbox",
         "@cloudflare/workers-types",
         "@daytona/sdk",
@@ -346,6 +352,8 @@
     "@ai-sdk/provider-utils": ["@ai-sdk/provider-utils@5.0.76", "", { "dependencies": { "@ai-sdk/provider": "4.0.37", "@standard-schema/spec": "^1.1.0", "@workflow/serde": "4.1.0", "eventsource-parser": "^3.0.8", "undici": "^7.29.1" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-76QcCmVtSunSAbQBJtgQTTE8e+Yaz4rJJe1MRWnJ3GAQYUvNPHJejKx4jZTbhGGTdSSLaYcMBT62SISNgnGq9w=="],
 
     "@ai-sdk/typesafe-ai": ["@ai-sdk/typesafe-ai@3.0.35", "", { "dependencies": { "@ai-sdk/provider": "4.0.37", "@ai-sdk/provider-utils": "5.0.76" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-vmqj3uCrmlR+oUI1DMgxT7n7P8LmB11FSl4i5ErGUqMrnp7PSVw3rD0A8oxNHezNU1zBvX0b8gdY/50EgiiCMA=="],
+
+    "@archildata/api-types": ["@archildata/api-types@0.0.114", "", { "peerDependencies": { "@bufbuild/protobuf": "^2.16.0" }, "optionalPeers": ["@bufbuild/protobuf"] }, "sha512-n5mCn7YTGAmmEXE80uXqV+3crsBlFlmcibQvnYBcA6/l2u918JNDBSD/CfcyCv7scncPFuUie8f2U80oWEL8XA=="],
 
     "@aws-sdk/checksums": ["@aws-sdk/checksums@3.1002.5", "", { "dependencies": { "@aws-sdk/core": "^3.981.0", "@aws-sdk/types": "^3.975.1", "@smithy/core": "^3.40.0", "@smithy/types": "^4.20.0", "tslib": "^2.6.2" } }, "sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A=="],
 
@@ -436,6 +444,8 @@
     "@better-auth/utils": ["@better-auth/utils@0.5.1", "", { "dependencies": { "@noble/hashes": "^2.0.1" } }, "sha512-WETqw5vQ52uQ/xwWR4E8rTgT6fDEr/wnS+otDNkBCa/69281FCF32OKDdQUcahMCnjsvqXBNiEvAQHFB0EVRRg=="],
 
     "@better-fetch/fetch": ["@better-fetch/fetch@1.3.3", "", {}, "sha512-U6SlDt/GUWtK2JAxS/NhdoYTEim+EL1G5byz2TUj83KjLZBUpYzb5SmX0aXaCnbGkAjFKnV/o/0+cyXMbEcqqg=="],
+
+    "@bufbuild/protobuf": ["@bufbuild/protobuf@2.17.0", "", {}, "sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw=="],
 
     "@cacheable/memory": ["@cacheable/memory@2.2.0", "", { "dependencies": { "@cacheable/utils": "^2.5.0", "@keyv/bigmap": "^1.3.1", "hookified": "^1.15.1", "keyv": "^5.6.0" } }, "sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ=="],
 
@@ -1241,7 +1251,7 @@
 
     "@swc/helpers": ["@swc/helpers@0.5.24", "", {}, "sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg=="],
 
-    "@swirls/looms": ["@swirls/looms@0.34.0", "", { "dependencies": { "@effect/platform-bun": "^4.1.4", "@nats-io/jetstream": "3.4.0", "@nats-io/nats-core": "3.4.0", "@noble/hashes": "^2.0.1", "@s2-dev/streamstore": "^0.23.0", "@standard-schema/spec": "^1.1.0", "@tanstack/react-virtual": "^3.14.11", "clsx": "^2.1.1", "cmdk": "^1.1.1", "lucide-react": "^1.43.0", "radix-ui": "^1.6.7", "react-resizable-panels": "^4.13.3", "tailwind-merge": "^3.6.0" }, "peerDependencies": { "@cloudflare/workers-types": "^5.20260914.1", "ai": "^7.0.0", "drizzle-orm": "^0.45.2", "effect": "^4.1.4", "postgres": "^3.4.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "optionalPeers": ["@cloudflare/workers-types", "ai", "drizzle-orm", "postgres", "react", "react-dom"], "bin": { "looms": "dist/cli/cli.js" } }, "sha512-INxZIFm+i1y9x2GOu2IjzQ/gZETJAlf9AhX5gCiRkcd86HxAI9pjLQZXVB0vnKF3Sy/QVJwk2E9wjF47p820yg=="],
+    "@swirls/looms": ["@swirls/looms@0.35.0", "", { "dependencies": { "@effect/platform-bun": "^4.1.4", "@nats-io/jetstream": "3.4.0", "@nats-io/nats-core": "3.4.0", "@noble/hashes": "^2.0.1", "@s2-dev/streamstore": "^0.23.0", "@standard-schema/spec": "^1.1.0", "@tanstack/react-virtual": "^3.14.11", "clsx": "^2.1.1", "cmdk": "^1.1.1", "lucide-react": "^1.43.0", "radix-ui": "^1.6.7", "react-resizable-panels": "^4.13.3", "tailwind-merge": "^3.6.0" }, "peerDependencies": { "@cloudflare/workers-types": "^5.20260914.1", "ai": "^7.0.0", "drizzle-orm": "^0.45.2", "effect": "^4.1.4", "postgres": "^3.4.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "optionalPeers": ["@cloudflare/workers-types", "ai", "drizzle-orm", "postgres", "react", "react-dom"], "bin": { "looms": "dist/cli/cli.js" } }, "sha512-oTJWo1dn67YoBxhCGdR/+Rf5tmnVY1OuSwrg6B7p+HKHEAQ2HVodRryEjbqCoq7U0yFhfMaEI7eS7Og2N0UHQw=="],
 
     "@swirls/shuttle": ["@swirls/shuttle@workspace:packages/shuttle"],
 

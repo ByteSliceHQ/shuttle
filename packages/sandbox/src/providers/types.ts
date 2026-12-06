@@ -12,7 +12,7 @@ import type { Workspace } from '../workspace'
  * and one line in `registry.ts`. Nothing outside this folder names a provider.
  *
  * A session moves between providers the same way it moves between two sandboxes of one provider:
- * its work is pushed to Code Storage from where it was and rebuilt where it is going (see
+ * its work is pushed to the git store from where it was and rebuilt where it is going (see
  * `session/handoff.ts`). A provider only has to offer a `SandboxHost` for that to work.
  */
 export interface SandboxProvider {
@@ -49,6 +49,14 @@ export interface SandboxMachine {
   webSocketClose?(socket: WebSocket): Promise<void>
   /** Ends a connection the machine holds to this sandbox, when it holds one. */
   disconnect?(): Promise<void>
+  /** The Durable Object's alarm, for a provider that keeps its own timer (an idle stop). */
+  alarm?(): Promise<void>
+  /**
+   * Deletes the machine and everything on its disk, and checks that it is gone. Resolves false
+   * for a provider that keeps its machines (Daytona keeps a person's; Cloudflare and memory have
+   * nothing to delete).
+   */
+  destroy?(): Promise<boolean>
   /** What is known about the machine, for showing to people. */
   describe?(): Promise<SandboxMachineInfo>
 }

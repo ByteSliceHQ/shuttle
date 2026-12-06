@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { gitAuthEnv } from '@shuttle/git/git-auth'
+import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart-http'
+
 import {
   parseSnapshot,
   restoreSession,
@@ -149,7 +152,8 @@ function changedPaths(status: string): string[] {
 
 describe('moving a session between sandboxes', () => {
   const remote = createRemote()
-  const access = { url: remote, basicAuth: 'unused-by-a-local-remote' }
+  // A host with a hidden namespace for session work: nothing under refs/heads is written.
+  const access = { url: remote, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
   const alice = createSandbox('alice', remote)
   const bob = createSandbox('bob', remote)
 
@@ -213,16 +217,16 @@ describe('moving a session between sandboxes', () => {
 
   test('the snapshot is pushed only under the session', async () => {
     const refs = Bun.spawnSync(['git', 'ls-remote', remote]).stdout.toString()
-    const { work, branches } = sessionRemoteRefs(RUN, REPO)
+    const { work, branches } = sessionRemoteRefs(access.refs, REPO)
 
     expect(refs).toContain(work)
-    expect(refs).toContain(remoteBranchRef(RUN, REPO, BRANCH))
-    expect(refs).toContain(remoteBranchRef(RUN, REPO, LAYER_2))
-    // The run id appears once in a remote name, which keeps it short enough for Code Storage.
-    expect(remoteBranchRef(RUN, REPO, BRANCH)).toBe(`${branches}s/${REPO}`)
+    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, BRANCH))
+    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, LAYER_2))
+    // The run id appears once in a remote name, which keeps it short enough for every store.
+    expect(remoteBranchRef(access.refs, RUN, REPO, BRANCH)).toBe(`${branches}s/${REPO}`)
     expect(refs).not.toContain('session_other')
-    // The normal branch is untouched.
-    expect(refs.split('\n').filter((line) => line.endsWith('refs/heads/main'))).toHaveLength(1)
+    // The normal branch is untouched, and no branch was made.
+    expect(refs.split('\n').filter((line) => line.includes('refs/heads/'))).toHaveLength(1)
   })
 
   test('restoring it in another sandbox rebuilds the same worktree', async () => {
@@ -296,5 +300,83 @@ describe('parseSnapshot', () => {
 
   test('a worktree that reported nothing is an error', () => {
     expect(() => parseSnapshot('glue', '')).toThrow('reported no branch')
+  })
+})
+
+describe('saving a session to a smart-HTTP store', () => {
+  test('pushes under the refs the store names, sending the credential from the environment only', async () => {
+    const server = serveGit('sync-token')
+    const bare = server.create('acme/glue')
+    const root = tempDir('http')
+    const local = (path: string) => path.replace(/^\/workspace(?=\/|$)/, join(root, 'workspace'))
+
+    const remote = {
+      url: server.url('acme/glue'),
+      headers: { Authorization: 'Bearer sync-token' },
+      refs: `refs/heads/sessions/${RUN}/`,
+    }
+
+    // A sandbox that runs commands without blocking, since the server answers in this process,
+    // with the environment each command was given.
+    const host: SyncHost = {
+      exec: async (command, options?: ExecOptions) => {
+        const cwd = local(options?.cwd ?? '/workspace')
+
+        mkdirSync(cwd, { recursive: true })
+
+        const child = Bun.spawn(
+          ['bash', '-c', command.replaceAll('/workspace', local('/workspace'))],
+          {
+            cwd,
+            env: { ...quietGitEnv(root), ...options?.env },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          },
+        )
+
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ])
+
+        return { stdout, stderr, exitCode }
+      },
+    }
+
+    try {
+      runSync(['git', 'clone', '-q', createRemote(), join(root, 'seed')], root, root)
+      runSync(['git', 'push', '-q', bare, 'main'], join(root, 'seed'), root)
+
+      const worktree = worktreeRepoPath(RUN, REPO)
+
+      expect(
+        (
+          await host.exec(
+            [
+              `git clone -q ${remote.url} ${repoCheckoutPath(REPO)}`,
+              `git -C ${repoCheckoutPath(REPO)} worktree add -q -B ${BRANCH} ${worktree} HEAD`,
+              `echo wip > ${worktree}/wip.txt`,
+            ].join(' && '),
+            { env: gitAuthEnv([remote]) },
+          )
+        ).exitCode,
+      ).toBe(0)
+
+      const snapshot = await snapshotSession(host, RUN, REPO, remote)
+      const refs = runSync(['git', 'for-each-ref', '--format=%(refname)'], bare, root)
+
+      expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).work)
+      expect(refs).toContain(remoteBranchRef(remote.refs, RUN, REPO, BRANCH))
+      expect(runSync(['git', 'show', `${snapshot.snapshotSha}:wip.txt`], bare, root)).toBe('wip')
+      expect(server.requests.length).toBeGreaterThan(0)
+      expect(server.requests.every((request) => request.authorized)).toBe(true)
+
+      expect(readFileSync(local(`${repoCheckoutPath(REPO)}/.git/config`), 'utf8')).not.toContain(
+        'sync-token',
+      )
+    } finally {
+      server.stop()
+    }
   })
 })

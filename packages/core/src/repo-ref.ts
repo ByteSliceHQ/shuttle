@@ -38,7 +38,11 @@ export interface RepoRef {
   readonly defaultBranch: string
   readonly private: boolean
   readonly origin: RepoOrigin
-  /** The Code Storage repository holding session work (and, for `store`, the repository itself). Null: none. */
+  /**
+   * Where the repository's session work is kept (and, for origin `store`, the repository itself):
+   * the host's name for it in its git store, handed back to the store port (`StoreAccess`), which
+   * answers its remote, credential and reads. Any git host can be behind it. Null: none.
+   */
   readonly store: { readonly repoName: string } | null
   /** Opaque to Shuttle; handed back to the host's ports. ≤ 200 characters. */
   readonly hostRef: string | null

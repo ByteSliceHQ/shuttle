@@ -109,10 +109,13 @@ const shuttle: PublishedPackage = {
     'dist/engine/worker.js',
     'dist/engine/api/serve.d.ts',
     'dist/git/access.d.ts',
-    'dist/git/codestorage/access.d.ts',
+    'dist/git/store/port.d.ts',
+    'dist/git/store/git-remote.d.ts',
+    'dist/git/codestorage/store.d.ts',
     'dist/engine/session/change-host.d.ts',
     'dist/sandbox/lib/environment.d.ts',
     'dist/sandbox/lib/snapshot-source.d.ts',
+    'dist/sandbox/lib/checkout.d.ts',
     'dist/sandbox/lib/session-sandbox.js',
     'dist/sandbox/bridge/protocol.d.ts',
     'dist/runner-protocol/index.js',
@@ -228,9 +231,13 @@ try {
     // The engine's types name a Worker's bindings, which a host's own tsconfig supplies.
     '@cloudflare/workers-types',
     // What a host that runs the engine installs beside the package: its optional peers.
-    ...['ai', '@cloudflare/sandbox', '@daytona/sdk'].map(
-      (peer) => `${peer}@${published.peerDependencies?.[peer] ?? 'latest'}`,
-    ),
+    ...[
+      'ai',
+      '@cloudflare/sandbox',
+      '@daytona/sdk',
+      '@archildata/api-types',
+      '@bufbuild/protobuf',
+    ].map((peer) => `${peer}@${published.peerDependencies?.[peer] ?? 'latest'}`),
     // Looms takes any `effect` from the one we pin upwards. A host installs ours, as it has to
     // for the two to share one copy.
     ...(published.dependencies?.effect === undefined
@@ -258,6 +265,7 @@ try {
     '@swirls/shuttle/engine/workspace/module',
     '@swirls/shuttle/git/access',
     '@swirls/shuttle/sandbox/names',
+    '@swirls/shuttle/sandbox/archil-client',
     '@swirls/shuttle/sandbox/bridge/protocol',
     '@swirls/shuttle/runner-protocol',
   ]
@@ -346,11 +354,13 @@ void [host, tenant, ${entries.map((_, index) => `module${index}`).join(', ')}]
     `${imports(hosted)}
 import {
   changeHostFor,
+  checkoutRepos,
   fixedGitAccess,
+  gitRemoteStore,
   headlessSessions,
   serveShuttle,
   type ChangeHost,
-  type CodeStorageAccess,
+  type CheckoutRepo,
   type EngineEnv,
   type EnvironmentPort,
   type RepoRef,
@@ -358,6 +368,7 @@ import {
   type SessionChange,
   type SessionOutcome,
   type ShuttleHost,
+  type StoreAccess,
 } from '@swirls/shuttle/engine'
 import {
   EventFirehose,
@@ -370,14 +381,41 @@ export { EventFirehose }
 
 const git = fixedGitAccess('token')
 
-const codeStorage: CodeStorageAccess = {
-  token: async ({ repo, purpose }) => ({
-    org: 'acme',
-    repoName: repo.store?.repoName ?? '',
-    token: purpose,
+// A host that fronts its git at its own domain, with its own short-lived tokens.
+const store: StoreAccess = gitRemoteStore({
+  movesBranches: false,
+  git: {
+    root: '/tmp/shuttle-git',
+    git: async () => ({ exitCode: 1, stdout: new Uint8Array(), stderr: 'no git here' }),
+  },
+  remote: async ({ runId, repo, purpose, branch }) => ({
+    url: \`https://git.example.test/\${repo.store?.repoName ?? ''}.git\`,
+    headers: { Authorization: \`Bearer \${purpose}\` },
     expiresAt: Date.now() + 60_000,
+    writableRefs:
+      purpose === 'read'
+        ? []
+        : purpose === 'session'
+          ? [\`refs/heads/sessions/\${runId}/*\`]
+          : [\`refs/heads/\${branch ?? ''}\`],
   }),
-}
+})
+
+// The same checkout sessions use, for a machine of the host's own.
+export const machineRepos: readonly CheckoutRepo[] = [
+  {
+    url: 'https://git.example.test/acme/site.git',
+    headers: { Authorization: 'Bearer read' },
+    branch: 'main',
+    commit: null,
+    path: 'repos/site',
+    depth: 'shallow',
+    submodules: false,
+    lfs: false,
+  },
+]
+
+export const checkout: typeof checkoutRepos = checkoutRepos
 
 const snapshots: RepoSnapshotSource = {
   snapshot: async ({ sha }) => ({ baseSha: sha ?? 'a'.repeat(40), files: [], skipped: 0 }),
@@ -387,7 +425,7 @@ const environment: EnvironmentPort = {
   values: async ({ names }) => Object.fromEntries(names.map((name) => [name, 'value'])),
 }
 
-const ports = { git, codeStorage, snapshots, environment }
+const ports = { git, store, snapshots, environment }
 
 export class Run extends ShuttleRun<EngineEnv> {
   protected override host(env: EngineEnv): ShuttleHost {
@@ -397,7 +435,7 @@ export class Run extends ShuttleRun<EngineEnv> {
 
 export class Sandbox extends SessionSandbox<EngineEnv> {
   protected override environment(env: EngineEnv) {
-    return { ...env, GIT_ACCESS: git, CODE_STORAGE: codeStorage, SNAPSHOT_SOURCE: snapshots }
+    return { ...env, GIT_ACCESS: git, STORE: store, SNAPSHOT_SOURCE: snapshots }
   }
 }
 

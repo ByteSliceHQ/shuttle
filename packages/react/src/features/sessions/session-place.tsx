@@ -281,7 +281,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
                   ? 'The session is working. A move you choose now happens when this turn ends.'
                   : place.cloud.movable
                     ? 'Moving carries the branches and uncommitted files. Installed dependencies are rebuilt where it lands.'
-                    : 'Moving needs Code Storage and a cloud sandbox that runs Linux.')}
+                    : 'Moving needs a git store and a cloud sandbox that runs Linux.')}
         </p>
       </DropdownMenuContent>
     </DropdownMenu>
