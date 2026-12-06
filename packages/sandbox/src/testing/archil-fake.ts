@@ -885,13 +885,22 @@ export class FakeArchil {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
+      // Its own process group, so a kill reaches whatever the shell started too, as a kill
+      // inside a VM ends the process's children.
+      detached: true,
     })
 
     const ended = { killed: false }
 
     process.kill = () => {
       ended.killed = true
-      child.kill()
+
+      try {
+        globalThis.process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        // The group is gone already.
+        child.kill('SIGKILL')
+      }
     }
 
     const feed = async () => {
@@ -916,9 +925,12 @@ export class FakeArchil {
       }
     }
 
-    const pipe = async (stream: ReadableStream<Uint8Array>, name: 'stdout' | 'stderr') => {
-      const reader = stream.getReader()
+    const readers = [child.stdout.getReader(), child.stderr.getReader()] as const
 
+    const pipe = async (
+      reader: ReadableStreamDefaultReader<Uint8Array>,
+      name: 'stdout' | 'stderr',
+    ) => {
       for (;;) {
         const next = await reader.read()
 
@@ -931,9 +943,21 @@ export class FakeArchil {
     }
 
     void feed().catch(() => {})
-    await Promise.all([pipe(child.stdout, 'stdout'), pipe(child.stderr, 'stderr')])
 
+    const piped = Promise.all([pipe(readers[0], 'stdout'), pipe(readers[1], 'stderr')]).catch(
+      () => {},
+    )
+
+    // The process's exit decides when it has ended, not its pipes: a process it left behind can
+    // hold them open (on Linux, a shell that forked its command and was killed). What is still
+    // in them is read for a moment, then they are let go.
     const code = await child.exited
+
+    await Promise.race([piped, new Promise((resolve) => setTimeout(resolve, 100))])
+
+    for (const reader of readers) {
+      void reader.cancel().catch(() => {})
+    }
 
     process.exit = ended.killed
       ? { status: Exit_Status.CANCELLED }

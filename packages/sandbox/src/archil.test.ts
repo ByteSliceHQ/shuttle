@@ -337,9 +337,16 @@ describe('process protocol', () => {
     expect(decoder.decode(fake.outputOf(process.id))).toBe('abc')
   })
 
-  test('kill ends a running process', async () => {
+  test('a process that leaves a child holding its output is reported when it exits', async () => {
     const { processes } = await running()
-    const process = await processes.run('sleep 30')
+    const process = await processes.run('sleep 2 & echo done')
+
+    expect(await process.wait()).toMatchObject({ status: 'completed', exitCode: 0 })
+  })
+
+  test('kill ends a running process and what it started', async () => {
+    const { processes } = await running()
+    const process = await processes.run('sleep 30 & wait')
 
     await processes.kill(process.id)
 
