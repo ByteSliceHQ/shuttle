@@ -271,8 +271,9 @@ describe('process protocol', () => {
     let exited = false
 
     const process = await processes.run('printf one; sleep 0.2; printf two >&2; exit 3', {
-      onOutput: (chunk) =>
-        seen.push(`${chunk.stream}:${decoder.decode(chunk.data)}@${String(exited)}`),
+      onOutput: (chunk) => {
+        seen.push(`${chunk.stream}:${decoder.decode(chunk.data)}@${String(exited)}`)
+      },
     })
 
     const exit = await process.wait()
@@ -287,7 +288,12 @@ describe('process protocol', () => {
   test('stdin reaches the process, and end of input ends it', async () => {
     const { processes } = await running()
     const out: Uint8Array[] = []
-    const process = await processes.run('cat', { onOutput: (chunk) => out.push(chunk.data) })
+
+    const process = await processes.run('cat', {
+      onOutput: (chunk) => {
+        out.push(chunk.data)
+      },
+    })
 
     await process.write(new TextEncoder().encode('hello '))
     await process.write(new TextEncoder().encode('there'))
@@ -317,7 +323,9 @@ describe('process protocol', () => {
     const first: string[] = []
 
     const process = await processes.run('printf abc', {
-      onOutput: (c) => first.push(decoder.decode(c.data)),
+      onOutput: (c) => {
+        first.push(decoder.decode(c.data))
+      },
     })
 
     await process.wait()
@@ -326,7 +334,9 @@ describe('process protocol', () => {
 
     const attached = await processes.attach(process.id, {
       offset: 1,
-      onOutput: (c) => again.push(decoder.decode(c.data)),
+      onOutput: (c) => {
+        again.push(decoder.decode(c.data))
+      },
     })
 
     const exit = await attached.wait()

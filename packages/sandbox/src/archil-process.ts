@@ -140,14 +140,21 @@ export interface StartOptions {
   /** A terminal of this size; the process then has one output stream. */
   readonly terminal?: { readonly cols: number; readonly rows: number }
   readonly timeoutSeconds?: number
-  /** Called with each piece of output as it arrives, in order. */
-  readonly onOutput?: (chunk: ProcessChunk) => void
+  /**
+   * Called with each piece of output, in order, one at a time: the next waits for a returned
+   * promise to settle. Flow-control credit goes back to Archil once a piece has been taken, so a
+   * slow reader slows the process's output instead of piling it up in memory.
+   */
+  readonly onOutput?: OutputHandler
 }
+
+/** Takes one piece of output. A rejection fails the process and detaches from it. */
+export type OutputHandler = (chunk: ProcessChunk) => void | Promise<void>
 
 export interface AttachOptions {
   /** Output before this offset has been read already and is not delivered again. */
   readonly offset: number
-  readonly onOutput?: (chunk: ProcessChunk) => void
+  readonly onOutput?: OutputHandler
 }
 
 /** A process in a sandbox, followed over one channel. */
@@ -161,7 +168,10 @@ export interface SandboxProcess {
   wait(): Promise<ProcessExit>
   /** The offset after the last byte delivered, for `attach`. */
   cursor(): number
-  /** Stops following it and leaves it running. */
+  /**
+   * Stops following it and leaves it running. Its output ends cleanly once Archil confirms, and
+   * `wait` then rejects with "Process is disconnected", since it did not exit.
+   */
   detach(): void
 }
 
@@ -303,6 +313,13 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
   private readonly queued: { data: Uint8Array; sent: Deferred<void> }[] = []
   private closingStdin: Deferred<void> | null = null
   private state: 'open' | 'closing' | 'closed' = 'open'
+  /** Whether this side asked to detach, which makes Archil's `detached` a clean end. */
+  private detaching = false
+  /** Output received and not yet taken by `onOutput`, with what each piece cost. */
+  private readonly pending: { chunk: ProcessChunk; cost: number }[] = []
+  private delivering = false
+  /** The exit, held until the output before it has been taken. */
+  private exitReport: ProcessExit | null = null
   readonly ready = deferred<string>()
   private readonly exited = deferred<ProcessExit>()
 
@@ -311,7 +328,7 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
     readonly channelId: number,
     offset: number,
     private readonly expected: 'started' | 'attached',
-    private readonly onOutput: ((chunk: ProcessChunk) => void) | undefined,
+    private readonly onOutput: OutputHandler | undefined,
   ) {
     this.delivered = offset
   }
@@ -350,14 +367,15 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
           return
         }
 
-        this.exited.resolve({
+        this.exitReport = {
           status,
           exitCode: body.value.exitCode ?? null,
           reason: body.value.exitReason ?? null,
           cursor: Number(body.value.cursor),
-        })
+        }
 
         this.finish(null)
+        this.settle()
 
         return
       }
@@ -367,7 +385,7 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
 
         return
       case 'detached':
-        this.finish(new Error('Archil process detached'))
+        this.released()
 
         return
       case 'killed':
@@ -411,14 +429,85 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
     }
 
     // Output before the offset asked for was read already, before an attach.
-    if (end > this.delivered) {
-      const fresh = data.subarray(this.delivered - offset)
+    if (end <= this.delivered || this.onOutput === undefined) {
+      this.delivered = Math.max(this.delivered, end)
+      this.release(cost)
 
-      this.onOutput?.({ stream, offset: this.delivered, data: fresh })
-      this.delivered = end
+      return
     }
 
-    this.release(cost)
+    this.pending.push({
+      chunk: { stream, offset: this.delivered, data: data.subarray(this.delivered - offset) },
+      cost,
+    })
+
+    this.delivered = end
+    void this.deliver()
+  }
+
+  /** Hands queued output to `onOutput` one piece at a time, returning credit as each is taken. */
+  private async deliver(): Promise<void> {
+    if (this.delivering) {
+      return
+    }
+
+    this.delivering = true
+
+    try {
+      for (;;) {
+        const next = this.pending.shift()
+
+        if (next === undefined) {
+          break
+        }
+
+        try {
+          await this.onOutput?.(next.chunk)
+        } catch (cause) {
+          this.pending.length = 0
+          this.fail(cause instanceof Error ? cause : new Error('The output handler failed'))
+
+          return
+        }
+
+        this.release(next.cost)
+      }
+    } finally {
+      this.delivering = false
+    }
+
+    this.settle()
+  }
+
+  /** Reports the exit once Archil has sent it and every piece of output before it was taken. */
+  private settle(): void {
+    if (this.exitReport !== null && this.pending.length === 0 && !this.delivering) {
+      this.exited.resolve(this.exitReport)
+    }
+  }
+
+  /**
+   * Archil let the channel go. After this side's own detach that is the clean end of the
+   * stream; unasked, the process was lost before it exited, as Archil's SDK reads it.
+   */
+  private released(): void {
+    if (this.detaching) {
+      this.pending.length = 0
+      this.ready.reject(new Error('Process connection closed before ready'))
+      this.exited.reject(new Error('Process is disconnected'))
+      this.finish(null)
+
+      return
+    }
+
+    const reason =
+      this.id === ''
+        ? new Error('Process connection closed before ready')
+        : new Error('Process connection closed before exit')
+
+    this.ready.reject(reason)
+    this.exited.reject(new Error('Process connection closed before exit'))
+    this.finish(reason)
   }
 
   /** Hands credit back in batches, keeping half the window with the runtime. */
@@ -507,6 +596,7 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
     }
 
     this.state = 'closing'
+    this.detaching = true
     this.send({ case: 'detach', value: {} })
   }
 
@@ -633,7 +723,7 @@ export class SandboxProcesses {
   private async connect(
     expected: 'started' | 'attached',
     offset: number,
-    onOutput: ((chunk: ProcessChunk) => void) | undefined,
+    onOutput: OutputHandler | undefined,
     request: (channel: ProcessChannel, connection: Connection) => void,
   ): Promise<SandboxProcess> {
     for (let attempt = 0; ; attempt += 1) {
