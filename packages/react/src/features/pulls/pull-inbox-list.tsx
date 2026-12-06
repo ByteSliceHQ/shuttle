@@ -616,9 +616,7 @@ function PullRow({
         {inChangeset ? null : author ? (
           <span
             className="flex min-w-0 items-center gap-1"
-            title={
-              hasText(authorSessionTitle) ? `Opened in ${authorSessionTitle}` : 'From Shuttle'
-            }
+            title={hasText(authorSessionTitle) ? `Opened in ${authorSessionTitle}` : 'From Shuttle'}
           >
             <Bot aria-label="From Shuttle" className="text-brand size-3 shrink-0" />
             {hasText(authorSessionTitle) ? (
