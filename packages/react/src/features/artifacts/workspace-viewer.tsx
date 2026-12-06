@@ -68,6 +68,19 @@ const FOCUS_TARGETS: Record<FocusTarget, string> = {
   tree: '[role="tree"]',
 }
 
+/** Focuses the first of `targets` that is on screen in the viewer. */
+function focusFirst(container: HTMLElement, targets: readonly FocusTarget[]) {
+  for (const target of targets) {
+    const element = container.querySelector<HTMLElement>(FOCUS_TARGETS[target])
+
+    if (element !== null) {
+      element.focus()
+
+      return
+    }
+  }
+}
+
 /** Below this width the tree and the file take turns instead of sitting side by side. */
 const SIDE_BY_SIDE_PX = 420
 
@@ -259,6 +272,7 @@ export function WorkspaceViewer({
   // Where the keyboard was when the tree was last shown or hidden, if it was in this viewer.
   const focusOrigin = useRef<FocusOrigin | null>(null)
   const rootRef = useRef<HTMLElement | null>(null)
+  const searchOpener = useRef<HTMLElement | null>(null)
   const [searching, setSearching] = useState(false)
 
   // The search opens when the pane asks for it: on a new request, or when this tab was only
@@ -307,6 +321,14 @@ export function WorkspaceViewer({
   const tree = useMemo(() => workspaceTree(activeRepos, shown), [activeRepos, shown])
   const paths = useMemo(() => workspaceFiles(repos), [repos])
 
+  // What had focus when the search opened, read before the dialog takes it.
+  useLayoutEffect(() => {
+    if (searching) {
+      searchOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+    }
+  }, [searching])
+
   // Showing or hiding the tree redraws what had focus, which drops it to the page. Put it back
   // somewhere that follows from what was done, unless focus was never in here (a file picked
   // from the search, say) or survived the change.
@@ -320,15 +342,7 @@ export function WorkspaceViewer({
       return
     }
 
-    for (const target of focusAfterTree(origin, { treeShown, sideBySide })) {
-      const element = container.querySelector<HTMLElement>(FOCUS_TARGETS[target])
-
-      if (element !== null) {
-        element.focus()
-
-        return
-      }
-    }
+    focusFirst(container, focusAfterTree(origin, { treeShown, sideBySide }))
   }, [treeShown, sideBySide])
 
   const openFolders = expanded ?? initiallyExpanded(tree)
@@ -384,6 +398,27 @@ export function WorkspaceViewer({
         : null
 
     setTreeShown(next)
+  }
+
+  // The search is a dialog with no button of its own to hand focus back to, so closing it
+  // would drop focus to the page. A file that was picked takes it, on its tab; otherwise it
+  // returns to where it was, if that is still on screen (the tree's button may not be).
+  const afterSearch = (picked: boolean) => {
+    const root = rootRef.current
+    const opener = searchOpener.current
+
+    // A frame later, once the dialog has let go of focus.
+    requestAnimationFrame(() => {
+      if (root === null || document.activeElement !== document.body) {
+        return
+      }
+
+      if (!picked && opener !== null && opener.isConnected) {
+        opener.focus()
+      } else {
+        focusFirst(root, ['tab', 'toggle', 'tree'])
+      }
+    })
   }
 
   const openFile = (path: string) => {
@@ -580,10 +615,19 @@ export function WorkspaceViewer({
       ))}
       <FileQuickOpen
         open={searching}
-        onOpenChange={setSearching}
+        onOpenChange={(next) => {
+          setSearching(next)
+
+          if (!next) {
+            afterSearch(false)
+          }
+        }}
         paths={paths}
         recent={open.paths}
-        onPick={openFile}
+        onPick={(path) => {
+          openFile(path)
+          afterSearch(true)
+        }}
       />
       <div className="min-h-0 flex-1">
         {empty ? (
