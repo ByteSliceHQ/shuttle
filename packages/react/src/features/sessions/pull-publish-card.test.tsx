@@ -15,7 +15,7 @@ const RUN_ID = 'session_1'
 const host = createShuttleHost({ baseUrl: 'https://shuttle.example' })
 
 const router: ShuttleRouter = {
-  Link: () => null,
+  Link: ({ to, ...rest }) => <a {...rest} data-page={to.page} />,
   navigate: () => {},
   location: { page: 'session', sessionId: RUN_ID },
 }
@@ -90,14 +90,15 @@ describe('the publish card’s "Open as" choice', () => {
 
     expect(html).not.toContain('role="radio"')
     expect(html).toContain('Shuttle will open this pull request')
-    expect(html).toContain('Connect your GitHub account')
+    // A link to where the host has GitHub settings, named and never addressed.
+    expect(html).toMatch(/<a[^>]*data-page="github"[^>]*>Connect GitHub<\/a>/)
   })
 
   test('says nothing where the host cannot act as its people at all', () => {
     const html = draw(card(), { you: null, connectable: false })
 
     expect(html).not.toContain('role="radio"')
-    expect(html).not.toContain('Connect your GitHub account')
+    expect(html).not.toContain('Connect GitHub')
   })
 
   test('is not drawn before who they are on GitHub is known', () => {
@@ -163,5 +164,24 @@ describe('the publish card once pull requests are opened', () => {
 
     expect(html).toContain('Proposed by')
     expect(html).not.toContain('Opened as')
+  })
+})
+
+describe('the publish card once publishing failed', () => {
+  const failed = card({
+    decision: { answer: 'publish', ts: 0 },
+    publish: { status: 'failed', error: 'GitHub would not open the pull request as you (403).' },
+  })
+
+  test('says why and offers to try again', () => {
+    const html = draw(failed, linked)
+
+    expect(html).toContain('GitHub would not open the pull request as you (403).')
+    expect(html).toContain('Try again')
+    expect(html).toContain('Nothing is published until you approve it.')
+  })
+
+  test('does not offer it to someone who can only read the session', () => {
+    expect(draw(failed, linked, true)).not.toContain('Try again')
   })
 })

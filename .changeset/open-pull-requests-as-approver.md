@@ -7,3 +7,5 @@ A pull request can be opened by the person who approves it. The publish card has
 Published commits are the App's again: Shuttle no longer sets the approver as a commit's author and committer, so GitHub credits and signs them as the App, and a squash merge of a pull request someone opened is theirs with the App as `Co-authored-by`. `GitEnv.AUTH_DB` is gone with it. `GitAccess.userToken()` and `GITHUB_TOKEN` are no longer tried when the App is refused opening a pull request; they remain a fallback for reading pull requests only.
 
 Once published, the card says the agent proposed the pull request and who opened it ("Opened as @login" or "Opened as Shuttle"), from the new optional `openedBy` login on each pull request of `shuttle.pr.published`.
+
+A publish that failed has a "Try again" button on its card, which asks for a new publish card with the same title and description (`api.sessions.pullRequest`). The note shown to someone with no GitHub account connected links to the host's `github` destination.

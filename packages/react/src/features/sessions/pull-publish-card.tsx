@@ -10,11 +10,11 @@ import { cn } from '../../lib/cn'
 import { jsonText } from '../../lib/json'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
-import { useApi, useShuttleHost } from '../../shuttle'
+import { Link, useApi, useShuttleHost } from '../../shuttle'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
 import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
-import type { FeedItem, PublishedBranch, PublishedPull } from './session-feed'
+import type { FeedItem, PublishedBranch, PublishedPull, SessionFeed } from './session-feed'
 import { decideStructuredApproval } from './signals'
 
 export interface PullPublishCardContext {
@@ -23,6 +23,8 @@ export interface PullPublishCardContext {
   readonly readOnly: boolean
   readonly identities: ReadonlyMap<string, AgentIdentity>
   readonly onInspect: (threadId: string, seq?: number) => void
+  /** The session's feed, so a failed publish is only offered again from its latest card. */
+  readonly feed?: SessionFeed
 }
 
 export function PullPublishCard({
@@ -85,6 +87,26 @@ export function PullPublishCard({
     },
   })
 
+  // A publish that failed is asked for again the way the session's PR button asks: a new card,
+  // with what this one said, for someone to approve. Nothing is published without that.
+  const retry = useMutation(api.sessions.pullRequest.mutationOptions())
+  const repo = jsonText(item.defaults?.repo)
+
+  const tryAgain =
+    context.readOnly || !isLatestPublishCard(context.feed, item.approvalId)
+      ? null
+      : {
+          pending: retry.isPending || retry.isSuccess,
+          error: retry.error?.message ?? null,
+          run: () =>
+            retry.mutate({
+              id: context.runId,
+              title: title.trim(),
+              body,
+              repo: repo !== undefined && repo !== '' ? repo : undefined,
+            }),
+        }
+
   // Once the session has the decision the card stays locked: the feed replaces it with the outcome.
   const pending = decide.isPending || decide.isSuccess
   const error = decide.error?.message
@@ -136,6 +158,7 @@ export function PullPublishCard({
             item={item}
             agentLabel={identity?.label ?? 'this agent'}
             onInspect={() => context.onInspect(item.threadId, item.seq)}
+            tryAgain={tryAgain}
           />
         ) : (
           <div className="mt-3 flex flex-col gap-2">
@@ -286,8 +309,14 @@ function OpenAsChoice({
   if (openers.you === null) {
     return openers.connectable ? (
       <p className="text-muted-foreground text-[11px]">
-        Shuttle will open this pull request. Connect your GitHub account to open pull requests as
-        yourself.
+        Shuttle will open this pull request.{' '}
+        <Link
+          to={{ page: 'github' }}
+          className="text-foreground/90 underline underline-offset-2 hover:no-underline"
+        >
+          Connect GitHub
+        </Link>{' '}
+        to open pull requests as yourself.
       </p>
     ) : null
   }
@@ -523,14 +552,66 @@ function PublishPending({
   )
 }
 
+/** Asking for a failed publish again: null where it cannot be asked for. */
+interface TryAgain {
+  /** Asked, and the new card is on its way. */
+  readonly pending: boolean
+  readonly error: string | null
+  readonly run: () => void
+}
+
+/**
+ * Whether `approvalId` is the last publish card of the feed. Only that one can be asked for
+ * again: a later card is either waiting already or has settled what this one could not.
+ */
+function isLatestPublishCard(feed: SessionFeed | undefined, approvalId: string): boolean {
+  if (feed === undefined) {
+    return true
+  }
+
+  const latest = feed.items.findLast(
+    (entry) => entry.kind === 'question' && entry.approvalId.startsWith('pr_publish_'),
+  )
+
+  return latest?.kind === 'question' && latest.approvalId === approvalId
+}
+
+function PublishFailed({ error, tryAgain }: { error: string; tryAgain: TryAgain | null }) {
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <p className="text-status-failed text-xs break-words">{error}</p>
+      {tryAgain === null ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={tryAgain.pending}
+            onClick={tryAgain.run}
+          >
+            {tryAgain.pending ? <LoaderCircle className="size-3 animate-spin" /> : null}
+            Try again
+          </Button>
+          <span className="text-muted-foreground min-w-0 text-[11px]">
+            {tryAgain.error ??
+              'Opens a new card to review. Nothing is published until you approve it.'}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PublishOutcome({
   item,
   agentLabel,
   onInspect,
+  tryAgain,
 }: {
   item: Extract<FeedItem, { kind: 'question' }>
   agentLabel: string
   onInspect: () => void
+  tryAgain: TryAgain | null
 }) {
   if (item.decision?.answer === null) {
     return <p className="text-muted-foreground mt-2 text-xs">Nothing was pushed.</p>
@@ -541,7 +622,7 @@ function PublishOutcome({
   }
 
   if (item.publish.status === 'failed') {
-    return <p className="text-status-failed mt-2 text-xs break-words">{item.publish.error}</p>
+    return <PublishFailed error={item.publish.error} tryAgain={tryAgain} />
   }
 
   const pulls = item.publish.pulls
