@@ -14,7 +14,10 @@ export type ShuttleDestination =
   | { readonly page: 'playbook' }
   | { readonly page: 'events' }
   | { readonly page: 'connections' }
-  /** Where the organization's GitHub accounts are connected and disconnected. */
+  /**
+   * Where the organization's GitHub accounts are connected and disconnected, and where a person
+   * connects their own, so they can open pull requests as themselves.
+   */
   | { readonly page: 'github' }
 
 export interface ShuttleLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> {

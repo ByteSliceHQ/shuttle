@@ -336,6 +336,11 @@ to the opener, adding the commits' author as `Co-authored-by`.
 never opens one. Shuttle's own app supplies `githubPeople` from the GitHub tokens its sign-in
 keeps; `GET /sessions/{id}/pull-request/opener` tells the card who the person asking is on GitHub.
 
+Someone the host has no token for is told Shuttle will open the pull request, with a link to
+connect GitHub. That link goes to the `github` destination of the host's router, so a host that
+supplies `githubPeople` makes that destination a place where a person can connect their own
+GitHub account.
+
 - `storeChangeHost(env)` for `origin.kind === 'store'`: one commit per layer on its branch in the
   repository's store, on a `codeStorage` token of purpose `publish` for that one branch. The branch
   is started at the layer's base commit first, a re-published layer moves only its own branch back
