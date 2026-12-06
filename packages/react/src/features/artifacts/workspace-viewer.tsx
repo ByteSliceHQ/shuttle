@@ -10,7 +10,16 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { z } from 'zod'
 
 import type { ChangeStatus } from '@shuttle/api'
@@ -22,6 +31,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../comp
 import { ScrollArea } from '../../components/ui/scroll-area'
 import { SegmentedControl } from '../../components/ui/segmented-control'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { Tree, TreeItem } from '../../components/ui/tree'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { useWidthBucket } from '../../lib/use-width-bucket'
@@ -40,6 +50,7 @@ import { FileQuickOpen, quickOpenShortcut } from './file-quick-open'
 import { invalidateWorktree } from './sandbox'
 import { pullComparison, pullShown, runPulls, SESSION } from './workspace-comparison'
 import { ComparisonBar, RepoTabs, RunPullsRow } from './workspace-comparison-bar'
+import { focusAfterTree, type FocusOrigin, type FocusTarget } from './workspace-focus'
 
 /** The file pane brings the code and diff renderer with it, so it loads when a file is first opened. */
 const FilePane = lazy(() => import('./file-pane'))
@@ -48,6 +59,27 @@ const POLL_MS = 4_000
 
 /** A saved copy only changes when the session works again, so it is checked less often. */
 const SAVED_POLL_MS = 15_000
+
+/** Where each place focus can go after the tree is shown or hidden is found in the viewer. */
+const FOCUS_TARGETS: Record<FocusTarget, string> = {
+  toggle: '[data-tree-toggle]',
+  // The open file's tab, not the repository's in the row above.
+  tab: '[data-path] [role="tab"][data-state="active"]',
+  tree: '[role="tree"]',
+}
+
+/** Focuses the first of `targets` that is on screen in the viewer. */
+function focusFirst(container: HTMLElement, targets: readonly FocusTarget[]) {
+  for (const target of targets) {
+    const element = container.querySelector<HTMLElement>(FOCUS_TARGETS[target])
+
+    if (element !== null) {
+      element.focus()
+
+      return
+    }
+  }
+}
 
 /** Below this width the tree and the file take turns instead of sitting side by side. */
 const SIDE_BY_SIDE_PX = 420
@@ -237,6 +269,10 @@ export function WorkspaceViewer({
   })
 
   const [treeShown, setTreeShown] = useState(true)
+  // Where the keyboard was when the tree was last shown or hidden, if it was in this viewer.
+  const focusOrigin = useRef<FocusOrigin | null>(null)
+  const rootRef = useRef<HTMLElement | null>(null)
+  const searchOpener = useRef<HTMLElement | null>(null)
   const [searching, setSearching] = useState(false)
 
   // The search opens when the pane asks for it: on a new request, or when this tab was only
@@ -252,6 +288,14 @@ export function WorkspaceViewer({
 
   const [containerRef, bucket] = useWidthBucket([SIDE_BY_SIDE_PX])
   const sideBySide = bucket > 0
+
+  const setRoot = useCallback(
+    (node: HTMLElement | null) => {
+      rootRef.current = node
+      containerRef(node)
+    },
+    [containerRef],
+  )
 
   useEffect(() => {
     try {
@@ -276,6 +320,31 @@ export function WorkspaceViewer({
   const shown: WorkspaceFilter = filter ?? (changeCount(repos) > 0 ? 'changed' : 'all')
   const tree = useMemo(() => workspaceTree(activeRepos, shown), [activeRepos, shown])
   const paths = useMemo(() => workspaceFiles(repos), [repos])
+
+  // What had focus when the search opened, read before the dialog takes it.
+  useLayoutEffect(() => {
+    if (searching) {
+      searchOpener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+    }
+  }, [searching])
+
+  // Showing or hiding the tree redraws what had focus, which drops it to the page. Put it back
+  // somewhere that follows from what was done, unless focus was never in here (a file picked
+  // from the search, say) or survived the change.
+  useLayoutEffect(() => {
+    const origin = focusOrigin.current
+    const container = rootRef.current
+
+    focusOrigin.current = null
+
+    if (origin === null || container === null || container.contains(document.activeElement)) {
+      return
+    }
+
+    focusFirst(container, focusAfterTree(origin, { treeShown, sideBySide }))
+  }, [treeShown, sideBySide])
+
   const openFolders = expanded ?? initiallyExpanded(tree)
 
   if (error && !workspace) {
@@ -314,6 +383,44 @@ export function WorkspaceViewer({
     setFilter('changed')
   }
 
+  const showTree = (next: boolean) => {
+    if (next === treeShown) {
+      return
+    }
+
+    const focused = document.activeElement
+
+    focusOrigin.current =
+      focused !== null && rootRef.current?.contains(focused) === true
+        ? focused.closest(FOCUS_TARGETS.toggle) === null
+          ? 'elsewhere'
+          : 'toggle'
+        : null
+
+    setTreeShown(next)
+  }
+
+  // The search is a dialog with no button of its own to hand focus back to, so closing it
+  // would drop focus to the page. A file that was picked takes it, on its tab; otherwise it
+  // returns to where it was, if that is still on screen (the tree's button may not be).
+  const afterSearch = (picked: boolean) => {
+    const root = rootRef.current
+    const opener = searchOpener.current
+
+    // A frame later, once the dialog has let go of focus.
+    requestAnimationFrame(() => {
+      if (root === null || document.activeElement !== document.body) {
+        return
+      }
+
+      if (!picked && opener !== null && opener.isConnected) {
+        opener.focus()
+      } else {
+        focusFirst(root, ['tab', 'toggle', 'tree'])
+      }
+    })
+  }
+
   const openFile = (path: string) => {
     if (
       unsaved &&
@@ -333,7 +440,7 @@ export function WorkspaceViewer({
 
     // With room for only one of them, picking a file moves to it.
     if (!sideBySide) {
-      setTreeShown(false)
+      showTree(false)
     }
   }
 
@@ -391,12 +498,7 @@ export function WorkspaceViewer({
                   : 'Nothing differs in this comparison.'}
           </p>
         ) : (
-          <ul
-            className="py-1.5 text-[12px]"
-            // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-            role="tree"
-            aria-label="Workspace files"
-          >
+          <Tree className="py-1.5 text-[12px]" aria-label="Workspace files">
             {roots.map((node) => (
               <TreeNode
                 key={node.path}
@@ -408,7 +510,7 @@ export function WorkspaceViewer({
                 onOpenFile={openFile}
               />
             ))}
-          </ul>
+          </Tree>
         )}
       </ScrollArea>
     </div>
@@ -443,7 +545,7 @@ export function WorkspaceViewer({
       <OpenFileStrip
         open={open}
         treeShown={treeShown}
-        onToggleTree={() => setTreeShown((isShown) => !isShown)}
+        onToggleTree={() => showTree(!treeShown)}
         onSelect={(path) => leaving(() => setOpen((current) => ({ ...current, active: path })))}
         onClose={(path) =>
           path === open.active
@@ -480,7 +582,7 @@ export function WorkspaceViewer({
   )
 
   return (
-    <div ref={containerRef} className="flex h-full min-h-0 flex-col">
+    <div ref={setRoot} className="flex h-full min-h-0 flex-col">
       <RunPullsRow
         pulls={pulls}
         repos={repos}
@@ -513,10 +615,19 @@ export function WorkspaceViewer({
       ))}
       <FileQuickOpen
         open={searching}
-        onOpenChange={setSearching}
+        onOpenChange={(next) => {
+          setSearching(next)
+
+          if (!next) {
+            afterSearch(false)
+          }
+        }}
         paths={paths}
         recent={open.paths}
-        onPick={openFile}
+        onPick={(path) => {
+          openFile(path)
+          afterSearch(true)
+        }}
       />
       <div className="min-h-0 flex-1">
         {empty ? (
@@ -540,7 +651,7 @@ export function WorkspaceViewer({
             {hasText(open.active) ? (
               <button
                 type="button"
-                onClick={() => setTreeShown(false)}
+                onClick={() => showTree(false)}
                 className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex h-8 shrink-0 items-center gap-1.5 border-b px-2.5 text-left text-[11.5px] outline-none focus-visible:ring-2 focus-visible:ring-inset"
               >
                 <ChevronRight className="size-3 rotate-180" />
@@ -701,6 +812,7 @@ function OpenFileStrip({
       <button
         type="button"
         onClick={onToggleTree}
+        data-tree-toggle=""
         aria-label={treeShown ? 'Hide file tree' : 'Show file tree'}
         aria-pressed={treeShown}
         className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex w-8 shrink-0 items-center justify-center border-l outline-none focus-visible:ring-2 focus-visible:ring-inset"
@@ -735,81 +847,71 @@ function TreeNode({
     const active = node.path === activePath
 
     return (
-      <li
-        // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-        role="treeitem"
-        aria-selected={active}
+      <TreeItem
+        level={depth + 1}
+        selected={active}
+        onActivate={() => onOpenFile(node.path)}
+        className={cn(
+          rowClass,
+          active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
+        )}
+        // Files line up with the names of the folders beside them, past the folder chevron.
+        style={{ paddingLeft: 8 + depth * 12 + 14 }}
+        title={node.path}
       >
-        <button
-          type="button"
-          onClick={() => onOpenFile(node.path)}
-          className={cn(
-            rowClass,
-            active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
-          )}
-          // Files line up with the names of the folders beside them, past the folder chevron.
-          style={{ paddingLeft: 8 + depth * 12 + 14 }}
-          title={node.path}
-        >
-          <File className="size-3.5 shrink-0 opacity-60" />
-          <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
-            {node.name}
+        <File className="size-3.5 shrink-0 opacity-60" />
+        <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
+          {node.name}
+        </span>
+        {node.status !== undefined ? (
+          <span
+            className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
+            title={STATUS_LABEL[node.status]}
+          >
+            {node.status}
           </span>
-          {node.status !== undefined ? (
-            <span
-              className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
-              title={STATUS_LABEL[node.status]}
-            >
-              {node.status}
-            </span>
-          ) : null}
-        </button>
-      </li>
+        ) : null}
+      </TreeItem>
     )
   }
 
   const FolderIcon = open ? FolderOpen : Folder
 
   return (
-    <li
-      // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-      role="treeitem"
-      aria-expanded={open}
+    <TreeItem
+      level={depth + 1}
+      expanded={open}
+      onActivate={() => onToggle(node.path)}
+      className={cn(rowClass, 'hover:bg-accent/50')}
+      style={{ paddingLeft: 8 + depth * 12 }}
+      title={node.path}
+      group={
+        open
+          ? node.children.map((child) => (
+              <TreeNode
+                key={child.path}
+                node={child}
+                depth={depth + 1}
+                expanded={expanded}
+                activePath={activePath}
+                onToggle={onToggle}
+                onOpenFile={onOpenFile}
+              />
+            ))
+          : undefined
+      }
     >
-      <button
-        type="button"
-        onClick={() => onToggle(node.path)}
-        className={cn(rowClass, 'hover:bg-accent/50')}
-        style={{ paddingLeft: 8 + depth * 12 }}
-        title={node.path}
-      >
-        <ChevronRight
-          className={cn(
-            'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
-            open && 'rotate-90',
-          )}
-        />
-        <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        {node.changed > 0 ? (
-          <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
-        ) : null}
-      </button>
-      {open ? (
-        <ul role="group">
-          {node.children.map((child) => (
-            <TreeNode
-              key={child.path}
-              node={child}
-              depth={depth + 1}
-              expanded={expanded}
-              activePath={activePath}
-              onToggle={onToggle}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-        </ul>
+      <ChevronRight
+        className={cn(
+          'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
+          open && 'rotate-90',
+        )}
+      />
+      <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{node.name}</span>
+      {node.changed > 0 ? (
+        <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
       ) : null}
-    </li>
+    </TreeItem>
   )
 }

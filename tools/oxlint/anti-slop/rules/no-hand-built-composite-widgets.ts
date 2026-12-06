@@ -38,7 +38,7 @@ export const noHandBuiltCompositeWidgetsRule = defineRule({
     },
     messages: {
       handBuilt:
-        '`role="{{role}}"` here is a hand-built widget with no arrow-key or focus handling. Use the shared control from `packages/react/src/components/ui` (`@shuttle/react/ui` in an app): RadioGroup or SegmentedControl for one choice that stays on screen (RadioGroup with activation="manual" when the change is saved as it is made), ToggleGroup for a filter that can be turned off, Tabs (variant="plain" for a strip that draws itself), DropdownMenu for a choice that acts when picked. If none fits, add the control there first.',
+        '`role="{{role}}"` here is a hand-built widget with no arrow-key or focus handling. Use the shared control from `packages/react/src/components/ui` (`@shuttle/react/ui` in an app): RadioGroup or SegmentedControl for one choice that stays on screen (RadioGroup with activation="manual" when the change is saved as it is made), ToggleGroup for a filter that can be turned off, Tabs (variant="plain" for a strip that draws itself), DropdownMenu for a choice that acts when picked, Tree for rows that open and close. If none fits, add the control there first.',
     },
   },
   createOnce(context) {
