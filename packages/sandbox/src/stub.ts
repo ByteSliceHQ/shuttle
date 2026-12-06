@@ -87,6 +87,7 @@ export interface SessionSandboxStub {
   isAwake(): Promise<{ awake: boolean }>
   describe(): Promise<SandboxMachineInfo>
   disconnect(): Promise<{ ok: true }>
+  destroy(): Promise<{ destroyed: boolean }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>

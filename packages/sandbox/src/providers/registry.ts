@@ -1,4 +1,5 @@
 import { providerIdForSandbox, type SandboxProviderId } from '../names'
+import { archilProvider } from './archil'
 import { cloudflareProvider } from './cloudflare'
 import { daytonaProvider } from './daytona'
 import { localProvider } from './local'
@@ -10,6 +11,7 @@ const PROVIDERS: Readonly<Record<SandboxProviderId, SandboxProvider>> = {
   memory: memoryProvider,
   cloudflare: cloudflareProvider,
   daytona: daytonaProvider,
+  archil: archilProvider,
   local: localProvider,
 }
 

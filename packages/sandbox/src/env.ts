@@ -1,5 +1,6 @@
 import type { GitEnv } from '@shuttle/git/env'
 
+import type { ArchilSandboxPolicy } from './archil'
 import type { EnvironmentPort } from './environment'
 import type { RepoSnapshotSource } from './snapshot-source'
 
@@ -7,9 +8,31 @@ import type { RepoSnapshotSource } from './snapshot-source'
 export interface SandboxEnv extends GitEnv {
   /**
    * The provider the deployment's own sandboxes run on: `memory` (default), `container`
-   * (Cloudflare) or `daytona`. A sandbox on a person's machine is local whatever this says.
+   * (Cloudflare), `daytona` or `archil`. A sandbox on a person's machine is local whatever this
+   * says.
    */
   readonly SHUTTLE_WORKSPACE_MODE?: string
+  /** The Archil API key. A secret, like `DAYTONA_API_KEY`. */
+  readonly ARCHIL_API_KEY?: string
+  /** The Archil region sandboxes run in: `aws-us-east-1`, `aws-us-west-2` or `aws-eu-west-1`. */
+  readonly ARCHIL_REGION?: string
+  /** Archil's control plane, in place of the region's address. For tests and private installs. */
+  readonly ARCHIL_API_URL?: string
+  /**
+   * The image a person's Archil sandbox boots, given by digest: a public reference ending in
+   * `@sha256:<digest>`, or the 64-character id of an image built in Archil. Built from
+   * `packages/sandbox/Dockerfile` for the agent CLIs and the bridge.
+   */
+  readonly ARCHIL_IMAGE?: string
+  /** vCPUs for a person's Archil sandbox (1 to 32). Default 2. */
+  readonly ARCHIL_VCPUS?: string
+  /** Memory for a person's Archil sandbox, in MiB (256 to 65536). Default 4096. */
+  readonly ARCHIL_MEMORY_MIB?: string
+  /**
+   * The host's choice of machine for each Archil sandbox that is not a person's own, run on the
+   * host's key: image, size, egress, labels and time limits. Unset: such sandboxes are refused.
+   */
+  readonly ARCHIL_SANDBOXES?: ArchilSandboxPolicy
   readonly DAYTONA_API_KEY?: string
   readonly DAYTONA_API_URL?: string
   readonly DAYTONA_TARGET?: string

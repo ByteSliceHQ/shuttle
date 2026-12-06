@@ -1,0 +1,333 @@
+import {
+  archilClientFor,
+  archilSandboxName,
+  deleteArchilSandbox,
+  ensureArchilSandbox,
+  hostSandboxRequest,
+  openArchilTerminal,
+  personalSandboxRequest,
+  proxyArchilPreview,
+  type PortAccess,
+} from '../archil'
+import {
+  ArchilApiError,
+  type ArchilClient,
+  type ArchilCreateRequest,
+  type ArchilSandbox,
+} from '../archil-client'
+import { archilHost } from '../archil-host'
+import type { SandboxProcesses, SandboxProcess, StartOptions } from '../archil-process'
+import { ContainerWorkspace } from '../container-workspace'
+import type { SandboxEnv } from '../env'
+import type { SandboxHost } from '../host'
+import { sandboxIsPersonal } from '../names'
+import { previewUnavailableResponse } from '../preview-proxy'
+import type { Workspace } from '../workspace'
+import type { SandboxMachine, SandboxProvider } from './types'
+
+/** How long a sandbox is assumed to still be running before it is checked again. */
+const RECHECK_MS = 60_000
+
+/** How long an answer to "is it running?" is reused. The Files tab asks every few seconds. */
+const PEEK_MS = 10_000
+
+/** Time without a command, a terminal or a preview before Shuttle stops the sandbox. */
+export const ARCHIL_IDLE_MS = 30 * 60_000
+
+/** How long a port token lives. A fresh one is minted a while before it runs out. */
+const PORT_TOKEN_TTL = '1h'
+const PORT_TOKEN_MARGIN_MS = 5 * 60_000
+
+/** The parts of a Durable Object's state this provider uses: its alarm. */
+export interface AlarmStorage {
+  setAlarm(scheduledTime: number): Promise<void>
+  deleteAlarm(): Promise<void>
+}
+
+/**
+ * An Archil sandbox named after the Durable Object. A person's keeps its disk when it stops; it is
+ * stopped by this object's alarm after `ARCHIL_IDLE_MS` without use, and never paused.
+ */
+export class ArchilMachine implements SandboxMachine {
+  readonly kind = 'container'
+  private readonly personal: boolean
+  private client: ArchilClient | null = null
+  private known: { sandbox: ArchilSandbox; checkedAt: number } | null = null
+  private connecting: Promise<ArchilSandbox> | null = null
+  private running: { sandboxId: string; processes: SandboxProcesses } | null = null
+  private peeked: { awake: boolean; at: number } | null = null
+  private containerWs: ContainerWorkspace | null = null
+  private readonly portAccess = new Map<number, PortAccess & { expiresAt: number }>()
+  /** Commands and terminals in flight. While any is, the sandbox is not idle. */
+  private active = 0
+  private lastActivity = Date.now()
+  private alarmAt = 0
+
+  constructor(
+    private readonly storage: AlarmStorage,
+    private readonly env: SandboxEnv,
+    private readonly name: string,
+    clientFor: (env: SandboxEnv) => ArchilClient = archilClientFor,
+  ) {
+    this.personal = sandboxIsPersonal(name, env)
+    this.clientFor = clientFor
+  }
+
+  private readonly clientFor: (env: SandboxEnv) => ArchilClient
+
+  private archil(): ArchilClient {
+    this.client ??= this.clientFor(this.env)
+
+    return this.client
+  }
+
+  /** What this sandbox is made from: a person's machine, or the one the host chose. */
+  private request(): ArchilCreateRequest {
+    if (this.personal) {
+      return personalSandboxRequest(this.env, this.name)
+    }
+
+    const spec = this.env.ARCHIL_SANDBOXES?.sandboxFor(this.name) ?? null
+
+    if (spec === null) {
+      throw new Error(
+        `Archil sandbox ${this.name} is not a person's own, and the host gave no machine for it (ARCHIL_SANDBOXES)`,
+      )
+    }
+
+    return hostSandboxRequest(spec, this.name)
+  }
+
+  /** The sandbox, started if it had stopped. Checked once a minute. */
+  private async sandbox(): Promise<ArchilSandbox> {
+    const known = this.known
+
+    if (known && Date.now() - known.checkedAt < RECHECK_MS) {
+      return known.sandbox
+    }
+
+    // Many requests at once share one wake-up.
+    this.connecting ??= ensureArchilSandbox(this.archil(), this.request())
+      .then((sandbox) => {
+        this.known = { sandbox, checkedAt: Date.now() }
+
+        return sandbox
+      })
+      .finally(() => {
+        this.connecting = null
+      })
+
+    return this.connecting
+  }
+
+  /** The running sandbox's processes, on connections that last as long as it runs. */
+  private async processes(): Promise<SandboxProcesses> {
+    const sandbox = await this.sandbox()
+
+    if (this.running?.sandboxId !== sandbox.id) {
+      this.running?.processes.close()
+      this.running = { sandboxId: sandbox.id, processes: this.archil().processes(sandbox.id) }
+    }
+
+    return this.running.processes
+  }
+
+  /** Forgets what is known of the running sandbox, so the next use looks again. */
+  private forget(): void {
+    this.known = null
+    this.peeked = null
+    this.running?.processes.close()
+    this.running = null
+    this.portAccess.clear()
+  }
+
+  /**
+   * Runs `use` against the sandbox's processes. When Archil says the sandbox is not running (it
+   * stopped since it was last checked), it is started and `use` runs once more: the first try
+   * was refused before anything ran.
+   */
+  private async awake<T>(use: (processes: SandboxProcesses) => Promise<T>): Promise<T> {
+    this.touch()
+
+    try {
+      return await use(await this.processes())
+    } catch (cause) {
+      if (!(cause instanceof ArchilApiError && cause.status === 409)) {
+        throw cause
+      }
+
+      this.forget()
+
+      return use(await this.processes())
+    }
+  }
+
+  async host(): Promise<SandboxHost> {
+    // Connected here so a sandbox that cannot start fails now, not on first use.
+    await this.sandbox()
+
+    return archilHost(
+      {
+        run: (command: string, options?: StartOptions): Promise<SandboxProcess> =>
+          this.awake((processes) => processes.run(command, options)),
+      },
+      { personal: this.personal, activity: (change) => this.activity(change) },
+    )
+  }
+
+  async workspace(): Promise<Workspace> {
+    this.containerWs ??= new ContainerWorkspace(() => this.host(), this.env)
+
+    return this.containerWs
+  }
+
+  /** Asking never starts the sandbox. */
+  async isAwake(): Promise<boolean> {
+    const known = this.peeked
+
+    if (known && Date.now() - known.at < PEEK_MS) {
+      return known.awake
+    }
+
+    const sandbox = await this.archil().findSandbox(archilSandboxName(this.name))
+    const awake = sandbox?.status === 'running'
+
+    this.peeked = { awake, at: Date.now() }
+
+    return awake
+  }
+
+  async terminal(request: Request): Promise<Response> {
+    const host = await this.host()
+
+    const directoryExists = async (path: string) =>
+      (await (await host.exec(['test', '-d', path])).output()).exitCode === 0
+
+    this.activity('started')
+
+    try {
+      return await this.awake((processes) =>
+        openArchilTerminal(request, processes, directoryExists, () => this.activity('ended')),
+      )
+    } catch (cause) {
+      this.activity('ended')
+
+      throw cause
+    }
+  }
+
+  /** A preview request, through a private port token held here. */
+  async preview(request: Request, port: number): Promise<Response> {
+    this.touch()
+
+    // Split in case the request has to be sent twice; a body can only be read once.
+    const [body, again] = request.body === null ? [null, null] : request.body.tee()
+
+    try {
+      const send = (outgoing: Request) => this.archil().sendToPort(outgoing)
+      const response = await proxyArchilPreview(request, await this.access(port), body, send)
+
+      // A token that was revoked or ran out early: mint another and send the request again.
+      if (response.status !== 401) {
+        void again?.cancel().catch(() => {})
+
+        return response
+      }
+
+      void response.body?.cancel().catch(() => {})
+      this.portAccess.delete(port)
+
+      return await proxyArchilPreview(request, await this.access(port), again, send)
+    } catch {
+      return previewUnavailableResponse(request, port)
+    }
+  }
+
+  private async access(port: number): Promise<PortAccess> {
+    const held = this.portAccess.get(port)
+
+    if (held && held.expiresAt - Date.now() > PORT_TOKEN_MARGIN_MS) {
+      return held
+    }
+
+    const sandbox = await this.sandbox()
+    const token = await this.archil().createPortToken(sandbox.id, port, PORT_TOKEN_TTL)
+
+    const access = {
+      hostname: token.hostname,
+      token: token.token,
+      expiresAt: token.expiresAt ?? Number.POSITIVE_INFINITY,
+    }
+
+    this.portAccess.set(port, access)
+
+    return access
+  }
+
+  private activity(change: 'started' | 'ended'): void {
+    this.active = Math.max(0, this.active + (change === 'started' ? 1 : -1))
+    this.touch()
+  }
+
+  /** Marks the sandbox as used now, and moves the idle alarm out when it is due soon. */
+  private touch(): void {
+    this.lastActivity = Date.now()
+
+    const due = this.lastActivity + ARCHIL_IDLE_MS
+
+    // Moved at most once a minute: every command touches it.
+    if (due - this.alarmAt < 60_000) {
+      return
+    }
+
+    this.alarmAt = due
+    void this.storage.setAlarm(due).catch(() => {})
+  }
+
+  /**
+   * The idle alarm. A sandbox in use, or used within `ARCHIL_IDLE_MS`, is looked at again later;
+   * any other is stopped. It keeps its disk. It is never paused, which would keep its memory.
+   */
+  async alarm(): Promise<void> {
+    const now = Date.now()
+
+    if (this.active > 0 || now - this.lastActivity < ARCHIL_IDLE_MS) {
+      this.alarmAt = Math.max(now, this.lastActivity) + ARCHIL_IDLE_MS
+      await this.storage.setAlarm(this.alarmAt)
+
+      return
+    }
+
+    const sandbox = await this.archil().findSandbox(archilSandboxName(this.name))
+
+    this.forget()
+    this.alarmAt = 0
+
+    if (sandbox?.status === 'running' || sandbox?.status === 'pending') {
+      await this.archil().stopSandbox(sandbox.id)
+    }
+  }
+
+  /** Deletes the sandbox and its disk, and checks that it is gone. */
+  async destroy(): Promise<boolean> {
+    this.forget()
+    await this.storage.deleteAlarm()
+    this.alarmAt = 0
+    await deleteArchilSandbox(this.archil(), archilSandboxName(this.name))
+
+    return true
+  }
+
+  async describe() {
+    return {
+      online: await this.isAwake(),
+      backend: { id: 'archil', label: 'Archil', isolation: 'microVM' },
+    }
+  }
+}
+
+export const archilProvider: SandboxProvider = {
+  id: 'archil',
+  location: 'cloud',
+  open: ({ ctx, env, name }) => new ArchilMachine(ctx.storage, env, name),
+}
