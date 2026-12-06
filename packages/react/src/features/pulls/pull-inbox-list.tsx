@@ -24,7 +24,6 @@ import {
   authorRunId,
   groupPullsByLane,
   PULL_LANES,
-  pullAuthorLabel,
   pullKey,
   stacksOf,
   type InboxEntry,
@@ -614,19 +613,25 @@ function PullRow({
           </>
         ) : null}
         <span className="text-muted-foreground/70 font-mono text-[10px]">#{pull.number}</span>
-        {inChangeset || author === undefined ? null : (
-          <span
-            className="flex shrink-0 items-center"
-            title={
-              hasText(authorSessionTitle) ? `From Shuttle: ${authorSessionTitle}` : 'From Shuttle'
-            }
-          >
-            <Bot aria-label="From Shuttle" className="text-brand size-3" />
-          </span>
+        {inChangeset ? null : (
+          <>
+            {author === undefined ? null : (
+              <span
+                className="flex shrink-0 items-center"
+                title={
+                  hasText(authorSessionTitle)
+                    ? `From Shuttle: ${authorSessionTitle}`
+                    : 'From Shuttle'
+                }
+              >
+                <Bot aria-label="From Shuttle" className="text-brand size-3" />
+              </span>
+            )}
+            <span className="min-w-0 truncate" title={pull.author.login}>
+              {pull.author.login}
+            </span>
+          </>
         )}
-        <span className="min-w-0 truncate" title={pull.author.login}>
-          {pullAuthorLabel(pull.author.login, author !== undefined)}
-        </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <DiffStat additions={pull.additions} deletions={pull.deletions} />
           <time

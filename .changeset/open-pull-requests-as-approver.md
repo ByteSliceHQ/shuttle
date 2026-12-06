@@ -10,4 +10,4 @@ Once published, the card says the agent proposed the pull request and who opened
 
 A publish that failed has a "Try again" button on its card, which asks for a new publish card with the same title and description (`api.sessions.pullRequest`). The note shown to someone with no GitHub account connected links to the host's `github` destination.
 
-The pull request inbox shows every pull request's author, with the App named Shuttle, and marks one from a Shuttle session with an icon whose tooltip names the session; its lane is "From Shuttle", since such a pull request may be opened by a person.
+The pull request inbox shows the author of a pull request from a Shuttle session, as it does for any other, and marks it with an icon whose tooltip names the session; its lane is "From Shuttle", since such a pull request may be opened by a person.

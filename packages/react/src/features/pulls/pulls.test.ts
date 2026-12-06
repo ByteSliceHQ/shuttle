@@ -9,7 +9,6 @@ import {
   type InboxEntry,
   type PullInboxState,
   type PullInboxSummary,
-  pullAuthorLabel,
 } from './pulls'
 
 function pull(
@@ -225,21 +224,5 @@ describe('reviewedPullForSession', () => {
 
     expect(reviewedPullForSession(inbox, 'run_a')?.number).toBe(8)
     expect(reviewedPullForSession(inbox, 'run_b')).toBeUndefined()
-  })
-})
-
-describe('pullAuthorLabel', () => {
-  test('a person is named by their login, whether or not Shuttle was involved', () => {
-    expect(pullAuthorLabel('octocat', true)).toBe('octocat')
-    expect(pullAuthorLabel('octocat', false)).toBe('octocat')
-  })
-
-  test('the App that opened a pull request from a session is Shuttle, whatever its login', () => {
-    expect(pullAuthorLabel('shuttle-codes[bot]', true)).toBe('Shuttle')
-    expect(pullAuthorLabel('shuttle-local[bot]', true)).toBe('Shuttle')
-  })
-
-  test('a bot that opened one elsewhere keeps its login', () => {
-    expect(pullAuthorLabel('dependabot[bot]', false)).toBe('dependabot[bot]')
   })
 })

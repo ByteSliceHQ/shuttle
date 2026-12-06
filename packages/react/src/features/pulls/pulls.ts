@@ -288,15 +288,6 @@ export type PullLaneId =
   | 'drafts'
   | 'opened_by_shuttle'
 
-/**
- * Who a pull request is by, as a row names them: its author on GitHub. A pull request from a
- * Shuttle session is by the person who approved it or by the App, and the App is called Shuttle
- * whatever its login is. A bot that opened one elsewhere keeps its login.
- */
-export function pullAuthorLabel(login: string, fromShuttle: boolean): string {
-  return fromShuttle && login.endsWith('[bot]') ? 'Shuttle' : login
-}
-
 export function laneForPull(pull: PullInboxSummary): PullLaneId {
   if (pull.reviewingRunId !== null) {
     return 'reviewing'
