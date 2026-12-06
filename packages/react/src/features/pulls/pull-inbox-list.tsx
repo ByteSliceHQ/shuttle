@@ -617,10 +617,10 @@ function PullRow({
           <span
             className="flex min-w-0 items-center gap-1"
             title={
-              hasText(authorSessionTitle) ? `Opened in ${authorSessionTitle}` : 'Opened by Shuttle'
+              hasText(authorSessionTitle) ? `Opened in ${authorSessionTitle}` : 'From Shuttle'
             }
           >
-            <Bot aria-label="Opened by Shuttle" className="text-brand size-3 shrink-0" />
+            <Bot aria-label="From Shuttle" className="text-brand size-3 shrink-0" />
             {hasText(authorSessionTitle) ? (
               <span className="min-w-0 truncate" dir="auto">
                 {authorSessionTitle}

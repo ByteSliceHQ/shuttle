@@ -318,7 +318,7 @@ export const PULL_LANES: { id: PullLaneId; label: string }[] = [
   { id: 'changes_requested', label: 'Changes requested' },
   { id: 'ready', label: 'Ready to ship' },
   { id: 'drafts', label: 'Drafts' },
-  { id: 'opened_by_shuttle', label: 'Opened by Shuttle' },
+  { id: 'opened_by_shuttle', label: 'From Shuttle' },
 ]
 
 export type InboxEntry =
