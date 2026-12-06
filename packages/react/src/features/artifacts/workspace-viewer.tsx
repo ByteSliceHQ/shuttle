@@ -10,7 +10,16 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { z } from 'zod'
 
 import type { ChangeStatus } from '@shuttle/api'
@@ -41,6 +50,7 @@ import { FileQuickOpen, quickOpenShortcut } from './file-quick-open'
 import { invalidateWorktree } from './sandbox'
 import { pullComparison, pullShown, runPulls, SESSION } from './workspace-comparison'
 import { ComparisonBar, RepoTabs, RunPullsRow } from './workspace-comparison-bar'
+import { focusAfterTree, type FocusOrigin, type FocusTarget } from './workspace-focus'
 
 /** The file pane brings the code and diff renderer with it, so it loads when a file is first opened. */
 const FilePane = lazy(() => import('./file-pane'))
@@ -49,6 +59,14 @@ const POLL_MS = 4_000
 
 /** A saved copy only changes when the session works again, so it is checked less often. */
 const SAVED_POLL_MS = 15_000
+
+/** Where each place focus can go after the tree is shown or hidden is found in the viewer. */
+const FOCUS_TARGETS: Record<FocusTarget, string> = {
+  toggle: '[data-tree-toggle]',
+  // The open file's tab, not the repository's in the row above.
+  tab: '[data-path] [role="tab"][data-state="active"]',
+  tree: '[role="tree"]',
+}
 
 /** Below this width the tree and the file take turns instead of sitting side by side. */
 const SIDE_BY_SIDE_PX = 420
@@ -238,6 +256,9 @@ export function WorkspaceViewer({
   })
 
   const [treeShown, setTreeShown] = useState(true)
+  // Where the keyboard was when the tree was last shown or hidden, if it was in this viewer.
+  const focusOrigin = useRef<FocusOrigin | null>(null)
+  const rootRef = useRef<HTMLElement | null>(null)
   const [searching, setSearching] = useState(false)
 
   // The search opens when the pane asks for it: on a new request, or when this tab was only
@@ -253,6 +274,14 @@ export function WorkspaceViewer({
 
   const [containerRef, bucket] = useWidthBucket([SIDE_BY_SIDE_PX])
   const sideBySide = bucket > 0
+
+  const setRoot = useCallback(
+    (node: HTMLElement | null) => {
+      rootRef.current = node
+      containerRef(node)
+    },
+    [containerRef],
+  )
 
   useEffect(() => {
     try {
@@ -277,6 +306,31 @@ export function WorkspaceViewer({
   const shown: WorkspaceFilter = filter ?? (changeCount(repos) > 0 ? 'changed' : 'all')
   const tree = useMemo(() => workspaceTree(activeRepos, shown), [activeRepos, shown])
   const paths = useMemo(() => workspaceFiles(repos), [repos])
+
+  // Showing or hiding the tree redraws what had focus, which drops it to the page. Put it back
+  // somewhere that follows from what was done, unless focus was never in here (a file picked
+  // from the search, say) or survived the change.
+  useLayoutEffect(() => {
+    const origin = focusOrigin.current
+    const container = rootRef.current
+
+    focusOrigin.current = null
+
+    if (origin === null || container === null || container.contains(document.activeElement)) {
+      return
+    }
+
+    for (const target of focusAfterTree(origin, { treeShown, sideBySide })) {
+      const element = container.querySelector<HTMLElement>(FOCUS_TARGETS[target])
+
+      if (element !== null) {
+        element.focus()
+
+        return
+      }
+    }
+  }, [treeShown, sideBySide])
+
   const openFolders = expanded ?? initiallyExpanded(tree)
 
   if (error && !workspace) {
@@ -315,6 +369,23 @@ export function WorkspaceViewer({
     setFilter('changed')
   }
 
+  const showTree = (next: boolean) => {
+    if (next === treeShown) {
+      return
+    }
+
+    const focused = document.activeElement
+
+    focusOrigin.current =
+      focused !== null && rootRef.current?.contains(focused) === true
+        ? focused.closest(FOCUS_TARGETS.toggle) === null
+          ? 'elsewhere'
+          : 'toggle'
+        : null
+
+    setTreeShown(next)
+  }
+
   const openFile = (path: string) => {
     if (
       unsaved &&
@@ -334,7 +405,7 @@ export function WorkspaceViewer({
 
     // With room for only one of them, picking a file moves to it.
     if (!sideBySide) {
-      setTreeShown(false)
+      showTree(false)
     }
   }
 
@@ -439,7 +510,7 @@ export function WorkspaceViewer({
       <OpenFileStrip
         open={open}
         treeShown={treeShown}
-        onToggleTree={() => setTreeShown((isShown) => !isShown)}
+        onToggleTree={() => showTree(!treeShown)}
         onSelect={(path) => leaving(() => setOpen((current) => ({ ...current, active: path })))}
         onClose={(path) =>
           path === open.active
@@ -476,7 +547,7 @@ export function WorkspaceViewer({
   )
 
   return (
-    <div ref={containerRef} className="flex h-full min-h-0 flex-col">
+    <div ref={setRoot} className="flex h-full min-h-0 flex-col">
       <RunPullsRow
         pulls={pulls}
         repos={repos}
@@ -536,7 +607,7 @@ export function WorkspaceViewer({
             {hasText(open.active) ? (
               <button
                 type="button"
-                onClick={() => setTreeShown(false)}
+                onClick={() => showTree(false)}
                 className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex h-8 shrink-0 items-center gap-1.5 border-b px-2.5 text-left text-[11.5px] outline-none focus-visible:ring-2 focus-visible:ring-inset"
               >
                 <ChevronRight className="size-3 rotate-180" />
@@ -694,6 +765,7 @@ function OpenFileStrip({
       <button
         type="button"
         onClick={onToggleTree}
+        data-tree-toggle=""
         aria-label={treeShown ? 'Hide file tree' : 'Show file tree'}
         aria-pressed={treeShown}
         className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex w-8 shrink-0 items-center justify-center border-l outline-none focus-visible:ring-2 focus-visible:ring-inset"
