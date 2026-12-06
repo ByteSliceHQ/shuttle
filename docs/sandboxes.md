@@ -56,6 +56,11 @@ passes:
 | `ARCHIL_API_URL`    | Optional; the control plane's address in place of the region's.                           |
 | `ARCHIL_SANDBOXES`  | Optional; the host's machine for sandboxes that are not a person's (below). Not a string. |
 
+`SHUTTLE_PERSONAL_SANDBOXES=off` is for a host that runs every sandbox on its own key and keeps no
+person's sign-in anywhere. On Daytona and Archil a session then stays in the sandbox it was bound
+to (`session:<runId>` for one a host started), whoever gives it work, and the Archil provider
+refuses to make a person's sandbox at all.
+
 The image is built from `packages/sandbox/Dockerfile`, pushed to a registry Archil can pull from,
 and named by its digest (Archil images are amd64 only).
 
@@ -91,7 +96,11 @@ reaches the browser. The terminal is a process with a terminal over Archil's pro
 `ARCHIL_SANDBOXES.sandboxFor(name)` returns: image, vCPUs, memory, an egress policy (required;
 there is no default), labels, mounts, and time limits with what happens when they run out. Size
 applies when the sandbox is created; Archil keeps it for the sandbox's life. With no
-`ARCHIL_SANDBOXES`, such a sandbox is refused by name.
+`ARCHIL_SANDBOXES`, such a sandbox is refused by name. The host may also name the machine
+(`name`, kept for the sandbox's life, since it is found by it) and say how long it may stay unused
+before the sandbox object stops it, keeping its disk (`idleStopSeconds`, 30 minutes when left
+out). Where a host's label has the same key as one Shuttle adds (`app`, `kind`,
+`shuttle.sandbox`), the host's is kept.
 
 **The client** (`archil-client.ts`, `archil-process.ts`) is Shuttle's own and runs in a Worker or
 Durable Object: `fetch` for the control plane, and the standard outbound WebSocket for

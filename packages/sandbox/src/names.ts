@@ -69,7 +69,7 @@ export function sandboxCarriesWork(
  */
 export function sandboxIsPersonal(
   sandboxName: string,
-  env: { readonly SHUTTLE_WORKSPACE_MODE?: string },
+  env: { readonly SHUTTLE_WORKSPACE_MODE?: string; readonly SHUTTLE_PERSONAL_SANDBOXES?: string },
 ): boolean {
   if (isLocalSandbox(sandboxName)) {
     return true
@@ -80,6 +80,17 @@ export function sandboxIsPersonal(
   }
 
   return sandboxesArePersonal(env)
+}
+
+/**
+ * Whether the deployment keeps a person's own sandbox at all. A host that runs every sandbox on its
+ * own key sets `SHUTTLE_PERSONAL_SANDBOXES=off`: a session then stays in the sandbox it was bound
+ * to whoever gives it work, and no person's sandbox is ever made.
+ */
+export function personalSandboxesAllowed(env: {
+  readonly SHUTTLE_PERSONAL_SANDBOXES?: string
+}): boolean {
+  return env.SHUTTLE_PERSONAL_SANDBOXES?.trim().toLowerCase() !== 'off'
 }
 
 /** The sandbox that belongs to one person in an organization. */
@@ -113,9 +124,18 @@ export function userOfSandbox(sandboxName: string): string | null {
     : null
 }
 
-/** Whether the deployment's own sandboxes are per person, which they are on Daytona and Archil. */
-export function sandboxesArePersonal(env: { readonly SHUTTLE_WORKSPACE_MODE?: string }): boolean {
-  return env.SHUTTLE_WORKSPACE_MODE === 'daytona' || env.SHUTTLE_WORKSPACE_MODE === 'archil'
+/**
+ * Whether the deployment's own sandboxes are per person, which they are on Daytona and Archil
+ * unless `SHUTTLE_PERSONAL_SANDBOXES` is off.
+ */
+export function sandboxesArePersonal(env: {
+  readonly SHUTTLE_WORKSPACE_MODE?: string
+  readonly SHUTTLE_PERSONAL_SANDBOXES?: string
+}): boolean {
+  return (
+    personalSandboxesAllowed(env) &&
+    (env.SHUTTLE_WORKSPACE_MODE === 'daytona' || env.SHUTTLE_WORKSPACE_MODE === 'archil')
+  )
 }
 
 /** The seeded demo repository, and how to tell it apart. Defined with `RepoRef`. */

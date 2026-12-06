@@ -34,6 +34,7 @@ describe('standalone credentials', () => {
     const credentials = turnCredentials(sponsorCredentials, store, turn('ada'))
 
     expect(credentials.owner).toEqual({ kind: 'person', userId: 'ada' })
+    expect(credentials.keepsSignIn).toBe(true)
     expect(await credentials.get('claude-code')).toEqual(signIn)
   })
 
@@ -90,6 +91,7 @@ describe('a host credential port', () => {
     const credentials = turnCredentials(port, store, turn(null))
 
     expect(credentials.owner).toEqual({ kind: 'organization', orgId: 'org1' })
+    expect(credentials.keepsSignIn).toBe(false)
     expect(await credentials.get('claude-code')).toEqual({ env: { ANTHROPIC_API_KEY: 'sk-test' } })
 
     await credentials.put('claude-code', {

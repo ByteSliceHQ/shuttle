@@ -12,6 +12,11 @@ export interface SandboxEnv extends GitEnv {
    * says.
    */
   readonly SHUTTLE_WORKSPACE_MODE?: string
+  /**
+   * `off` when the deployment keeps no person's own sandbox (Daytona, Archil): every session stays
+   * in the sandbox it was bound to, and no sandbox for a person's sign-ins is made. Default on.
+   */
+  readonly SHUTTLE_PERSONAL_SANDBOXES?: string
   /** The Archil API key. A secret, like `DAYTONA_API_KEY`. */
   readonly ARCHIL_API_KEY?: string
   /** The Archil region sandboxes run in: `aws-us-east-1`, `aws-us-west-2` or `aws-eu-west-1`. */

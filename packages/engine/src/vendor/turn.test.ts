@@ -540,6 +540,33 @@ describe("runVendorTurn in a person's own sandbox", () => {
     expect(turn.saved).toEqual([])
   })
 
+  test("a turn on an organization's keys never reads the sandbox's sign-in files back", async () => {
+    let collected = 0
+    const { sandbox } = fakeSandbox(done, { '.codex/auth.json': 'cmVmcmVzaGVk' })
+
+    const turn = deps(
+      {
+        ...sandbox,
+        collectAgentFiles: async (paths) => {
+          collected += 1
+          return sandbox.collectAgentFiles(paths)
+        },
+      },
+      {
+        credentials: {
+          get: async () => ({ env: { OPENAI_API_KEY: 'organization-key' } }),
+          put: async () => {},
+          keepsSignIn: false,
+        },
+      },
+    )
+
+    await runVendorTurn(turn, args())
+
+    expect(collected).toBe(0)
+    expect(turn.saved).toEqual([])
+  })
+
   test('work for someone who has not connected the agent stops and says so', async () => {
     const { sandbox, started } = fakeSandbox(done)
 

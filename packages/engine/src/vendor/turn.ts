@@ -43,6 +43,11 @@ export interface VendorTurnDeps {
   readonly credentials: {
     get(harness: VendorHarnessId): Promise<CredentialPayload | null>
     put(harness: VendorHarnessId, payload: CredentialPayload): Promise<void>
+    /**
+     * False when nothing a turn signs in to is ever kept, as for a turn an organization pays for:
+     * the sandbox's sign-in files are then never read back after the turn.
+     */
+    readonly keepsSignIn?: boolean
   }
   /**
    * Set when the agent is a member of a hybrid team, with the Looms thread running this task.
@@ -524,7 +529,11 @@ export async function runVendorTurn(
 
   // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
   // would start from a stale one.
-  if (info.credentialFiles.length > 0 && deps.signInStaysInSandbox !== true) {
+  if (
+    info.credentialFiles.length > 0 &&
+    deps.signInStaysInSandbox !== true &&
+    deps.credentials.keepsSignIn !== false
+  ) {
     try {
       const { files } = await sandbox.collectAgentFiles(storedSignInFiles(info))
 

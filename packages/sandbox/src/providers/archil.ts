@@ -2,6 +2,7 @@ import {
   archilClientFor,
   archilSandboxName,
   deleteArchilSandbox,
+  hostMachineName,
   ensureArchilSandbox,
   hostSandboxRequest,
   openArchilTerminal,
@@ -9,6 +10,7 @@ import {
   proxyArchilPreview,
   type PortAccess,
 } from '../archil'
+import type { ArchilSandboxSpec } from '../archil'
 import {
   ArchilApiError,
   type ArchilClient,
@@ -20,7 +22,7 @@ import type { SandboxProcesses, SandboxProcess, StartOptions } from '../archil-p
 import { ContainerWorkspace } from '../container-workspace'
 import type { SandboxEnv } from '../env'
 import type { SandboxHost } from '../host'
-import { sandboxIsPersonal } from '../names'
+import { personalSandboxesAllowed, sandboxIsPersonal } from '../names'
 import { previewUnavailableResponse } from '../preview-proxy'
 import type { Workspace } from '../workspace'
 import type { SandboxMachine, SandboxProvider } from './types'
@@ -81,10 +83,10 @@ export class ArchilMachine implements SandboxMachine {
     return this.client
   }
 
-  /** What this sandbox is made from: a person's machine, or the one the host chose. */
-  private request(): ArchilCreateRequest {
+  /** The machine the host chose for this sandbox, or null when it is a person's own. */
+  private hostSpec(): ArchilSandboxSpec | null {
     if (this.personal) {
-      return personalSandboxRequest(this.env, this.name)
+      return null
     }
 
     const spec = this.env.ARCHIL_SANDBOXES?.sandboxFor(this.name) ?? null
@@ -95,7 +97,42 @@ export class ArchilMachine implements SandboxMachine {
       )
     }
 
-    return hostSandboxRequest(spec, this.name)
+    return spec
+  }
+
+  /** What this sandbox is made from: a person's machine, or the one the host chose. */
+  private request(): ArchilCreateRequest {
+    if (this.personal && !personalSandboxesAllowed(this.env)) {
+      throw new Error(
+        `This deployment keeps no person's own sandbox, so ${this.name} is not made (SHUTTLE_PERSONAL_SANDBOXES is off)`,
+      )
+    }
+
+    const spec = this.hostSpec()
+
+    return spec === null
+      ? personalSandboxRequest(this.env, this.name)
+      : hostSandboxRequest(spec, this.name)
+  }
+
+  /** The machine's name at Archil: the host's choice, else the one made from the sandbox's name. */
+  private machineName(): string {
+    if (this.personal) {
+      return archilSandboxName(this.name)
+    }
+
+    const spec = this.env.ARCHIL_SANDBOXES?.sandboxFor(this.name) ?? null
+
+    return spec === null ? archilSandboxName(this.name) : hostMachineName(spec, this.name)
+  }
+
+  /** How long the sandbox may go unused before it is stopped. */
+  private idleMs(): number {
+    const seconds = this.personal
+      ? undefined
+      : this.env.ARCHIL_SANDBOXES?.sandboxFor(this.name)?.idleStopSeconds
+
+    return seconds === undefined ? ARCHIL_IDLE_MS : seconds * 1000
   }
 
   /** The sandbox, started if it had stopped. Checked once a minute. */
@@ -189,7 +226,7 @@ export class ArchilMachine implements SandboxMachine {
       return known.awake
     }
 
-    const sandbox = await this.archil().findSandbox(archilSandboxName(this.name))
+    const sandbox = await this.archil().findSandbox(this.machineName())
     const awake = sandbox?.status === 'running'
 
     this.peeked = { awake, at: Date.now() }
@@ -273,7 +310,7 @@ export class ArchilMachine implements SandboxMachine {
   private touch(): void {
     this.lastActivity = Date.now()
 
-    const due = this.lastActivity + ARCHIL_IDLE_MS
+    const due = this.lastActivity + this.idleMs()
 
     // Moved at most once a minute: every command touches it.
     if (due - this.alarmAt < 60_000) {
@@ -285,20 +322,22 @@ export class ArchilMachine implements SandboxMachine {
   }
 
   /**
-   * The idle alarm. A sandbox in use, or used within `ARCHIL_IDLE_MS`, is looked at again later;
-   * any other is stopped. It keeps its disk. It is never paused, which would keep its memory.
+   * The idle alarm. A sandbox in use, or used within its idle time (`ARCHIL_IDLE_MS` unless the
+   * host says), is looked at again later; any other is stopped. It keeps its disk. It is never
+   * paused, which would keep its memory.
    */
   async alarm(): Promise<void> {
     const now = Date.now()
+    const idle = this.idleMs()
 
-    if (this.active > 0 || now - this.lastActivity < ARCHIL_IDLE_MS) {
-      this.alarmAt = Math.max(now, this.lastActivity) + ARCHIL_IDLE_MS
+    if (this.active > 0 || now - this.lastActivity < idle) {
+      this.alarmAt = Math.max(now, this.lastActivity) + idle
       await this.storage.setAlarm(this.alarmAt)
 
       return
     }
 
-    const sandbox = await this.archil().findSandbox(archilSandboxName(this.name))
+    const sandbox = await this.archil().findSandbox(this.machineName())
 
     this.forget()
     this.alarmAt = 0
@@ -313,7 +352,7 @@ export class ArchilMachine implements SandboxMachine {
     this.forget()
     await this.storage.deleteAlarm()
     this.alarmAt = 0
-    await deleteArchilSandbox(this.archil(), archilSandboxName(this.name))
+    await deleteArchilSandbox(this.archil(), this.machineName())
 
     return true
   }
