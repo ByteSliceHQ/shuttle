@@ -27,14 +27,13 @@ that an older Worker or an older host cannot read is a breaking change, whatever
 
 ## Writing a changeset
 
-A changeset becomes an entry in the package's changelog. Write it for someone upgrading
-`@swirls/shuttle` in another product, not for a reviewer of the pull request.
+A changeset becomes an entry in the changelog of `@swirls/shuttle`. Write it for someone upgrading
+the package in another product, not for a reviewer of the pull request.
 
-- Say what changes for a host: behaviour its users will notice, what is newly exported, and
-  anything it has to do to upgrade.
-- Name exports and props exactly as they are written in code.
-- Leave how it was built, and what changed screen by screen, to the pull request. Most entries are
-  a few sentences.
+- Say what changes for a host: behaviour its users will notice, exports and props that are new or
+  changed, by name, and anything it has to do to upgrade.
+- Leave how it was built, and what changed screen by screen, to the pull request.
+- Keep it to a few sentences. A large change may need a short list as well.
 
 ## Normal release
 
