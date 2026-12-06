@@ -143,7 +143,7 @@ repository's web and desktop apps, and other products. It has three entry points
 
 ## TypeScript lint
 
-`bun run lint` runs oxlint type-aware with the anti-slop rules in `tools/oxlint/anti-slop` (ported from swirlsv2).
+`bun run lint` runs oxlint type-aware with the anti-slop rules in `tools/oxlint/anti-slop`.
 
 - Decode external data (JSON, fetch bodies, storage, messages, rows) with zod at the boundary. Never cast `any`/`unknown` to a shape; no `!`, identity helpers or bare disables.
 - `typeof` only inside type-guard functions. Write explicit comparisons, not truthiness, on strings and numbers.
