@@ -1,5 +1,24 @@
 # @swirls/shuttle
 
+## 0.19.0
+
+### Minor Changes
+
+- 1d2b5f2: The workspace's file tree now works from the keyboard as a tree: one tab stop, Up and Down to walk the rows, Right and Left to open and close a folder or step in and out of it, Home and End for the ends, and Enter or Space to open a file. Each row was its own tab stop before. Nothing looks different.
+
+  The control behind it is exported from the `ui` entry point for a host's own pages: `Tree` and `TreeItem`.
+
+  Keyboard focus now stays in the workspace viewer when a file is opened from the tree, when the tree is shown again, and when "Go to file" closes. Each of these used to drop focus to the page.
+
+- 0044841: The parts' radio groups, tab strips, filters and pickers now work from the keyboard as their roles promise: one tab stop each, arrow keys to move, Home and End to jump. They were plain buttons with a `role` before. Nothing looks different.
+
+  The controls behind them are exported from the `ui` entry point for a host's own pages: `RadioGroup` and `RadioGroupItem`, `SegmentedControl`, `ToggleGroup` and `ToggleGroupItem`, `Tabs`, `TabsList`, `TabsTrigger` and `TabsContent`, and `DropdownMenuRadioRow`.
+
+  - `RadioGroup` takes `activation="manual"` for a choice that is saved as it is made: the arrow keys only move, and Space or Enter picks. The sharing popover uses it, so an arrow key no longer changes who can see a session. Style the chosen `RadioGroupItem` with `aria-checked:`.
+  - `TabsTrigger` takes `onClose`: Delete or Backspace on the focused tab calls it. Open files and artifact tabs close this way, and their close buttons are out of the tab order.
+  - `Tabs` takes `variant="plain"` for a strip that draws itself.
+  - `ToggleGroup` takes `type="single"` or `type="multiple"`, as Radix's does.
+
 ## 0.18.0
 
 ### Minor Changes
