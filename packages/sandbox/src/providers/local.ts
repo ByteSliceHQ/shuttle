@@ -15,6 +15,7 @@ import {
 import { ContainerWorkspace } from '../container-workspace'
 import type { SandboxEnv } from '../env'
 import type { HostOutput, SandboxHost } from '../host'
+import { deliverWhole } from '../host-output'
 import { previewUnavailableResponse } from '../preview-proxy'
 import { terminalInput } from '../terminal-input'
 import { nonEmpty } from '../text'
@@ -211,11 +212,18 @@ class LocalMachine implements SandboxMachine {
             stdin: nonEmpty(stdin),
           },
           { timeoutMs: EXEC_TIMEOUT_MS, started: announce },
-        ).then((result) => ({
-          stdout: fromBase64(result.stdout),
-          stderr: fromBase64(result.stderr),
-          exitCode: result.exitCode,
-        }))
+        ).then((result) => {
+          const whole = {
+            stdout: fromBase64(result.stdout),
+            stderr: fromBase64(result.stderr),
+            exitCode: result.exitCode,
+          }
+
+          // The runner answers a command once, when it ends.
+          deliverWhole(whole, options?.onOutput)
+
+          return whole
+        })
 
         // A command that failed to start has no pid to wait for. Whoever reads the output
         // hears why.

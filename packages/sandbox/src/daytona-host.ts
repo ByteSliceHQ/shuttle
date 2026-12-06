@@ -1,5 +1,6 @@
 import { shellQuote } from './exec-argv'
-import type { HostOutput, SandboxHost } from './host'
+import type { HostExecOptions, HostOutput, SandboxHost } from './host'
+import { deliverWhole } from './host-output'
 
 /**
  * A Daytona sandbox as a `SandboxHost`.
@@ -83,14 +84,7 @@ export function splitOutput(
 }
 
 export function daytonaHost(sandbox: DaytonaSandboxLike): SandboxHost {
-  const run = async (
-    argv: string[],
-    options?: {
-      readonly cwd?: string
-      readonly env?: Readonly<Record<string, string>>
-      readonly stdin?: ReadableStream
-    },
-  ): Promise<HostOutput> => {
+  const run = async (argv: string[], options?: HostExecOptions): Promise<HostOutput> => {
     const id = crypto.randomUUID()
     const marker = `__shuttle_${id}__`
     const stderr = `/tmp/.shuttle-${id}.err`
@@ -122,7 +116,11 @@ export function daytonaHost(sandbox: DaytonaSandboxLike): SandboxHost {
   return {
     async exec(argv, options) {
       // Started now, so a caller that never awaits the output still ran the command.
-      const output = run(argv, options)
+      const output = run(argv, options).then((whole) => {
+        deliverWhole(whole, options?.onOutput)
+
+        return whole
+      })
 
       output.catch(() => {})
 
