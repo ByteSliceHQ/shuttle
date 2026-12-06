@@ -208,6 +208,11 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
           ]),
         ),
         layer: Schema.optional(Schema.Finite),
+        /**
+         * Who GitHub says opened it, by login: the person who approved it, or the App. Only on a
+         * pull request this publish opened. Absent in earlier releases.
+         */
+        openedBy: Schema.optional(Schema.String),
       }),
     ),
     /** The `RepoRef` id of the repository published. */

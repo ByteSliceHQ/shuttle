@@ -82,7 +82,7 @@ describe('the publish card’s "Open as" choice', () => {
     expect(html).toContain('Open as')
     expect(checked(html)).toBe('@octocat')
     expect(html).toContain('>Shuttle</button>')
-    expect(html).toContain('credited to you, with Shuttle as co-author')
+    expect(html).toContain('You open the pull request; Shuttle authors the commits.')
   })
 
   test('is not offered to someone with no GitHub account connected, who is told why', () => {
@@ -124,5 +124,44 @@ describe('the publish card’s "Open as" choice', () => {
     const html = draw(card({ decision: { answer: 'publish', ts: 0 } }), linked)
 
     expect(html).not.toContain('Open as')
+  })
+})
+
+describe('the publish card once pull requests are opened', () => {
+  const pull = {
+    fullName: 'acme/shop',
+    number: 7,
+    url: 'https://github.com/acme/shop/pull/7',
+    draft: true,
+    outcome: 'opened',
+  } as const
+
+  function published(openedBy: string | undefined): string {
+    return draw(
+      card({
+        decision: { answer: 'publish', ts: 0 },
+        publish: { status: 'published', pulls: [{ ...pull, openedBy }] },
+      }),
+      linked,
+    )
+  }
+
+  test('says the agent proposed it and the person opened it', () => {
+    const html = published('octocat')
+
+    expect(html).toContain('Proposed by')
+    expect(html).toContain('Opened as @octocat.')
+    expect(html).not.toContain('Opened by')
+  })
+
+  test('names the App as Shuttle', () => {
+    expect(published('shuttle-codes[bot]')).toContain('Opened as Shuttle.')
+  })
+
+  test('says nothing of the opener for a publish recorded before it was kept', () => {
+    const html = published(undefined)
+
+    expect(html).toContain('Proposed by')
+    expect(html).not.toContain('Opened as')
   })
 })

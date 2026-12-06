@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLink, GitBranch, GitPullRequest, LoaderCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import type { JsonObject } from '@swirls/looms/core'
 
@@ -276,6 +276,9 @@ function OpenAsChoice({
   disabled: boolean
   onChange: (value: OpenAs) => void
 }) {
+  // Two proposals can be on screen at once, so the label's id is the card's own.
+  const labelId = useId()
+
   if (openers === undefined) {
     return null
   }
@@ -296,12 +299,12 @@ function OpenAsChoice({
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-[11px]">
-      <span className="text-muted-foreground" id="open-pull-request-as">
+      <span className="text-muted-foreground" id={labelId}>
         Open as
       </span>
       <div
         role="radiogroup"
-        aria-labelledby="open-pull-request-as"
+        aria-labelledby={labelId}
         className="bg-background inline-flex rounded-md border p-0.5"
       >
         {options.map((option) => (
@@ -325,8 +328,8 @@ function OpenAsChoice({
       </div>
       <span className="text-muted-foreground">
         {value === 'you'
-          ? 'A squash merge is credited to you, with Shuttle as co-author.'
-          : 'A squash merge is credited to Shuttle.'}
+          ? 'You open the pull request; Shuttle authors the commits.'
+          : 'Shuttle opens the pull request and authors the commits.'}
       </span>
     </div>
   )
@@ -553,13 +556,16 @@ function PublishOutcome({
     pulls.every((pull) => pull.outcome === 'unchanged') &&
     branches.every((branch) => branch.outcome === 'unchanged')
 
+  // An agent proposes a pull request; who opened it is the person who approved it, or Shuttle.
   const verb = allUnchanged
     ? 'Checked'
     : allUpdated
       ? 'Updated'
       : onlyBranches
         ? 'Published'
-        : 'Opened'
+        : 'Proposed'
+
+  const opener = openerLabel(pulls)
 
   return (
     <div className="mt-2 flex flex-col gap-1">
@@ -608,13 +614,32 @@ function PublishOutcome({
         >
           {agentLabel}
         </button>
-        .{' '}
+        .{opener === null ? '' : ` Opened as ${opener}.`}{' '}
         {onlyBranches
           ? 'Ready to review and merge.'
           : 'The folder’s pull request inbox links back here.'}
       </p>
     </div>
   )
+}
+
+/**
+ * Who opened the pull requests a publish opened, as the card names them: `@login` for a person,
+ * Shuttle for the App. Null when none was opened, GitHub's answer was not recorded, or they
+ * differ.
+ */
+function openerLabel(pulls: readonly PublishedPull[]): string | null {
+  const logins = new Set(
+    pulls.flatMap((pull) => (pull.openedBy === undefined ? [] : [pull.openedBy])),
+  )
+
+  const [login] = logins
+
+  if (logins.size !== 1 || login === undefined) {
+    return null
+  }
+
+  return login.endsWith('[bot]') ? 'Shuttle' : `@${login}`
 }
 
 function AgentAvatar({ identity, threadId }: { identity?: AgentIdentity; threadId: string }) {

@@ -259,6 +259,9 @@ export function createPublishPullRequestEffect(env: EngineEnv, storage?: Durable
                         draft: layer.review.draft,
                         outcome: layer.outcome,
                         layer: layer.layer,
+                        // Who opened it is GitHub's answer, not the choice that was made.
+                        openedBy:
+                          layer.outcome === 'opened' ? layer.github?.authorLogin : undefined,
                       },
                     ]
                   : [],

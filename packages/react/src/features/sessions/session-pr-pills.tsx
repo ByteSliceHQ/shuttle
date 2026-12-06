@@ -152,7 +152,7 @@ export function SessionPrPills({
         {openers.map((threadId) => (
           <DropdownMenuItem key={threadId} onSelect={() => onInspect(threadId)}>
             <Bot />
-            <span className="truncate">Opened by {labelFor(threadId) ?? 'Agent'}</span>
+            <span className="truncate">Proposed by {labelFor(threadId) ?? 'Agent'}</span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
