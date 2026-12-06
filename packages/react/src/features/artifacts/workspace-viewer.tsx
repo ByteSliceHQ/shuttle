@@ -22,6 +22,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../comp
 import { ScrollArea } from '../../components/ui/scroll-area'
 import { SegmentedControl } from '../../components/ui/segmented-control'
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs'
+import { Tree, TreeItem } from '../../components/ui/tree'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { useWidthBucket } from '../../lib/use-width-bucket'
@@ -391,12 +392,7 @@ export function WorkspaceViewer({
                   : 'Nothing differs in this comparison.'}
           </p>
         ) : (
-          <ul
-            className="py-1.5 text-[12px]"
-            // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-            role="tree"
-            aria-label="Workspace files"
-          >
+          <Tree className="py-1.5 text-[12px]" aria-label="Workspace files">
             {roots.map((node) => (
               <TreeNode
                 key={node.path}
@@ -408,7 +404,7 @@ export function WorkspaceViewer({
                 onOpenFile={openFile}
               />
             ))}
-          </ul>
+          </Tree>
         )}
       </ScrollArea>
     </div>
@@ -732,81 +728,71 @@ function TreeNode({
     const active = node.path === activePath
 
     return (
-      <li
-        // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-        role="treeitem"
-        aria-selected={active}
+      <TreeItem
+        level={depth + 1}
+        selected={active}
+        onActivate={() => onOpenFile(node.path)}
+        className={cn(
+          rowClass,
+          active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
+        )}
+        // Files line up with the names of the folders beside them, past the folder chevron.
+        style={{ paddingLeft: 8 + depth * 12 + 14 }}
+        title={node.path}
       >
-        <button
-          type="button"
-          onClick={() => onOpenFile(node.path)}
-          className={cn(
-            rowClass,
-            active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
-          )}
-          // Files line up with the names of the folders beside them, past the folder chevron.
-          style={{ paddingLeft: 8 + depth * 12 + 14 }}
-          title={node.path}
-        >
-          <File className="size-3.5 shrink-0 opacity-60" />
-          <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
-            {node.name}
+        <File className="size-3.5 shrink-0 opacity-60" />
+        <span className={cn('min-w-0 flex-1 truncate', node.status === 'D' && 'line-through')}>
+          {node.name}
+        </span>
+        {node.status !== undefined ? (
+          <span
+            className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
+            title={STATUS_LABEL[node.status]}
+          >
+            {node.status}
           </span>
-          {node.status !== undefined ? (
-            <span
-              className={cn('shrink-0 font-mono text-[10.5px]', STATUS_CLASS[node.status])}
-              title={STATUS_LABEL[node.status]}
-            >
-              {node.status}
-            </span>
-          ) : null}
-        </button>
-      </li>
+        ) : null}
+      </TreeItem>
     )
   }
 
   const FolderIcon = open ? FolderOpen : Folder
 
   return (
-    <li
-      // oxlint-disable-next-line anti-slop/no-hand-built-composite-widgets -- the file tree is still built by hand; the shared `Tree` that replaces it is in the follow-up pull request
-      role="treeitem"
-      aria-expanded={open}
+    <TreeItem
+      level={depth + 1}
+      expanded={open}
+      onActivate={() => onToggle(node.path)}
+      className={cn(rowClass, 'hover:bg-accent/50')}
+      style={{ paddingLeft: 8 + depth * 12 }}
+      title={node.path}
+      group={
+        open
+          ? node.children.map((child) => (
+              <TreeNode
+                key={child.path}
+                node={child}
+                depth={depth + 1}
+                expanded={expanded}
+                activePath={activePath}
+                onToggle={onToggle}
+                onOpenFile={onOpenFile}
+              />
+            ))
+          : undefined
+      }
     >
-      <button
-        type="button"
-        onClick={() => onToggle(node.path)}
-        className={cn(rowClass, 'hover:bg-accent/50')}
-        style={{ paddingLeft: 8 + depth * 12 }}
-        title={node.path}
-      >
-        <ChevronRight
-          className={cn(
-            'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
-            open && 'rotate-90',
-          )}
-        />
-        <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        {node.changed > 0 ? (
-          <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
-        ) : null}
-      </button>
-      {open ? (
-        <ul role="group">
-          {node.children.map((child) => (
-            <TreeNode
-              key={child.path}
-              node={child}
-              depth={depth + 1}
-              expanded={expanded}
-              activePath={activePath}
-              onToggle={onToggle}
-              onOpenFile={onOpenFile}
-            />
-          ))}
-        </ul>
+      <ChevronRight
+        className={cn(
+          'text-muted-foreground size-3 shrink-0 transition-transform duration-100',
+          open && 'rotate-90',
+        )}
+      />
+      <FolderIcon className="text-muted-foreground size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{node.name}</span>
+      {node.changed > 0 ? (
+        <span aria-hidden className="bg-status-waiting size-1.5 shrink-0 rounded-full" />
       ) : null}
-    </li>
+    </TreeItem>
   )
 }

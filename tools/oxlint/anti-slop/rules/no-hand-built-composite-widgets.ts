@@ -77,7 +77,7 @@ export const noHandBuiltCompositeWidgetsRule = defineRule({
     },
     messages: {
       handBuilt:
-        '`role="{{role}}"` here is a hand-built widget with no arrow-key or focus handling. Use the shared control from `packages/react/src/components/ui` (`@shuttle/react/ui` in an app): RadioGroup or SegmentedControl, ToggleGroup, Tabs, DropdownMenu.',
+        '`role="{{role}}"` here is a hand-built widget with no arrow-key or focus handling. Use the shared control from `packages/react/src/components/ui` (`@shuttle/react/ui` in an app): RadioGroup or SegmentedControl, ToggleGroup, Tabs, DropdownMenu, Tree.',
     },
   },
   createOnce(context) {
