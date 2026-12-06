@@ -84,3 +84,4 @@ bun link @swirls/looms
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+<!-- shuttle opener test 4 -->
