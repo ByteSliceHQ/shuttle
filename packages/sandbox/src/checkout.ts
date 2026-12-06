@@ -78,6 +78,24 @@ const DEFAULT_TIMEOUT_MS = 600_000
 /** The exit code the script ends with when the commit asked for cannot be fetched. */
 const NO_COMMIT_EXIT = 64
 
+/** The exit code of a git command, run directly with no shell. */
+async function gitExit(host: SandboxHost, args: readonly string[]): Promise<number> {
+  return (await (await host.exec(['git', ...args])).output()).exitCode
+}
+
+/**
+ * Whether the working copy at `target` exists and does not hold `sha`, asked of git by exit code
+ * alone (`rev-parse --git-dir`, `cat-file -e`), so the answer never depends on git's wording,
+ * language or version. A checkout that failed before a working copy existed is not this.
+ */
+async function lacksCommit(host: SandboxHost, target: string, sha: string): Promise<boolean> {
+  if ((await gitExit(host, ['-C', target, 'rev-parse', '--git-dir'])) !== 0) {
+    return false
+  }
+
+  return (await gitExit(host, ['-C', target, 'cat-file', '-e', `${sha}^{commit}`])) !== 0
+}
+
 /** `path` checked: relative, with no empty, `.` or `..` part. */
 function safePath(path: string): string {
   const parts = path.split('/')
@@ -222,9 +240,12 @@ export async function checkoutRepos(
     const commit = /^COMMIT ([0-9a-f]{40})$/m.exec(stdout)?.[1]
 
     if (output.exitCode !== 0 || commit === undefined) {
+      const missing =
+        repo.commit !== null && repo.commit !== '' && (await lacksCommit(host, target, repo.commit))
+
       throw new CheckoutError(
         target,
-        output.exitCode === NO_COMMIT_EXIT ? (repo.commit ?? null) : null,
+        missing ? repo.commit : null,
         orElse(new TextDecoder().decode(output.stderr).trim(), `exit ${output.exitCode}`),
       )
     }
