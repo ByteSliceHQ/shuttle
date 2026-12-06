@@ -136,8 +136,12 @@ repository's web and desktop apps, and other products. It has three entry points
   that stays on screen, `ToggleGroup` for a filter that can be turned off, `Tabs`
   (`variant="plain"` for a strip that draws itself), `DropdownMenu` for a choice that acts when
   picked, `Tree` for rows that open and close. They give one tab stop, arrow keys, Home and End.
+  A `RadioGroup` whose change is saved or acted on as it is made takes `activation="manual"`,
+  so the arrows only move and Space or Enter picks.
   Lint (`anti-slop/no-hand-built-composite-widgets`) rejects those roles written by hand
-  anywhere else. If none fits, add the control to `src/components/ui` first.
+  anywhere else. It reads the attribute as written, strings and both sides of a condition; a
+  role passed through a name or a spread gets past it, so do not rely on it alone. If none
+  fits, add the control to `src/components/ui` first.
 - **Exports:** `src/index.ts` and `src/ui.ts` list what hosts may use. Add to them when a host
   needs something; a host never reaches into `src`.
 - **Styles:** `src/theme.css` holds the tokens and the classes the parts use. It tells Tailwind

@@ -1,11 +1,13 @@
 import {
-  useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+
+import { treeStep, type TreeRow } from './tree-keys'
 
 const ITEM = '[role="treeitem"]'
 
@@ -13,12 +15,40 @@ function itemsOf(tree: HTMLElement): HTMLElement[] {
   return [...tree.querySelectorAll<HTMLElement>(ITEM)]
 }
 
-/** The folder row a row sits under, if it is not at the top. */
-function parentOf(item: HTMLElement): HTMLElement | null {
-  return (
-    item.closest('[role="group"]')?.parentElement?.querySelector<HTMLElement>(`:scope > ${ITEM}`) ??
-    null
-  )
+/** Read from the attributes, which every browser has; the ARIA properties are newer. */
+function rowOf(item: HTMLElement): TreeRow {
+  const expanded = item.getAttribute('aria-expanded')
+
+  return {
+    level: Number(item.getAttribute('aria-level') ?? 1),
+    expanded: expanded === null ? undefined : expanded === 'true',
+  }
+}
+
+/** Does what a key means from the row that has focus. */
+function move(event: KeyboardEvent<HTMLUListElement>) {
+  const from = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(ITEM) : null
+
+  if (from === null || event.altKey || event.ctrlKey || event.metaKey) {
+    return
+  }
+
+  const items = itemsOf(event.currentTarget)
+  const step = treeStep(event.key, items.map(rowOf), items.indexOf(from))
+
+  if (step === null) {
+    return
+  }
+
+  event.preventDefault()
+
+  if (step.toggle === true) {
+    from.click()
+  }
+
+  if (step.focus !== undefined) {
+    items[step.focus]?.focus()
+  }
 }
 
 /**
@@ -26,110 +56,60 @@ function parentOf(item: HTMLElement): HTMLElement | null {
  * walk the rows on screen, Right opens a folder or steps into it, Left closes it or steps out
  * to its folder, Home and End go to the ends, and Enter or Space does what a click does.
  */
-function Tree({ onKeyDown, onFocus, ...props }: ComponentProps<'ul'>) {
-  const ref = useRef<HTMLUListElement>(null)
+function Tree({ onKeyDown, onFocus, onBlur, ...props }: ComponentProps<'ul'>) {
   // The row Tab comes back to: the one last focused, while it is still on screen.
   const stop = useRef<HTMLElement | null>(null)
+  // The tree is the tab stop and hands focus to a row, so Shift+Tab from a row has to get past it.
+  const [leaving, setLeaving] = useState(false)
 
-  const setStop = (next: HTMLElement | undefined) => {
-    const tree = ref.current
-
-    if (tree === null || next === undefined) {
-      return
-    }
-
-    for (const item of itemsOf(tree)) {
-      item.tabIndex = item === next ? 0 : -1
-    }
-
-    stop.current = next
-  }
-
-  // Rows come and go as folders open and the list is filtered, so the stop is checked each time.
-  useLayoutEffect(() => {
-    const tree = ref.current
-
-    if (tree === null) {
-      return
-    }
-
-    const items = itemsOf(tree)
+  const enter = (root: HTMLElement) => {
+    const items = itemsOf(root)
     const kept = stop.current !== null && items.includes(stop.current) ? stop.current : undefined
+    const selected = items.find((item) => item.getAttribute('aria-selected') === 'true')
+    const first = kept ?? selected ?? items[0]
 
-    setStop(kept ?? items.find((item) => item.ariaSelected === 'true') ?? items[0])
-  })
-
-  const move = (event: KeyboardEvent<HTMLUListElement>) => {
-    const tree = ref.current
-
-    const from =
-      event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(ITEM) : null
-
-    if (tree === null || from === null || event.altKey || event.ctrlKey || event.metaKey) {
-      return
-    }
-
-    const items = itemsOf(tree)
-    const at = items.indexOf(from)
-    let to: HTMLElement | null | undefined
-
-    switch (event.key) {
-      case 'ArrowDown':
-        to = items[at + 1]
-        break
-      case 'ArrowUp':
-        to = at > 0 ? items[at - 1] : undefined
-        break
-      case 'Home':
-        to = items[0]
-        break
-      case 'End':
-        to = items.at(-1)
-        break
-
-      case 'ArrowRight':
-        if (from.ariaExpanded === 'false') {
-          from.click()
-        } else if (from.ariaExpanded === 'true') {
-          to = items[at + 1]
-        }
-
-        break
-
-      case 'ArrowLeft':
-        if (from.ariaExpanded === 'true') {
-          from.click()
-        } else {
-          to = parentOf(from)
-        }
-
-        break
-
-      default:
-        return
-    }
-
-    event.preventDefault()
-    to?.focus()
+    first?.focus()
   }
 
   return (
     <ul
-      ref={ref}
+      {...props}
       role="tree"
       data-slot="tree"
+      tabIndex={leaving ? -1 : 0}
       onKeyDown={(event) => {
         onKeyDown?.(event)
 
-        if (!event.defaultPrevented) {
+        if (event.defaultPrevented) {
+          return
+        }
+
+        if (event.key === 'Tab' && event.shiftKey) {
+          setLeaving(true)
+        } else {
           move(event)
         }
       }}
       onFocus={(event) => {
         onFocus?.(event)
-        setStop(event.target.closest<HTMLElement>(ITEM) ?? undefined)
+
+        if (event.target === event.currentTarget) {
+          enter(event.currentTarget)
+        } else {
+          stop.current = event.target.closest<HTMLElement>(ITEM)
+        }
       }}
-      {...props}
+      onBlur={(event) => {
+        onBlur?.(event)
+
+        if (
+          !(
+            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
+          )
+        ) {
+          setLeaving(false)
+        }
+      }}
     />
   )
 }
@@ -170,6 +150,7 @@ function TreeItem({
         aria-level={level}
         aria-expanded={expanded}
         aria-selected={selected}
+        // Focus reaches a row through the tree, which is the tab stop.
         tabIndex={-1}
         onClick={onActivate}
         className={className}

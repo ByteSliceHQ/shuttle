@@ -183,6 +183,8 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
 
   return (
     <DropdownMenu
+      // It stays open while a session moves, and the page behind it stays usable meanwhile.
+      modal={false}
       open={open}
       onOpenChange={(next) => {
         setOpen(next)

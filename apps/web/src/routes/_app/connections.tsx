@@ -114,6 +114,8 @@ function ConnectionsPage() {
           </div>
           <RadioGroup
             aria-label="Default agent"
+            // The default is saved as it changes, so the arrows only move.
+            activation="manual"
             value={state.defaultHarness}
             onValueChange={(next) => {
               const picked = options.find((option) => option.harness === next)

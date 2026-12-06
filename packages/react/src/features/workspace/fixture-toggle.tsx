@@ -101,7 +101,7 @@ export function FixtureToggle() {
           <RadioGroupItem
             key={option}
             value={option}
-            className="rounded-full px-2.5 py-1 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-neutral-500 data-[state=checked]:bg-white data-[state=checked]:text-neutral-900 data-[state=checked]:shadow-sm"
+            className="rounded-full px-2.5 py-1 hover:text-neutral-900 focus-visible:ring-2 focus-visible:ring-neutral-500 aria-checked:bg-white aria-checked:text-neutral-900 aria-checked:shadow-sm"
           >
             {LABELS[option]}
           </RadioGroupItem>

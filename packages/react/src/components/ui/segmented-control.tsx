@@ -8,7 +8,7 @@ const groupClass = {
 
 const itemClass = {
   sm: 'h-[18px] rounded-[5px] px-1.5 text-[11px]',
-  md: 'h-6 rounded px-2 transition-colors duration-100 data-[state=checked]:font-medium',
+  md: 'h-6 rounded px-2 transition-colors duration-100 aria-checked:font-medium',
 }
 
 /** A two- or three-way switch drawn as one control. Named by `label` or `aria-labelledby`. */
@@ -52,7 +52,7 @@ function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           className={cn(
-            'focus-visible:ring-ring/50 text-muted-foreground hover:text-foreground data-[state=checked]:bg-accent data-[state=checked]:text-foreground flex items-center gap-1 focus-visible:ring-2 disabled:opacity-50',
+            'focus-visible:ring-ring/50 text-muted-foreground hover:text-foreground aria-checked:bg-accent aria-checked:text-foreground flex items-center gap-1 focus-visible:ring-2 disabled:opacity-50',
             itemClass[size],
           )}
         >

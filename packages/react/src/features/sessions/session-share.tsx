@@ -204,6 +204,8 @@ export function SessionShare({ runId }: { runId: string }) {
           <>
             <RadioGroup
               aria-label="Visibility"
+              // Who can open the session is saved as it changes, so the arrows only move.
+              activation="manual"
               value={isPublic ? 'public' : 'private'}
               onValueChange={(next) => {
                 if (current.canShare) {
