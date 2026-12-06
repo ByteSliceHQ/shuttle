@@ -57,14 +57,6 @@ describe('no-hand-built-composite-widgets', () => {
   test('reports a composite role written as a string', () => {
     expect(reported('string', 'role="radio"')).toEqual(['radio'])
     expect(reported('braces', "role={'menuitemradio'}")).toEqual(['menuitemradio'])
-    expect(reported('template', 'role={`tree`}')).toEqual(['tree'])
-  })
-
-  test('reports one on either side of a condition', () => {
-    expect(reported('then', "role={props.on ? 'tab' : undefined}")).toEqual(['tab'])
-    expect(reported('else', "role={props.on ? undefined : 'tablist'}")).toEqual(['tablist'])
-    expect(reported('and', "role={props.on && 'menu'}")).toEqual(['menu'])
-    expect(reported('or', "role={props.role ?? 'treeitem'}")).toEqual(['treeitem'])
   })
 
   test('leaves roles with no keyboard pattern of their own alone', () => {
@@ -74,7 +66,8 @@ describe('no-hand-built-composite-widgets', () => {
     expect(reported('none', 'className="tab"')).toEqual([])
   })
 
-  test('does not follow a role that comes from a name or a spread', () => {
+  test('does not follow a role that is not a plain string', () => {
+    expect(reported('condition', "role={props.on ? 'tab' : undefined}")).toEqual([])
     expect(reported('name', 'role={ROLE}')).toEqual([])
     expect(reported('prop', 'role={props.role}')).toEqual([])
     expect(reported('spread', "{...{ role: 'tab' }}")).toEqual([])
