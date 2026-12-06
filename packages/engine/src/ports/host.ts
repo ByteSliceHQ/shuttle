@@ -1,7 +1,8 @@
 import type { GitAccess, GithubPeople } from '@shuttle/git/access'
-import { keyCodeStorageAccess, type CodeStorageAccess } from '@shuttle/git/codestorage/access'
+import type { StoreAccess } from '@shuttle/git/store/port'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
+import { storeOf } from '@shuttle/sandbox/stores'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
@@ -41,13 +42,15 @@ export interface HostPorts {
    */
   readonly githubPeople?: GithubPeople | null
   /**
-   * Code Storage tokens for a repository's `store`, by purpose. Standalone: signed with
-   * `PIERRE_ORG` and `PIERRE_PRIVATE_KEY` when both are set (`keyCodeStorageAccess`).
+   * The git store that keeps a repository's session work and, for one that lives nowhere else, the
+   * repository itself: remotes by purpose, reads, and publishes. Any smart-HTTP git remote
+   * (`gitRemoteStore`) or Code Storage (`codeStorageStore`). Standalone: Code Storage on
+   * `PIERRE_ORG` and `PIERRE_PRIVATE_KEY` when both are set.
    */
-  readonly codeStorage?: CodeStorageAccess | null
+  readonly store?: StoreAccess | null
   /**
    * Where a sandbox with no machine reads a repository's files from. Standalone: GitHub through
-   * `git`, a store through `codeStorage` (`defaultSnapshotSource`).
+   * `git`, a store through `store` (`defaultSnapshotSource`).
    */
   readonly snapshots?: RepoSnapshotSource | null
   /**
@@ -95,9 +98,9 @@ export function projectorsFor(
 
 export interface ResolvedHost {
   /**
-   * `host.env`, with the host's Git access, its people's GitHub tokens, Code Storage access,
-   * snapshot source and environment in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `CODE_STORAGE`,
-   * `SNAPSHOT_SOURCE`, `ENVIRONMENT`) when it supplied them.
+   * `host.env`, with the host's Git access, its people's GitHub tokens, git store, snapshot source
+   * and environment in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `STORE`, `SNAPSHOT_SOURCE`,
+   * `ENVIRONMENT`) when it supplied them.
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -111,7 +114,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
   const git = supplied.git ?? null
 
   // Only what the host supplied goes into `env`: what it left out, the code that reads `env`
-  // fills in with Shuttle's own (`codeStorageAccessOf`, `defaultSnapshotSource`).
+  // fills in with Shuttle's own (`storeOf`, `defaultSnapshotSource`).
   let env: EngineEnv = host.env
 
   if (git !== null) {
@@ -122,8 +125,8 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     env = { ...env, GITHUB_PEOPLE: supplied.githubPeople }
   }
 
-  if (supplied.codeStorage !== undefined && supplied.codeStorage !== null) {
-    env = { ...env, CODE_STORAGE: supplied.codeStorage }
+  if (supplied.store !== undefined && supplied.store !== null) {
+    env = { ...env, STORE: supplied.store }
   }
 
   if (supplied.snapshots !== undefined && supplied.snapshots !== null) {
@@ -134,7 +137,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     env = { ...env, ENVIRONMENT: supplied.environment }
   }
 
-  const codeStorage = supplied.codeStorage ?? keyCodeStorageAccess(host.env)
+  const store = supplied.store ?? storeOf(host.env)
   const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
 
   return {
@@ -146,7 +149,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       approvals: supplied.approvals ?? neverExpire,
       git,
       githubPeople: supplied.githubPeople ?? null,
-      codeStorage,
+      store,
       snapshots,
       environment: supplied.environment ?? null,
       people: supplied.people ?? noPeople,

@@ -383,28 +383,28 @@ export function baseFileScript(
 }
 
 /**
- * The script that lists the branches a repository can be compared with: GitHub's, read with
- * `auth` (a git `-c` option carrying the credential), and the local ones, as `REMOTE <name>` and
- * `LOCAL <name>` lines. GitHub's are left out when it cannot be reached.
+ * The script that lists the branches a repository can be compared with: its origin's, read with
+ * the credential the script's environment carries (`gitAuthEnv`), and the local ones, as
+ * `REMOTE <name>` and `LOCAL <name>` lines. The origin's are left out when it cannot be reached.
  */
-export function branchesScript(auth: string): string {
+export function branchesScript(): string {
   return [
-    `git ${auth} ls-remote --heads origin 2>/dev/null | sed -n 's#^[0-9a-f]*\trefs/heads/#REMOTE #p'`,
+    `git ls-remote --heads origin 2>/dev/null | sed -n 's#^[0-9a-f]*\trefs/heads/#REMOTE #p'`,
     `git for-each-ref --format='LOCAL %(refname:short)' refs/heads/ 2>/dev/null`,
   ].join('\n')
 }
 
 /**
- * The script that fetches one branch from GitHub into `origin/<branch>`, unless the sandbox has it
- * already, so changes can be compared with it. History is fetched far enough back that where the
- * two split is usually found.
+ * The script that fetches one branch from the origin into `origin/<branch>`, unless the sandbox
+ * has it already, so changes can be compared with it. History is fetched far enough back that
+ * where the two split is usually found. The credential is in the script's environment.
  */
-export function fetchBranchScript(auth: string, branch: string): string {
+export function fetchBranchScript(branch: string): string {
   const remote = shellQuote(`refs/remotes/origin/${branch}`)
 
   return [
     `if git rev-parse --verify -q ${shellQuote(`refs/heads/${branch}^{commit}`)} >/dev/null || git rev-parse --verify -q ${remote} >/dev/null; then exit 0; fi`,
-    `git ${auth} fetch --quiet --no-tags --depth 200 origin ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`,
+    `git fetch --quiet --no-tags --depth 200 origin ${shellQuote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)}`,
   ].join('\n')
 }
 

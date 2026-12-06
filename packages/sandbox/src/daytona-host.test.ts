@@ -110,6 +110,20 @@ describe('daytonaHost exec', () => {
     expect(result.stdout).toContain('shuttle-daytona-cwd-')
   })
 
+  test("an environment value, such as a git credential, goes to Daytona's environment field, never into the command", async () => {
+    const { sandbox, commands } = localSandbox()
+    const secret = `secret-${crypto.randomUUID()}`
+
+    const output = await (
+      await daytonaHost(sandbox).exec(['bash', '-c', 'echo "$GIT_CONFIG_VALUE_0"'], {
+        env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_VALUE_0: secret },
+      })
+    ).output()
+
+    expect(text(output.stdout).trim()).toBe(secret)
+    expect(commands.some((command) => command.includes(secret))).toBe(false)
+  })
+
   test('leaves no temporary files behind', async () => {
     const before = readdirSync('/tmp').filter((name) => name.startsWith('.shuttle-')).length
 

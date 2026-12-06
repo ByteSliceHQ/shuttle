@@ -1,10 +1,6 @@
 import { NotFoundError, Pierre } from '@pierre/sdk'
-import { createToken } from '@pierre/sdk/auth'
 
 import type { GitEnv } from '../env'
-import { sessionRefPolicies } from './access'
-
-export { sessionBranchPrefix, sessionRefPolicies } from './access'
 
 /**
  * Shuttle's own Code Storage policy, signed with its own key (`PIERRE_ORG` and
@@ -13,13 +9,10 @@ export { sessionBranchPrefix, sessionRefPolicies } from './access'
  * `store`; a session with no repository carries its work in a scratch repository of its own.
  *
  * Sessions never make a mirror themselves: they reach a repository's store only through the
- * `CodeStorageAccess` port (`access.ts`), whose default signs with this key.
+ * `StoreAccess` port, whose default here signs with this key (`store.ts`).
  */
 
 type CodeStorageEnv = Pick<GitEnv, 'PIERRE_ORG' | 'PIERRE_PRIVATE_KEY'>
-
-/** Longest a token may live, in seconds. Code Storage's own limit. */
-export const TOKEN_TTL_SECONDS = 3600
 
 export function codeStorageConfigured(env: CodeStorageEnv): boolean {
   return (env.PIERRE_ORG?.trim() ?? '') !== '' && (env.PIERRE_PRIVATE_KEY?.trim() ?? '') !== ''
@@ -107,22 +100,6 @@ export async function deleteScratchRepo(client: Pierre, repoName: string): Promi
   }
 }
 
-/** The repository's git URL, without credentials. `ephemeral` selects the unmirrored branches. */
-export function codeStorageGitUrl(
-  env: CodeStorageEnv,
-  repoName: string,
-  kind: 'default' | 'ephemeral' = 'default',
-): string {
-  const host = `${env.PIERRE_ORG?.trim()}.code.storage`
-
-  return `https://${host}/${repoName}${kind === 'ephemeral' ? '+ephemeral' : ''}.git`
-}
-
-/** The value of an `Authorization: Basic` header that carries `token` to Code Storage over git. */
-export function gitBasicAuth(token: string): string {
-  return btoa(`t:${token}`)
-}
-
 /**
  * Makes sure the Code Storage repository that mirrors a GitHub repository exists. Syncing reads
  * through the GitHub App connected to the Code Storage organization.
@@ -159,25 +136,4 @@ export async function ensureCodeStorageRepo(
   // Code Storage is not sent GitHub's webhooks, so the mirror is asked to catch up whenever a
   // sandbox is about to read it. The refresh runs in the background on their side.
   await client.repos.upstream.pull({ repo_name: repoName }).catch(() => {})
-}
-
-/** A token to read a repository: clone and fetch. */
-export function readToken(client: Pierre, repoName: string, subject: string): Promise<string> {
-  return createToken(client, {
-    scopes: ['git:read'],
-    repo: repoName,
-    ttl: TOKEN_TTL_SECONDS,
-    subject,
-  })
-}
-
-/** A token to read a repository and push one session's ephemeral branches. */
-export function sessionToken(client: Pierre, repoName: string, runId: string): Promise<string> {
-  return createToken(client, {
-    scopes: ['git:read', 'git:write'],
-    repo: repoName,
-    ttl: TOKEN_TTL_SECONDS,
-    ref_policies: sessionRefPolicies(runId),
-    subject: `session:${runId}`.slice(0, 128),
-  })
 }

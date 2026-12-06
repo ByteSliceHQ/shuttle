@@ -1,4 +1,7 @@
+import { gitAuthEnv } from '@shuttle/git/git-auth'
+
 import { shellQuote } from './exec-argv'
+import type { SessionRemote } from './repo-access'
 import { orElse } from './text'
 import { repoCheckoutPath, worktreeRepoPath, type ExecOptions, type ExecResult } from './workspace'
 import { baseCommitScript, GIT_IGNORING, IGNORE_SETUP } from './workspace-summary'
@@ -19,11 +22,8 @@ export interface SyncHost {
   exec(command: string, options?: ExecOptions): Promise<ExecResult>
 }
 
-/** A git remote and the credential for it, as `repo-access.ts` hands them out. */
-export interface SyncRemote {
-  readonly url: string
-  readonly basicAuth: string
-}
+/** A git remote, the credential for it, and where the session's refs go there (`sessionRemote`). */
+export type SyncRemote = SessionRemote
 
 export interface SessionSnapshot {
   readonly repoName: string
@@ -40,26 +40,34 @@ export interface SessionSnapshot {
 
 const SYNC_TIMEOUT_MS = 300_000
 
-/** Where a session's branches and working snapshot live on the remote. */
-export function sessionRemoteRefs(runId: string, repoName: string) {
+/**
+ * Where a session's branches and working snapshot live under `prefix`, the session's own refs as
+ * the store names them (`StoreAccess.sessionRefs`).
+ */
+export function sessionRemoteRefs(prefix: string, repoName: string) {
   return {
-    branches: `refs/heads/sessions/${runId}/b/`,
-    work: `refs/heads/sessions/${runId}/w/${repoName}`,
+    branches: `${prefix}b/`,
+    work: `${prefix}w/${repoName}`,
     /** The commit the session's work started from, so a saved copy can say what changed. */
-    base: `refs/heads/sessions/${runId}/x/${repoName}`,
+    base: `${prefix}x/${repoName}`,
   }
 }
 
 /**
  * The remote name for one of the session's branches. Local branches are `shuttle/<runId>…`, and
- * the remote ones already sit under the run id, so it is not repeated: Code Storage refuses a
- * ref name that long.
+ * the remote ones already sit under the run id, so it is not repeated: some stores refuse a ref
+ * name that long.
  */
-export function remoteBranchRef(runId: string, repoName: string, branch: string): string {
-  const prefix = `shuttle/${runId}`
-  const rest = branch.startsWith(prefix) ? branch.slice(prefix.length) : `/${branch}`
+export function remoteBranchRef(
+  prefix: string,
+  runId: string,
+  repoName: string,
+  branch: string,
+): string {
+  const local = `shuttle/${runId}`
+  const rest = branch.startsWith(local) ? branch.slice(local.length) : `/${branch}`
 
-  return `${sessionRemoteRefs(runId, repoName).branches}s${rest}`
+  return `${sessionRemoteRefs(prefix, repoName).branches}s${rest}`
 }
 
 /** Matches the session's own branches: `shuttle/<runId>/…` and `shuttle/<runId>-stack<n>/…`. */
@@ -67,12 +75,22 @@ function sessionBranchPattern(runId: string): string {
   return `^shuttle/${runId.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(-stack[0-9]*)?/`
 }
 
-function gitAuth(remote: SyncRemote): string {
-  return `-c http.extraheader=${shellQuote(`Authorization: Basic ${remote.basicAuth}`)}`
-}
-
-async function run(host: SyncHost, script: string, cwd: string, what: string): Promise<string> {
-  const result = await host.exec(script, { cwd, timeoutMs: SYNC_TIMEOUT_MS })
+/**
+ * Runs `script` in `cwd`, with the remote's credential in the command's environment only: it never
+ * appears on a command line or in the repository's config.
+ */
+async function run(
+  host: SyncHost,
+  script: string,
+  cwd: string,
+  what: string,
+  remote: SyncRemote,
+): Promise<string> {
+  const result = await host.exec(script, {
+    cwd,
+    timeoutMs: SYNC_TIMEOUT_MS,
+    env: gitAuthEnv([remote]),
+  })
 
   if (result.exitCode !== 0) {
     throw new Error(
@@ -148,7 +166,7 @@ export async function snapshotSession(
   remote: SyncRemote,
   defaultBranch = 'main',
 ): Promise<SessionSnapshot> {
-  const refs = sessionRemoteRefs(runId, repoName)
+  const refs = sessionRemoteRefs(remote.refs, repoName)
 
   const script = [
     'set -e',
@@ -171,7 +189,7 @@ export async function snapshotSession(
     // Branch names hold no spaces, so the list splits cleanly on whitespace.
     // The remote name drops the `shuttle/<runId>` the local one starts with: see `remoteBranchRef`.
     `for name in $branches; do set -- "$@" "refs/heads/$name:${refs.branches}s\${name#shuttle/${runId}}"; done`,
-    `git ${gitAuth(remote)} push --quiet --force ${shellQuote(remote.url)} "$@"`,
+    `git push --quiet --force ${shellQuote(remote.url)} "$@"`,
     'echo "HEAD $head"',
     'echo "HEADSHA $headSha"',
     'echo "SNAPSHOT $snapshot"',
@@ -183,7 +201,7 @@ export async function snapshotSession(
 
   return parseSnapshot(
     repoName,
-    await run(host, script, worktreeRepoPath(runId, repoName), `snapshot ${repoName}`),
+    await run(host, script, worktreeRepoPath(runId, repoName), `snapshot ${repoName}`, remote),
   )
 }
 
@@ -198,7 +216,7 @@ export async function restoreSession(
   remote: SyncRemote,
   snapshot: SessionSnapshot,
 ): Promise<void> {
-  const refs = sessionRemoteRefs(runId, snapshot.repoName)
+  const refs = sessionRemoteRefs(remote.refs, snapshot.repoName)
   const source = repoCheckoutPath(snapshot.repoName)
   const target = worktreeRepoPath(runId, snapshot.repoName)
   const local = `refs/shuttle/snapshots/${runId}/${snapshot.repoName}`
@@ -207,7 +225,7 @@ export async function restoreSession(
     `+${refs.work}:${local}`,
     ...snapshot.branches.map(
       (branch) =>
-        `+${remoteBranchRef(runId, snapshot.repoName, branch.name)}:refs/heads/${branch.name}`,
+        `+${remoteBranchRef(remote.refs, runId, snapshot.repoName, branch.name)}:refs/heads/${branch.name}`,
     ),
   ]
 
@@ -218,7 +236,7 @@ export async function restoreSession(
     `  git worktree remove --force ${shellQuote(target)} 2>/dev/null || rm -rf ${shellQuote(target)}`,
     '  git worktree prune',
     'fi',
-    `git ${gitAuth(remote)} fetch --quiet --force ${shellQuote(remote.url)} ${refspecs.map(shellQuote).join(' ')}`,
+    `git fetch --quiet --force ${shellQuote(remote.url)} ${refspecs.map(shellQuote).join(' ')}`,
     `mkdir -p ${shellQuote(target.slice(0, target.lastIndexOf('/')))}`,
     `git worktree add --quiet --force ${shellQuote(target)} ${shellQuote(snapshot.head)}`,
     // The working files become the snapshot's while HEAD and the index stay on the branch, so
@@ -230,5 +248,5 @@ export async function restoreSession(
     ),
   ].join('\n')
 
-  await run(host, script, source, `restore ${snapshot.repoName}`)
+  await run(host, script, source, `restore ${snapshot.repoName}`, remote)
 }

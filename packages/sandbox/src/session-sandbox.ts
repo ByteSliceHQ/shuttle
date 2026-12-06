@@ -58,7 +58,7 @@ import {
  *
  * What the sandbox runs on is its provider's business (see `providers/`). This object is the
  * same for all of them: it serializes setup, answers the RPC surface in `env.ts`, and moves a
- * session's work in and out through Code Storage.
+ * session's work in and out through its git store.
  */
 
 /** Longest a look at the session's files may take, in milliseconds. */
@@ -85,7 +85,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /**
    * What a host adds to the sandbox's environment, as a run's host does with its ports: a
-   * host that mints tokens itself supplies `GIT_ACCESS` and `CODE_STORAGE` here (and
+   * host that mints tokens itself supplies `GIT_ACCESS` and `STORE` here (and
    * `SNAPSHOT_SOURCE` for a sandbox with no machine), so the sandbox clones and pushes without
    * Shuttle's own keys. Called once, while the object is being built.
    */
@@ -401,7 +401,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   /**
-   * Pushes a session's work for one repository to its branches on Code Storage, so another
+   * Pushes a session's work for one repository to its refs in the git store, so another
    * sandbox can pick it up. Null when this sandbox has no worktree for the session.
    */
   async snapshotSession(
@@ -445,7 +445,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /**
    * The workspace, and where the run's work on `repo` is kept: the repository's store, reached on
-   * a `session` token asked for on the run's behalf. Refused when the repository has none.
+   * its `session` remote asked for on the run's behalf. Refused when the repository has none.
    */
   private async syncEnds(runId: string, repo: RepoRef) {
     const remote = await sessionRemote(this.hosted, runId, repo)

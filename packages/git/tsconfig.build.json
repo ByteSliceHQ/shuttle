@@ -11,5 +11,5 @@
       "@shuttle/core/*": ["../core/dist/*.d.ts"]
     }
   },
-  "exclude": ["src/**/*.test.ts", "dist"]
+  "exclude": ["src/**/*.test.ts", "src/store/testing", "src/codestorage/testing", "dist"]
 }

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { StoreReader } from '@shuttle/git/store/port'
+
 import { sandboxPathsEtag, savedPaths, savedPathsEtag, type PathsCache } from './saved-paths'
 import type { SavedRepo } from './saved-work'
 
@@ -19,46 +21,56 @@ function memoryCache(): PathsCache {
   }
 }
 
-/** A Code Storage client that lists two files and node_modules, and counts how often it lists. */
-function countingClient() {
+/** What a reader is never asked for in these tests. */
+async function unused(): Promise<never> {
+  throw new Error('not read')
+}
+
+/** A store reader that lists two files and node_modules, and counts how often it lists. */
+function countingReader() {
   const refs: string[] = []
   const calls = { lists: 0, refs }
 
-  const client = {
-    repos: {
-      files: {
-        list: async function* (params: { ref: string }) {
-          calls.lists += 1
-          calls.refs.push(params.ref)
-          yield { type: 'blob', path: 'README.md' }
-          yield { type: 'blob', path: 'src/app.ts' }
-          yield { type: 'blob', path: 'node_modules/x/index.js' }
-          yield { type: 'tree', path: 'src' }
-        },
-      },
+  const reader: StoreReader = {
+    head: unused,
+    commit: unused,
+    file: unused,
+    diff: unused,
+    tree: async (ref) => {
+      calls.lists += 1
+      calls.refs.push(ref)
+
+      return ['README.md', 'src/app.ts', 'node_modules/x/index.js'].map((path) => ({
+        path,
+        mode: '100644',
+        size: null,
+      }))
     },
   }
 
-  // SAFETY: `listSavedFiles` only calls `repos.files.list` and reads `type` and `path`.
-  return { client: client as never, calls }
+  return { reader, calls }
 }
 
-const repo = (sha: string): SavedRepo => ({
-  name: 'web',
-  repoName: 'org-web',
-  ref: 'refs/shuttle/save',
-  baseRef: null,
-  sha,
-  savedAt: 1,
-})
+const repoWith =
+  (reader: StoreReader) =>
+  (sha: string): SavedRepo => ({
+    name: 'web',
+    repoName: 'org-web',
+    ref: 'refs/shuttle/save',
+    baseRef: null,
+    sha,
+    savedAt: 1,
+    reader,
+  })
 
 describe('savedPaths', () => {
   test('lists a save once and answers from the cache after that', async () => {
     const cache = memoryCache()
-    const { client, calls } = countingClient()
+    const { reader, calls } = countingReader()
+    const repo = repoWith(reader)
 
-    const first = await savedPaths(client, [repo('abc')], cache)
-    const again = await savedPaths(client, [repo('abc')], cache)
+    const first = await savedPaths([repo('abc')], cache)
+    const again = await savedPaths([repo('abc')], cache)
 
     expect(first).toEqual([{ name: 'web', files: ['README.md', 'src/app.ts'], truncated: false }])
     expect(again).toEqual(first)
@@ -69,11 +81,12 @@ describe('savedPaths', () => {
 
   test('lists again for a new save, and every time with no cache', async () => {
     const cache = memoryCache()
-    const { client, calls } = countingClient()
+    const { reader, calls } = countingReader()
+    const repo = repoWith(reader)
 
-    await savedPaths(client, [repo('abc')], cache)
-    await savedPaths(client, [repo('def')], cache)
-    await savedPaths(client, [repo('def')], null)
+    await savedPaths([repo('abc')], cache)
+    await savedPaths([repo('def')], cache)
+    await savedPaths([repo('def')], null)
 
     expect(calls.lists).toBe(3)
   })
@@ -81,7 +94,7 @@ describe('savedPaths', () => {
 
 describe('etags', () => {
   test('name a save by its commits and a listing by what it printed', async () => {
-    expect(savedPathsEtag([repo('abc')])).toBe('saved:org-web@abc')
+    expect(savedPathsEtag([repoWith(countingReader().reader)('abc')])).toBe('saved:org-web@abc')
 
     expect(await sandboxPathsEtag('REPO web\nFILE a')).toBe(
       await sandboxPathsEtag('REPO web\nFILE a'),

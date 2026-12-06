@@ -42,7 +42,6 @@ async function origin() {
       target,
       branch,
       cloneUrl: `file://${remote}`,
-      basicAuth: 'unused',
       sha,
       baseSha: base,
     })}`

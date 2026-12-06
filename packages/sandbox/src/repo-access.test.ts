@@ -1,16 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { CodeStorageAccess, CodeStorageTokenRequest } from '@shuttle/git/codestorage/access'
+import { codeStorageStore } from '@shuttle/git/codestorage/store'
+import { codeStorageFake } from '@shuttle/git/codestorage/testing/fake'
 import { DEMO_REPO, type RepoRef } from '@shuttle/git/repo-ref'
+import type { ScratchStores } from '@shuttle/git/store/port'
 
 import { MemoryWorkspace } from './memory-workspace'
 import { repoAccess, sessionRemote } from './repo-access'
-import {
-  noCommit,
-  storeSnapshot,
-  type RepoSnapshotSource,
-  type SnapshotStoreClient,
-} from './snapshot-source'
+import { noCommit, storeSnapshot, type RepoSnapshotSource } from './snapshot-source'
 import { fakeEnv } from './testing/fake-env'
 
 const RUN = 'o-orgA-session_1'
@@ -52,121 +49,92 @@ const shop: RepoRef = {
   hostRef: null,
 }
 
-/** Code Storage access that records what it was asked for. */
-function recordingStorage() {
-  const asked: CodeStorageTokenRequest[] = []
+/** A Code Storage store over a fake, holding `tree` on `main`, that records the tokens it asked for. */
+function recordingStore(
+  tree: Readonly<Record<string, string>> = { 'README.md': 'docs\n' },
+  pageSize?: number,
+) {
+  const fake = codeStorageFake({ repoName: 'tenant/docs', baseTree: tree, pageSize })
+  const store = codeStorageStore(fake.tokens, { connect: () => fake.client })
 
-  const access: CodeStorageAccess = {
-    token: async (request) => {
-      asked.push(request)
-
-      return {
-        org: 'acme',
-        repoName: request.repo.store?.repoName ?? '',
-        token: `${request.purpose}-token`,
-        expiresAt: Date.now() + 60_000,
-      }
-    },
-  }
-
-  return { access, asked }
+  return { store, asked: fake.asked, baseSha: fake.baseSha }
 }
 
 describe('reaching a repository', () => {
-  test('a store repository is cloned from its store on a read token, on the run', async () => {
-    const { access, asked } = recordingStorage()
+  test('a store repository is cloned from its store on a read remote, on the run', async () => {
+    const { store, asked } = recordingStore()
 
-    const reached = await repoAccess(fakeEnv({ CODE_STORAGE: access }), RUN, docs)
+    const reached = await repoAccess(fakeEnv({ STORE: store }), RUN, docs)
 
     expect(asked).toEqual([{ runId: RUN, repo: docs, purpose: 'read' }])
     expect(reached.url).toBe('https://acme.code.storage/tenant/docs.git')
-    expect(atob(reached.basicAuth)).toBe('t:read-token')
+    expect(reached.headers).toEqual({ Authorization: `Basic ${btoa('t:store-token')}` })
   })
 
   test("a GitHub repository is cloned from GitHub, never from a store it doesn't have", async () => {
-    const { access, asked } = recordingStorage()
+    const { store, asked } = recordingStore()
 
     const reached = await repoAccess(
-      fakeEnv({ CODE_STORAGE: access, GIT_ACCESS: { repoToken: async () => 'gh' } }),
+      fakeEnv({ STORE: store, GIT_ACCESS: { repoToken: async () => 'gh' } }),
       RUN,
       shop,
     )
 
     expect(asked).toEqual([])
     expect(reached.url).toBe('https://github.com/acme/shop.git')
+    expect(reached.headers).toEqual({ Authorization: `Basic ${btoa('x-access-token:gh')}` })
   })
 
-  test("a session's work is saved to the store on a session token", async () => {
-    const { access, asked } = recordingStorage()
+  test("a session's work is saved to the store on a session remote, under the session's refs", async () => {
+    const { store, asked } = recordingStore()
 
-    const remote = await sessionRemote(fakeEnv({ CODE_STORAGE: access }), RUN, docs)
+    const remote = await sessionRemote(fakeEnv({ STORE: store }), RUN, docs)
 
     expect(asked).toEqual([{ runId: RUN, repo: docs, purpose: 'session' }])
     expect(remote?.url).toBe('https://acme.code.storage/tenant/docs+ephemeral.git')
+    expect(remote?.refs).toBe(`refs/heads/sessions/${RUN}/`)
   })
 
   test('a repository with no store has nowhere to keep session work, and none is made', async () => {
-    const { access, asked } = recordingStorage()
+    const { store, asked } = recordingStore()
 
-    expect(await sessionRemote(fakeEnv({ CODE_STORAGE: access }), RUN, shop)).toBeNull()
+    expect(await sessionRemote(fakeEnv({ STORE: store }), RUN, shop)).toBeNull()
     expect(await sessionRemote(fakeEnv({}), RUN, DEMO_REPO)).toBeNull()
     expect(asked).toEqual([])
   })
+
+  test("the demo repository's work goes to the session's scratch store, made first", async () => {
+    const { store } = recordingStore()
+    const made: string[] = []
+
+    const scratch: ScratchStores = {
+      of: () => ({ store, repo: { ...DEMO_REPO, store: { repoName: 'tenant/docs' } } }),
+      ensure: async (runId) => {
+        made.push(runId)
+      },
+      delete: async () => {},
+    }
+
+    const remote = await sessionRemote(fakeEnv({ SCRATCH_STORES: scratch }), RUN, DEMO_REPO)
+
+    expect(made).toEqual([RUN])
+    expect(remote?.url).toBe('https://acme.code.storage/tenant/docs+ephemeral.git')
+  })
 })
 
-/** A store holding `pages` of paths at one commit, `sha`, with `main` at `head`. */
-function store(input: {
-  readonly head: string
-  readonly sha: string
-  readonly pages: readonly (readonly string[])[]
-}) {
-  const cursors: (string | undefined)[] = []
-
-  const client: SnapshotStoreClient = {
-    repos: {
-      branches: { get: async () => ({ branch: { head_sha: input.head } }) },
-      files: {
-        list: async ({ ref, cursor }) => {
-          if (ref !== input.sha) {
-            throw new Error('not found')
-          }
-
-          cursors.push(cursor)
-          const index = cursor === undefined ? 0 : Number(cursor)
-          const next = index + 1 < input.pages.length ? String(index + 1) : undefined
-
-          return {
-            data: (input.pages[index] ?? []).map((path) => ({ path, type: 'blob' })),
-            next_cursor: next,
-          }
-        },
-        get: async ({ path }) =>
-          new Response(path.endsWith('.png') ? new Uint8Array([137, 80, 0, 1]) : `text of ${path}`),
-      },
-    },
-  }
-
-  return { client, cursors }
-}
-
 describe('snapshots', () => {
-  test("a store repository's snapshot follows the listing across pages", async () => {
-    const { client, cursors } = store({
-      head: 'h'.repeat(40),
-      sha: 'h'.repeat(40),
-      pages: [['a.ts', 'logo.png'], ['b.ts']],
-    })
+  test("a store repository's snapshot reads every text file, across listing pages", async () => {
+    const { store, baseSha } = recordingStore(
+      { 'a.ts': 'text of a.ts', 'b.ts': 'text of b.ts', 'logo.png': '\u0000png' },
+      1,
+    )
 
-    const snapshot = await storeSnapshot(client, 'tenant/docs', {
-      runId: RUN,
-      repo: docs,
-      sha: null,
-    })
+    const reader = await store.reader({ runId: RUN, repo: docs })
 
-    expect(cursors).toEqual([undefined, '1'])
+    const snapshot = await storeSnapshot(reader, { runId: RUN, repo: docs, sha: null })
 
     expect(snapshot).toEqual({
-      baseSha: 'h'.repeat(40),
+      baseSha,
       files: [
         { path: 'a.ts', text: 'text of a.ts' },
         { path: 'b.ts', text: 'text of b.ts' },
@@ -176,15 +144,12 @@ describe('snapshots', () => {
   })
 
   test('a commit the store does not hold fails', async () => {
-    const { client } = store({ head: 'h'.repeat(40), sha: 'h'.repeat(40), pages: [['a.ts']] })
+    const { store } = recordingStore()
+    const reader = await store.reader({ runId: RUN, repo: docs })
     const missing = 'a'.repeat(40)
 
     expect(
-      (
-        await rejection(
-          storeSnapshot(client, 'tenant/docs', { runId: RUN, repo: docs, sha: missing }),
-        )
-      ).message,
+      (await rejection(storeSnapshot(reader, { runId: RUN, repo: docs, sha: missing }))).message,
     ).toContain(noCommit(docs, missing).message)
   })
 

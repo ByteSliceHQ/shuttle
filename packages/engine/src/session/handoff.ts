@@ -343,7 +343,7 @@ export async function applyPendingPlacement(
   return true
 }
 
-/** The last time the session's work was saved to Code Storage, and what was saved. */
+/** The last time the session's work was saved to its git store, and what was saved. */
 export const LAST_SNAPSHOT_KEY = 'shuttle:last-snapshot'
 
 export interface SavedSnapshot {
@@ -381,7 +381,7 @@ async function savedWorkFrom(storage: HandoffStorage, sandboxName: string): Prom
 }
 
 /**
- * Saves the session's work to Code Storage from the sandbox it is in, without moving it. Called
+ * Saves the session's work to its git store from the sandbox it is in, without moving it. Called
  * when a session stops working, so what an agent did survives the sandbox being lost and is
  * there to pick up from anywhere.
  *

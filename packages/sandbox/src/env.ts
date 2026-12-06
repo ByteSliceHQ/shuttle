@@ -41,7 +41,7 @@ export interface SandboxEnv extends GitEnv {
   readonly SHUTTLE_PREVIEW_HOST?: string
   /**
    * Where a sandbox with no machine reads a repository's files from. Unset: GitHub through
-   * `GIT_ACCESS`, a store through `CODE_STORAGE` (`defaultSnapshotSource`).
+   * `GIT_ACCESS`, a store through `STORE` (`defaultSnapshotSource`).
    */
   readonly SNAPSHOT_SOURCE?: RepoSnapshotSource
   /**

@@ -8,10 +8,8 @@ import {
   type SandboxPlace,
   type SandboxWorkspaceRepo,
 } from '@shuttle/api'
-import { orgOfRun } from '@shuttle/api'
 import { githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
-import { codeStorageAccessOf, storeClient, storeToken } from '@shuttle/git/codestorage/access'
-import { scratchPlace } from '@shuttle/git/codestorage/scratch'
+import { gitAuthEnv } from '@shuttle/git/git-auth'
 import { LSP_CLI_PATH, LSP_DEFAULT_WAIT_MS } from '@shuttle/sandbox/bridge/lsp/protocol'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import {
@@ -45,6 +43,7 @@ import {
   savedRepoSummary,
   type SavedPlace,
 } from '@shuttle/sandbox/saved-work'
+import { scratchOf, storeOf } from '@shuttle/sandbox/stores'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 import {
   branchesScript,
@@ -169,8 +168,8 @@ async function sessionPlace(env: EngineEnv, actor: Actor, runId: string): Promis
       : null,
     cloud: {
       provider: cloud,
-      // Work travels through Code Storage, between sandboxes that have a machine behind them.
-      movable: codeStorageAccessOf(env) !== null && sandboxCarriesWork('', env),
+      // Work travels through the git store, between sandboxes that have a machine behind them.
+      movable: storeOf(env) !== null && sandboxCarriesWork('', env),
     },
   }
 }
@@ -251,33 +250,44 @@ function looksBinary(sample: string): boolean {
 }
 
 /**
- * What the session last saved to Code Storage, for answering while its sandbox sleeps. `work` is
+ * What the session last saved to its git store, for answering while its sandbox sleeps. `work` is
  * null when nothing was saved: there is nothing to show until someone asks for work.
  */
 async function savedWork(env: EngineEnv, runId: string) {
-  const access = codeStorageAccessOf(env)
+  const store = storeOf(env)
 
-  // Where a repository's save may be: its store, read on a token for that store alone; the demo
-  // repository's is in the session's scratch repository.
+  // Where a repository's save may be: its store, read on read access for that repository; the
+  // demo repository's is in the session's scratch repository.
   const placesOf = async (repo: RepoRef): Promise<readonly SavedPlace[]> => {
     if (isDemoRepo(repo)) {
-      const scratch = scratchPlace(env, orgOfRun(runId), runId)
+      const scratch = scratchOf(env)?.of(runId) ?? null
 
-      return scratch === null ? [] : [scratch]
+      return scratch === null || scratch.repo.store === null
+        ? []
+        : [
+            {
+              repoName: scratch.repo.store.repoName,
+              reader: await scratch.store.reader({ runId, repo: scratch.repo }),
+              refs: scratch.store.sessionRefs(runId).read,
+            },
+          ]
     }
 
-    if (access === null || repo.store === null) {
+    if (store === null || repo.store === null) {
       return []
     }
 
-    const answer = await storeToken(access, { runId, repo, purpose: 'read' })
-
-    return [{ repoName: answer.repoName, client: storeClient(answer) }]
+    return [
+      {
+        repoName: repo.store.repoName,
+        reader: await store.reader({ runId, repo }),
+        refs: store.sessionRefs(runId).read,
+      },
+    ]
   }
 
-  const { saved, client } = await findSavedWork(
+  const saved = await findSavedWork(
     placesOf,
-    runId,
     await loomsStub(env.LOOMS_RUN, runId).getSessionRepos(),
   )
 
@@ -286,7 +296,7 @@ async function savedWork(env: EngineEnv, runId: string) {
       source: saved.length > 0 ? ('saved' as const) : ('asleep' as const),
       savedAt: latestSave(saved),
     },
-    work: saved.length > 0 ? { client, saved } : null,
+    work: saved.length > 0 ? { saved } : null,
   }
 }
 
@@ -373,11 +383,13 @@ const FETCH_RETRY_MS = 60_000
 /** Branches that could not be fetched lately, so the workspace's polling does not ask every time. */
 const failedFetches = new Map<string, number>()
 
-/** The `-c` option that sends a repository's credential with one git command. */
-async function gitAuth(env: EngineEnv, runId: string, repo: RepoRef): Promise<string> {
-  const { basicAuth } = await repoAccess(env, runId, repo)
-
-  return `-c http.extraheader=${shellQuote(`Authorization: Basic ${basicAuth}`)}`
+/** The environment that sends a repository's credential with one git command, and nothing else. */
+async function gitAuth(
+  env: EngineEnv,
+  runId: string,
+  repo: RepoRef,
+): Promise<Record<string, string>> {
+  return gitAuthEnv([await repoAccess(env, runId, repo)])
 }
 
 /** The branches a comparison names that may be on GitHub and not yet in the sandbox. */
@@ -424,9 +436,10 @@ async function fetchForComparison(
 
   for (const ref of refs) {
     const result = await stub
-      .exec(fetchBranchScript(auth, ref), {
+      .exec(fetchBranchScript(ref), {
         cwd: worktreeRepoPath(runId, repo.dir),
         timeoutMs: FETCH_TIMEOUT_MS,
+        env: auth,
       })
       .catch(() => ({ exitCode: 1 }))
 
@@ -498,7 +511,7 @@ export const sandboxRouter = {
         const { from, work } = await savedWork(env, runId)
 
         const files = work
-          ? (await listSavedFiles(work.client, work.saved)).map((path) => ({
+          ? (await listSavedFiles(work.saved)).map((path) => ({
               path,
               kind: 'file' as const,
             }))
@@ -535,7 +548,7 @@ export const sandboxRouter = {
           return { ...from, repos: [], etag, unchanged: true }
         }
 
-        const repos = work ? await savedPaths(work.client, work.saved, edgeCache()) : []
+        const repos = work ? await savedPaths(work.saved, edgeCache()) : []
 
         return { ...from, repos, etag }
       }
@@ -589,7 +602,7 @@ export const sandboxRouter = {
         }
 
         if (base) {
-          const started = await readSavedBaseFile(work.client, work.saved, relative)
+          const started = await readSavedBaseFile(work.saved, relative)
 
           if (!started) {
             throw notFound('This saved copy does not record where the session started')
@@ -598,7 +611,7 @@ export const sandboxRouter = {
           return { path: `${sessionRoot}/${relative}`, content: started.content, ...from }
         }
 
-        const content = await readSavedFile(work.client, work.saved, relative)
+        const content = await readSavedFile(work.saved, relative)
 
         if (content === null) {
           throw notFound('No such file')
@@ -666,12 +679,12 @@ export const sandboxRouter = {
 
           return {
             path: relative,
-            diff: relative !== null ? await savedFileDiff(work.client, work.saved, relative) : '',
+            diff: relative !== null ? await savedFileDiff(work.saved, relative) : '',
             ...from,
           }
         }
 
-        const diffs = (await savedDiffs(work.client, work.saved)).map(({ name, diff }) => ({
+        const diffs = (await savedDiffs(work.saved)).map(({ name, diff }) => ({
           cwd: `${sessionRoot}/${name}`,
           name,
           diff,
@@ -739,11 +752,12 @@ export const sandboxRouter = {
         return { branches: [] }
       }
 
-      const auth = isDemoRepo(repo) ? '' : await gitAuth(env, runId, repo)
+      const auth = isDemoRepo(repo) ? {} : await gitAuth(env, runId, repo)
 
-      const result = await home.stub.exec(branchesScript(auth), {
+      const result = await home.stub.exec(branchesScript(), {
         cwd: worktreeRepoPath(runId, repo.dir),
         timeoutMs: FETCH_TIMEOUT_MS,
+        env: auth,
       })
 
       const branches = new Map<string, SandboxBranch>()
@@ -797,7 +811,7 @@ export const sandboxRouter = {
 
         if (work) {
           for (const repo of work.saved) {
-            summaries.set(repo.name, await savedRepoSummary(work.client, repo))
+            summaries.set(repo.name, await savedRepoSummary(repo))
           }
         }
 

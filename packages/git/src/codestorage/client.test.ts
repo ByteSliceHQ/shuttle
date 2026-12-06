@@ -2,18 +2,30 @@ import { describe, expect, test } from 'bun:test'
 
 import { z } from 'zod'
 
+import type { RepoRef } from '@shuttle/core/repo-ref'
+
+import { failureOf } from '../store/testing/contract'
 import {
   codeStorageClient,
   codeStorageConfigured,
-  codeStorageGitUrl,
   codeStorageRepoName,
-  gitBasicAuth,
-  readToken,
   scratchRepoName,
-  sessionRefPolicies,
-  sessionToken,
-  TOKEN_TTL_SECONDS,
 } from './client'
+import { codeStorageUrl, keyCodeStorageTokens } from './store'
+
+/** Code Storage's own limit on how long a token may live, in seconds. */
+const TOKEN_TTL_SECONDS = 3600
+
+const repo: RepoRef = {
+  id: 'r1',
+  dir: 'b',
+  label: 'a/b',
+  defaultBranch: 'main',
+  private: true,
+  origin: { kind: 'store' },
+  store: { repoName: 'org-1/a--b' },
+  hostRef: null,
+}
 
 /** A signing key like the one Code Storage's Keys page hands out: ECDSA P-256, PKCS8 PEM. */
 async function testKey(): Promise<string> {
@@ -57,15 +69,13 @@ describe('code storage names', () => {
   })
 
   test('git urls carry no credential', () => {
-    const env = { PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: 'x' }
+    const answer = { org: 'acme', repoName: 'org-1/a--b' }
 
-    expect(codeStorageGitUrl(env, 'org-1/a--b')).toBe('https://acme.code.storage/org-1/a--b.git')
+    expect(codeStorageUrl(answer)).toBe('https://acme.code.storage/org-1/a--b.git')
 
-    expect(codeStorageGitUrl(env, 'org-1/a--b', 'ephemeral')).toBe(
+    expect(codeStorageUrl(answer, 'ephemeral')).toBe(
       'https://acme.code.storage/org-1/a--b+ephemeral.git',
     )
-
-    expect(atob(gitBasicAuth('tok'))).toBe('t:tok')
   })
 
   test('is configured only with both an organization and a key', () => {
@@ -77,16 +87,18 @@ describe('code storage names', () => {
 })
 
 describe('code storage tokens', () => {
-  test('a session may push only its own ephemeral branches', () => {
-    expect(sessionRefPolicies(RUN)).toEqual([
-      { pattern: `refs/namespaces/ephemeral/refs/heads/sessions/${RUN}/*` },
-      { pattern: '*', ops: ['no-push'] },
-    ])
+  test('without a key there are no tokens', () => {
+    expect(keyCodeStorageTokens({})).toBeNull()
+    expect(keyCodeStorageTokens({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: ' ' })).toBeNull()
   })
 
-  test('a clone token reads one repository and nothing else', async () => {
-    const client = codeStorageClient({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: await testKey() })
-    const token = claims(await readToken(client, 'org-1/a--b', 'sandbox-clone'))
+  test('a read token reads one repository and nothing else', async () => {
+    const tokens = keyCodeStorageTokens({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: await testKey() })
+    const answer = await tokens?.token({ runId: RUN, repo, purpose: 'read' })
+    const token = claims(answer?.token ?? '')
+
+    expect(answer?.org).toBe('acme')
+    expect(answer?.repoName).toBe('org-1/a--b')
 
     expect(token).toMatchObject({ iss: 'acme', repo: 'org-1/a--b', scopes: ['git:read'] })
     expect(token.exp - token.iat).toBeLessThanOrEqual(TOKEN_TTL_SECONDS)
@@ -95,8 +107,11 @@ describe('code storage tokens', () => {
   test('a session token is confined to its repository and its branches', async () => {
     // A key pasted into a one-line setting carries its line breaks as \n.
     const oneLine = (await testKey()).trim().replaceAll('\n', String.raw`\n`)
-    const client = codeStorageClient({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: oneLine })
-    const token = claims(await sessionToken(client, 'org-1/a--b', RUN))
+    const tokens = keyCodeStorageTokens({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: oneLine })
+
+    const token = claims(
+      (await tokens?.token({ runId: RUN, repo, purpose: 'session' }))?.token ?? '',
+    )
 
     expect(token).toMatchObject({
       iss: 'acme',
@@ -109,5 +124,25 @@ describe('code storage tokens', () => {
     })
 
     expect(token.exp - token.iat).toBeLessThanOrEqual(TOKEN_TTL_SECONDS)
+  })
+
+  test('a publish token may push only its one branch, and needs one', async () => {
+    const tokens = keyCodeStorageTokens({ PIERRE_ORG: 'acme', PIERRE_PRIVATE_KEY: await testKey() })
+
+    const token = claims(
+      (await tokens?.token({ runId: RUN, repo, purpose: 'publish', branch: 'changes/x' }))?.token ??
+        '',
+    )
+
+    expect(token).toMatchObject({
+      refs: [
+        ['refs/heads/changes/x', []],
+        ['*', ['no-push']],
+      ],
+    })
+
+    expect(
+      await failureOf(tokens?.token({ runId: RUN, repo, purpose: 'publish' }) ?? Promise.resolve()),
+    ).toContain('the branch it may write')
   })
 })
