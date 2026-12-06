@@ -25,6 +25,16 @@ The package's version is independent of the backend's. The parts talk to a Shutt
 the contract in `@swirls/shuttle/api` and the events in `@swirls/shuttle/core`; a change to either
 that an older Worker or an older host cannot read is a breaking change, whatever else is in it.
 
+## Writing a changeset
+
+A changeset becomes an entry in the changelog of `@swirls/shuttle`. Write it for someone upgrading
+the package in another product, not for a reviewer of the pull request.
+
+- Say what changes for a host: behaviour its users will notice, exports and props that are new or
+  changed, by name, and anything it has to do to upgrade.
+- Leave how it was built, and what changed screen by screen, to the pull request.
+- Keep it to a few sentences. A large change may need a short list as well.
+
 ## Normal release
 
 1. Add a changeset on the feature branch:

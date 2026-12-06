@@ -130,7 +130,7 @@ repository's web and desktop apps, and other products. It has three entry points
   explicit type where the inferred one carries the query library's tags.
 - **Changesets:** a pull request that changes `packages/api`, `core`, `react` or `shuttle` in a
   way someone installing `@swirls/shuttle` would see adds one with `bun run changeset`. See
-  `RELEASE.md`.
+  `RELEASE.md` for how to write one.
 - **Controls:** a widget with a keyboard pattern of its own (radio group, tabs, menu, tree) comes
   from `src/components/ui`, never from a plain element given a `role`. Lint
   (`anti-slop/no-hand-built-composite-widgets`) says which control; if none fits, add it there first.
