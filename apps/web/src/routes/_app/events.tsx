@@ -37,6 +37,8 @@ import {
   PanelHeader,
   PanelTitle,
   shortId,
+  ToggleGroup,
+  ToggleGroupItem,
   useWidthBucket,
 } from '@shuttle/react/ui'
 
@@ -380,28 +382,36 @@ function GlobalEventLog() {
       {compact ? (
         <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
           {searchField}
-          <div
-            role="toolbar"
+          <ToggleGroup
+            type="multiple"
             aria-label="Columns"
             title="Columns"
+            value={COLUMN_OPTIONS.filter((option) => compactColumns[option.id]).map(
+              (option) => option.id,
+            )}
+            onValueChange={(shown) =>
+              setCompactColumns((prev) => ({
+                ...prev,
+                ...Object.fromEntries(
+                  COLUMN_OPTIONS.map((option) => [option.id, shown.includes(option.id)]),
+                ),
+              }))
+            }
             className="flex shrink-0 items-center gap-0.5 pl-1"
           >
             <Columns3 aria-hidden className="text-muted-foreground mr-0.5 size-3.5 shrink-0" />
             {COLUMN_OPTIONS.map((option) => (
-              <Button
-                key={option.id}
-                variant="ghost"
-                size="xs"
-                aria-pressed={compactColumns[option.id]}
-                onClick={() =>
-                  setCompactColumns((prev) => ({ ...prev, [option.id]: !prev[option.id] }))
-                }
-                className="aria-pressed:bg-accent aria-pressed:text-foreground px-1.5"
-              >
-                {option.label}
-              </Button>
+              <ToggleGroupItem key={option.id} value={option.id} asChild>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="aria-pressed:bg-accent aria-pressed:text-foreground px-1.5"
+                >
+                  {option.label}
+                </Button>
+              </ToggleGroupItem>
             ))}
-          </div>
+          </ToggleGroup>
         </div>
       ) : null}
       {stream.hasMoreOlder && stream.oldestCursor !== null ? (

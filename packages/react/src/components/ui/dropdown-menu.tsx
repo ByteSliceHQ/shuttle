@@ -114,6 +114,26 @@ function DropdownMenuRadioItem({
   )
 }
 
+/**
+ * A radio item that lays itself out, for a row with its own icon, detail and mark. The caller
+ * draws what shows which one is chosen.
+ */
+function DropdownMenuRadioRow({
+  className,
+  ...props
+}: ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+  return (
+    <DropdownMenuPrimitive.RadioItem
+      data-slot="dropdown-menu-radio-row"
+      className={cn(
+        'focus:bg-accent cursor-default outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
+
 function DropdownMenuSeparator({
   className,
   ...props
@@ -135,6 +155,7 @@ export {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 }

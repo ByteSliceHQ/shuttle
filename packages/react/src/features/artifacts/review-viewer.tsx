@@ -15,6 +15,7 @@ import { useProjection, useRunStore } from '@swirls/looms/react'
 import { Markdown } from '../../components/markdown'
 import { Button } from '../../components/ui/button'
 import { EmptyState } from '../../components/ui/panel'
+import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { ScrollArea } from '../../components/ui/scroll-area'
 import { Textarea } from '../../components/ui/textarea'
 import { cn, errorMessage } from '../../lib/cn'
@@ -45,6 +46,8 @@ import { patchOf } from './sandbox'
  */
 
 type Verdict = 'approve' | 'request_changes' | 'comment'
+
+const VERDICTS: readonly Verdict[] = ['comment', 'approve', 'request_changes']
 
 interface EditableComment extends DraftReviewComment {
   readonly enabled: boolean
@@ -409,23 +412,25 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
               disabled={pending || !hasText(approvalId)}
             />
             <div className="flex flex-wrap items-center gap-2">
-              {(['comment', 'approve', 'request_changes'] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  disabled={pending || !hasText(approvalId)}
-                  aria-pressed={verdict === option}
-                  onClick={() => setVerdict(option)}
-                  className={cn(
-                    'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
-                    verdict === option
-                      ? 'border-brand/40 bg-brand/10 text-brand'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {VERDICT_LABEL[option]}
-                </button>
-              ))}
+              <RadioGroup
+                aria-label="Verdict"
+                value={verdict}
+                onValueChange={(next) =>
+                  setVerdict(VERDICTS.find((option) => option === next) ?? verdict)
+                }
+                disabled={pending || !hasText(approvalId)}
+                className="flex flex-wrap items-center gap-2"
+              >
+                {VERDICTS.map((option) => (
+                  <RadioGroupItem
+                    key={option}
+                    value={option}
+                    className="text-muted-foreground hover:text-foreground aria-checked:border-brand/40 aria-checked:bg-brand/10 aria-checked:text-brand focus-visible:ring-ring/50 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:ring-2"
+                  >
+                    {VERDICT_LABEL[option]}
+                  </RadioGroupItem>
+                ))}
+              </RadioGroup>
               <div className="ml-auto flex items-center gap-2">
                 {hasText(error) ? (
                   <span className="text-status-failed text-[11px]">{error}</span>

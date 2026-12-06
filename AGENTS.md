@@ -131,6 +131,9 @@ repository's web and desktop apps, and other products. It has three entry points
 - **Changesets:** a pull request that changes `packages/api`, `core`, `react` or `shuttle` in a
   way someone installing `@swirls/shuttle` would see adds one with `bun run changeset`. See
   `RELEASE.md`.
+- **Controls:** a widget with a keyboard pattern of its own (radio group, tabs, menu, tree) comes
+  from `src/components/ui`, never from a plain element given a `role`. Lint
+  (`anti-slop/no-hand-built-composite-widgets`) says which control; if none fits, add it there first.
 - **Exports:** `src/index.ts` and `src/ui.ts` list what hosts may use. Add to them when a host
   needs something; a host never reaches into `src`.
 - **Styles:** `src/theme.css` holds the tokens and the classes the parts use. It tells Tailwind

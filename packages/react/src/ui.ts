@@ -21,11 +21,14 @@ export {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuRadioRow,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu'
 export { Input } from './components/ui/input'
 export { EmptyState, Kbd, PanelHeader, PanelTitle } from './components/ui/panel'
+export { RadioGroup, RadioGroupItem } from './components/ui/radio-group'
+export { SegmentedControl } from './components/ui/segmented-control'
 export {
   Select,
   SelectContent,
@@ -33,7 +36,9 @@ export {
   SelectTrigger,
   SelectValue,
 } from './components/ui/select'
+export { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
 export { Textarea } from './components/ui/textarea'
+export { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
 export { cn, errorMessage, shortId } from './lib/cn'
 export { compactRelativeTime, fullDateTime } from './lib/time'

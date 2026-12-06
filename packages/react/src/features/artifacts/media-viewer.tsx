@@ -2,8 +2,8 @@ import { Images } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { EmptyState } from '../../components/ui/panel'
+import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { ScrollArea } from '../../components/ui/scroll-area'
-import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { clockTime } from '../../lib/time'
 import type { AgentIdentity } from '../sessions/agents'
@@ -46,7 +46,15 @@ export function MediaViewer({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b px-2.5 py-1.5">
+      <RadioGroup
+        aria-label="Media to show"
+        orientation="horizontal"
+        value={filter}
+        onValueChange={(next) =>
+          setFilter(FILTERS.find((option) => option.id === next)?.id ?? 'all')
+        }
+        className="flex shrink-0 items-center gap-1 border-b px-2.5 py-1.5"
+      >
         {FILTERS.map((option) => {
           const count =
             option.id === 'all'
@@ -54,24 +62,17 @@ export function MediaViewer({
               : media.filter((entry) => entry.source === option.id).length
 
           return (
-            <button
+            <RadioGroupItem
               key={option.id}
-              type="button"
-              aria-pressed={filter === option.id}
-              onClick={() => setFilter(option.id)}
-              className={cn(
-                'ease-snappy inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors duration-150',
-                filter === option.id
-                  ? 'bg-accent text-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
+              value={option.id}
+              className="ease-snappy text-muted-foreground hover:text-foreground aria-checked:bg-accent aria-checked:text-foreground focus-visible:ring-ring/50 inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors duration-150 focus-visible:ring-2"
             >
               {option.label}
               <span className="text-muted-foreground tabular-nums">{count}</span>
-            </button>
+            </RadioGroupItem>
           )
         })}
-      </div>
+      </RadioGroup>
       <ScrollArea className="min-h-0 flex-1">
         {shown.length === 0 ? (
           <p className="text-muted-foreground px-4 py-8 text-center text-xs">Nothing here yet.</p>

@@ -11,6 +11,7 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import type { FolderSyncReport, RepoSyncReport } from '@shuttle/api'
 
+import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { compactRelativeTime, fullDateTime } from '../../lib/time'
@@ -414,6 +415,9 @@ function StackGroup({
   )
 }
 
+/** What the repository filter holds for "All". No repository's name is spelled like it. */
+const ALL_REPOS = '*'
+
 /** Repo tabs share the row dots' colors, so a glance ties every PR to its repo. */
 function RepoScope({
   repos,
@@ -431,12 +435,17 @@ function RepoScope({
   onSelect: (repo: string | null) => void
 }) {
   return (
-    <div
-      role="tablist"
+    <ToggleGroup
+      type="single"
       aria-label="Filter by repository"
+      // Up and Down stay with the list under it, which walks its rows with them.
+      orientation="horizontal"
+      value={active ?? ALL_REPOS}
+      // Pressing the repository that is on turns the filter off, which is "All".
+      onValueChange={(next) => onSelect(next === '' || next === ALL_REPOS ? null : next)}
       className="flex h-10 shrink-0 [scrollbar-width:none] items-center gap-1 overflow-x-auto border-b px-2.5 [&::-webkit-scrollbar]:hidden"
     >
-      <ScopeTab active={active === null} onSelect={() => onSelect(null)} count={total}>
+      <ScopeTab value={ALL_REPOS} count={total}>
         All
       </ScopeTab>
       {repos.map((fullName) => {
@@ -447,8 +456,7 @@ function RepoScope({
         return (
           <ScopeTab
             key={fullName}
-            active={active === fullName}
-            onSelect={() => onSelect(active === fullName ? null : fullName)}
+            value={fullName}
             count={blocked ? null : (counts.get(fullName) ?? 0)}
             title={
               blocked
@@ -469,38 +477,28 @@ function RepoScope({
           </ScopeTab>
         )
       })}
-    </div>
+    </ToggleGroup>
   )
 }
 
 function ScopeTab({
-  active,
-  onSelect,
+  value,
   count,
   title,
   leading,
   children,
 }: {
-  active: boolean
-  onSelect: () => void
+  value: string
   count: number | null
   title?: string
   leading?: ReactNode
   children: ReactNode
 }) {
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
+    <ToggleGroupItem
+      value={value}
       title={title}
-      onClick={onSelect}
-      className={cn(
-        'focus-visible:ring-ring/50 inline-flex h-6 max-w-44 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] transition-colors duration-100 outline-none focus-visible:ring-2',
-        active
-          ? 'bg-accent text-foreground'
-          : 'text-muted-foreground hover:text-foreground hover:bg-accent/50',
-      )}
+      className="focus-visible:ring-ring/50 text-muted-foreground hover:text-foreground hover:bg-accent/50 data-[state=on]:bg-accent data-[state=on]:text-foreground inline-flex h-6 max-w-44 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] transition-colors duration-100 focus-visible:ring-2"
     >
       {leading}
       <span className="truncate">{children}</span>
@@ -509,7 +507,7 @@ function ScopeTab({
           {count > 999 ? '999+' : count}
         </span>
       )}
-    </button>
+    </ToggleGroupItem>
   )
 }
 

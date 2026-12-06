@@ -5,6 +5,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { SessionAccess, SessionVisibility } from '@shuttle/api'
 
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
+import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import { initials } from '../../lib/initials'
@@ -201,26 +202,35 @@ export function SessionShare({ runId }: { runId: string }) {
           </p>
         ) : (
           <>
-            <div role="radiogroup" aria-label="Visibility" className="flex flex-col gap-px">
+            <RadioGroup
+              aria-label="Visibility"
+              // Who can open the session is saved as it changes, so the arrows only move.
+              activation="manual"
+              value={isPublic ? 'public' : 'private'}
+              onValueChange={(next) => {
+                if (current.canShare) {
+                  change({ visibility: next === 'public' ? 'public' : 'private' })
+                }
+              }}
+              className="flex flex-col gap-px"
+            >
               <VisibilityOption
+                value="private"
                 icon={<Lock />}
                 title="Private"
                 detail="Only you and the people you add. Nobody else knows it exists."
                 selected={!isPublic}
-                onSelect={
-                  current.canShare && isPublic ? () => change({ visibility: 'private' }) : undefined
-                }
+                canChange={current.canShare}
               />
               <VisibilityOption
+                value="public"
                 icon={<Building2 />}
                 title="Everyone in the organization"
                 detail="Every member can find it, read it and send messages."
                 selected={isPublic}
-                onSelect={
-                  current.canShare && !isPublic ? () => change({ visibility: 'public' }) : undefined
-                }
+                canChange={current.canShare}
               />
-            </div>
+            </RadioGroup>
 
             {isPublic ? null : (
               <>
@@ -270,32 +280,32 @@ export function SessionShare({ runId }: { runId: string }) {
 }
 
 function VisibilityOption({
+  value,
   icon,
   title,
   detail,
   selected,
-  onSelect,
+  canChange,
 }: {
+  value: 'private' | 'public'
   icon: React.ReactNode
   title: string
   detail: string
   selected: boolean
-  /** Absent when this option cannot be chosen: it is already selected, or the viewer may not. */
-  onSelect?: () => void
+  /** False when the viewer may not change who can open the session. */
+  canChange: boolean
 }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      disabled={!onSelect && !selected}
+    <RadioGroupItem
+      value={value}
+      disabled={!canChange && !selected}
       className={cn(
         rowClass,
         'items-start disabled:opacity-50',
-        onSelect ? interactiveRowClass : 'cursor-default outline-none',
+        canChange && !selected ? interactiveRowClass : 'cursor-default',
+        canChange && selected && 'focus-visible:ring-ring/50 focus-visible:ring-2',
         selected && 'bg-accent/60',
       )}
-      onClick={onSelect}
     >
       <span className="text-muted-foreground mt-0.5 [&_svg]:size-3.5">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -305,7 +315,7 @@ function VisibilityOption({
         </span>
       </span>
       {selected ? <Check className="text-brand mt-0.5 size-3.5 shrink-0" /> : null}
-    </button>
+    </RadioGroupItem>
   )
 }
 
