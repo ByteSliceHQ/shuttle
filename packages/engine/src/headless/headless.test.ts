@@ -4,7 +4,16 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 
 import type { EnvironmentPort, SetupRequest, SetupResult } from '@shuttle/sandbox/environment'
-import { agent, asEffectsTool, defineAgent, type AgentDefinition } from '@swirls/looms/agent'
+import {
+  agent,
+  asAgentTool,
+  asEffectsTool,
+  defineAgent,
+  defineTool,
+  LlmCallError,
+  type AgentDefinition,
+  type Message,
+} from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { invoke, type EventInput, type JsonValue } from '@swirls/looms/core'
 import { evaluator } from '@swirls/looms/evaluator'
@@ -158,6 +167,7 @@ const submitReview = asEffectsTool({
 interface MemoryHostOptions {
   readonly approvals?: ApprovalPolicy
   readonly conductor?: AgentDefinition
+  readonly worker?: AgentDefinition
   /** The host's environment port. */
   readonly environment?: EnvironmentPort
   /** What the sandbox reports for a setup it is asked to run. */
@@ -167,6 +177,7 @@ interface MemoryHostOptions {
 function memoryHost({
   approvals,
   conductor = stubAgent('conductor'),
+  worker = stubAgent('worker'),
   environment,
   setupResult = { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' },
 }: MemoryHostOptions = {}) {
@@ -232,7 +243,9 @@ function memoryHost({
   started.push(
     createLooms({
       modules: [
-        agent({ definitions: [conductor, ...['narrator', 'worker', 'reflector'].map(stubAgent)] }),
+        agent({
+          definitions: [conductor, worker, ...['narrator', 'reflector'].map(stubAgent)],
+        }),
         evaluator({ definitions: [intake] }),
         approval(),
         shuttleSession({ definitions: [codingSession], env, approvals }),
@@ -1369,6 +1382,160 @@ describe('a stopped headless session, sent a message', () => {
 
       expect(stoppedReplies).toHaveLength(1)
     } finally {
+      await looms.stop()
+    }
+  })
+})
+
+/**
+ * Refuses a conversation as a model provider does when a tool call is not followed directly by
+ * its result: with a 400 that no retry gets past.
+ */
+function refuseUnansweredToolCalls(messages: readonly Message[]): void {
+  messages.forEach((message, index) => {
+    const calls = message.role === 'assistant' ? (message.toolCalls ?? []) : []
+    const after = messages.slice(index + 1, index + 1 + calls.length)
+
+    const unanswered = calls.filter(
+      (call) => !after.some((next) => next.role === 'tool' && next.toolCallId === call.id),
+    )
+
+    if (unanswered.length > 0) {
+      throw new LlmCallError(
+        `messages.${index + 1}: tool_use ids were found without tool_result blocks immediately after: ${unanswered.map((call) => call.id).join(', ')}`,
+        { status: 400, retryable: false },
+      )
+    }
+  })
+}
+
+/**
+ * A conductor that delegates to a worker whose one tool call lasts until it is stopped. Both
+ * check their conversation as a provider does before they answer, and keep what was refused.
+ */
+function delegatingConductor() {
+  const heard: string[][] = []
+  const refused: string[] = []
+  const { promise: toolRunning, resolve: toolStarted } = Promise.withResolvers<void>()
+  const { promise: finished, resolve: finish } = Promise.withResolvers<void>()
+
+  const longTool = defineTool({
+    name: 'run_suite',
+    description: 'Runs the whole test suite',
+    handler: async (_input, { signal }) => {
+      toolStarted()
+
+      await Promise.race([
+        finished,
+        new Promise((resolve) => {
+          signal?.addEventListener('abort', resolve)
+        }),
+      ])
+
+      return { ok: false }
+    },
+  })
+
+  const checked = (messages: readonly Message[]) => {
+    try {
+      refuseUnansweredToolCalls(messages)
+    } catch (cause) {
+      refused.push(cause instanceof Error ? cause.message : String(cause))
+      throw cause
+    }
+  }
+
+  const worker = defineAgent({
+    name: 'worker',
+    input: TextInput,
+    instructions: 'Work.',
+    tools: [longTool],
+    runTurn: ({ messages }) => {
+      checked(messages)
+
+      const call = { id: 'tc_suite', name: 'run_suite', arguments: {} }
+
+      return messages.some((message) => message.role === 'tool')
+        ? { message: { role: 'assistant', content: 'Stopped' }, done: true, output: { ok: false } }
+        : { message: { role: 'assistant', content: '', toolCalls: [call] }, toolCalls: [call] }
+    },
+  })
+
+  const delegate = asAgentTool({ name: 'delegate', input: TextInput, agent: worker })
+  const call = { id: 'tc_delegate', name: 'delegate', arguments: { text: 'Run the suite' } }
+
+  const conductor = defineAgent({
+    name: 'conductor',
+    input: TextInput,
+    instructions: 'Conduct.',
+    conversational: true,
+    tools: [delegate],
+    runTurn: ({ messages }) => {
+      checked(messages)
+      heard.push(messages.map((message) => message.content))
+
+      if (heard.length === 1) {
+        return { message: { role: 'assistant', content: '', toolCalls: [call] }, toolCalls: [call] }
+      }
+
+      return {
+        message: { role: 'assistant', content: `Heard: ${String(messages.at(-1)?.content)}` },
+        done: true,
+      }
+    },
+  })
+
+  return { conductor, worker, heard, refused, toolRunning, finish }
+}
+
+describe('a headless session stopped while its worker runs a tool, with a message steered to both', () => {
+  test('goes on when sent a new message: the stopped call is answered where the model expects it', async () => {
+    const { conductor, worker, heard, refused, toolRunning, finish } = delegatingConductor()
+    const { host, looms } = memoryHost({ conductor, worker })
+
+    try {
+      const { runId } = await startHeadlessSession(host, request)
+
+      await toolRunning
+
+      // An idea is steered to the conductor, waiting on its delegate call, and to the worker.
+      await sendHeadlessMessage(
+        host,
+        runId,
+        { text: 'Skip the slow tests.', messageId: 'm_idea', kind: 'idea' },
+        organization,
+      )
+
+      const deadline = Date.now() + 5_000
+
+      while (
+        (await looms.getEvents(runId)).filter((event) => event.type === 'agent.steered').length <
+          2 &&
+        Date.now() < deadline
+      ) {
+        await sleep(20)
+      }
+
+      await sleep(100)
+
+      const { stopped } = await stopHeadlessSession(host, runId, organization)
+
+      // The conductor, waiting on its delegate call, and the worker, inside its tool call.
+      expect(stopped).toHaveLength(2)
+
+      await sendHeadlessMessage(
+        host,
+        runId,
+        { text: 'Carry on from where you stopped.', messageId: 'm_resume', kind: 'task' },
+        organization,
+      )
+
+      await outcomeWhen(host, runId, 'completed')
+
+      expect(refused).toEqual([])
+      expect(heard.at(-1)?.at(-1)).toBe('Carry on from where you stopped.')
+    } finally {
+      finish()
       await looms.stop()
     }
   })
