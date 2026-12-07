@@ -5,7 +5,7 @@ import { CommandPalette, type Command } from '../../components/command-palette'
 import { Button } from '../../components/ui/button'
 import { PanelHeader, PanelTitle } from '../../components/ui/panel'
 import { ArtifactPane } from '../artifacts/artifact-pane'
-import { launchableArtifactTypes } from '../artifacts/artifact-types'
+import { launchableArtifactTypes, servesPreviews } from '../artifacts/artifact-types'
 import { EventStream } from '../events/event-stream'
 import { AgentTree } from './agent-tree'
 import { Composer } from './composer'
@@ -77,6 +77,7 @@ export function SessionConversation() {
       identities={session.identities}
       onInspect={session.inspect}
       onOpenArtifact={session.openArtifact}
+      previews={servesPreviews(session.artifactTypes)}
       root={session.root}
       openThreadId={session.openThreadId}
       onOpenThread={session.openThread}
