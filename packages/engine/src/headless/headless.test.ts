@@ -1291,4 +1291,62 @@ describe('a stopped headless session, sent a message', () => {
       await looms.stop()
     }
   })
+
+  test('answers once more and comes to rest when it was stopped with a message waiting', async () => {
+    const { conductor, heard, release } = stallingConductor()
+    const { host, looms } = memoryHost({ conductor })
+
+    try {
+      const { runId } = await startHeadlessSession(host, request)
+
+      while (heard.length === 0) {
+        await sleep(20)
+      }
+
+      // A message the conductor has not answered yet, waiting behind the turn it is in.
+      await sendHeadlessMessage(
+        host,
+        runId,
+        { text: 'Also check the cart page.', messageId: 'm_waiting', kind: 'task' },
+        organization,
+      )
+
+      await sleep(100)
+
+      const { stopped } = await stopHeadlessSession(host, runId, organization)
+
+      expect(stopped).toHaveLength(1)
+
+      await sendHeadlessMessage(
+        host,
+        runId,
+        { text: 'Carry on from where you stopped.', messageId: 'm_resume', kind: 'task' },
+        organization,
+      )
+
+      release()
+
+      await outcomeWhen(host, runId, 'completed')
+
+      expect(heard.at(-1)?.at(-1)).toBe('Carry on from where you stopped.')
+
+      // The stopped turn answered the waiting message once, and the run's log stays still.
+      const settled = await looms.getEvents(runId)
+
+      await sleep(200)
+
+      expect((await looms.getEvents(runId)).length).toBe(settled.length)
+
+      const stoppedReplies = settled.filter(
+        (event) =>
+          event.type === 'agent.reply' &&
+          event.threadId === stopped[0] &&
+          JSON.stringify(event.payload).includes('"status":"stopped"'),
+      )
+
+      expect(stoppedReplies).toHaveLength(1)
+    } finally {
+      await looms.stop()
+    }
+  })
 })
