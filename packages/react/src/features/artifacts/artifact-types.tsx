@@ -179,6 +179,35 @@ export function artifactTypeFor(
   return types.findLast((type) => type.kind === kind)
 }
 
+/**
+ * What to say about a tab of `kind` when it cannot be shown because the backend does not serve
+ * it, though Shuttle knows the kind: a Browser tab where the session's sandbox has no previews,
+ * or a Terminal where it has no terminal. Null for a kind Shuttle does not know.
+ */
+export function unservedArtifact(kind: string): { title: string; detail: string } | null {
+  if (kind === 'browser') {
+    return {
+      title: 'Previews are not available here',
+      detail:
+        'This session runs where its servers cannot be opened in a browser, so this tab cannot show a preview. Ask the agent for the output or a screenshot instead.',
+    }
+  }
+
+  const known = artifactTypeFor(defaultArtifactTypes, kind)
+
+  return known === undefined
+    ? null
+    : {
+        title: `${known.label} is not available here`,
+        detail: `This session runs where a ${known.label.toLowerCase()} tab cannot be shown.`,
+      }
+}
+
+/** Whether a session with these types can show a preview, so links to one are worth offering. */
+export function servesPreviews(types: readonly ArtifactType[]): boolean {
+  return artifactTypeFor(types, 'browser') !== undefined
+}
+
 /** The types a person can open a tab of by hand, in the order they were registered. */
 export function launchableArtifactTypes(types: readonly ArtifactType[]): readonly ArtifactType[] {
   return types.filter(

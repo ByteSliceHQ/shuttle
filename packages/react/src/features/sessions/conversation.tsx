@@ -105,6 +105,8 @@ interface ConversationContext {
   readonly identities: ReadonlyMap<string, AgentIdentity>
   readonly onInspect: (threadId: string, seq?: number) => void
   readonly onOpenArtifact?: OpenArtifact
+  /** Whether a preview can be opened, so a message naming a port links to it. */
+  readonly previews: boolean
   /** Opens an agent's own timeline. */
   readonly onOpenThread: (threadId: string) => void
   readonly threadNodes: ReadonlyMap<string, ThreadNode>
@@ -198,6 +200,7 @@ export function Conversation({
   identities,
   onInspect,
   onOpenArtifact,
+  previews = true,
   root,
   openThreadId,
   onOpenThread,
@@ -211,6 +214,11 @@ export function Conversation({
   onInspect: (threadId: string, seq?: number) => void
   /** Left out, messages carry no links into the artifacts pane. */
   onOpenArtifact?: OpenArtifact
+  /**
+   * Whether the session can show a preview. False where the backend serves none: a message
+   * naming a port then carries no link to a preview that cannot open.
+   */
+  previews?: boolean
   /** The session's threads, which decide what the timeline folds away. */
   root: ThreadNode | null
   /** The agent whose own timeline is open. Left out, it is the session's top level. */
@@ -366,6 +374,7 @@ export function Conversation({
       identities,
       onInspect,
       onOpenArtifact,
+      previews,
       onOpenThread,
       threadNodes,
       repeats,
@@ -383,6 +392,7 @@ export function Conversation({
       identities,
       onInspect,
       onOpenArtifact,
+      previews,
       onOpenThread,
       threadNodes,
       repeats,
@@ -1112,7 +1122,11 @@ function AgentBubble({
             className="text-foreground/95 mt-1 text-[13.5px] leading-relaxed"
           />
         ) : null}
-        {replyText !== '' && !streaming && !folded && context?.onOpenArtifact ? (
+        {replyText !== '' &&
+        !streaming &&
+        !folded &&
+        context?.previews === true &&
+        context.onOpenArtifact ? (
           <PreviewLinks text={text} onOpen={context.onOpenArtifact} />
         ) : null}
       </div>

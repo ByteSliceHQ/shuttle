@@ -5,6 +5,8 @@ import {
   defaultArtifactTypes,
   launchableArtifactTypes,
   servedArtifactTypes,
+  servesPreviews,
+  unservedArtifact,
   type ArtifactType,
 } from './artifact-types'
 
@@ -96,5 +98,20 @@ describe('what the backend serves', () => {
     expect(kinds(without)).toContain('acme:designs')
     expect(kinds(without)).not.toContain('acme:boards')
     expect(kinds(withIt)).toContain('acme:boards')
+  })
+
+  test('where previews are not served, no preview is offered and a Browser tab says why', () => {
+    const served = servedArtifactTypes(defaultArtifactTypes, {
+      modules: ['session', 'runs', 'terminal'],
+      previews: false,
+      grants: false,
+    })
+
+    expect(servesPreviews(served)).toBe(false)
+    expect(servesPreviews(defaultArtifactTypes)).toBe(true)
+
+    expect(unservedArtifact('browser')?.title).toBe('Previews are not available here')
+    expect(unservedArtifact('terminal')?.title).toBe('Terminal is not available here')
+    expect(unservedArtifact('acme:designs')).toBeNull()
   })
 })

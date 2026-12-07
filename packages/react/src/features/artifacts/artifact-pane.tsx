@@ -15,6 +15,7 @@ import {
   artifactTypeFor,
   defaultArtifactTypes,
   launchableArtifactTypes,
+  unservedArtifact,
   type ArtifactType,
 } from './artifact-types'
 import { invalidateWorktree } from './sandbox'
@@ -175,6 +176,17 @@ function UnknownArtifact({ tab, known }: { tab: ArtifactTab; known: boolean }) {
   // A type that is registered and draws nothing has said so on purpose.
   if (known) {
     return null
+  }
+
+  // A kind Shuttle knows, left out because the backend does not serve it.
+  const unserved = unservedArtifact(tab.kind)
+
+  if (unserved !== null) {
+    return (
+      <EmptyState icon={<LayoutPanelTop />} title={unserved.title}>
+        <span className="block">{unserved.detail}</span>
+      </EmptyState>
+    )
   }
 
   return (
