@@ -278,7 +278,7 @@
     },
     "packages/shuttle": {
       "name": "@swirls/shuttle",
-      "version": "0.20.0",
+      "version": "0.20.1",
       "dependencies": {
         "@ai-sdk/typesafe-ai": "^3.0.35",
         "@openrouter/ai-sdk-provider": "^3.0.0",

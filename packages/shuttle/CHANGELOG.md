@@ -1,5 +1,12 @@
 # @swirls/shuttle
 
+## 0.20.1
+
+### Patch Changes
+
+- d0e6c37: A session sent a message reads as working until its agents have taken the message up. Before, `headlessOutcome` (and the workspace's activity for the session) read a stopped or finished session as `completed` from the moment the message was recorded until the session read it, so a host that polls after `sendHeadlessMessage` could take the session for finished with nothing done. This is what lets a host resume a headless session a person stopped: `stopHeadlessSession` leaves the session open with its conversation, and a message sent afterwards is taken up by the conductor with everything it was told before.
+- d81e470: A session whose backend serves no previews no longer offers one: an agent's message naming a port shows no "Open preview" link, and a Browser tab kept from before says "Previews are not available here" in plain words instead of "This tab can't be shown here". A Terminal tab where the backend serves no terminal says so the same way.
+
 ## 0.20.0
 
 ### Minor Changes
