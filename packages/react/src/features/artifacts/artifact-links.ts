@@ -2,14 +2,19 @@ import { jsonFields, jsonText } from '../../lib/json'
 import type { ToolCallItem } from '../sessions/session-feed'
 
 const MAX_PORTS = 3
-const HOST_PORT = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b/g
+/**
+ * A host and port a browser outside the sandbox can be pointed at. 127.0.0.1 and [::1] are left
+ * out: a server bound there accepts connections from inside the sandbox only, so its preview is
+ * blank. localhost stays, since agents write localhost URLs for servers that listen on 0.0.0.0.
+ */
+const HOST_PORT = /\b(?:localhost|0\.0\.0\.0):(\d{2,5})\b/g
 /** "port 3000", also when the number is bold or in code, as agents tend to write it. */
 const NAMED_PORT = /\bport\s+(?:\*\*|`)?(\d{4,5})\b/gi
 
 /**
  * The preview ports an agent's message points at, in the order it mentions them. An agent says
  * where its app is running in prose, so this reads the prose: a local address with a port, or
- * the word "port" followed by one.
+ * the word "port" followed by one. A port named only on 127.0.0.1 or [::1] is not a preview.
  */
 export function previewPorts(text: string): string[] {
   const found: { index: number; port: string }[] = []

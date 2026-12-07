@@ -108,6 +108,14 @@ function args(overrides: Partial<LlmCompleteArgs> = {}): LlmCompleteArgs {
   }
 }
 
+describe('SANDBOX_INSTRUCTIONS', () => {
+  test('say how a preview is reached', () => {
+    expect(SANDBOX_INSTRUCTIONS).toContain('A server on 127.0.0.1 cannot be previewed')
+    expect(SANDBOX_INSTRUCTIONS).toContain('Open preview on port N')
+    expect(SANDBOX_INSTRUCTIONS).toContain('never a hard-coded ws://')
+  })
+})
+
 describe('runVendorTurn', () => {
   test('runs the latest user message and reports each thing the agent did, in order', async () => {
     const { sandbox, started } = fakeSandbox([

@@ -3,13 +3,17 @@ import { describe, expect, test } from 'bun:test'
 import type { ArtifactTab, SessionTabSet } from '../workspace/workspace'
 import {
   applyPendingOps,
+  keptTabsStorageKey,
   neighborAfterClose,
   prunePendingOps,
+  readKeptTabs,
   resolveActiveTabId,
   resolveTabSet,
   singletonTabId,
   tabTitleForKind,
+  writeKeptTabs,
   type PendingTabOp,
+  type TabStorage,
 } from './session-tabs'
 
 const events: ArtifactTab = {
@@ -100,5 +104,60 @@ describe('session-tabs', () => {
     expect(tabTitleForKind('acme:designs')).toBe('designs')
     expect(singletonTabId('acme:designs')).toBeNull()
     expect(singletonTabId('review')).toBe('review')
+  })
+})
+
+/** Web Storage held in a map, as a browser keeps it for one origin. */
+function fakeStorage(): TabStorage & { readonly values: Map<string, string> } {
+  const values = new Map<string, string>()
+
+  return {
+    values,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value)
+    },
+    removeItem: (key) => {
+      values.delete(key)
+    },
+  }
+}
+
+describe('kept tabs', () => {
+  test('the tabs opened beside a session come back after a reload', () => {
+    const storage = fakeStorage()
+
+    const opened = applyPendingOps(resolveTabSet(readKeptTabs('run_1', storage)), [
+      { kind: 'open', tab: files },
+      { kind: 'open', tab: browser },
+    ])
+
+    writeKeptTabs('run_1', opened, storage)
+
+    expect([...storage.values.keys()]).toEqual([keptTabsStorageKey('run_1')])
+    expect(resolveTabSet(readKeptTabs('run_1', storage))).toEqual(opened)
+    expect(readKeptTabs('run_2', storage)).toBeUndefined()
+  })
+
+  test('closing the last tab forgets the session', () => {
+    const storage = fakeStorage()
+
+    writeKeptTabs('run_1', set([browser]), storage)
+
+    const closed = applyPendingOps(set([browser]), [{ kind: 'close', tabId: 'browser' }])
+
+    writeKeptTabs('run_1', closed, storage)
+
+    expect(storage.values.size).toBe(0)
+  })
+
+  test('anything stored that is not a tab set is left out', () => {
+    const storage = fakeStorage()
+
+    storage.setItem(keptTabsStorageKey('run_1'), '{"order":"nope"}')
+    storage.setItem(keptTabsStorageKey('run_2'), 'not json')
+
+    expect(readKeptTabs('run_1', storage)).toBeUndefined()
+    expect(readKeptTabs('run_2', storage)).toBeUndefined()
   })
 })

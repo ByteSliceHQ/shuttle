@@ -44,6 +44,18 @@ describe('conductor tools', () => {
   })
 })
 
+describe('preview instructions', () => {
+  const worker = createWorkerAgent(fakeEnv(), 'run_1')
+
+  test('the conductor and the worker know how a preview is reached', () => {
+    for (const agent of [conductor, worker]) {
+      expect(agent.instructions).toContain('A server on 127.0.0.1 cannot be previewed')
+      expect(agent.instructions).toContain('Open preview on port N')
+      expect(agent.instructions).toContain('never a hard-coded ws://')
+    }
+  })
+})
+
 describe('delegate tools', () => {
   const worker = createWorkerAgent(fakeEnv(), 'run_1')
 

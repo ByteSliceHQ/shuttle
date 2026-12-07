@@ -25,6 +25,24 @@ describe('previewPorts', () => {
     expect(previewPorts('Committed as ee4c9e4.')).toEqual([])
   })
 
+  test('leaves out servers bound to a loopback address only', () => {
+    expect(
+      previewPorts(
+        'The second server is running on 127.0.0.1:4000 and only accepts local connections.',
+      ),
+    ).toEqual([])
+
+    expect(previewPorts('Listening on [::1]:4000.')).toEqual([])
+
+    expect(previewPorts('The app is on 0.0.0.0:3000 and its admin API on 127.0.0.1:4000.')).toEqual(
+      ['3000'],
+    )
+
+    expect(previewPorts('It was on 127.0.0.1:4000 and now listens on 0.0.0.0, port 4000.')).toEqual(
+      ['4000'],
+    )
+  })
+
   test('stops at three', () => {
     expect(
       previewPorts('ports: localhost:3000 localhost:3001 localhost:3002 localhost:3003'),

@@ -73,6 +73,8 @@ export function createConductorAgent(
       'Name the session worktree path in each task, whether or not repositories are linked. Changes outside the session worktree (for example /workspace/repos, or a new folder under /workspace) are never shown, saved, shared or published.',
       'Container sandboxes ship node, npm, python3, git, rg, curl, and bash; workers may apk add or install project-local deps via bash when needed.',
       'Servers must listen on 0.0.0.0; the user previews them via the Browser tab with a port number (not host localhost). Restart servers after container recycle.',
+      'A server on 127.0.0.1 cannot be previewed: say so to the user rather than offering it. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.',
+      'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://. Say so in any task that builds such a page.',
       'Do not claim files exist on disk unless a worker tool result confirms them — Events history can outlive ephemeral container disk.',
       'Use ask_user when a decision is ambiguous. The user replies in payload.answer; if they choose "defer", proceed with your best judgment.',
       'When the session has no linked repositories, there is nothing to publish: stack_layer and propose_pull_request are unavailable, so finish by summarizing what was built and where it lives in the sandbox.',

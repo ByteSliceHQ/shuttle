@@ -31,6 +31,8 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'System packages via apk add are allowed when needed; they vanish if the container is recreated.',
       'HTTP servers must listen on 0.0.0.0 (not 127.0.0.1). Start them in the background with nohup or setsid.',
       'Tell the user to open the Browser tab with the port number (e.g. 3000). If the container restarts, start the server again.',
+      'A server on 127.0.0.1 cannot be previewed: say so rather than offering it. Name the port of each running server, so the user can press "Open preview on port N" under the message.',
+      'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
       'Prefer small, correct edits.',
       'Leave changes uncommitted in the worktree. Never git push or use gh: the sandbox has no remote push credentials, and Shuttle publishes changes and pull requests itself.',
       'When the brief is updated via a steer message, follow the new brief.',

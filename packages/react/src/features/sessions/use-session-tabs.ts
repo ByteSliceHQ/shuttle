@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { isCustomArtifactTabKind } from '@shuttle/api'
 
@@ -23,11 +23,13 @@ import {
   neighborAfterClose,
   prunePendingOps,
   readActiveTabId,
+  readKeptTabs,
   resolveActiveTabId,
   resolveTabSet,
   singletonTabId,
   tabTitleForKind,
   writeActiveTabId,
+  writeKeptTabs,
   type PendingTabOp,
 } from './session-tabs'
 
@@ -52,9 +54,16 @@ export function useSessionTabs(
   types: readonly ArtifactType[] = defaultArtifactTypes,
 ): SessionTabsController {
   const host = useShuttleHost()
-  // With no workspace above, nothing keeps the tabs: they last as long as the page does.
   const workspace = useOptionalWorkspace()
-  const projected = workspace?.tabs[sessionRunId]
+  const hasWorkspace = workspace !== null
+
+  // With no workspace above, this browser keeps the tabs, read once when the session is shown.
+  const kept = useMemo(
+    () => (hasWorkspace ? undefined : readKeptTabs(sessionRunId)),
+    [hasWorkspace, sessionRunId],
+  )
+
+  const projected = workspace === null ? kept : workspace.tabs[sessionRunId]
   const [pendingRaw, setPendingRaw] = useState<PendingTabOp[]>([])
   const [activeByRun, setActiveByRun] = useState<Record<string, string | null>>({})
 
@@ -81,6 +90,15 @@ export function useSessionTabs(
     preferredRef.current = preferred
     resolvedActiveRef.current = resolvedActive
   }, [tabs, preferred, resolvedActive])
+
+  // Compared as text: the tab set is rebuilt on every render while ops are pending.
+  const keptJson = hasWorkspace ? null : JSON.stringify(tabs)
+
+  useEffect(() => {
+    if (keptJson !== null) {
+      writeKeptTabs(sessionRunId, tabsRef.current)
+    }
+  }, [keptJson, sessionRunId])
 
   const setActiveTabId = useCallback(
     (tabId: string) => {
