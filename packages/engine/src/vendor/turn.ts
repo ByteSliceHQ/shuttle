@@ -120,6 +120,8 @@ export const SANDBOX_INSTRUCTIONS = [
   '  setsid nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &',
   'Then confirm it is listening (for example with curl) and read its log if it is not. Never leave a server running in the foreground.',
   'Servers must listen on 0.0.0.0, not only localhost. The user opens them in the Browser tab of Shuttle by port number, so tell them the port. A localhost URL does not work for the user.',
+  'A server on 127.0.0.1 cannot be previewed: say so to the user rather than offering it. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.',
+  'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
 ].join('\n')
 
 const POLL_MS = 400
