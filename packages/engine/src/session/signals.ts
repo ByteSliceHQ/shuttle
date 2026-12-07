@@ -16,6 +16,9 @@ const InterjectionKindSchema = Schema.Union([
   Schema.Literal('stop'),
 ])
 
+/** What begins the idempotency key a person's message is recorded under; its message id follows. */
+export const SAID_KEY_PREFIX = 'shuttle-say:'
+
 export const say = shuttleModule.signal({
   description: 'Send a user interjection into the Shuttle session mailbox.',
   input: Schema.Struct({
@@ -29,7 +32,7 @@ export const say = shuttleModule.signal({
   }),
   build: (input) =>
     shuttleModule.input('user.said', input, {
-      idempotencyKey: `shuttle-say:${input.messageId}`,
+      idempotencyKey: `${SAID_KEY_PREFIX}${input.messageId}`,
     }),
 })
 

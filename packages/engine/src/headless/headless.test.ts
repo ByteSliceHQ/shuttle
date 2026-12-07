@@ -194,7 +194,9 @@ function memoryHost({
       access.set(name, given)
       return given
     },
-    signal: (events: readonly EventInput[]) => looms().signal(name, events),
+    // A scheduled signal answers once its events are recorded, as the run's Durable Object does.
+    signal: (events: readonly EventInput[], options?: { readonly wake?: 'await' | 'schedule' }) =>
+      looms().signal(name, events, options),
   })
 
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: the namespace answers getByName, the only method the headless API calls on it, and each stub answers the calls that API makes to a run.
@@ -1196,6 +1198,95 @@ describe('a headless session with an environment', () => {
       expect(
         (await looms.getEvents(runId)).some((event) => event.type === 'shuttle.setup.ran'),
       ).toBe(false)
+    } finally {
+      await looms.stop()
+    }
+  })
+})
+
+/**
+ * A conductor whose first turn lasts until it is stopped, and whose second answers the last line
+ * it heard once `release` is called. It keeps the lines each turn was given.
+ */
+function stallingConductor() {
+  const heard: string[][] = []
+  const { promise: released, resolve: release } = Promise.withResolvers<void>()
+
+  const conductor = defineAgent({
+    name: 'conductor',
+    input: TextInput,
+    instructions: 'Conduct.',
+    conversational: true,
+    runTurn: async ({ messages, signal }) => {
+      heard.push(messages.map((message) => message.content))
+
+      if (heard.length === 1) {
+        await new Promise((resolve) => {
+          signal?.addEventListener('abort', resolve)
+        })
+
+        return { message: { role: 'assistant', content: 'Cut short' } }
+      }
+
+      await released
+
+      return {
+        message: { role: 'assistant', content: `Heard: ${String(messages.at(-1)?.content)}` },
+        done: true,
+      }
+    },
+  })
+
+  return { conductor, heard, release }
+}
+
+describe('a stopped headless session, sent a message', () => {
+  test('reads as working until it has done what it was sent, and goes on with its conversation', async () => {
+    const { conductor, heard, release } = stallingConductor()
+    const { host, looms } = memoryHost({ conductor })
+
+    try {
+      const { runId } = await startHeadlessSession(host, request)
+
+      // The conductor is inside its first turn.
+      while (heard.length === 0) {
+        await sleep(20)
+      }
+
+      await sleep(100)
+
+      const { stopped } = await stopHeadlessSession(host, runId, organization)
+
+      expect(stopped).toHaveLength(1)
+
+      await sendHeadlessMessage(
+        host,
+        runId,
+        { text: 'Carry on from where you stopped.', messageId: 'm_resume', kind: 'task' },
+        organization,
+      )
+
+      // From the moment the message is recorded until the conductor answers it, never finished.
+      const seen = new Set<string>()
+
+      while (heard.length < 2) {
+        seen.add((await headlessOutcome(host, runId)).state)
+        await sleep(5)
+      }
+
+      seen.add((await headlessOutcome(host, runId)).state)
+      expect([...seen]).toEqual(['working'])
+
+      release()
+
+      expect(await outcomeWhen(host, runId, 'completed')).toEqual({
+        state: 'completed',
+        changes: [],
+      })
+
+      // The second turn was given the brief the session started with, then the message.
+      expect(heard[1]?.[0]).toContain('Fix the flaky checkout test')
+      expect(heard[1]?.at(-1)).toBe('Carry on from where you stopped.')
     } finally {
       await looms.stop()
     }

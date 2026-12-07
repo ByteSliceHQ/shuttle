@@ -1,5 +1,6 @@
 import {
   isJsonNumber,
+  isJsonObject,
   isJsonString,
   type JsonObject,
   type JsonValue,
@@ -7,6 +8,7 @@ import {
 } from '@swirls/looms/core'
 
 import { jsonObject } from '../json'
+import { SAID_KEY_PREFIX } from '../session/signals'
 import type { SessionActivity } from './scope'
 
 export type OpenToolCallState = 'executing' | 'spawned_child' | 'awaiting_effects'
@@ -776,6 +778,29 @@ function waitAwaitsApproval(wait: RunState['waits'][string]): boolean {
 }
 
 /**
+ * Whether the session holds a message on its way to an agent: recorded on the run but not yet
+ * read by the session, waiting for intake, being classified, waiting to be routed, or queued for
+ * a conductor that is starting again.
+ */
+function hasUntakenMessage(run: RunState, rootState: JsonObject, conductor: JsonObject): boolean {
+  const pending = rootState.pendingMessages
+  const queued = conductor.queued
+  const read = Array.isArray(rootState.processedMessageIds) ? rootState.processedMessageIds : []
+
+  const unread = run.processedIdempotencyKeys.some(
+    (key) => key.startsWith(SAID_KEY_PREFIX) && !read.includes(key.slice(SAID_KEY_PREFIX.length)),
+  )
+
+  return (
+    unread ||
+    (Array.isArray(pending) && pending.length > 0) ||
+    isJsonObject(rootState.activeIntake) ||
+    isJsonObject(rootState.pendingRoute) ||
+    (Array.isArray(queued) && queued.length > 0)
+  )
+}
+
+/**
  * Derive authoritative `SessionActivity` directly from a hydrated `RunState`.
  * Used for workspace self-healing when an older projector or interrupted batch left
  * a stale `working` state behind.
@@ -853,6 +878,12 @@ export function deriveActivityFromRunState(run: RunState): SessionActivity {
   if (root?.kind === 'shuttle-session') {
     const rootState = asRecord(root.state)
     const conductor = asRecord(rootState.conductor)
+
+    // A message the session has recorded but no agent has taken up yet is work still to do, so a
+    // stopped or finished session that was just sent one does not read as finished.
+    if (hasUntakenMessage(run, rootState, conductor)) {
+      return 'working'
+    }
 
     if (conductor.status === 'down' && conductor.reason === 'failed') {
       return 'error'
