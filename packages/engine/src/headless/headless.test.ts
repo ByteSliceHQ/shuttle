@@ -1071,19 +1071,42 @@ describe('stopping a headless session', () => {
 
       await outcomeWhen(host, runId, 'completed')
 
-      const run = await looms.getRun(runId)
-
-      const working = Object.values(run.threads).filter(
-        (thread) => thread.kind === 'agent' && thread.status !== 'completed',
-      )
-
+      // Its conductor is still open for the next message, but at rest: no turn to stop.
       const { stopped } = await stopHeadlessSession(host, runId, organization)
 
-      expect(stopped).toEqual(working.map((thread) => thread.threadId))
+      expect(stopped).toEqual([])
+
+      expect(
+        (await looms.getEvents(runId)).some((event) => event.type === 'agent.turn.stopped'),
+      ).toBe(false)
 
       expect(
         await refusal(stopHeadlessSession(host, runId, organization, 'thr_missing').then(() => {})),
       ).toContain('no agent at work')
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test('stopped again, stops nothing more: an agent at rest has no turn to stop', async () => {
+    const { conductor, heard } = stallingConductor()
+    const { host, looms } = memoryHost({ conductor })
+
+    try {
+      const { runId } = await startHeadlessSession(host, request)
+
+      while (heard.length === 0) {
+        await sleep(20)
+      }
+
+      expect((await stopHeadlessSession(host, runId, organization)).stopped).toHaveLength(1)
+      expect((await stopHeadlessSession(host, runId, organization)).stopped).toEqual([])
+
+      const stops = (await looms.getEvents(runId)).filter(
+        (event) => event.type === 'agent.turn.stopped',
+      )
+
+      expect(stops).toHaveLength(1)
     } finally {
       await looms.stop()
     }

@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 import { orgOfRun, scopedRunId } from '@shuttle/api'
 import { decodeRepoRefsSync, RepoRefInvalid, type RepoRef } from '@shuttle/core/repo-ref'
 import {
@@ -6,7 +8,7 @@ import {
   MAX_SETUP_COMMAND,
   type SessionEnvironment,
 } from '@shuttle/sandbox/environment'
-import type { RunState } from '@swirls/looms/core'
+import type { JsonValue, RunState } from '@swirls/looms/core'
 
 import { ensureNamedWorkspace, ensureWorkspaceQuietly } from '../bootstrap'
 import { personalWorkspaceRunId, workspaceRunId } from '../config'
@@ -535,11 +537,47 @@ export async function sendHeadlessMessage(
 
 const ENDED = new Set(['completed', 'failed', 'cancelled'])
 
+/** What of a Looms agent thread's state says whether it is in a turn. */
+const AgentTurnState = z.object({
+  needsLlmCall: z.boolean(),
+  pendingToolCalls: z.array(z.unknown()),
+  executingToolCalls: z.array(z.unknown()),
+  pendingSpawns: z.array(z.unknown()),
+  pendingEffects: z.array(z.unknown()),
+  awaitingReply: z.array(z.unknown()).optional(),
+})
+
+/**
+ * Whether an agent is in a turn: it has a model call to make, a tool call or a child it waits on,
+ * or a message it has not answered. An agent at rest has no turn to stop. A state that does not
+ * read as a Looms agent's (a vendor agent's, say) counts as in a turn.
+ */
+function inTurn(state: JsonValue): boolean {
+  const parsed = AgentTurnState.safeParse(state)
+
+  if (!parsed.success) {
+    return true
+  }
+
+  const turn = parsed.data
+
+  return (
+    turn.needsLlmCall ||
+    [
+      turn.pendingToolCalls,
+      turn.executingToolCalls,
+      turn.pendingSpawns,
+      turn.pendingEffects,
+      turn.awaitingReply ?? [],
+    ].some((open) => open.length > 0)
+  )
+}
+
 /**
  * Stops the turn each of a session's agents is in, as the stop button does: what they were doing
  * is abandoned, and the session stays open for the next message. With `threadId`, only that
  * agent's turn is stopped. It answers with the agent threads it stopped, which is none for a
- * session whose agents had all finished.
+ * session whose agents had all finished or are at rest.
  *
  * `acting` has to be able to open the session, as for an answer.
  */
@@ -552,8 +590,12 @@ export async function stopHeadlessSession(
   const { session, actor } = await openSession(host, runId, acting)
   const run = await session.getRun()
 
+  // Only an agent in a turn is stopped, so a session stopped twice, or ended after a stop, is
+  // not told again that its agents stopped.
   const agents = Object.values(run.threads)
-    .filter((thread) => thread.kind === 'agent' && !ENDED.has(thread.status))
+    .filter(
+      (thread) => thread.kind === 'agent' && !ENDED.has(thread.status) && inTurn(thread.state),
+    )
     .map((thread) => thread.threadId)
 
   if (threadId !== undefined && !agents.includes(threadId)) {

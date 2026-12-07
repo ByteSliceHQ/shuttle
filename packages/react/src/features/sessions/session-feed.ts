@@ -250,6 +250,8 @@ export interface SessionFeed {
    * for. The agent reads them when that turn ends, so that is where they belong in the feed.
    */
   readonly queued: Readonly<Record<string, string>>
+  /** People's messages, by id, that a stopped turn was answering and the feed has said so of. */
+  readonly unanswered: Readonly<Record<string, true>>
   /** Every file in the session, oldest first: those people attached and those agents shared. */
   readonly media: readonly SessionMedia[]
   /**
@@ -329,6 +331,7 @@ const initialFeed: SessionFeed = {
   pendingThoughts: {},
   openTurns: {},
   queued: {},
+  unanswered: {},
   vendorAgents: {},
 }
 
@@ -384,6 +387,78 @@ function withPublishOutcome(
 
 function appendItem(feed: SessionFeed, item: FeedItem): SessionFeed {
   return { ...feed, items: [...feed.items, item] }
+}
+
+/** The text of a stopped turn's own notice, which its reply then says more about. */
+const STOPPED = 'Stopped'
+
+/** How much of a message a notice quotes. */
+const QUOTED_CHARS = 80
+
+/** `text` on one line, cut to `QUOTED_CHARS` with an ellipsis. */
+function quoted(text: string): string {
+  const line = text.replaceAll(/\s+/g, ' ').trim()
+
+  return line.length > QUOTED_CHARS ? `${line.slice(0, QUOTED_CHARS - 1).trimEnd()}…` : line
+}
+
+/**
+ * A stopped turn's reply: the people's messages it was answering are said to be unanswered, once
+ * each, in the agent's own "Stopped" notice when it is there. The messages stay in the agent's
+ * conversation, so its next turn takes them up.
+ */
+function onStoppedReply(feed: SessionFeed, event: SessionEvent): SessionFeed {
+  const payload = eventFields(event)
+  const answered = Array.isArray(payload.answered) ? payload.answered : []
+
+  const waiting = answered.flatMap((entry) => {
+    const messageId = jsonText(entry)
+
+    return hasText(messageId) &&
+      feed.messageText[messageId] !== undefined &&
+      feed.unanswered[messageId] === undefined
+      ? [messageId]
+      : []
+  })
+
+  const [first] = waiting
+
+  if (first === undefined) {
+    return feed
+  }
+
+  const text =
+    waiting.length === 1
+      ? `Stopped before answering “${quoted(feed.messageText[first] ?? '')}”. It is taken up when the session goes on.`
+      : `Stopped before answering ${waiting.length} messages. They are taken up when the session goes on.`
+
+  const unanswered = {
+    ...feed.unanswered,
+    ...Object.fromEntries(waiting.map((messageId) => [messageId, true as const])),
+  }
+
+  const index = feed.items.findLastIndex(
+    (item) => item.kind === 'notice' && item.text === STOPPED && item.threadId === event.threadId,
+  )
+
+  const stopped = feed.items[index]
+
+  if (stopped?.kind !== 'notice') {
+    return {
+      ...appendItem(feed, {
+        kind: 'notice',
+        id: event.id,
+        seq: event.seq,
+        ts: event.ts,
+        tone: 'info',
+        text,
+        threadId: event.threadId ?? undefined,
+      }),
+      unanswered,
+    }
+  }
+
+  return { ...feed, items: feed.items.with(index, { ...stopped, text }), unanswered }
 }
 
 interface TakenThought {
@@ -1296,6 +1371,9 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         event.threadId,
       )
 
+    case 'agent.reply':
+      return payload.status === 'stopped' ? onStoppedReply(feed, event) : feed
+
     case 'agent.turn.stopped':
       return endTurn(
         appendItem(flushPendingThought(feed, event.threadId), {
@@ -1304,7 +1382,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
           seq: event.seq,
           ts: event.ts,
           tone: 'info',
-          text: 'Stopped',
+          text: STOPPED,
           threadId: event.threadId ?? undefined,
         }),
         event.threadId,
