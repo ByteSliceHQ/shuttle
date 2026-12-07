@@ -587,6 +587,14 @@ export class FakeArchil {
     })
   }
 
+  /**
+   * Closes every process connection to a sandbox, as a connection Archil lets go mid-command
+   * does, leaving its processes running to be attached to again.
+   */
+  dropConnections(sandboxId: string): void {
+    this.closeSockets(sandboxId)
+  }
+
   private closeSockets(sandboxId: string): void {
     for (const socket of this.sockets) {
       if (socket.sandboxId === sandboxId) {

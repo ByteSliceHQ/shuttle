@@ -315,6 +315,7 @@ describe('checkoutRepos on an Archil sandbox', () => {
 
             return processes.run(command, options)
           },
+          attach: (processId, options) => processes.attach(processId, options),
         },
         { personal: false },
       )

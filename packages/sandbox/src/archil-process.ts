@@ -191,6 +191,18 @@ interface ChannelListener {
   closed(reason: Error): void
 }
 
+/**
+ * The connection a process was followed on went away before the process exited: the socket
+ * closed, the runtime drained it, or Archil let the channel go unasked. The process may still be
+ * running, and `attach` follows it again from the offset already taken.
+ */
+export class ProcessConnectionLost extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProcessConnectionLost'
+  }
+}
+
 /** One socket and its channels. */
 class Connection {
   private readonly channels = new Map<number, ChannelListener>()
@@ -199,8 +211,10 @@ class Connection {
   private closedWith: Error | null = null
 
   constructor(private readonly socket: ProcessSocket) {
+    const lost = new ProcessConnectionLost('Archil process connection closed before exit')
+
     socket.onMessage((data) => this.receive(data))
-    socket.onClose(() => this.close(new Error('Archil process connection closed before exit')))
+    socket.onClose(() => this.close(lost))
   }
 
   get canOpen(): boolean {
@@ -228,7 +242,7 @@ class Connection {
     this.channels.delete(channelId)
 
     if (this.draining && this.channels.size === 0) {
-      this.close(new Error('Archil process connection drained'))
+      this.close(new ProcessConnectionLost('Archil process connection drained'))
     }
   }
 
@@ -250,7 +264,7 @@ class Connection {
         this.draining = true
 
         if (this.channels.size === 0) {
-          this.close(new Error('Archil process connection drained'))
+          this.close(new ProcessConnectionLost('Archil process connection drained'))
         }
       }
 
@@ -502,11 +516,11 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
 
     const reason =
       this.id === ''
-        ? new Error('Process connection closed before ready')
-        : new Error('Process connection closed before exit')
+        ? new ProcessConnectionLost('Process connection closed before ready')
+        : new ProcessConnectionLost('Process connection closed before exit')
 
     this.ready.reject(reason)
-    this.exited.reject(new Error('Process connection closed before exit'))
+    this.exited.reject(new ProcessConnectionLost('Process connection closed before exit'))
     this.finish(reason)
   }
 
