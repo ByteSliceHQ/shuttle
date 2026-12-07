@@ -494,3 +494,40 @@ describe('workspace activity projector', () => {
     }
   })
 })
+
+/** A running session whose conductor is idle, with `recorded` messages on the run and `read` read. */
+const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
+  const root = {
+    threadId: 'thr_root',
+    kind: 'shuttle-session',
+    definitionName: 'coding-session',
+    definitionVersion: 'v1',
+    parentThreadId: null,
+    status: 'waiting',
+    input: null,
+    output: null,
+    error: null,
+    state: {
+      processedMessageIds: [...read],
+      pendingMessages: [],
+      activeIntake: null,
+      pendingRoute: null,
+      conductor: { status: 'live', threadId: 'thr_conductor', generation: 0 },
+    },
+  } as const
+
+  return {
+    ...emptyRunState('run_1'),
+    status: 'running',
+    rootThreadId: root.threadId,
+    threads: { [root.threadId]: root },
+    processedIdempotencyKeys: recorded.map((id) => `shuttle-say:${id}`),
+  } as const
+}
+
+describe('a session sent a message it has not read yet', () => {
+  test('is working until the session has read it', () => {
+    expect(deriveActivityFromRunState(sessionRun(['m1'], []))).toBe('working')
+    expect(deriveActivityFromRunState(sessionRun(['m1'], ['m1']))).toBe('idle')
+  })
+})
