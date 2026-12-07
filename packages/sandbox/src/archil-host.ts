@@ -1,5 +1,12 @@
 import { isSignInPath, PINNED_CONFIG_ENV } from './archil'
-import type { ProcessExit, SandboxProcess, StartOptions } from './archil-process'
+import {
+  ProcessConnectionLost,
+  type AttachOptions,
+  type OutputHandler,
+  type ProcessExit,
+  type SandboxProcess,
+  type StartOptions,
+} from './archil-process'
 import { shellQuote } from './exec-argv'
 import type { HostChunk, HostExecOptions, HostOutput, SandboxHost } from './host'
 
@@ -15,6 +22,40 @@ import type { HostChunk, HostExecOptions, HostOutput, SandboxHost } from './host
 /** What this host needs of a sandbox's processes. `SandboxProcesses` satisfies it. */
 export interface ProcessRunner {
   run(command: string, options?: StartOptions): Promise<SandboxProcess>
+  /** Follows a running process again, on a new connection when the last one went away. */
+  attach(processId: string, options: AttachOptions): Promise<SandboxProcess>
+}
+
+/**
+ * How many times one command is followed again after its connection went away. Archil's process
+ * connections do not outlive a quiet stretch of a few minutes, so a long build or test run is
+ * followed across several.
+ */
+const MAX_REATTACHES = 100
+
+/**
+ * The exit of `process`, following it again from the output already taken each time its
+ * connection goes away before it exits, so a command that runs for a long time is neither cut
+ * off nor has its output repeated.
+ */
+async function exitOf(
+  runner: ProcessRunner,
+  started: SandboxProcess,
+  onOutput: OutputHandler,
+): Promise<ProcessExit> {
+  let process = started
+
+  for (let reattaches = 0; ; reattaches += 1) {
+    try {
+      return await process.wait()
+    } catch (cause) {
+      if (!(cause instanceof ProcessConnectionLost) || reattaches >= MAX_REATTACHES) {
+        throw cause
+      }
+
+      process = await runner.attach(started.id, { offset: process.cursor(), onOutput })
+    }
+  }
 }
 
 export interface ArchilHostOptions {
@@ -65,16 +106,18 @@ export function archilHost(runner: ProcessRunner, options: ArchilHostOptions): S
     options.activity?.('started')
 
     try {
+      const onOutput: OutputHandler = (chunk) => {
+        ;(chunk.stream === 'stdout' ? stdout : stderr).push(chunk.data)
+
+        const piece: HostChunk = { stream: chunk.stream, data: chunk.data }
+
+        exec?.onOutput?.(piece)
+      }
+
       const process = await runner.run(argv.map(shellQuote).join(' '), {
         cwd: exec?.cwd === '' ? undefined : exec?.cwd,
         env,
-        onOutput: (chunk) => {
-          ;(chunk.stream === 'stdout' ? stdout : stderr).push(chunk.data)
-
-          const piece: HostChunk = { stream: chunk.stream, data: chunk.data }
-
-          exec?.onOutput?.(piece)
-        },
+        onOutput,
       })
 
       if (exec?.stdin !== undefined) {
@@ -84,7 +127,7 @@ export function archilHost(runner: ProcessRunner, options: ArchilHostOptions): S
       // A command reads end of input at once when it was given none, as from /dev/null.
       await process.closeStdin()
 
-      const exit = await process.wait()
+      const exit = await exitOf(runner, process, onOutput)
 
       if (exit.exitCode === null) {
         stderr.push(encoder.encode(`The sandbox ended the command (${exit.status}).\n`))

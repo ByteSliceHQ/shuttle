@@ -388,6 +388,35 @@ describe('host', () => {
     expect(chunks.toSorted()).toEqual(['stderr:err', 'stdout:out'])
   })
 
+  test('a command whose connection goes away is followed again, with nothing lost or repeated', async () => {
+    const { fake, host } = await hostFor(false)
+    const [sandboxId] = [...fake.sandboxes.keys()]
+    const chunks: string[] = []
+    const first = Promise.withResolvers<void>()
+
+    const process = await host.exec(
+      ['sh', '-c', 'echo one; sleep 0.3; echo two; sleep 0.3; echo three'],
+      {
+        onOutput: (chunk) => {
+          chunks.push(decoder.decode(chunk.data))
+          first.resolve()
+        },
+      },
+    )
+
+    // Dropped twice while the command runs, as Archil drops a connection after a quiet stretch.
+    await first.promise
+    fake.dropConnections(sandboxId ?? '')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    fake.dropConnections(sandboxId ?? '')
+
+    const output = await process.output()
+
+    expect(decoder.decode(output.stdout)).toBe('one\ntwo\nthree\n')
+    expect(output.exitCode).toBe(0)
+    expect(chunks.join('')).toBe('one\ntwo\nthree\n')
+  })
+
   test('stdin, files and directories work', async () => {
     const { host, disk } = await hostFor(false)
     const dir = join(disk, 'work/a/b')

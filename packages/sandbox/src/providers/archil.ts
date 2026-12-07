@@ -18,7 +18,12 @@ import {
   type ArchilSandbox,
 } from '../archil-client'
 import { archilHost } from '../archil-host'
-import type { SandboxProcesses, SandboxProcess, StartOptions } from '../archil-process'
+import type {
+  AttachOptions,
+  SandboxProcesses,
+  SandboxProcess,
+  StartOptions,
+} from '../archil-process'
 import { ContainerWorkspace } from '../container-workspace'
 import type { SandboxEnv } from '../env'
 import type { SandboxHost } from '../host'
@@ -207,6 +212,12 @@ export class ArchilMachine implements SandboxMachine {
       {
         run: (command: string, options?: StartOptions): Promise<SandboxProcess> =>
           this.awake((processes) => processes.run(command, options)),
+        // A command is followed again only on the machine it runs on, never one started for it.
+        attach: async (processId: string, options: AttachOptions): Promise<SandboxProcess> => {
+          this.touch()
+
+          return (await this.processes()).attach(processId, options)
+        },
       },
       { personal: this.personal, activity: (change) => this.activity(change) },
     )
