@@ -1,3 +1,5 @@
+import { SessionTabSet as StoredTabSet } from '@shuttle/api'
+
 import type { ArtifactTab, ArtifactTabKind, SessionTabSet } from '../workspace/workspace'
 import { reduceTabMutation, type TabMutation } from './tab-set'
 
@@ -144,6 +146,46 @@ export function writeActiveTabId(runId: string, tabId: string | null) {
     }
   } catch {
     // Private mode / quota — active tab is ephemeral anyway.
+  }
+}
+
+/** The part of the Web Storage API the kept tabs use, so a test can pass its own. */
+export type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+const KEPT_KEY_PREFIX = 'shuttle.tabs:'
+
+export function keptTabsStorageKey(runId: string): string {
+  return `${KEPT_KEY_PREFIX}${runId}`
+}
+
+/**
+ * The tabs this browser last had open beside a session, for a host with no workspace to keep
+ * them. Anything stored that is not a tab set is left out.
+ */
+export function readKeptTabs(runId: string, storage?: TabStorage): SessionTabSet | undefined {
+  try {
+    const stored = (storage ?? localStorage).getItem(keptTabsStorageKey(runId))
+
+    return stored === null ? undefined : StoredTabSet.parse(JSON.parse(stored))
+  } catch {
+    // Nothing valid stored, or storage is unavailable.
+    return undefined
+  }
+}
+
+/** Keep a session's tabs in this browser, so a reload or another browser tab opens them again. */
+export function writeKeptTabs(runId: string, set: SessionTabSet, storage?: TabStorage) {
+  try {
+    const store = storage ?? localStorage
+    const key = keptTabsStorageKey(runId)
+
+    if (set.order.length > 0) {
+      store.setItem(key, JSON.stringify(set))
+    } else {
+      store.removeItem(key)
+    }
+  } catch {
+    // Private mode or quota: the tabs then last as long as the page does.
   }
 }
 
