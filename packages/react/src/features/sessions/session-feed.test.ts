@@ -212,6 +212,57 @@ describe('session feed', () => {
     expect(feed.vendorAgents['thr_conductor']).toMatchObject({ billedTo: 'bob' })
   })
 
+  test('a message a stopped turn was answering is said to be unanswered, once, on that stop', () => {
+    const stoppedReply = (threadId: string) =>
+      event(
+        'agent.reply',
+        { turn: 1, status: 'stopped', text: '', answered: ['m1'], replyTo: 'm1' },
+        threadId,
+      )
+
+    const feed = fold([
+      event('shuttle.user.said', { messageId: 'm1', text: 'Also tell me\nthe output of uptime.' }),
+      event('agent.turn.stopped', {}, 'thr_conductor'),
+      event('agent.turn.stopped', {}, 'thr_worker'),
+      stoppedReply('thr_conductor'),
+      // The worker was sent the same message, and says the same of it.
+      stoppedReply('thr_worker'),
+    ])
+
+    const notices = feed.items.flatMap((item) =>
+      item.kind === 'notice' ? [[item.threadId, item.text]] : [],
+    )
+
+    expect(notices).toEqual([
+      [
+        'thr_conductor',
+        'Stopped before answering “Also tell me the output of uptime.”. It is taken up when the session goes on.',
+      ],
+      ['thr_worker', 'Stopped'],
+    ])
+  })
+
+  test('a stopped reply with no stop notice to add to has its own, and one for no message has none', () => {
+    const feed = fold([
+      event('shuttle.user.said', { messageId: 'm1', text: 'One' }),
+      event('shuttle.user.said', { messageId: 'm2', text: 'Two' }),
+      event(
+        'agent.reply',
+        { turn: 1, status: 'stopped', text: '', answered: ['m1', 'm2', 'unknown'] },
+        'thr_conductor',
+      ),
+      event('agent.reply', { turn: 2, status: 'stopped', text: '', answered: [] }, 'thr_conductor'),
+      event('agent.reply', { turn: 3, status: 'answered', text: 'Done', answered: ['m1'] }),
+    ])
+
+    expect(feed.items.filter((item) => item.kind === 'notice')).toMatchObject([
+      {
+        threadId: 'thr_conductor',
+        text: 'Stopped before answering 2 messages. They are taken up when the session goes on.',
+      },
+    ])
+  })
+
   test('keeps steers that land before the routed event', () => {
     const feed = fold([
       event('shuttle.user.said', { messageId: 'm1', text: 'Use zod' }),
