@@ -1,5 +1,18 @@
 # @swirls/shuttle
 
+## 0.20.2
+
+### Patch Changes
+
+- 770a085: A command in an Archil sandbox is no longer cut off when its process connection goes away before it exits. From a Durable Object on Cloudflare, a connection that carried nothing for about two minutes was seen to close, so `sleep 180`, or a long install or test run that printed little, failed with "Archil process connection closed before exit" while it went on running in the sandbox. The Archil host now attaches to the command again on a new connection from the output it already took, so nothing is lost or repeated, and the command runs to its exit. A `ProcessRunner` passed to `archilHost` now also needs `attach` (`SandboxProcesses` has it), and a lost connection rejects with `ProcessConnectionLost`.
+- 1058bc9: An agent message no longer offers "Open preview on port N" for a port it names only on
+  127.0.0.1 or [::1], since a server bound there cannot be previewed. The agents' instructions now
+  say so, and that a preview is served over https, so pages must open WebSockets with wss.
+
+  A session shown with no workspace above it keeps its open tabs in the browser's localStorage, under
+  `shuttle.tabs:<runId>`, so they come back after a reload and in another browser tab. With a
+  workspace, the workspace run keeps them as before.
+
 ## 0.20.1
 
 ### Patch Changes
