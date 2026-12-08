@@ -7,6 +7,7 @@ import {
   type BridgePullProposal,
   type BridgeToolKind,
 } from '@shuttle/sandbox/bridge/protocol'
+import { skillBundles, skillsInstructions, type PlacedSkill } from '@shuttle/sandbox/skills'
 import type { AgentTurnResult, LlmCompleteArgs } from '@swirls/looms/agent'
 
 import type { ShareResult } from '../assets/sandbox'
@@ -74,6 +75,11 @@ export interface VendorTurnDeps {
   readonly onMachine?: boolean
   /** Added to the agent's standing instructions: how to show a file to the people in the session. */
   readonly shareInstructions?: string
+  /**
+   * The session's skills as they stand in the sandbox. An agent that loads plugins is given
+   * their bundles; every other agent is told of them in its standing instructions.
+   */
+  readonly skills?: readonly PlacedSkill[]
   /** Shares the files the agent left to be shown, once its turn has ended. */
   readonly collectShared?: () => Promise<readonly { path: string; result: ShareResult }[]>
   readonly sleep?: (ms: number) => Promise<void>
@@ -299,6 +305,9 @@ export async function runVendorTurn(
     // Shuttle's notes go out with this prompt, once.
     const prompt = withNotes(conversation.notes, unreadUserText(args))
     const shared = present(deps.shareInstructions)
+    const placed = deps.skills ?? []
+    const loadsPlugins = harness === 'claude-code'
+    const skills = present(skillsInstructions(placed, { loaded: loadsPlugins }))
     await save({ ...withoutNotes(conversation), pending })
 
     const request: Writable<BridgeTurnRequest> = {
@@ -309,6 +318,7 @@ export async function runVendorTurn(
         SANDBOX_INSTRUCTIONS,
         ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
         ...(shared === undefined ? [] : [shared]),
+        ...(skills === undefined ? [] : [skills]),
       ].join('\n'),
     }
 
@@ -318,6 +328,10 @@ export async function runVendorTurn(
 
     if (canPropose) {
       request.shuttleTools = { proposePullRequest: true }
+    }
+
+    if (loadsPlugins && placed.length > 0) {
+      request.plugins = skillBundles(deps.runId, placed).map((bundle) => bundle.path)
     }
 
     if (model !== undefined) {

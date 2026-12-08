@@ -12,6 +12,7 @@ import type { EngineEnv } from '../env'
 import { isVendorHarness } from '../harness'
 import { loomsStub } from '../looms-stub'
 import { noPeople } from '../ports/people'
+import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
 import { requestPullRequest, say } from '../session/signals'
 import { parseTeam } from '../team'
@@ -293,6 +294,22 @@ export const sessionsRouter = {
 
     return { ok: true as const, threadId: input.threadId }
   }),
+
+  skills: {
+    get: sessions.skills.get.handler(async ({ input, context: { env } }) => {
+      const { sandboxName, skills, skipped } = await loomsStub(env.LOOMS_RUN, input.id).getSkills()
+
+      return { sandboxName, skills: [...skills], skipped: [...skipped] }
+    }),
+    refresh: sessions.skills.refresh.handler(async ({ input, context: { env, actor } }) => {
+      const refreshed = await refreshAndReportSkills(
+        loomsStub(env.LOOMS_RUN, input.id),
+        actor.userId,
+      )
+
+      return { ...refreshed, skills: [...refreshed.skills], skipped: [...refreshed.skipped] }
+    }),
+  },
 
   llmModel: {
     get: sessions.llmModel.get.handler(({ input, context: { env } }) =>

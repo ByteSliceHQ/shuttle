@@ -7,6 +7,7 @@ import type { HarnessId, VendorHarnessId } from './harness'
 import type { SandboxPlacement } from './session/bind-sandbox'
 import type { DigestSource } from './session/digest-source'
 import type { PendingPlacement, SessionMove } from './session/handoff'
+import type { SessionSkills, SkillsRefresh } from './session/place-skills'
 import type { SessionStacks } from './session/stack-state'
 import type { Team, TeamInput } from './team'
 import type { SessionAccess } from './tenancy/access'
@@ -74,6 +75,8 @@ export interface LoomsRunStub {
   ): Promise<{ sandboxName: string | null; moved: SessionMove | null }>
   placeSandboxLater(placement: SandboxPlacement | null): Promise<{ ok: true }>
   getSandboxMoves(): Promise<{ pending: PendingPlacement | null; last: SessionMove | null }>
+  getSkills(): Promise<SessionSkills>
+  refreshSkills(): Promise<SkillsRefresh>
   getSessionRepos(): Promise<readonly RepoRef[]>
   getDigestSource(): Promise<DigestSource>
   getSessionStacks(): Promise<SessionStacks>

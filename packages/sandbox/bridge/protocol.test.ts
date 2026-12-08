@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { BRIDGE_MAX_TOOL_OUTPUT, clipToolOutput, parseBridgeEvents } from './protocol'
+import {
+  BRIDGE_MAX_TOOL_OUTPUT,
+  clipToolOutput,
+  decodeTurnRequest,
+  parseBridgeEvents,
+} from './protocol'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
@@ -42,5 +47,18 @@ describe('clipToolOutput', () => {
     expect(clipped.startsWith('START')).toBe(true)
     expect(clipped.endsWith('END')).toBe(true)
     expect(clipped.length).toBeLessThan(BRIDGE_MAX_TOOL_OUTPUT + 100)
+  })
+})
+
+describe('decodeTurnRequest', () => {
+  const turn = { harness: 'claude-code', prompt: 'Go.', cwd: '/workspace/.wt/run/shop' }
+
+  test('reads the plugin folders a turn names, and passes over what is not one', () => {
+    expect(
+      decodeTurnRequest({ ...turn, plugins: ['/skills/house', 7, '/skills/more'] })?.plugins,
+    ).toEqual(['/skills/house', '/skills/more'])
+
+    expect(decodeTurnRequest(turn)?.plugins).toBeUndefined()
+    expect(decodeTurnRequest({ ...turn, plugins: 'house' })?.plugins).toBeUndefined()
   })
 })

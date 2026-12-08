@@ -18,6 +18,11 @@ import { resolveHost, type ShuttleHost } from '../ports/host'
 import { actorOfActing, orgOfActing, ownerOfActing, type ActingFor } from '../ports/identity'
 import { admitSessionStart } from '../ports/session-start'
 import type { JsonObjectBuilder } from '../session/json-object'
+import {
+  refreshAndReportSkills,
+  type SessionSkills,
+  type SkillsRefresh,
+} from '../session/place-skills'
 import { say } from '../session/signals'
 import type { InterjectionKind } from '../session/thread'
 import { canOpenSession, type Actor, type SessionAccess } from '../tenancy/access'
@@ -535,6 +540,29 @@ export async function sendHeadlessMessage(
   return { messageId }
 }
 
+/** The skills a session has in its sandbox, and what the host offered that was left out. */
+export async function headlessSkills(host: ShuttleHost, runId: string): Promise<SessionSkills> {
+  return loomsStub(resolveHost(host).env.LOOMS_RUN, runId).getSkills()
+}
+
+/**
+ * Asks the host's `skills` port which skills a running session gets now, and makes its sandbox
+ * hold those: for a host whose skills changed after the session started. Otherwise a session is
+ * asked for again only when its sandbox is next prepared. Agents have what the port answers
+ * from their next turn, and a change is recorded on the session as from whoever the host acts
+ * for. `failed` says why, when the port or the sandbox could not be reached; the session keeps
+ * the skills it had.
+ */
+export async function refreshHeadlessSkills(
+  host: ShuttleHost,
+  runId: string,
+  acting: ActingFor,
+): Promise<SkillsRefresh> {
+  const { session, actor } = await openSession(host, runId, acting)
+
+  return refreshAndReportSkills(session, actor.userId)
+}
+
 const ENDED = new Set(['completed', 'failed', 'cancelled'])
 
 /** What of a Looms agent thread's state says whether it is in a turn. */
@@ -641,6 +669,8 @@ export interface HeadlessSessions {
     acting: ActingFor,
     threadId?: string,
   ): Promise<{ readonly stopped: readonly string[] }>
+  skills(runId: string): Promise<SessionSkills>
+  refreshSkills(runId: string, acting: ActingFor): Promise<SkillsRefresh>
 }
 
 export function headlessSessions(host: ShuttleHost): HeadlessSessions {
@@ -651,5 +681,7 @@ export function headlessSessions(host: ShuttleHost): HeadlessSessions {
       answerHeadlessQuestion(host, runId, approvalId, answer, acting),
     message: (runId, message, acting) => sendHeadlessMessage(host, runId, message, acting),
     stop: (runId, acting, threadId) => stopHeadlessSession(host, runId, acting, threadId),
+    skills: (runId) => headlessSkills(host, runId),
+    refreshSkills: (runId, acting) => refreshHeadlessSkills(host, runId, acting),
   }
 }

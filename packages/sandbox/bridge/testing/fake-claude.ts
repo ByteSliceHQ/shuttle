@@ -8,7 +8,8 @@ import type { JsonValue } from '../json'
 
 /**
  * A stand-in for the Claude Code CLI that prints just enough of its output for the bridge tests.
- * FAKE_CLAUDE_MODE picks the behaviour: `turn` (default), `hang`, `unauthenticated`.
+ * FAKE_CLAUDE_MODE picks the behaviour: `turn` (default), `hang`, `unauthenticated`, and
+ * `plugins`, which answers with the plugin folders it was started with.
  */
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? 'turn'
@@ -55,6 +56,13 @@ if (args[0] === 'auth' && args[1] === 'login') {
     })
 
     print({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' })
+    process.exit(0)
+  }
+
+  if (mode === 'plugins') {
+    const folders = args.flatMap((arg, at) => (arg === '--plugin-dir' ? [args[at + 1] ?? ''] : []))
+
+    print({ type: 'result', is_error: false, result: folders.join(' '), session_id: session })
     process.exit(0)
   }
 

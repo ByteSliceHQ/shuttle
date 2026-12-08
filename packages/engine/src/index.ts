@@ -76,6 +76,21 @@ export {
 export { resolveHost, type HostPorts, type ResolvedHost, type ShuttleHost } from './ports/host'
 
 export {
+  defineSkill,
+  defineSkillBundle,
+  fixedSkills,
+  SkillInvalid,
+  skillsRoot,
+  type PlacedBundle,
+  type PlacedSkill,
+  type Skill,
+  type SkillBundle,
+  type SkillFile,
+  type SkillsPort,
+  type SkillsRequest,
+} from '@shuttle/sandbox/skills'
+
+export {
   actorOfActing,
   firstIdentity,
   noIdentity,
@@ -128,6 +143,8 @@ export {
   headlessOutcome,
   HeadlessRequestError,
   headlessSessions,
+  headlessSkills,
+  refreshHeadlessSkills,
   sendHeadlessMessage,
   startHeadlessSession,
   stopHeadlessSession,
@@ -141,6 +158,8 @@ export {
   type HeadlessSessions,
   type SessionSetup,
 } from './headless/start'
+
+export type { SessionSkills, SkillsRefresh } from './session/place-skills'
 
 export {
   changesOf,

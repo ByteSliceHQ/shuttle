@@ -1,6 +1,7 @@
 import type { GitAccess, GithubPeople } from '@shuttle/git/access'
 import type { StoreAccess } from '@shuttle/git/store/port'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
+import type { SkillsPort } from '@shuttle/sandbox/skills'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import { storeOf } from '@shuttle/sandbox/stores'
 import type { LoomsIds } from '@swirls/looms/core'
@@ -59,6 +60,13 @@ export interface HostPorts {
    * kept nowhere. Standalone: none, so those names get no values.
    */
   readonly environment?: EnvironmentPort | null
+  /**
+   * Which skills a session gets: folders of instructions (a `SKILL.md` and the files it points
+   * at) copied into the session's sandbox when it is prepared, and named to every agent that
+   * works in it. Asked with the session's organization, scope and metadata, so the answer may
+   * differ by session. Standalone: none, so sessions have no skills.
+   */
+  readonly skills?: SkillsPort | null
   /** Who is in an organization, for sharing a session. Standalone: supplied by the app. */
   readonly people: PeoplePort
   /** Where preview keys are kept. Without one, sessions have no previews. */
@@ -98,9 +106,9 @@ export function projectorsFor(
 
 export interface ResolvedHost {
   /**
-   * `host.env`, with the host's Git access, its people's GitHub tokens, git store, snapshot source
-   * and environment in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `STORE`, `SNAPSHOT_SOURCE`,
-   * `ENVIRONMENT`) when it supplied them.
+   * `host.env`, with the host's Git access, its people's GitHub tokens, git store, snapshot source,
+   * environment and skills in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `STORE`, `SNAPSHOT_SOURCE`,
+   * `ENVIRONMENT`, `SKILLS`) when it supplied them.
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -137,6 +145,10 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     env = { ...env, ENVIRONMENT: supplied.environment }
   }
 
+  if (supplied.skills !== undefined && supplied.skills !== null) {
+    env = { ...env, SKILLS: supplied.skills }
+  }
+
   const store = supplied.store ?? storeOf(host.env)
   const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
 
@@ -152,6 +164,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       store,
       snapshots,
       environment: supplied.environment ?? null,
+      skills: supplied.skills ?? null,
       people: supplied.people ?? noPeople,
       previews: supplied.previews ?? null,
     },

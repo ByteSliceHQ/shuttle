@@ -89,6 +89,34 @@ export const MessageReferenceInput = z.discriminatedUnion('kind', [
 ])
 export type MessageReferenceInput = z.infer<typeof MessageReferenceInput>
 
+/** A skill the host gave a session, as it stands in the session's sandbox. */
+export const SessionSkill = z.object({
+  /** `<bundle>:<skill>`. */
+  name: z.string(),
+  description: z.string(),
+  bundle: z.string(),
+  /** Its folder in the sandbox. */
+  path: z.string(),
+})
+export type SessionSkill = z.infer<typeof SessionSkill>
+
+export const SessionSkills = z.object({
+  /** The sandbox the skills are in. Null for a session that has not bound one yet. */
+  sandboxName: z.string().nullable(),
+  skills: z.array(SessionSkill),
+  /** What the host offered that could not be placed, and why: one line each. */
+  skipped: z.array(z.string()),
+})
+export type SessionSkills = z.infer<typeof SessionSkills>
+
+export const SessionSkillsRefresh = SessionSkills.extend({
+  /** True when the sandbox's skills are not what they were before. */
+  changed: z.boolean(),
+  /** Why the skills could not be asked for or written, when they could not. */
+  failed: z.string().nullable(),
+})
+export type SessionSkillsRefresh = z.infer<typeof SessionSkillsRefresh>
+
 export const LlmModel = z.object({ model: z.string() })
 export type LlmModel = z.infer<typeof LlmModel>
 
@@ -202,6 +230,19 @@ export const sessionsContract = {
     .route({ method: 'POST', path: '/sessions/{id}/threads/{threadId}/stop' })
     .input(SessionParams.extend({ threadId: z.string().min(1) }))
     .output(Ok.extend({ threadId: z.string() })),
+
+  /** The skills the host gave this session. */
+  skills: {
+    get: oc
+      .route({ method: 'GET', path: '/sessions/{id}/skills' })
+      .input(SessionParams)
+      .output(SessionSkills),
+    /** Asks the host for them anew. Agents have what it answers from their next turn. */
+    refresh: oc
+      .route({ method: 'POST', path: '/sessions/{id}/skills/refresh' })
+      .input(SessionParams)
+      .output(SessionSkillsRefresh),
+  },
 
   llmModel: {
     get: oc

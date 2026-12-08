@@ -47,6 +47,7 @@ describe('a host that replaces nothing', () => {
       githubPeople: null,
       store: null,
       environment: null,
+      skills: null,
       people: noPeople,
       previews: null,
     })

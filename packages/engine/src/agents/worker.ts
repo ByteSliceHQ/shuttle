@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { SKILL_FILE, SKILLS_INDEX_FILE, skillsRoot } from '@shuttle/sandbox/skills'
 import { defineAgent } from '@swirls/looms/agent'
 
 import type { EngineEnv } from '../env'
@@ -26,6 +27,13 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'Files the user attached are saved in the sandbox at the paths the task names; read_file is for text, so inspect images and other media with bash tools.',
       'When you make something worth looking at (a screenshot, a chart, a rendered image, a recording, a PDF), call share_file with its path so the people in the session see it.',
       'Never search outside /workspace. If an expected file is missing, report that back instead of hunting the filesystem.',
+      // Only where the host gives sessions skills, so no other worker goes looking for a file
+      // that is never there.
+      ...(env.SKILLS === undefined
+        ? []
+        : [
+            `This session may have skills: instructions for particular kinds of work, each in a folder of its own. Before you start, read ${skillsRoot(runId)}/${SKILLS_INDEX_FILE} with read_file; if it is missing there are none. Before work a skill there describes, read its ${SKILL_FILE} and follow it. Never edit a skill or copy one into the worktree.`,
+          ]),
       'Container baseline tools: node, npm, python3, git, rg, curl, bash.',
       'Prefer project-local installs (npm install / pip in the worktree) over system packages.',
       'System packages via apk add are allowed when needed; they vanish if the container is recreated.',

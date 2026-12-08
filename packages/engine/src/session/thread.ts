@@ -484,6 +484,10 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
           return { ...state, setupReported: true }
         }
 
+        case 'shuttle.skills.placed': {
+          return state
+        }
+
         case 'shuttle.pr.proposed': {
           return settlePrRequest(
             withPrProposal(
@@ -968,6 +972,12 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         (state.environment?.setup.length ?? 0) > 0
       ) {
         effects.push(invoke('shuttle.runSetup', {}, 'run_setup'))
+      }
+
+      // The session's skills go into its sandbox once it is bound, and are named on the session.
+      // The invoke key makes this once a session, however often the session is decided.
+      if (state.sandboxBound) {
+        effects.push(invoke('shuttle.placeSkills', {}, 'place_skills'))
       }
 
       appendPrPublishEffects(state, effects)

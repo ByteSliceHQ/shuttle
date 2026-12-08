@@ -3,6 +3,7 @@ import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
 import type { SessionSnapshot } from './session-sync'
+import type { PlacedFile } from './skills'
 import type {
   ChangesetResult,
   CheckoutRefInput,
@@ -55,6 +56,8 @@ export interface SessionSandboxStub {
     cwd?: string,
   ): Promise<{ bytes: Uint8Array | null; size: number | null }>
   writeBytes(path: string, content: Uint8Array, cwd?: string): Promise<{ ok: true }>
+  /** Replaces one of Shuttle's own directories under `/workspace/.shuttle/` with `files`. */
+  placeFiles(root: string, files: readonly PlacedFile[]): Promise<{ ok: true }>
   editFile(
     path: string,
     oldText: string,

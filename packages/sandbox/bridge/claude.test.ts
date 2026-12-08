@@ -72,6 +72,22 @@ describe('claude turn', () => {
     ])
   })
 
+  test("loads the session's bundles as plugins, one flag each, and none without any", async () => {
+    const withPlugins = await turn('plugins', { plugins: ['/skills/house', '/skills/more'] })
+
+    expect(withPlugins.at(-1)).toEqual({
+      type: 'turn_done',
+      status: 'completed',
+      text: '/skills/house /skills/more',
+    })
+
+    expect((await turn('plugins')).at(-1)).toEqual({
+      type: 'turn_done',
+      status: 'completed',
+      text: '',
+    })
+  })
+
   test('resumes the session it is given', async () => {
     expect((await turn('turn', { vendorThreadId: 'sess_old' }))[0]).toEqual({
       type: 'thread',
