@@ -29,6 +29,7 @@ import { billedToLabel, turnCredentials, type CredentialPort } from './ports/cre
 import { present } from './present'
 import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
+import { sessionSkills } from './session/skills'
 import { resolveSponsor } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
 import { runNames } from './tenancy/run-names'
@@ -271,6 +272,7 @@ export function resolveLlm(
               .exitCode === 0,
           onMachine: isLocalSandbox(sandboxName),
           shareInstructions: shareInstructions(runId),
+          skills: await sessionSkills(storage, runId, sandboxName),
           collectShared: () =>
             collectSharedFiles({
               bucket: env.ASSETS,

@@ -269,6 +269,7 @@ function runAttempt(
     ...(request.model ? ['--model', request.model] : []),
     ...(request.effort ? ['--effort', request.effort] : []),
     ...(request.instructions ? ['--append-system-prompt', request.instructions] : []),
+    ...(request.plugins ?? []).flatMap((folder) => ['--plugin-dir', folder]),
     ...claudeMcpArgs(options.mcp),
   ]
 

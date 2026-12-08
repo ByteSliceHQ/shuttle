@@ -36,6 +36,23 @@ export const say = shuttleModule.signal({
     }),
 })
 
+/** Says which skills the session's sandbox holds, after they were asked for anew. */
+export const reportSkills = shuttleModule.signal({
+  description: "Record the skills now in the session's sandbox.",
+  input: Schema.Struct({
+    sandboxName: Schema.String,
+    skills: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.String,
+        bundle: Schema.String,
+      }),
+    ),
+    skipped: Schema.Array(Schema.String),
+  }),
+  build: (input) => shuttleModule.input('skills.placed', input),
+})
+
 export const reroute = shuttleModule.signal({
   description: 'Override intake routing for a prior user message.',
   input: Schema.Struct({

@@ -20,11 +20,13 @@ import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
 import { isDemoRepo, sandboxIsPersonal } from './names'
+import { placeFiles } from './place-files'
 import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
 import { NoSessionStoreError, sessionRemote } from './repo-access'
 import { restoreSession, snapshotSession, type SessionSnapshot } from './session-sync'
+import type { PlacedFile } from './skills'
 import { resolvePath, worktreeRepoPath } from './workspace'
 import type {
   ChangesetResult,
@@ -256,6 +258,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   async writeBytes(path: string, content: Uint8Array, cwd?: string): Promise<{ ok: true }> {
     await (await this.workspace()).writeBytes(path, content, cwd)
+    return { ok: true }
+  }
+
+  /**
+   * Replaces one of Shuttle's own directories with `files`, such as a session's skills. See
+   * `placeFiles`.
+   */
+  async placeFiles(root: string, files: readonly PlacedFile[]): Promise<{ ok: true }> {
+    await placeFiles(await this.workspace(), this.machine.kind, root, files)
     return { ok: true }
   }
 

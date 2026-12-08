@@ -8,8 +8,10 @@
  * library, because the bridge runs where no `node_modules` exist.
  */
 import {
+  arrayField,
   booleanField,
   isJsonObject,
+  isString,
   numberField,
   objectField,
   parseJson,
@@ -32,6 +34,11 @@ export interface BridgeTurnRequest {
   readonly vendorThreadId?: string
   /** Extra standing instructions, such as playbook lessons. */
   readonly instructions?: string
+  /**
+   * Folders of plugins for the agent to load, each a bundle of the session's skills. Only an
+   * agent that loads plugins itself reads them; the rest learn of the skills from `instructions`.
+   */
+  readonly plugins?: readonly string[]
   /** Shuttle's own tools the agent gets for this turn, served by the bridge's `mcp` mode. */
   readonly shuttleTools?: {
     /** The agent may propose a pull request; Shuttle publishes it once a person approves. */
@@ -353,6 +360,7 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
     effort: stringField(value, 'effort'),
     vendorThreadId: stringField(value, 'vendorThreadId'),
     instructions: stringField(value, 'instructions'),
+    plugins: arrayField(value, 'plugins')?.filter(isString),
     shuttleTools:
       tools === undefined
         ? undefined

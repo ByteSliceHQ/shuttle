@@ -49,6 +49,12 @@ import {
   type PendingPlacement,
   type SessionMove,
 } from './session/handoff'
+import {
+  readSessionSkills,
+  refreshSessionSkills,
+  type SessionSkills,
+  type SkillsRefresh,
+} from './session/place-skills'
 import { readSessionStacks } from './session/session-stacks'
 import type { SessionStacks } from './session/stack-state'
 import { DEFAULT_TEAM, readPinnedTeam, writeStoredTeam, type Team, type TeamInput } from './team'
@@ -197,6 +203,16 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
       sandboxName: await this.getSandboxName(),
       moved: move && move.at !== lastMove?.at ? move : null,
     }
+  }
+
+  /** The skills in this session's sandbox, and what the host offered that was left out. */
+  async getSkills(): Promise<SessionSkills> {
+    return readSessionSkills(this.env, this.ctx.storage, this.ctx.id.name ?? '')
+  }
+
+  /** Asks the host for this session's skills anew and makes its sandbox hold those. */
+  async refreshSkills(): Promise<SkillsRefresh> {
+    return refreshSessionSkills(this.env, this.ctx.storage, this.ctx.id.name ?? '')
   }
 
   /** Asks for a move that happens when the session next stops working. */

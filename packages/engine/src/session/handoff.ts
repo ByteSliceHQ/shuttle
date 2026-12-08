@@ -13,6 +13,7 @@ import {
   type SandboxBinding,
   type SandboxPlacement,
 } from './bind-sandbox'
+import { placeSessionSkills } from './skills'
 
 /**
  * Gets a session's sandbox ready for work, moving the session there first if it was last worked
@@ -44,6 +45,7 @@ type HandoffSandbox = Pick<
   | 'snapshotSession'
   | 'restoreSession'
   | 'runSetup'
+  | 'placeFiles'
 >
 
 /** One repository's setup as it was reported. */
@@ -271,6 +273,9 @@ async function prepare(
 
   // Once per sandbox for the run: the sandbox answers what it ran the first time.
   await runSessionSetup(env, sandbox, runId, binding)
+
+  // After a move too: skills live beside the worktree, so they did not come with the session.
+  await placeSessionSkills(env, storage, sandbox, name, runId, binding)
 
   if (storage && home !== name) {
     await storage.put(SANDBOX_HOME_KEY, name)

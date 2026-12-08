@@ -4,6 +4,12 @@ import { z } from 'zod'
 
 import type { AgentRunInput } from '@shuttle/sandbox/agent-runs'
 import type { BridgeEventBody } from '@shuttle/sandbox/bridge/protocol'
+import {
+  defineSkillBundle,
+  resolveSkills,
+  skillsInstructions,
+  skillsRoot,
+} from '@shuttle/sandbox/skills'
 import { defineTool } from '@swirls/looms/agent'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
 
@@ -60,6 +66,12 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
 
   return { sandbox, started, stopped }
 }
+
+const SKILLS = resolveSkills('run 1', [
+  defineSkillBundle('house', {
+    style: { 'SKILL.md': '---\ndescription: How this team writes code.\n---\n' },
+  }),
+]).skills
 
 function deps(
   sandbox: VendorTurnDeps['sandbox'],
@@ -694,6 +706,43 @@ describe('pull requests from a vendor agent', () => {
 
     expect(request?.shuttleTools).toEqual({ proposePullRequest: true })
     expect(request?.instructions).toContain(PULL_REQUEST_INSTRUCTIONS)
+  })
+
+  test("an agent is told the session's skills, and nothing of skills when there are none", async () => {
+    const withSkills = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const without = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn({ ...deps(withSkills.sandbox), harness: 'codex', skills: SKILLS }, args())
+    await runVendorTurn({ ...deps(without.sandbox), harness: 'codex', skills: [] }, args())
+
+    const told = withSkills.started[0]?.mode === 'turn' ? withSkills.started[0].request : undefined
+    const untold = without.started[0]?.mode === 'turn' ? without.started[0].request : undefined
+
+    expect(told?.instructions).toEndWith(skillsInstructions(SKILLS))
+    expect(told?.instructions).toContain('- house:style: How this team writes code.')
+    expect(told?.plugins).toBeUndefined()
+    expect(untold?.instructions).not.toContain('skills')
+  })
+
+  test('an agent that loads plugins is given the bundles, and only pointed at the index', async () => {
+    const withSkills = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const without = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      { ...deps(withSkills.sandbox), harness: 'claude-code', skills: SKILLS },
+      args(),
+    )
+
+    await runVendorTurn({ ...deps(without.sandbox), harness: 'claude-code' }, args())
+
+    const told = withSkills.started[0]?.mode === 'turn' ? withSkills.started[0].request : undefined
+    const untold = without.started[0]?.mode === 'turn' ? without.started[0].request : undefined
+
+    expect(told?.plugins).toEqual([`${skillsRoot(deps(withSkills.sandbox).runId)}/house`])
+    expect(told?.instructions).toEndWith(skillsInstructions(SKILLS, { loaded: true }))
+    expect(told?.instructions).not.toContain('How this team writes code.')
+    expect(untold?.plugins).toBeUndefined()
+    expect(untold?.instructions).not.toContain('skills')
   })
 
   test('without a repository to publish to, the agent gets neither', async () => {

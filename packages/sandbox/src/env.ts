@@ -2,6 +2,7 @@ import type { GitEnv } from '@shuttle/git/env'
 
 import type { ArchilSandboxPolicy } from './archil'
 import type { EnvironmentPort } from './environment'
+import type { SkillsPort } from './skills'
 import type { RepoSnapshotSource } from './snapshot-source'
 
 /** What the sandbox code reads from a host's configuration. */
@@ -55,4 +56,9 @@ export interface SandboxEnv extends GitEnv {
    * sandbox never stores them. Unset: a session's environment names get no values.
    */
   readonly ENVIRONMENT?: EnvironmentPort
+  /**
+   * The host's say on which skills a session gets. The run asks it when a session's sandbox is
+   * prepared and copies what it answers into the sandbox. Unset: sessions have no skills.
+   */
+  readonly SKILLS?: SkillsPort
 }

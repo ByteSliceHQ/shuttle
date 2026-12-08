@@ -147,6 +147,23 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     note: Schema.NullOr(Schema.String),
   }),
   /**
+   * The skills the host gave the session, as they stand in its sandbox: said once the sandbox
+   * has them, and again whenever they are asked for anew and have changed.
+   */
+  'skills.placed': Schema.Struct({
+    sandboxName: Schema.String,
+    skills: Schema.Array(
+      Schema.Struct({
+        /** `<bundle>:<skill>`. */
+        name: Schema.String,
+        description: Schema.String,
+        bundle: Schema.String,
+      }),
+    ),
+    /** What the host offered that could not be placed, and why: one line each. */
+    skipped: Schema.Array(Schema.String),
+  }),
+  /**
    * Someone asked, from the session's PR button, for a pull request of the session's work. The
    * session opens the same publish gate an agent's proposal does.
    */

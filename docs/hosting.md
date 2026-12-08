@@ -258,6 +258,7 @@ A port is a small interface. Leave it out and Shuttle does what it does standalo
 | `store`        | The git store that keeps session work: a remote per purpose, reads, and publishes.        | Code Storage on `PIERRE_ORG` and `PIERRE_PRIVATE_KEY`. |
 | `snapshots`    | A repository's files at a commit, for a sandbox with no machine.                          | GitHub through `git`, a store through `store`.         |
 | `environment`  | The values of a session's environment variable names, when a process of it starts.        | None: the names get no values.                         |
+| `skills`       | The skill bundles a session gets, copied into its sandbox. See [skills](skills.md).       | None: sessions have no skills.                         |
 
 ### Repositories and the three repository ports
 

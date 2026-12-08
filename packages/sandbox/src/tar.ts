@@ -145,3 +145,102 @@ export function stripTarRoot(path: string): string {
 }
 
 export { MAX_FILE_BYTES, MAX_REPO_BYTES }
+
+/** The longest path a ustar header holds in its name field, and in its prefix field. */
+const NAME_BYTES = 100
+const PREFIX_BYTES = 155
+
+/** A path as a ustar header writes it: a prefix and a name, joined by a slash. Null when it does not fit. */
+function splitTarPath(path: string): { readonly prefix: string; readonly name: string } | null {
+  const encoder = new TextEncoder()
+
+  if (encoder.encode(path).byteLength <= NAME_BYTES) {
+    return { prefix: '', name: path }
+  }
+
+  const slash = path.lastIndexOf('/')
+
+  if (slash <= 0) {
+    return null
+  }
+
+  const prefix = path.slice(0, slash)
+  const name = path.slice(slash + 1)
+
+  return name !== '' &&
+    encoder.encode(name).byteLength <= NAME_BYTES &&
+    encoder.encode(prefix).byteLength <= PREFIX_BYTES
+    ? { prefix, name }
+    : null
+}
+
+/** Whether `packTar` can write a file at `path`. */
+export function tarPathFits(path: string): boolean {
+  return splitTarPath(path) !== null
+}
+
+function writeField(header: Uint8Array, offset: number, value: string): void {
+  header.set(new TextEncoder().encode(value), offset)
+}
+
+function octal(value: number, length: number): string {
+  return `${value.toString(8).padStart(length - 1, '0')}\0`
+}
+
+/**
+ * Regular files as a ustar archive, in the order given, so many files reach a sandbox in one
+ * write. Throws for a path that does not fit a header (`tarPathFits`).
+ */
+export function packTar(
+  entries: readonly { readonly path: string; readonly content: Uint8Array }[],
+) {
+  const blocks: Uint8Array[] = []
+
+  for (const entry of entries) {
+    const split = splitTarPath(entry.path)
+
+    if (split === null) {
+      throw new Error(`tar: path does not fit a header: ${entry.path}`)
+    }
+
+    const header = new Uint8Array(BLOCK)
+
+    writeField(header, 0, split.name)
+    writeField(header, 100, octal(0o644, 8))
+    writeField(header, 108, octal(0, 8))
+    writeField(header, 116, octal(0, 8))
+    writeField(header, 124, octal(entry.content.byteLength, 12))
+    writeField(header, 136, octal(0, 12))
+    writeField(header, 148, '        ')
+    writeField(header, 156, '0')
+    writeField(header, 257, 'ustar\0')
+    writeField(header, 263, '00')
+    writeField(header, 345, split.prefix)
+
+    writeField(
+      header,
+      148,
+      `${header
+        .reduce((sum, byte) => sum + byte, 0)
+        .toString(8)
+        .padStart(6, '0')}\0 `,
+    )
+
+    const data = new Uint8Array(Math.ceil(entry.content.byteLength / BLOCK) * BLOCK)
+
+    data.set(entry.content)
+    blocks.push(header, data)
+  }
+
+  blocks.push(new Uint8Array(BLOCK * 2))
+
+  const archive = new Uint8Array(blocks.reduce((sum, block) => sum + block.byteLength, 0))
+  let offset = 0
+
+  for (const block of blocks) {
+    archive.set(block, offset)
+    offset += block.byteLength
+  }
+
+  return archive
+}

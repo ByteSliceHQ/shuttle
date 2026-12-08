@@ -5,12 +5,13 @@ import { neverExpire, type ApprovalPolicy } from '../ports/approvals'
 import { createBindSandboxEffect } from './bind-sandbox'
 import { createDecideReviewGateEffect } from './decide-review-gate'
 import { codingSession, reviewSession } from './definitions'
+import { createPlaceSkillsEffect } from './place-skills'
 import { createPreparePrPublishGateEffect } from './prepare-pr-publish-gate'
 import { brief, routing, transcript, work } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
-import { requestPullRequest, reroute, say } from './signals'
+import { reportSkills, requestPullRequest, reroute, say } from './signals'
 import { createSubmitReviewEffect } from './submit-review'
 import { thinkingMiddleware } from './thinking-middleware'
 import { createSessionThread } from './thread'
@@ -42,12 +43,14 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       say,
       reroute,
       requestPullRequest,
+      reportSkills,
     },
     effects: {
       bindSandbox: createBindSandboxEffect(storage),
       decideReviewGate: createDecideReviewGateEffect(storage, approvals),
       preparePrPublishGate: createPreparePrPublishGateEffect(env, storage, approvals),
       publishPullRequest: createPublishPullRequestEffect(env, storage),
+      placeSkills: createPlaceSkillsEffect(env, storage),
       runSetup: createRunSetupEffect(env, storage),
       submitReview: createSubmitReviewEffect(env, storage),
     },
