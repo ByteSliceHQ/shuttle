@@ -5,6 +5,11 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 
 import { api } from '@/api/client'
 import { NotFound } from '@/components/not-found'
+import {
+  unlinkDeletesSavedWork,
+  UnlinkRepoDialog,
+  type LinkedRepo,
+} from '@/features/github/unlink-repo-dialog'
 import { host } from '@/host'
 import {
   ActivityDot,
@@ -28,6 +33,7 @@ import {
   useSeenSessions,
   useStartAttachments,
   useStartPlace,
+  useTenant,
   useWorkspace,
   type WorkspaceFolder,
   type WorkspaceTree,
@@ -125,9 +131,13 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
 
   // The chip goes when the workspace's events say the repository is unlinked.
   const unlinkRepo = useMutation(api.workspace.repos.unlink.mutationOptions())
+  const tenant = useTenant()
+  // The repository an unlink is asking about, while its dialog is open.
+  const [unlinking, setUnlinking] = useState<LinkedRepo | null>(null)
   const busy = startSession.isPending
-  // One line under the composer reports whichever of the two was tried last.
-  const error = startSession.error ?? unlinkRepo.error
+  // One line under the composer reports whichever of the two was tried last. An unlink that asked
+  // first reports in its dialog instead.
+  const error = startSession.error ?? (unlinking === null ? unlinkRepo.error : null)
 
   function start() {
     const trimmed = goal.trim()
@@ -147,9 +157,16 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
     }
   }
 
-  function unlink(repoId: string) {
+  function unlink(repo: LinkedRepo) {
     startSession.reset()
-    unlinkRepo.mutate({ folderId: folder.folderId, repoId })
+    unlinkRepo.reset()
+
+    // Taking the last link away deletes Shuttle's copy and the work saved there, so it asks first.
+    if (unlinkDeletesSavedWork(tree, folder.folderId, repo)) {
+      setUnlinking(repo)
+    } else {
+      unlinkRepo.mutate({ folderId: folder.folderId, repoId: repo.id })
+    }
   }
 
   return (
@@ -176,7 +193,7 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
                 <RepoChip
                   key={repo.id}
                   repo={repo}
-                  onRemove={folder.archived ? undefined : () => unlink(repo.id)}
+                  onRemove={folder.archived ? undefined : () => unlink(repo)}
                 />
               ))}
               {hiddenRepos > 0 ? (
@@ -333,6 +350,25 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
         tree={tree}
         linked={folder.repos}
       />
+
+      {unlinking !== null ? (
+        <UnlinkRepoDialog
+          repo={unlinking}
+          allowed={tenant.org.role !== 'member'}
+          pending={unlinkRepo.isPending}
+          error={unlinkRepo.error?.message ?? null}
+          onCancel={() => {
+            unlinkRepo.reset()
+            setUnlinking(null)
+          }}
+          onConfirm={() =>
+            unlinkRepo.mutate(
+              { folderId: folder.folderId, repoId: unlinking.id },
+              { onSuccess: () => setUnlinking(null) },
+            )
+          }
+        />
+      ) : null}
     </div>
   )
 }

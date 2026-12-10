@@ -188,6 +188,13 @@ constant first.
 - Work is saved to the git store every time a session stops working. A session can therefore
   leave a machine that is closed or offline: the cloud sandbox is rebuilt from the last save.
   Whatever changed on the machine after that save stays there, and the pill says so.
+- In Shuttle's own app the saves of a linked GitHub repository are in the organization's copy of
+  it in Code Storage. That copy is deleted, saves included, as soon as no folder of the
+  organization links the repository: when it is unlinked from its last folder, when its GitHub
+  account is disconnected, when the GitHub App is uninstalled, and when the repository is taken
+  out of what the App may access. A session still running keeps the files in its sandbox, but
+  can no longer save them or move. Because it deletes what everyone's sessions saved, unlinking
+  a repository from its last folder is for an owner or admin, as disconnecting an account is.
 
 ## Machines and their tokens
 

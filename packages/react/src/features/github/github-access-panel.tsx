@@ -264,6 +264,9 @@ function DisconnectDialog({
     folder.repos.filter((repo) => githubOrigin(repo)?.installationId === account.installationId),
   )
 
+  // Shuttle's copy of a repository goes with its last link, and every link to one is this account's.
+  const copies = linked.some((repo) => repo.store !== null)
+
   const repoCount = new Set(linked.map((repo) => githubFullName(repo) ?? repo.id)).size
 
   const folderCount = folders.filter((folder) =>
@@ -301,7 +304,14 @@ function DisconnectDialog({
               will not be able to connect it again yourself.
             </li>
           ) : null}
-          <li>Sessions that are already running keep their access until they end.</li>
+          {copies ? (
+            <li>
+              Shuttle deletes its copy of each, with the work sessions saved there. A session that
+              is still running keeps the files in its sandbox, but can no longer save them or move
+              to another machine.
+            </li>
+          ) : null}
+          <li>Sessions that are already running keep their access to GitHub until they end.</li>
           {account.settingsUrl !== null ? (
             <li>
               The GitHub App stays installed on {account.account.login}. To revoke access

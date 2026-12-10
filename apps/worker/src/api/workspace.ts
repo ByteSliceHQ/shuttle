@@ -33,7 +33,7 @@ import {
   upsertComment,
 } from '@shuttle/engine/pulls/signals'
 import { syncPullThreads } from '@shuttle/engine/pulls/thread-sync'
-import type { Actor, SessionAccess } from '@shuttle/engine/tenancy/access'
+import { isOrgAdmin, type Actor, type SessionAccess } from '@shuttle/engine/tenancy/access'
 import {
   linkRepo,
   reportActivity,
@@ -59,9 +59,15 @@ import { DEVICE_ID } from '@shuttle/runner-protocol'
 
 import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
+import {
+  deleteMirrors,
+  deleteMirrorsWithoutLinks,
+  readFolderLinks,
+  unlinkedMirrors,
+} from '../github/repo-links'
 import { GITHUB_NOT_CONNECTED, githubTokenOf } from '../github/user-token'
 import { installationConnected } from '../tenancy/installations'
-import { api, badRequest, notFound } from './base'
+import { api, badRequest, forbidden, notFound } from './base'
 import { admitPersonStart } from './session-start'
 
 const workspace = api.workspace
@@ -628,22 +634,61 @@ export const workspaceRouter = {
       // The mirror is made here, explicitly, and named in the link as the repository's store.
       const linked = await withMirror(env, orgId, repo)
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-      await stub.signal([linkRepo({ folderId, repo: linked })])
+
+      try {
+        await stub.signal([linkRepo({ folderId, repo: linked })])
+      } catch (cause) {
+        // The link was not written, so a mirror just made for it would be a copy nothing links
+        // and nothing would delete. One that another folder links is left where it is.
+        try {
+          await deleteMirrorsWithoutLinks(env, orgId, [`${input.owner}/${input.name}`])
+        } catch (failure) {
+          console.error(
+            `[code-storage] ${linked.label} was not linked and its mirror remains`,
+            failure,
+          )
+        }
+
+        throw cause
+      }
+
       await syncRepoPolicy(env, orgId, `${input.owner}/${input.name}`, installationId)
       await syncPullsOfFolder(env, orgId, folderId)
 
       return { folderId, repo: linked }
     }),
 
+    /**
+     * Unlinks a repository from a folder. If that was the organization's last link to it, its
+     * Code Storage mirror is deleted first, with the work sessions saved there: a mirror that
+     * cannot be deleted leaves the link in place, to be tried again. Only an owner or admin may
+     * take a last link away while there is a mirror to delete.
+     */
     unlink: workspace.repos.unlink.handler(async ({ input, context: { env, actor } }) => {
       const { orgId } = actor
       const { folderId, repoId } = input
 
       await ensureWorkspaceQuietly(env, orgId)
 
-      const tree = await readWorkspaceFolders(env, orgId)
-      const folder = tree.folders[folderId]
-      const repo = folder?.repos.find((item) => item.id === repoId)
+      const links = await readFolderLinks(env, orgId)
+      const link = links.find((item) => item.folderId === folderId && item.repo.id === repoId)
+      const repo = link?.repo
+      const fullName = repo === undefined ? null : githubFullName(repo)
+
+      if (fullName !== null) {
+        const kept = links.filter((item) => item !== link).map((item) => item.repo)
+        const mirrors = unlinkedMirrors(orgId, [fullName], kept)
+
+        // Taking a folder's link away is anyone's to do. Deleting what every session in the
+        // organization saved for the repository is an owner's or admin's, as a disconnect is.
+        if (mirrors.length > 0 && codeStorageConfigured(env) && !isOrgAdmin(actor)) {
+          throw forbidden(
+            `Only an owner or admin can unlink ${repo?.label ?? fullName} from the last folder that links it, because that deletes the work sessions saved for it.`,
+          )
+        }
+
+        await deleteMirrors(env, mirrors)
+      }
 
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
       await stub.signal([unlinkRepo({ folderId, repoId })])
