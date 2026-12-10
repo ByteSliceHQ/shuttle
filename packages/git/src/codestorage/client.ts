@@ -89,8 +89,11 @@ export async function ensureScratchRepo(client: Pierre, repoName: string): Promi
   }
 }
 
-/** Deletes a session's scratch repository. Does nothing if it never had one. */
-export async function deleteScratchRepo(client: Pierre, repoName: string): Promise<void> {
+/**
+ * Deletes a Code Storage repository and everything in it: for a mirror, the copy of the code it
+ * holds and every session's saved work on it. Does nothing if there is none.
+ */
+export async function deleteCodeStorageRepo(client: Pierre, repoName: string): Promise<void> {
   try {
     await client.repos.delete({ repo_name: repoName })
   } catch (cause) {
@@ -98,6 +101,11 @@ export async function deleteScratchRepo(client: Pierre, repoName: string): Promi
       throw cause
     }
   }
+}
+
+/** Deletes a session's scratch repository. Does nothing if it never had one. */
+export async function deleteScratchRepo(client: Pierre, repoName: string): Promise<void> {
+  await deleteCodeStorageRepo(client, repoName)
 }
 
 /**

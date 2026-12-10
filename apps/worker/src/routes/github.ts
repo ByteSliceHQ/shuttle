@@ -19,7 +19,12 @@ import {
 import { resolveActor } from '../auth/actor'
 import { getAuth } from '../auth/auth'
 import type { ShuttleEnv } from '../env'
-import { connectAccount, disconnectAccount } from '../github/accounts'
+import {
+  connectAccount,
+  disconnectAccount,
+  noLongerAccessible,
+  removeRepos,
+} from '../github/accounts'
 import {
   exchangeGithubCode,
   githubAuthorizeUrl,
@@ -136,6 +141,41 @@ async function handleWebhook(request: Request, env: ShuttleEnv): Promise<Respons
     return failed === 0
       ? Response.json({ ok: true })
       : Response.json({ error: 'could not disconnect every organization' }, { status: 500 })
+  }
+
+  // The App may no longer access these repositories, so every organization that linked them
+  // loses the links, and its copy of each.
+  if (normalized.kind === 'installation.repos.removed') {
+    let failed = 0
+    let fullNames: string[]
+
+    // Checked against GitHub first: a delivery that is late or sent again must not take away a
+    // repository that has since been added back.
+    try {
+      fullNames = await noLongerAccessible(env, normalized.installationId, normalized.fullNames)
+    } catch (error) {
+      console.error('github repositories removed: could not ask GitHub', error)
+
+      return Response.json({ error: 'could not confirm with GitHub' }, { status: 500 })
+    }
+
+    if (fullNames.length === 0) {
+      return Response.json({ ok: true, ignored: 'repositories are still accessible' })
+    }
+
+    for (const orgId of orgIds) {
+      try {
+        await removeRepos(env, orgId, normalized.installationId, fullNames)
+      } catch (error) {
+        failed += 1
+        console.error('github repositories removed: unlink failed', orgId, error)
+      }
+    }
+
+    // As for an uninstall: reported, so the delivery can be sent again, which is safe to do.
+    return failed === 0
+      ? Response.json({ ok: true })
+      : Response.json({ error: 'could not unlink from every organization' }, { status: 500 })
   }
 
   let signals: (
