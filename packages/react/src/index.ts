@@ -48,7 +48,6 @@ export { AppSidebarShell, useSidebarCollapsed } from './features/workspace/app-s
 export { LinkRepoDialog } from './features/workspace/link-repo-dialog'
 export { RepoChip } from './features/workspace/repo-chip'
 export { StartAttachments, useStartAttachments } from './features/workspace/start-attachments'
-export { UnlinkRepoDialog } from './features/workspace/unlink-repo-dialog'
 export {
   createWorkspaceFolder,
   orderedFolders,
@@ -57,7 +56,6 @@ export {
   repoCountLabel,
   sessionsForFolder,
   startWorkspaceSession,
-  unlinkDeletesSavedWork,
   type WorkspaceFolder,
   type WorkspaceTree,
 } from './features/workspace/workspace'

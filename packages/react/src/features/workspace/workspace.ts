@@ -5,7 +5,7 @@ import type {
   WorkspaceSession,
   WorkspaceTree,
 } from '@shuttle/api'
-import { githubFullName, githubOrigin, type RepoRef } from '@shuttle/core/repo-ref'
+import { githubOrigin, type RepoRef } from '@shuttle/core/repo-ref'
 import { readRepoRef, unlinkNames, withLinked } from '@shuttle/core/workspace'
 import { defineProjection } from '@swirls/looms/core'
 
@@ -673,29 +673,6 @@ const SESSION_STATUS_LABELS = new Map([
 
 export function sessionStatusLabel(status: string): string {
   return SESSION_STATUS_LABELS.get(status) ?? status
-}
-
-/**
- * Whether unlinking `repo` from `folderId` deletes Shuttle's copy of it, and with that the work
- * sessions saved there: it has such a copy (a `store`), and no other folder links the repository.
- * It is what an unlink asks about first.
- */
-export function unlinkDeletesSavedWork(
-  tree: Pick<WorkspaceTree, 'folders'>,
-  folderId: string,
-  repo: RepoRef,
-): boolean {
-  const fullName = githubFullName(repo)?.toLowerCase() ?? null
-
-  if (fullName === null || repo.store === null) {
-    return false
-  }
-
-  return !Object.values(tree.folders).some(
-    (folder) =>
-      folder.folderId !== folderId &&
-      folder.repos.some((other) => githubFullName(other)?.toLowerCase() === fullName),
-  )
 }
 
 export function repoCountLabel(count: number): string {

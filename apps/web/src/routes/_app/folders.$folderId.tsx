@@ -5,6 +5,11 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 
 import { api } from '@/api/client'
 import { NotFound } from '@/components/not-found'
+import {
+  unlinkDeletesSavedWork,
+  UnlinkRepoDialog,
+  type LinkedRepo,
+} from '@/features/github/unlink-repo-dialog'
 import { host } from '@/host'
 import {
   ActivityDot,
@@ -22,8 +27,6 @@ import {
   SignInGate,
   StartAttachments,
   startWorkspaceSession,
-  unlinkDeletesSavedWork,
-  UnlinkRepoDialog,
   useAgentGate,
   useDefaultHarness,
   usePullInbox,
@@ -55,8 +58,6 @@ export const Route = createFileRoute('/_app/folders/$folderId')({
 
 const DEMO_GOAL = 'Add a zod schema for greet() and cover it with a small test.'
 const REPO_PREVIEW = 8
-
-type LinkedRepo = WorkspaceFolder['repos'][number]
 
 function FolderPage() {
   const { folderId } = Route.useParams()

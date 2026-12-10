@@ -1,21 +1,52 @@
 import { LoaderCircle } from 'lucide-react'
 
-import type { RepoRef } from '@shuttle/core/repo-ref'
-
-import { Button } from '../../components/ui/button'
+import type { WorkspaceFolder, WorkspaceTree } from '@shuttle/react'
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '../../components/ui/dialog'
+} from '@shuttle/react/ui'
+
+/** A repository as a folder links it. */
+export type LinkedRepo = WorkspaceFolder['repos'][number]
+
+function fullNameOf(repo: LinkedRepo): string | null {
+  return repo.origin.kind === 'github'
+    ? `${repo.origin.owner}/${repo.origin.name}`.toLowerCase()
+    : null
+}
+
+/**
+ * Whether unlinking `repo` from `folderId` deletes Shuttle's copy of it, and with that the work
+ * sessions saved there: it has such a copy (a `store`), and no other folder links the repository.
+ * This is the Worker's rule (`apps/worker/src/github/repo-links.ts`), read from what the app
+ * already has so an unlink can ask first. The Worker decides; this only says when to ask.
+ */
+export function unlinkDeletesSavedWork(
+  tree: Pick<WorkspaceTree, 'folders'>,
+  folderId: string,
+  repo: LinkedRepo,
+): boolean {
+  const fullName = fullNameOf(repo)
+
+  if (fullName === null || repo.store === null) {
+    return false
+  }
+
+  return !Object.values(tree.folders).some(
+    (folder) =>
+      folder.folderId !== folderId && folder.repos.some((other) => fullNameOf(other) === fullName),
+  )
+}
 
 /**
  * Asks before a repository's last link is taken away, which deletes Shuttle's copy of it and the
- * work sessions saved there. A host shows it when `unlinkDeletesSavedWork` says so; any other
- * unlink loses nothing and needs no asking. Where the viewer is not `allowed`, it says who is and
+ * work sessions saved there. Shown when `unlinkDeletesSavedWork` says so; any other unlink loses
+ * nothing and needs no asking. Where the viewer is not `allowed`, it says who is and
  * offers no way to go on.
  */
 export function UnlinkRepoDialog({
@@ -26,7 +57,7 @@ export function UnlinkRepoDialog({
   onCancel,
   onConfirm,
 }: {
-  repo: Pick<RepoRef, 'label'>
+  repo: Pick<LinkedRepo, 'label'>
   /** Whether the viewer may: deleting what sessions saved is an owner's or admin's to do. */
   allowed: boolean
   pending: boolean
