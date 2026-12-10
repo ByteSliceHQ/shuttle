@@ -1,7 +1,6 @@
 import { ORPCError } from '@orpc/server'
 
-import { PlaybookState } from '@shuttle/api'
-import { scopedRunId } from '@shuttle/api'
+import { orgOfRun, PlaybookState, scopedRunId } from '@shuttle/api'
 import { githubLoginOf } from '@shuttle/git/github/person'
 import { scratchOf } from '@shuttle/sandbox/stores'
 import { ACTOR_HEADER } from '@swirls/looms/runtime'
@@ -312,12 +311,32 @@ export const sessionsRouter = {
   },
 
   llmModel: {
-    get: sessions.llmModel.get.handler(({ input, context: { env } }) =>
-      loomsStub(env.LOOMS_RUN, input.id).getLlmModel(),
-    ),
-    set: sessions.llmModel.set.handler(({ input, context: { env } }) =>
-      loomsStub(env.LOOMS_RUN, input.id).setLlmModel(input.model),
-    ),
+    get: sessions.llmModel.get.handler(async ({ input, context: { env, ports } }) => {
+      const provider =
+        (await ports?.llm?.describe?.({ runId: input.id, orgId: orgOfRun(input.id) })) ?? null
+
+      const { model } = await loomsStub(env.LOOMS_RUN, input.id).getLlmModel()
+
+      if (provider !== null) {
+        const allowed = provider.models.some((entry) => entry.id === model)
+
+        return { model: allowed ? model : provider.defaultModel, provider }
+      }
+
+      return { model, provider: null }
+    }),
+    set: sessions.llmModel.set.handler(async ({ input, context: { env, ports } }) => {
+      const provider =
+        (await ports?.llm?.describe?.({ runId: input.id, orgId: orgOfRun(input.id) })) ?? null
+
+      if (provider !== null && !provider.models.some((entry) => entry.id === input.model)) {
+        throw badRequest(`${input.model} is not offered by ${provider.providerLabel}.`)
+      }
+
+      const { model } = await loomsStub(env.LOOMS_RUN, input.id).setLlmModel(input.model)
+
+      return { model, provider }
+    }),
   },
 
   harness: {

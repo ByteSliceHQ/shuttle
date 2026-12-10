@@ -57,4 +57,29 @@ describe('the model key for Shuttle’s own loop', () => {
 
     expect(answered.message.content).toContain('[stub]')
   })
+
+  test('a host-supplied llm port overrides OpenRouter when it returns an adapter, and falls back on null', async () => {
+    const customCalls: Array<{ runId: string; orgId: string | null }> = []
+
+    const answered = await resolveLlm(fakeEnv(), sponsorCredentials, undefined, runId, {
+      resolve: async (req) => {
+        customCalls.push(req)
+
+        return {
+          complete: async () => ({
+            message: { role: 'assistant', content: 'from swirls inference' },
+          }),
+        }
+      },
+    }).complete(args)
+
+    expect(customCalls).toEqual([{ runId, orgId: 'org1' }])
+    expect(answered.message.content).toBe('from swirls inference')
+
+    const fellBack = await resolveLlm(fakeEnv(), sponsorCredentials, undefined, runId, {
+      resolve: async () => null,
+    }).complete(args)
+
+    expect(fellBack.message.content).toContain('[stub]')
+  })
 })

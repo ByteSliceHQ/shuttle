@@ -32,7 +32,7 @@ export function shuttleModules(
 ) {
   const { env, ports } = resolveHost(host)
   const storage = options.storage
-  const llm = resolveLlm(env, ports.credentials, storage, runId)
+  const llm = resolveLlm(env, ports.credentials, storage, runId, ports.llm)
   const { evaluator: evaluatorAdapter, evaluatorPolicy } = resolveEvaluator(env)
   const conductor = createConductorAgent(env, runId, storage)
   const worker = createWorkerAgent(env, runId, storage)
