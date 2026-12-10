@@ -196,10 +196,10 @@ async function fakeWorld(
   return { env, db, log, mirrors }
 }
 
-function unlink(env: ShuttleEnv, folderId: string, repoId: string) {
+function unlink(env: ShuttleEnv, folderId: string, repoId: string, role: Actor['role'] = 'admin') {
   return handleApi({
     env,
-    actor: admin,
+    actor: { ...admin, role },
     request: new Request(`https://worker.example.com/workspace/folders/${folderId}/repos`, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
@@ -274,6 +274,37 @@ describe('unlinking a repository from a folder', () => {
     expect(log).toEqual(['delete org-org1/acme--glue', 'org1 workspace.repo.unlinked'])
     // The folder's other repository, and the other organization's copy of this one, are kept.
     expect([...mirrors].toSorted()).toEqual(['org-org1/acme--tape', 'org-org2/acme--glue'])
+  })
+
+  test('a member may not take the last link away, which would delete what sessions saved', async () => {
+    const { env, log, mirrors } = await fakeWorld({
+      org1: { f1: { repos: [linked('org1', 42, 'acme/glue')] } },
+    })
+
+    const response = await unlink(env, 'f1', 'github-acme--glue', 'member')
+
+    expect(response?.status).toBe(403)
+    expect(log).toEqual([])
+    expect([...mirrors]).toEqual(['org-org1/acme--glue'])
+  })
+
+  test('a member may unlink where nothing is deleted', async () => {
+    const elsewhere = await fakeWorld({
+      org1: {
+        f1: { repos: [linked('org1', 42, 'acme/glue')] },
+        f2: { repos: [linked('org1', 42, 'acme/glue')] },
+      },
+    })
+
+    expect((await unlink(elsewhere.env, 'f1', 'github-acme--glue', 'member'))?.status).toBe(200)
+    expect(elsewhere.log).toEqual(['org1 workspace.repo.unlinked'])
+
+    const unmirrored = await fakeWorld(
+      { org1: { f1: { repos: [legacy(42, 'acme/glue')] } } },
+      { codeStorage: false },
+    )
+
+    expect((await unlink(unmirrored.env, 'f1', 'github-acme--glue', 'member'))?.status).toBe(200)
   })
 
   test('keeps the mirror while another folder links the repository', async () => {

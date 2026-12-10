@@ -193,7 +193,8 @@ constant first.
   organization links the repository: when it is unlinked from its last folder, when its GitHub
   account is disconnected, when the GitHub App is uninstalled, and when the repository is taken
   out of what the App may access. A session still running keeps the files in its sandbox, but
-  can no longer save them or move.
+  can no longer save them or move. Because it deletes what everyone's sessions saved, unlinking
+  a repository from its last folder is for an owner or admin, as disconnecting an account is.
 
 ## Machines and their tokens
 

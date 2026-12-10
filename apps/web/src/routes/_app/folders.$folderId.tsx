@@ -30,6 +30,7 @@ import {
   useSeenSessions,
   useStartAttachments,
   useStartPlace,
+  useTenant,
   useWorkspace,
   type WorkspaceFolder,
   type WorkspaceTree,
@@ -129,6 +130,7 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
 
   // The chip goes when the workspace's events say the repository is unlinked.
   const unlinkRepo = useMutation(api.workspace.repos.unlink.mutationOptions())
+  const tenant = useTenant()
   // The repository an unlink is asking about, while its dialog is open.
   const [unlinking, setUnlinking] = useState<LinkedRepo | null>(null)
   const busy = startSession.isPending
@@ -351,6 +353,7 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
       {unlinking !== null ? (
         <UnlinkRepoDialog
           repo={unlinking}
+          allowed={tenant.org.role !== 'member'}
           pending={unlinkRepo.isPending}
           error={unlinkRepo.error?.message ?? null}
           onCancel={() => {

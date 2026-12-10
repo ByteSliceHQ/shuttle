@@ -33,7 +33,7 @@ import {
   upsertComment,
 } from '@shuttle/engine/pulls/signals'
 import { syncPullThreads } from '@shuttle/engine/pulls/thread-sync'
-import type { Actor, SessionAccess } from '@shuttle/engine/tenancy/access'
+import { isOrgAdmin, type Actor, type SessionAccess } from '@shuttle/engine/tenancy/access'
 import {
   linkRepo,
   reportActivity,
@@ -67,7 +67,7 @@ import {
 } from '../github/repo-links'
 import { GITHUB_NOT_CONNECTED, githubTokenOf } from '../github/user-token'
 import { installationConnected } from '../tenancy/installations'
-import { api, badRequest, notFound } from './base'
+import { api, badRequest, forbidden, notFound } from './base'
 import { admitPersonStart } from './session-start'
 
 const workspace = api.workspace
@@ -661,7 +661,8 @@ export const workspaceRouter = {
     /**
      * Unlinks a repository from a folder. If that was the organization's last link to it, its
      * Code Storage mirror is deleted first, with the work sessions saved there: a mirror that
-     * cannot be deleted leaves the link in place, to be tried again.
+     * cannot be deleted leaves the link in place, to be tried again. Only an owner or admin may
+     * take a last link away while there is a mirror to delete.
      */
     unlink: workspace.repos.unlink.handler(async ({ input, context: { env, actor } }) => {
       const { orgId } = actor
@@ -676,8 +677,17 @@ export const workspaceRouter = {
 
       if (fullName !== null) {
         const kept = links.filter((item) => item !== link).map((item) => item.repo)
+        const mirrors = unlinkedMirrors(orgId, [fullName], kept)
 
-        await deleteMirrors(env, unlinkedMirrors(orgId, [fullName], kept))
+        // Taking a folder's link away is anyone's to do. Deleting what every session in the
+        // organization saved for the repository is an owner's or admin's, as a disconnect is.
+        if (mirrors.length > 0 && codeStorageConfigured(env) && !isOrgAdmin(actor)) {
+          throw forbidden(
+            `Only an owner or admin can unlink ${repo?.label ?? fullName} from the last folder that links it, because that deletes the work sessions saved for it.`,
+          )
+        }
+
+        await deleteMirrors(env, mirrors)
       }
 
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))

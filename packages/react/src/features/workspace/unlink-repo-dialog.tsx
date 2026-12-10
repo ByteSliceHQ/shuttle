@@ -15,16 +15,20 @@ import {
 /**
  * Asks before a repository's last link is taken away, which deletes Shuttle's copy of it and the
  * work sessions saved there. A host shows it when `unlinkDeletesSavedWork` says so; any other
- * unlink loses nothing and needs no asking.
+ * unlink loses nothing and needs no asking. Where the viewer is not `allowed`, it says who is and
+ * offers no way to go on.
  */
 export function UnlinkRepoDialog({
   repo,
+  allowed,
   pending,
   error,
   onCancel,
   onConfirm,
 }: {
   repo: Pick<RepoRef, 'label'>
+  /** Whether the viewer may: deleting what sessions saved is an owner's or admin's to do. */
+  allowed: boolean
   pending: boolean
   error: string | null
   onCancel: () => void
@@ -58,18 +62,26 @@ export function UnlinkRepoDialog({
           </li>
         </ul>
 
+        {allowed ? null : (
+          <p className="text-xs leading-relaxed">
+            Only an owner or admin of this organization can unlink it.
+          </p>
+        )}
+
         {error !== null ? (
           <p className="text-status-failed text-xs wrap-anywhere">{error}</p>
         ) : null}
 
         <DialogFooter>
           <Button variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
+            {allowed ? 'Cancel' : 'Close'}
           </Button>
-          <Button variant="destructive" size="sm" disabled={pending} onClick={onConfirm}>
-            {pending ? <LoaderCircle className="animate-spin" /> : null}
-            Unlink
-          </Button>
+          {allowed ? (
+            <Button variant="destructive" size="sm" disabled={pending} onClick={onConfirm}>
+              {pending ? <LoaderCircle className="animate-spin" /> : null}
+              Unlink
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

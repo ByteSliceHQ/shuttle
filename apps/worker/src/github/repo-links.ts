@@ -124,6 +124,13 @@ export function unlinkedMirrors(
   ].filter((repoName) => !inUse.has(repoName))
 }
 
+/** The repository a mirror is of, as `owner/name` in the lower case a mirror's name keeps. */
+function mirroredName(repoName: string): string {
+  const [owner = '', name = ''] = repoName.slice(repoName.indexOf('/') + 1).split('--')
+
+  return name === '' ? repoName : `${owner}/${name}`
+}
+
 /**
  * Deletes each mirror in `repoNames`. Every one is tried; if any could not be deleted this throws
  * (a 502 from a route), so the caller stops before taking the link away and the whole thing can be
@@ -156,7 +163,7 @@ export async function deleteMirrors(env: ShuttleEnv, repoNames: readonly string[
   // Said in words a person can act on: an unlink or a disconnect in the app shows them this.
   if (failed.length > 0) {
     throw new ORPCError('BAD_GATEWAY', {
-      message: `Code Storage could not delete its copy of ${failed.map((repoName) => repoName.replace(/^[^/]+\//, '').replace('--', '/')).join(', ')}, so nothing was changed. Try again.`,
+      message: `Code Storage could not delete its copy of ${failed.map(mirroredName).join(', ')}, so nothing was changed. Try again.`,
     })
   }
 }
