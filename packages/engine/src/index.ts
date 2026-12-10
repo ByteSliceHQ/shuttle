@@ -73,7 +73,16 @@ export {
   type RepoRef,
 } from '@shuttle/core/repo-ref'
 
-export { resolveHost, type HostPorts, type ResolvedHost, type ShuttleHost } from './ports/host'
+export {
+  resolveHost,
+  type HostLlmPort,
+  type HostLlmRequest,
+  type HostLlmResolver,
+  type HostPorts,
+  type ResolvedHost,
+  type ShuttleHost,
+} from './ports/host'
+export type { HostLlmModel, HostLlmProvider } from '@shuttle/api'
 
 export {
   defineSkill,

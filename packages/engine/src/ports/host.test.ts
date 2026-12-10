@@ -50,6 +50,7 @@ describe('a host that replaces nothing', () => {
       skills: null,
       people: noPeople,
       previews: null,
+      llm: null,
     })
 
     expect(

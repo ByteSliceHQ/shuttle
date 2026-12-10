@@ -26,7 +26,15 @@ function supportsFineHover(): boolean {
   )
 }
 
-export function ContextUsage({ runId, modelId }: { runId: string; modelId: OpenRouterModelId }) {
+export function ContextUsage({
+  runId,
+  modelId,
+  contextWindow,
+}: {
+  runId: string
+  modelId: OpenRouterModelId
+  contextWindow?: number
+}) {
   const [open, setOpen] = useState(false)
   const pinnedRef = useRef(false)
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -36,7 +44,7 @@ export function ContextUsage({ runId, modelId }: { runId: string; modelId: OpenR
   const usage = useProjection(store, contextUsage)
   const feed = useProjection(store, sessionFeed)
   const model = getOpenRouterModel(modelId)
-  const windowSize = model?.context ?? 200_000
+  const windowSize = contextWindow ?? model?.context ?? 200_000
   const report = buildContextUsageReport(usage, feed, windowSize)
   const empty = report.used === 0 && report.segments.length === 0
 

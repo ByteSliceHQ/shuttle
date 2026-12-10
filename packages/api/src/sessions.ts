@@ -117,7 +117,38 @@ export const SessionSkillsRefresh = SessionSkills.extend({
 })
 export type SessionSkillsRefresh = z.infer<typeof SessionSkillsRefresh>
 
-export const LlmModel = z.object({ model: z.string() })
+/** One model offered by a host-supplied inference provider. */
+export const HostLlmModel = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  shortLabel: z.string().min(1).optional(),
+  description: z.string().optional(),
+  contextWindow: z.number().int().positive().optional(),
+})
+export type HostLlmModel = z.infer<typeof HostLlmModel>
+
+/**
+ * Metadata describing a host-supplied inference provider for a session (for example, a host's
+ * managed inference gateway). When present on `LlmModel`, the Build UI renders this provider and
+ * its models in place of Shuttle's built-in OpenRouter list.
+ */
+export const HostLlmProvider = z.object({
+  providerId: z.string().min(1),
+  providerLabel: z.string().min(1),
+  /** Optional display label replacing "Shuttle" in the harness switcher. */
+  harnessLabel: z.string().min(1).optional(),
+  defaultModel: z.string().min(1),
+  models: z.array(HostLlmModel).min(1),
+  /** When false, vendor harness switching (Claude Code, Codex, etc.) is hidden for this session. */
+  allowOtherHarnesses: z.boolean().optional(),
+})
+export type HostLlmProvider = z.infer<typeof HostLlmProvider>
+
+export const LlmModel = z.object({
+  model: z.string(),
+  /** Present when the host plugs in its own inference provider for this session. */
+  provider: HostLlmProvider.nullable().optional(),
+})
 export type LlmModel = z.infer<typeof LlmModel>
 
 const IndexedRun = z.record(z.string(), z.unknown())
