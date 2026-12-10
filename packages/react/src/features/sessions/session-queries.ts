@@ -18,6 +18,8 @@ export function sessionQueries({ api }: ShuttleHost, id: string) {
     team: api.sessions.team.get.queryOptions({ input }),
     /** The model and effort each vendor agent runs on. */
     vendorModels: api.sessions.vendorModels.get.queryOptions({ input }),
+    /** The active LLM model and optional host-supplied inference provider for this session. */
+    llmModel: api.sessions.llmModel.get.queryOptions({ input }),
     /** Who can open the session. */
     access: api.sessions.access.get.queryOptions({ input }),
     /** Whose sandbox holds the session's files. */

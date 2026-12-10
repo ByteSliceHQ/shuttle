@@ -2,7 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 
-import { HarnessId, TEAM_PRESETS, TeamPreset, type Connection, type Team } from '@shuttle/api'
+import {
+  HarnessId,
+  TEAM_PRESETS,
+  TeamPreset,
+  type Connection,
+  type HostLlmProvider,
+  type Team,
+} from '@shuttle/api'
 
 import {
   DropdownMenu,
@@ -33,7 +40,7 @@ const PRESET_LABELS: Record<TeamPreset, string> = {
 }
 
 /** What the picker shows for a Shuttle session, naming the vendor agents on its team. */
-function teamLabel(team: Team | undefined): string {
+function teamLabel(team: Team | undefined, baseLabel: string = SHUTTLE_LABEL): string {
   const members: string[] = []
 
   if (team?.codex === true) {
@@ -52,7 +59,7 @@ function teamLabel(team: Team | undefined): string {
     members.push('Antigravity')
   }
 
-  return members.length > 0 ? `${SHUTTLE_LABEL} + ${members.join(' + ')}` : SHUTTLE_LABEL
+  return members.length > 0 ? `${baseLabel} + ${members.join(' + ')}` : baseLabel
 }
 
 function teamKey(
@@ -108,6 +115,7 @@ export function HarnessSwitcher({
   disabled = false,
   side = 'top',
   place,
+  provider,
 }: {
   value: HarnessId
   onChange: (harness: HarnessId) => void
@@ -119,15 +127,19 @@ export function HarnessSwitcher({
   side?: 'top' | 'bottom'
   /** Where the session runs, so the picker says whether each agent is signed in there. */
   place?: SignInPlace | null
+  /** Optional host-supplied inference provider overriding the built-in Shuttle / OpenRouter labels. */
+  provider?: HostLlmProvider | null
 }) {
   const host = useShuttleHost()
   const { data: state, refetch } = useQuery(connectionsQuery(host))
   const connections = state?.connections ?? []
+  const shuttleLabel = provider?.harnessLabel ?? SHUTTLE_LABEL
+  const providerSubtitle = provider?.providerLabel ?? 'OpenRouter'
 
   // An agent with no connection of its own, such as one reached over ACP, goes by its name.
   const label =
     value === 'shuttle'
-      ? SHUTTLE_LABEL
+      ? shuttleLabel
       : (connections.find((entry) => entry.harness === value)?.label ?? sectionLabel(value))
 
   // Until the connections load, show the team as saved rather than flash an empty one.
@@ -141,7 +153,9 @@ export function HarnessSwitcher({
         aria-label="Agent"
         className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50"
       >
-        <span className="truncate">{value === 'shuttle' ? teamLabel(shown) : label}</span>
+        <span className="truncate">
+          {value === 'shuttle' ? teamLabel(shown, shuttleLabel) : label}
+        </span>
         <ChevronDown className="size-3 shrink-0 opacity-60" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -163,8 +177,8 @@ export function HarnessSwitcher({
           }}
         >
           <DropdownMenuRadioItem value="shuttle">
-            {SHUTTLE_LABEL}
-            <span className="text-muted-foreground ml-auto text-[10px]">OpenRouter</span>
+            {shuttleLabel}
+            <span className="text-muted-foreground ml-auto text-[10px]">{providerSubtitle}</span>
           </DropdownMenuRadioItem>
           {connections.map((connection) => {
             const status = agentStatus(connection, place)
@@ -187,7 +201,7 @@ export function HarnessSwitcher({
         {value === 'shuttle' && shown && onTeamChange ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>Shuttle&apos;s team</DropdownMenuLabel>
+            <DropdownMenuLabel>{shuttleLabel}&apos;s team</DropdownMenuLabel>
             <DropdownMenuCheckboxItem
               checked={shown.workers}
               // Keep the menu open: a team is usually set with a few clicks.
@@ -196,8 +210,8 @@ export function HarnessSwitcher({
                 onTeamChange(withTeamChange(shown, { workers: checked }))
               }
             >
-              Shuttle workers
-              <span className="text-muted-foreground ml-auto text-[10px]">OpenRouter</span>
+              {shuttleLabel} workers
+              <span className="text-muted-foreground ml-auto text-[10px]">{providerSubtitle}</span>
             </DropdownMenuCheckboxItem>
             {connections.map((connection) => {
               const key = teamKey(connection.harness)

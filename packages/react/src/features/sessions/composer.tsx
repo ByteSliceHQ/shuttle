@@ -1,5 +1,13 @@
-import { useMutation, useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { ArrowUp, Paperclip, SlidersHorizontal, Sparkles, Target, X } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import {
+  ArrowUp,
+  ChevronDown,
+  Paperclip,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -12,7 +20,13 @@ import {
   type ReactNode,
 } from 'react'
 
-import type { HarnessId, Team, VendorHarnessId, VendorModelChoice } from '@shuttle/api'
+import type {
+  HarnessId,
+  HostLlmProvider,
+  Team,
+  VendorHarnessId,
+  VendorModelChoice,
+} from '@shuttle/api'
 import { cleanUndefined } from '@swirls/looms/core'
 import { useRunStore } from '@swirls/looms/react'
 
@@ -121,6 +135,7 @@ export function Composer({
 }) {
   const host = useShuttleHost()
   const api = useApi()
+  const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const [kind, setKind] = useState<InterjectionKind | typeof AUTO>(AUTO)
   const [target, setTarget] = useState<string>(targetThreadId ?? AUTO)
@@ -141,6 +156,17 @@ export function Composer({
   const { harness } = useSuspenseQuery(session.harness).data
   const { team } = useSuspenseQuery(session.team).data
   const { choices: vendorChoices } = useSuspenseQuery(session.vendorModels).data
+  const llmModelQuery = useQuery(session.llmModel)
+  const hostProvider = llmModelQuery.data?.provider ?? null
+
+  const activeHostModel =
+    hostProvider === null
+      ? null
+      : (hostProvider.models.find(
+          (entry) => entry.id === (llmModelQuery.data?.model ?? hostProvider.defaultModel),
+        ) ??
+        hostProvider.models[0] ??
+        null)
 
   // Each change below shows at once: it is written to the session's query before the Worker
   // answers, and taken back if the Worker refuses it.
@@ -151,7 +177,12 @@ export function Composer({
   const setDefaults = useSetSessionDefaults(reportRefusal)
 
   const setLlmModel = useMutation(
-    api.sessions.llmModel.set.mutationOptions({ onError: reportRefusal }),
+    api.sessions.llmModel.set.mutationOptions({
+      onSuccess: (saved) => {
+        queryClient.setQueryData(session.llmModel.queryKey, saved)
+      },
+      onError: reportRefusal,
+    }),
   )
 
   const say = useMutation(api.sessions.say.mutationOptions())
@@ -170,19 +201,21 @@ export function Composer({
   /** Messages go out one at a time, so they arrive in the order they were written. */
   const outbox = useRef<Promise<void>>(Promise.resolve())
 
-  // The model Shuttle runs on is this browser's preference, kept in its storage. Opening a
-  // session tells the session what it is, once.
+  // The model Shuttle runs on is this browser's preference, kept in its storage, unless the host
+  // plugged in its own inference provider for this session. Opening an OpenRouter session tells
+  // the session what the browser preference is, once.
   const { mutate: syncLlmModel } = setLlmModel
+  const llmModelResolved = llmModelQuery.isSuccess
 
   useEffect(() => {
-    if (syncedRunId.current === runId) {
+    if (!llmModelResolved || hostProvider !== null || syncedRunId.current === runId) {
       return
     }
 
     syncedRunId.current = runId
 
     syncLlmModel({ id: runId, model: readStoredLlmModel() })
-  }, [runId, syncLlmModel])
+  }, [runId, llmModelResolved, hostProvider, syncLlmModel])
 
   // Only a Shuttle session has a team to address, and only its members can be.
   // A saved team can name an agent that is not connected. It will not run, so it is not offered.
@@ -410,6 +443,11 @@ export function Composer({
     setLlmModel.mutate({ id: runId, model: next })
   }
 
+  function onHostModelChange(next: string) {
+    setError(null)
+    setLlmModel.mutate({ id: runId, model: next })
+  }
+
   function onVendorChoiceChange(agent: VendorHarnessId, choice: VendorModelChoice) {
     setError(null)
 
@@ -597,24 +635,55 @@ export function Composer({
         <div className="mt-1.5 flex items-center justify-between gap-2 px-1.5">
           <div className="flex shrink-0 items-center gap-0.5">{context}</div>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">
-            <HarnessSwitcher
-              value={harness}
-              onChange={onHarnessChange}
-              team={team}
-              onTeamChange={onTeamChange}
-              disabled={disabled}
-              place={runsAt.place}
-            />
-            <ModelSwitcher
-              harness={harness}
-              team={activeTeam}
-              value={model}
-              onChange={onModelChange}
-              vendorChoices={vendorChoices}
-              onVendorChoiceChange={onVendorChoiceChange}
-              disabled={disabled}
-            />
-            {harness === 'shuttle' ? <ContextUsage runId={runId} modelId={model} /> : null}
+            {llmModelQuery.isPending ? null : hostProvider !== null && activeHostModel !== null ? (
+              <>
+                {hostProvider.allowOtherHarnesses !== false ? (
+                  <HarnessSwitcher
+                    value={harness}
+                    onChange={onHarnessChange}
+                    team={team}
+                    onTeamChange={onTeamChange}
+                    disabled={disabled}
+                    place={runsAt.place}
+                    provider={hostProvider}
+                  />
+                ) : null}
+                <HostModelControl
+                  provider={hostProvider}
+                  value={activeHostModel.id}
+                  onChange={onHostModelChange}
+                  disabled={disabled}
+                />
+                {harness === 'shuttle' ? (
+                  <ContextUsage
+                    runId={runId}
+                    modelId={model}
+                    contextWindow={activeHostModel.contextWindow}
+                  />
+                ) : null}
+              </>
+            ) : (
+              <>
+                <HarnessSwitcher
+                  value={harness}
+                  onChange={onHarnessChange}
+                  team={team}
+                  onTeamChange={onTeamChange}
+                  disabled={disabled}
+                  place={runsAt.place}
+                />
+                <ModelSwitcher
+                  harness={harness}
+                  team={activeTeam}
+                  value={model}
+                  onChange={onModelChange}
+                  vendorChoices={vendorChoices}
+                  onVendorChoiceChange={onVendorChoiceChange}
+                  disabled={disabled}
+                />
+                {harness === 'shuttle' ? <ContextUsage runId={runId} modelId={model} /> : null}
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -852,5 +921,68 @@ function OverridePill({
       <span className="truncate">{label}</span>
       <X className="text-muted-foreground size-3 shrink-0" />
     </button>
+  )
+}
+
+/**
+ * Renders the host-supplied inference provider in the composer footer. When only one model is
+ * offered, shows a crisp informational pill; when several are offered, opens a clean picker.
+ */
+function HostModelControl({
+  provider,
+  value,
+  onChange,
+  disabled,
+}: {
+  provider: HostLlmProvider
+  value: string
+  onChange: (modelId: string) => void
+  disabled: boolean
+}) {
+  const active = provider.models.find((entry) => entry.id === value) ?? provider.models[0]
+
+  const label = active?.shortLabel ?? active?.label ?? provider.providerLabel
+
+  if (provider.models.length <= 1) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            aria-label={`Inference provider: ${provider.providerLabel}`}
+            className="text-muted-foreground inline-flex h-7 max-w-44 min-w-0 shrink items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap select-none sm:max-w-56"
+          >
+            <Sparkles className="size-3 shrink-0 opacity-75" />
+            <span className="truncate">{label}</span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" align="end">
+          {active?.description ?? provider.providerLabel}
+        </TooltipContent>
+      </Tooltip>
+    )
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`${provider.providerLabel} model`}
+        className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 max-w-44 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50 sm:max-w-56"
+      >
+        <Sparkles className="size-3 shrink-0 opacity-75" />
+        <span className="truncate">{label}</span>
+        <ChevronDown className="size-3 shrink-0 opacity-60" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" side="top" sideOffset={8} className="w-64">
+        <DropdownMenuLabel>{provider.providerLabel}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {provider.models.map((entry) => (
+            <DropdownMenuRadioItem key={entry.id} value={entry.id} description={entry.description}>
+              <span>{entry.label}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

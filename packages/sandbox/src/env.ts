@@ -44,6 +44,10 @@ export interface SandboxEnv extends GitEnv {
   readonly DAYTONA_TARGET?: string
   /** Daytona snapshot built from `packages/sandbox/Dockerfile`: the agent CLIs and the bridge. */
   readonly DAYTONA_SNAPSHOT?: string
+  /** Local microsandbox daemon URL (`http://127.0.0.1:3047`) when `SHUTTLE_WORKSPACE_MODE=microsandbox`. */
+  readonly MICROSANDBOX_URL?: string
+  /** Optional bearer token sent to the local microsandbox daemon. */
+  readonly MICROSANDBOX_TOKEN?: string
   readonly SHUTTLE_PREVIEW_HOST?: string
   /**
    * Where a sandbox with no machine reads a repository's files from. Unset: GitHub through

@@ -1,9 +1,11 @@
+import type { HostLlmProvider } from '@shuttle/api'
 import type { GitAccess, GithubPeople } from '@shuttle/git/access'
 import type { StoreAccess } from '@shuttle/git/store/port'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import type { SkillsPort } from '@shuttle/sandbox/skills'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
 import { storeOf } from '@shuttle/sandbox/stores'
+import type { LlmAdapter } from '@swirls/looms/agent'
 import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
@@ -14,6 +16,33 @@ import { noIdentity, type IdentityPort } from './identity'
 import { noPeople, type PeoplePort } from './people'
 import type { PreviewKeys } from './previews'
 import { openSessionStart, type SessionStartPort } from './session-start'
+
+/** Identifies the run and organization when asking the host for its inference provider. */
+export interface HostLlmRequest {
+  readonly runId: string
+  readonly orgId: string | null
+}
+
+/**
+ * Supplies a custom Looms `LlmAdapter` for Shuttle's own agent loop on a run (for
+ * example a host's inference gateway). Returning `null` falls back to Shuttle's
+ * default OpenRouter adapter (`credentials.modelKey` / `OPENROUTER_API_KEY`).
+ */
+export type HostLlmResolver = (
+  request: HostLlmRequest,
+) => Promise<LlmAdapter | null> | LlmAdapter | null
+
+/**
+ * Pluggable inference port for Shuttle's own agent loop: `resolve` executes model turns and
+ * optional `describe` advertises the provider's name and models to the Build UI. Returning
+ * `null` from either falls back to Shuttle's default OpenRouter adapter and model picker.
+ */
+export interface HostLlmPort {
+  readonly resolve: HostLlmResolver
+  readonly describe?: (
+    request: HostLlmRequest,
+  ) => Promise<HostLlmProvider | null> | HostLlmProvider | null
+}
 
 /**
  * Everything a host can supply in place of Shuttle's own behaviour. Each port is optional: what
@@ -71,6 +100,11 @@ export interface HostPorts {
   readonly people: PeoplePort
   /** Where preview keys are kept. Without one, sessions have no previews. */
   readonly previews: PreviewKeys | null
+  /**
+   * Optional pluggable inference port for Shuttle's own agent loop. Returning `null`
+   * falls back to Shuttle's default OpenRouter adapter and model picker.
+   */
+  readonly llm?: HostLlmPort | null
 }
 
 /**
@@ -167,6 +201,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       skills: supplied.skills ?? null,
       people: supplied.people ?? noPeople,
       previews: supplied.previews ?? null,
+      llm: supplied.llm ?? null,
     },
     ids: host.ids,
   }

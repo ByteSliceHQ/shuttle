@@ -26,6 +26,7 @@ import { isVendorHarness, readPinnedHarness, writeStoredHarness } from './harnes
 import { createReasoningLlm, createStubThinkingLlm, getTurnThread, reasoningEffortFor } from './llm'
 import { loomsStub } from './looms-stub'
 import { billedToLabel, turnCredentials, type CredentialPort } from './ports/credentials'
+import type { HostLlmPort } from './ports/host'
 import { present } from './present'
 import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
@@ -150,8 +151,9 @@ export function resolveLlm(
   credentialPort: CredentialPort,
   storage?: DurableObjectStorage,
   runId?: string,
+  hostLlm?: HostLlmPort | null,
 ): LlmAdapter {
-  const openRouter = resolveOpenRouterLlm(env, credentialPort, storage, runId)
+  const openRouter = resolveOpenRouterLlm(env, credentialPort, storage, runId, hostLlm)
 
   if (storage === undefined || runId === undefined || runId === '') {
     return openRouter
@@ -299,8 +301,12 @@ function resolveOpenRouterLlm(
   credentialPort: CredentialPort,
   storage?: DurableObjectStorage,
   runId?: string,
+  hostLlm?: HostLlmPort | null,
 ): LlmAdapter {
-  if (credentialPort.modelKey === undefined || runId === undefined || runId === '') {
+  if (
+    (hostLlm === undefined || hostLlm === null) &&
+    (credentialPort.modelKey === undefined || runId === undefined || runId === '')
+  ) {
     return openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
   }
 
@@ -309,8 +315,21 @@ function resolveOpenRouterLlm(
 
   return {
     complete: async (args: LlmCompleteArgs) => {
+      if (hostLlm !== undefined && hostLlm !== null && runId !== undefined && runId !== '') {
+        const custom = await hostLlm.resolve({ orgId: orgOfRun(runId), runId })
+
+        if (custom !== null) {
+          const stored = storage ? await storage.get<string>(LLM_MODEL_STORAGE_KEY) : undefined
+          const selected = present(stored?.trim())
+
+          return custom.complete(selected === undefined ? args : { ...args, model: selected })
+        }
+      }
+
       const key =
-        (await credentialPort.modelKey?.({ orgId: orgOfRun(runId), runId })) ??
+        (runId !== undefined && runId !== ''
+          ? await credentialPort.modelKey?.({ orgId: orgOfRun(runId), runId })
+          : null) ??
         env.OPENROUTER_API_KEY ??
         ''
 

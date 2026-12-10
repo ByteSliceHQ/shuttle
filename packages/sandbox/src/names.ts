@@ -7,7 +7,13 @@
  */
 
 /** The providers a sandbox can run on. See `providers/registry.ts`. */
-export type SandboxProviderId = 'memory' | 'cloudflare' | 'daytona' | 'archil' | 'local'
+export type SandboxProviderId =
+  | 'memory'
+  | 'cloudflare'
+  | 'daytona'
+  | 'archil'
+  | 'local'
+  | 'microsandbox'
 
 /** The sandbox a person keeps on one of their own machines. */
 export function localSandboxName(orgId: string, userId: string, deviceId: string): string {
@@ -46,6 +52,8 @@ export function providerIdForSandbox(
       return 'daytona'
     case 'archil':
       return 'archil'
+    case 'microsandbox':
+      return 'microsandbox'
     case undefined:
     default:
       return 'memory'
