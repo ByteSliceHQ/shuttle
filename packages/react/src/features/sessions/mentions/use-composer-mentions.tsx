@@ -36,6 +36,8 @@ export interface ComposerMentions {
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
   /** Call from the text box's paste handler. Pastes text with mentions; leaves other text alone. */
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void
+  /** What is picked now, for keeping with a draft of the text. */
+  readonly picks: readonly MentionPick[]
   /** The picks still in `text`, for sending it. The box starts again with none. */
   readonly take: (text: string) => MentionPick[]
   /** Puts picks back, as when a message could not be sent and its text is handed back. */
@@ -51,6 +53,7 @@ export function useComposerMentions({
   editable,
   agents,
   onPickAgent,
+  initialPicks,
 }: {
   runId: string
   text: string
@@ -64,10 +67,12 @@ export function useComposerMentions({
   agents: readonly { id: string; label: string }[]
   /** Called when a team member is picked; the `@…` typed to find them is taken out. */
   onPickAgent: (id: string) => void
+  /** What was picked in the text the box starts with, as when a draft is brought back. */
+  initialPicks?: readonly MentionPick[]
 }): ComposerMentions {
   /** Where the caret is in the text, for telling whether it is in an `@…`. */
   const [caret, setCaret] = useState(0)
-  const [picks, setPicks] = useState<readonly MentionPick[]>([])
+  const [picks, setPicks] = useState<readonly MentionPick[]>(initialPicks ?? [])
   /** The `@` whose menu was closed with Escape. It stays closed until another `@` is typed. */
   const [dismissedAt, setDismissedAt] = useState<number | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -274,6 +279,7 @@ export function useComposerMentions({
     },
     onKeyDown,
     onPaste,
+    picks,
     take: (sent) => {
       const kept = picksIn(sent, picks)
 

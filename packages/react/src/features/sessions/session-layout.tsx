@@ -5,7 +5,7 @@ import type { Command } from '../../components/command-palette'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../components/ui/resizable'
 import { cn } from '../../lib/cn'
 import { useWidthBucket } from '../../lib/use-width-bucket'
-import { useSession } from './session'
+import { useSteadySession } from './session'
 import { PaneToggle, SessionHeader } from './session-header'
 import {
   AGENTS_SHORTCUT,
@@ -70,7 +70,7 @@ export function SessionLayout({
   title = true,
   shortcuts = true,
 }: SessionLayoutProps = {}) {
-  const { panes } = useSession()
+  const { panes } = useSteadySession()
   const [layoutRef, paneCount] = useWidthBucket(PANE_BREAKPOINTS)
 
   // Without an agents pane the widest arrangement is the conversation beside its artifacts.

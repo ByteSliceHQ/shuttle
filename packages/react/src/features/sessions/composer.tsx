@@ -2,9 +2,11 @@ import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tansta
 import {
   ArrowUp,
   ChevronDown,
+  LoaderCircle,
   Paperclip,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Target,
   X,
 } from 'lucide-react'
@@ -49,13 +51,16 @@ import { SignInGate, useAgentGate, useSessionRunsAt } from '../connections/agent
 import { connectionsQuery } from '../connections/queries'
 import type { AgentIdentity } from './agents'
 import { AttachmentTray, releaseAttachments, useComposerAttachments } from './composer-attachments'
+import { readDraft, writeDraft } from './composer-drafts'
 import { ContextUsage } from './context-usage-meter'
 import { HarnessSwitcher } from './harness-switcher'
 import { routeStyles } from './interjection-routes'
 import { readStoredLlmModel, writeStoredLlmModel, type OpenRouterModelId } from './llm-models'
 import { MESSAGE_TEXT_METRICS } from './mentions/highlights'
+import { pickOf, picksIn } from './mentions/picks'
 import { useComposerMentions } from './mentions/use-composer-mentions'
 import { ModelSwitcher } from './model-switcher'
+import { recallStep } from './recall'
 import { interjectionKinds, isInterjectionKind, type InterjectionKind } from './session-feed'
 import {
   sessionQueries,
@@ -129,15 +134,7 @@ export interface ComposerMessage {
   readonly references: readonly MessageReferenceInput[]
 }
 
-export function Composer({
-  runId,
-  identities,
-  disabled = false,
-  showExamples = true,
-  context,
-  targetThreadId,
-  send,
-}: {
+export interface ComposerProps {
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
   /**
@@ -156,11 +153,51 @@ export function Composer({
   targetThreadId?: string
   /** What the session works from (repos, brief), shown under the composer on the left. */
   context?: ReactNode
-}) {
+  /**
+   * Messages the reader already sent to the session, oldest first. Up in an empty box brings
+   * the last one back, and Up again the one before.
+   */
+  history?: readonly string[]
+  /**
+   * Stops what the session is doing. Given, the box shows a stop button beside Send while
+   * `working` is true. A message can still be written and sent meanwhile.
+   */
+  onStop?: () => Promise<void>
+  /** Whether an agent is in the middle of a turn that `onStop` would stop. */
+  working?: boolean
+}
+
+/**
+ * The message box. What is being written is kept for the session in this browser, so it is
+ * still there after leaving the page and coming back, and each session has its own.
+ */
+export function Composer(props: ComposerProps) {
+  // A different session is a different box: its own draft, and nothing left over from the last.
+  return <ComposerBox key={props.runId} {...props} />
+}
+
+const NO_HISTORY: readonly string[] = []
+
+function ComposerBox({
+  runId,
+  identities,
+  disabled = false,
+  showExamples = true,
+  context,
+  targetThreadId,
+  send,
+  history = NO_HISTORY,
+  onStop,
+  working = false,
+}: ComposerProps) {
   const host = useShuttleHost()
   const api = useApi()
   const queryClient = useQueryClient()
-  const [text, setText] = useState('')
+  const [draft] = useState(() => readDraft(runId))
+  const [text, setText] = useState(draft.text)
+  /** How far back in `history` the box is showing. Null while it shows what is being written. */
+  const [recalled, setRecalled] = useState<number | null>(null)
+  const [stopping, setStopping] = useState(false)
   const [kind, setKind] = useState<InterjectionKind | typeof AUTO>(AUTO)
   const [target, setTarget] = useState<string>(targetThreadId ?? AUTO)
   const [followedThreadId, setFollowedThreadId] = useState(targetThreadId)
@@ -276,7 +313,15 @@ export function Composer({
       label: MENTION_LABELS[member],
     })),
     onPickAgent: (id) => setMention(mentions.find((member) => member === id) ?? null),
+    initialPicks: draft.references.map(pickOf),
   })
+
+  // What is being written is kept as it changes, and forgotten once it is sent or cleared.
+  const { picks } = mentionMenu
+
+  useEffect(() => {
+    writeDraft(runId, { text, references: picksIn(text, picks).map((pick) => pick.shown) })
+  }, [runId, text, picks])
 
   const revealExamples = showExamples && inputFocused && text.length === 0 && !disabled
 
@@ -312,6 +357,7 @@ export function Composer({
     const targetThread = effectiveTarget === AUTO ? undefined : effectiveTarget
     setError(null)
     setText('')
+    setRecalled(null)
     inputRef.current?.focus()
 
     outbox.current = outbox.current
@@ -409,7 +455,40 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       submit()
+
+      return
     }
+
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      return
+    }
+
+    const step = recallStep(event.key, {
+      history,
+      index: recalled,
+      text,
+      caretStart: event.currentTarget.selectionStart,
+      caretEnd: event.currentTarget.selectionEnd,
+    })
+
+    if (step !== undefined) {
+      event.preventDefault()
+      setRecalled(step.index)
+      setText(step.text)
+    }
+  }
+
+  function stop() {
+    if (onStop === undefined || stopping) {
+      return
+    }
+
+    setStopping(true)
+    setError(null)
+
+    onStop()
+      .catch((cause: unknown) => setError(errorMessage(cause)))
+      .finally(() => setStopping(false))
   }
 
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -570,6 +649,8 @@ export function Composer({
               {...mentionMenu.inputProps}
               onChange={(event) => {
                 setText(event.target.value)
+                // The reader is writing now, so the arrows are the caret's again.
+                setRecalled(null)
                 mentionMenu.onTextChange(event.target.value, event.target.selectionStart)
               }}
               onKeyDown={onKeyDown}
@@ -644,6 +725,26 @@ export function Composer({
             </div>
 
             <div className="flex min-w-0 items-center gap-1">
+              {onStop !== undefined && (working || stopping) ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      disabled={stopping}
+                      onClick={stop}
+                      aria-label={stopping ? 'Stopping' : 'Stop the agent'}
+                      className="rounded-lg"
+                    >
+                      {stopping ? <LoaderCircle className="animate-spin" /> : <Square />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="end">
+                    {stopping ? 'Stopping…' : 'Stop what the agent is doing'}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
