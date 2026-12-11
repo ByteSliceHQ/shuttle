@@ -75,6 +75,11 @@ export async function changePassword({
   })
 
   if (changed.error) {
+    // Better Auth says only "Invalid password", which does not say which of the two it means.
+    if (changed.error.code === 'INVALID_PASSWORD') {
+      throw new Error('That is not your current password.')
+    }
+
     throw new Error(changed.error.message ?? 'Your password could not be changed.')
   }
 }

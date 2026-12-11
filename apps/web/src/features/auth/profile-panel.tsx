@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState, type ReactNode, type SubmitEvent } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
+import { useId, useState, type ComponentProps, type ReactNode, type SubmitEvent } from 'react'
 
 import { useTenant } from '@shuttle/react'
-import { Button, Input } from '@shuttle/react/ui'
+import { Button, cn, Input } from '@shuttle/react/ui'
 
 import { orgMembersQuery } from './org-people'
 import {
@@ -117,14 +118,28 @@ function NameForm({ name }: { name: string }) {
 function PasswordForm({ email }: { email: string }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  // Counts the changes made, so that each one starts with both fields hidden again.
+  const [round, setRound] = useState(0)
 
   const change = useMutation({
     mutationFn: changePassword,
     onSuccess: () => {
       setCurrentPassword('')
       setNewPassword('')
+      setRound((made) => made + 1)
     },
   })
+
+  /** Takes away the last attempt's outcome, which is no longer about what the fields hold. */
+  function forgetOutcome() {
+    // Not while a change is on its way: resetting would let the same one be sent twice.
+    if (!change.isPending) {
+      change.reset()
+    }
+  }
+
+  // Checked here because the server takes it: nothing would change, and nobody would be told.
+  const unchanged = newPassword !== '' && newPassword === currentPassword
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
@@ -136,28 +151,50 @@ function PasswordForm({ email }: { email: string }) {
       {/* Not shown: it tells a password manager whose password this is. */}
       <input type="email" value={email} autoComplete="username" readOnly hidden />
       <Field label="Current password">
-        <Input
-          type="password"
-          value={currentPassword}
-          onChange={(event) => setCurrentPassword(event.target.value)}
-          autoComplete="current-password"
-          required
-        />
+        {(control) => (
+          <PasswordInput
+            {...control}
+            key={round}
+            value={currentPassword}
+            onChange={(event) => {
+              setCurrentPassword(event.target.value)
+              forgetOutcome()
+            }}
+            autoComplete="current-password"
+            required
+          />
+        )}
       </Field>
-      <Field label="New password">
-        <Input
-          type="password"
-          value={newPassword}
-          onChange={(event) => setNewPassword(event.target.value)}
-          autoComplete="new-password"
-          minLength={MIN_PASSWORD_LENGTH}
-          required
-        />
+      <Field
+        label="New password"
+        hint={
+          unchanged
+            ? 'Choose a password you are not using now.'
+            : `At least ${MIN_PASSWORD_LENGTH} characters.`
+        }
+        invalid={unchanged}
+      >
+        {(control) => (
+          <PasswordInput
+            {...control}
+            key={round}
+            value={newPassword}
+            onChange={(event) => {
+              setNewPassword(event.target.value)
+              forgetOutcome()
+            }}
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD_LENGTH}
+            aria-invalid={unchanged}
+            className={unchanged ? 'border-destructive' : undefined}
+            required
+          />
+        )}
       </Field>
       <div className="flex items-center gap-3">
         <Button
           type="submit"
-          disabled={change.isPending || currentPassword === '' || newPassword === ''}
+          disabled={change.isPending || currentPassword === '' || newPassword === '' || unchanged}
         >
           Change password
         </Button>
@@ -230,11 +267,70 @@ function Fact({
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * A password that can be read back before it is sent. There is no second field to type it
+ * into again and no way to recover a forgotten one, so a slip here would lock its owner out.
+ */
+function PasswordInput({ className, ...props }: Omit<ComponentProps<typeof Input>, 'type'>) {
+  const [shown, setShown] = useState(false)
+  const Icon = shown ? EyeOff : Eye
+
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-muted-foreground text-[12px] font-medium">{label}</span>
-      {children}
-    </label>
+    <div className="relative">
+      <Input type={shown ? 'text' : 'password'} className={cn('pr-9', className)} {...props} />
+      <button
+        type="button"
+        onClick={() => setShown(!shown)}
+        aria-label={shown ? 'Hide password' : 'Show password'}
+        className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-lg outline-none focus-visible:ring-2"
+      >
+        <Icon className="size-3.5" aria-hidden />
+      </button>
+    </div>
+  )
+}
+
+interface FieldControl {
+  readonly id: string
+  readonly 'aria-describedby': string | undefined
+}
+
+function Field({
+  label,
+  hint,
+  invalid = false,
+  children,
+}: {
+  label: string
+  hint?: string
+  invalid?: boolean
+  /**
+   * Draws the field's control, which takes these so the label and the hint are about it. The
+   * label cannot simply wrap it: it sits beside a button, whose name would become part of its own.
+   */
+  children: (control: FieldControl) => ReactNode
+}) {
+  const id = useId()
+  const hintId = `${id}-hint`
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-muted-foreground text-[12px] font-medium">
+        {label}
+      </label>
+      {children({ id, 'aria-describedby': hint !== undefined ? hintId : undefined })}
+      {hint !== undefined ? (
+        <span
+          id={hintId}
+          aria-live="polite"
+          className={cn(
+            'text-[12px] leading-relaxed',
+            invalid ? 'text-destructive' : 'text-muted-foreground',
+          )}
+        >
+          {hint}
+        </span>
+      ) : null}
+    </div>
   )
 }
