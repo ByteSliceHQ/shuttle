@@ -29,9 +29,12 @@ export function createConductorAgent(
 
   const askUser = asEffectsTool({
     name: 'ask_user',
-    description: 'Ask the user a clarifying question and wait for approval/decision',
+    description:
+      'Pause the entire session to ask the human user a genuinely blocking clarifying question. NEVER call this for status updates, progress notes, or routine work — only call it when you cannot proceed without a human decision.',
     input: z.object({
-      title: z.string(),
+      title: z
+        .string()
+        .describe('The specific question requiring the user to decide before work can continue'),
     }),
     effects: (input) => {
       const title =
