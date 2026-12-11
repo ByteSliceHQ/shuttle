@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  isLspDiagnosablePath,
   LSP_CLI_PATH,
   LSP_DEFAULT_WAIT_MS,
   toolDiagnostics,
@@ -27,7 +28,7 @@ import { prepareSessionSandbox } from '../session/handoff'
 import { SHARE_FILE_TOOL } from './share-file'
 
 /** Longest a tool waits on `shuttle-lsp`: its own wait, plus starting the daemon and a server. */
-const DIAGNOSTICS_TIMEOUT_MS = LSP_DEFAULT_WAIT_MS + 7000
+const DIAGNOSTICS_TIMEOUT_MS = LSP_DEFAULT_WAIT_MS + 3000
 
 async function withAbort<T>(
   signal: AbortSignal | undefined,
@@ -117,6 +118,10 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
     sandboxName: string,
     signal: AbortSignal | undefined,
   ): Promise<ToolDiagnostics> {
+    if (!isLspDiagnosablePath(path)) {
+      return {}
+    }
+
     const sandbox = sandboxStub(env, sandboxName)
     const execId = crypto.randomUUID()
     const file = shellQuote(resolvePath(path, cwd))

@@ -22,9 +22,11 @@ import {
   type StackStatus,
   type StackStatusLayer,
 } from './workspace'
+import { GIT_IGNORING, IGNORE_SETUP } from './workspace-summary'
 
 const DEFAULT_EXEC_TIMEOUT_MS = 120_000
 const GREP_TIMEOUT_MS = 30_000
+const INTERNAL_OUTPUT_CAP_BYTES = 4 * 1024 * 1024
 
 function recordLayerMetaCommand(branch: string, layer: number, parentBranch: string): string {
   return [
@@ -56,14 +58,33 @@ interface LayerBranch extends LayerAddress {
 export class StackWorkspaceOps {
   constructor(private readonly host: StackOpsHost) {}
 
-  private async git(cwd: string, command: string, timeoutMs = GREP_TIMEOUT_MS): Promise<string> {
-    const result = await this.host.exec(command, { cwd, timeoutMs })
+  private async git(
+    cwd: string,
+    command: string,
+    timeoutMs = GREP_TIMEOUT_MS,
+    maxOutputBytes?: number,
+  ): Promise<string> {
+    const result = await this.host.exec(command, { cwd, timeoutMs, maxOutputBytes })
 
     if (result.exitCode !== 0) {
       throw new Error(orElse(result.stderr.trim(), `${command} failed in ${cwd}`))
     }
 
     return result.stdout
+  }
+
+  private async gitIgnoring(
+    cwd: string,
+    command: string,
+    timeoutMs = GREP_TIMEOUT_MS,
+    maxOutputBytes = INTERNAL_OUTPUT_CAP_BYTES,
+  ): Promise<string> {
+    return this.git(
+      cwd,
+      `${IGNORE_SETUP}; ${command}; status=$?; rm -f "$ignore"; exit $status`,
+      timeoutMs,
+      maxOutputBytes,
+    )
   }
 
   private async tryGit(cwd: string, command: string): Promise<string | null> {
@@ -92,6 +113,8 @@ export class StackWorkspaceOps {
     const diff = await this.git(
       cwd,
       `git diff --name-status --no-renames -z ${shellQuote(parentRef)} ${shellQuote(layerRef)}`,
+      GREP_TIMEOUT_MS,
+      INTERNAL_OUTPUT_CAP_BYTES,
     )
 
     const files: ChangesetFile[] = []
@@ -113,7 +136,12 @@ export class StackWorkspaceOps {
       files.push({
         path,
         status: code.startsWith('A') ? 'added' : 'modified',
-        content: await this.git(cwd, `git show ${shellQuote(`${layerRef}:${path}`)}`),
+        content: await this.git(
+          cwd,
+          `git show ${shellQuote(`${layerRef}:${path}`)}`,
+          GREP_TIMEOUT_MS,
+          INTERNAL_OUTPUT_CAP_BYTES,
+        ),
       })
     }
 
@@ -184,9 +212,9 @@ export class StackWorkspaceOps {
       layer: 1,
     }
 
-    const dirty = lines(await this.git(cwd, 'git status --porcelain -uall')).map((line) =>
-      line.replace(/^..\s+/, ''),
-    )
+    const dirty = lines(
+      await this.gitIgnoring(cwd, `${GIT_IGNORING} status --porcelain -uall`),
+    ).map((line) => line.replace(/^..\s+/, ''))
 
     const branches = await this.layerBranches(cwd, runId, repoName)
 
@@ -279,7 +307,8 @@ export class StackWorkspaceOps {
     const cwd = worktreeRepoPath(runId, repoName)
     await this.host.ensureGitIdentity(cwd)
 
-    const dirty = (await this.git(cwd, 'git status --porcelain -uall')).trim().length > 0
+    const dirty =
+      (await this.gitIgnoring(cwd, `${GIT_IGNORING} status --porcelain -uall`)).trim().length > 0
 
     if (!dirty) {
       const [tipSha = '', treeSha = ''] = lines(
@@ -292,10 +321,10 @@ export class StackWorkspaceOps {
     const oldTip = (await this.git(cwd, 'git rev-parse HEAD')).trim()
 
     const committed = lines(
-      await this.git(
+      await this.gitIgnoring(
         cwd,
         [
-          'git add -A',
+          `${GIT_IGNORING} add -A`,
           `git commit -q -m ${shellQuote(message)}`,
           'git rev-parse HEAD HEAD^{tree}',
         ].join(' && '),

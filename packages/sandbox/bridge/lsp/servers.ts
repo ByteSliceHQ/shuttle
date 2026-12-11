@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -45,7 +45,22 @@ const PUSH_QUIET_MS = 300
 const WATCH_SETTLE_MS = 25
 
 /** Directories whose churn no language server needs to hear about one file at a time. */
-const UNWATCHED = new Set(['.git', 'node_modules', 'target', 'dist', '.turbo', '.next'])
+const UNWATCHED = new Set([
+  '.git',
+  'node_modules',
+  'target',
+  'dist',
+  '.turbo',
+  '.next',
+  '.output',
+  '.vinxi',
+  '.tanstack',
+  '.nitro',
+  '.vite',
+  '.vercel',
+  'build',
+  'coverage',
+])
 
 /** LSP's `FileChangeType`. */
 const FILE_CHANGED = 2
@@ -165,7 +180,7 @@ class ServerSession {
   private pulls = false
   /** Files under the root that changed on disk since the server was last told. */
   private readonly touched = new Set<string>()
-  private watcher: FSWatcher | null = null
+  private readonly watchers: FSWatcher[] = []
 
   constructor(id: string, root: string, launch: LaunchCommand) {
     this.id = id
@@ -255,19 +270,38 @@ class ServerSession {
 
   /**
    * An editor tells a server when files it has not opened change. Agents change files through
-   * the shell, so the daemon watches the project and passes that on.
+   * the shell, so the daemon watches the project and passes that on. On Linux, `recursive: true`
+   * on the project root attaches kernel `inotify` watches inside `node_modules/` and build output
+   * folders before the callback filters them, so we watch the root non-recursively and only attach
+   * recursive watchers to top-level directories outside `UNWATCHED`.
    */
   private watch(): void {
-    try {
-      this.watcher = watch(this.root, { recursive: true }, (_event, name) => {
-        if (name && !name.split(sep).some((part) => UNWATCHED.has(part))) {
-          this.touched.add(join(this.root, name))
-        }
-      })
+    const record = (base: string, name: string | null) => {
+      if (name && !name.split(sep).some((part) => UNWATCHED.has(part))) {
+        this.touched.add(join(base, name))
+      }
+    }
 
-      this.watcher.on('error', () => {})
+    const attach = (dir: string, recursive: boolean) => {
+      try {
+        const handle = watch(dir, { recursive }, (_event, name) => record(dir, name))
+        handle.on('error', () => {})
+        this.watchers.push(handle)
+      } catch {
+        // No watcher: files the server has opened are still kept current by `resync`.
+      }
+    }
+
+    attach(this.root, false)
+
+    try {
+      for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+        if (entry.isDirectory() && !UNWATCHED.has(entry.name)) {
+          attach(join(this.root, entry.name), true)
+        }
+      }
     } catch {
-      // No watcher: files the server has opened are still kept current by `resync`.
+      // Unreadable root: root non-recursive watch and `resync` still cover opened files.
     }
   }
 
@@ -286,7 +320,11 @@ class ServerSession {
   }
 
   close(): void {
-    this.watcher?.close()
+    for (const handle of this.watchers) {
+      handle.close()
+    }
+
+    this.watchers.length = 0
     this.connection.kill()
   }
 

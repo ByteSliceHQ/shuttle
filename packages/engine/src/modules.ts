@@ -55,6 +55,14 @@ export function shuttleModules(
         reviewer,
       ],
       llm,
+      // Parallel workers can trip per-minute provider token/request limits; six attempts with
+      // exponential backoff up to 30s (honoring Retry-After) rides out rate-limit windows
+      // instead of failing a long-running worker after 3 seconds.
+      llmRetry: {
+        maxAttempts: 6,
+        backoffMs: 2_000,
+        maxBackoffMs: 30_000,
+      },
     }),
     evaluator({
       definitions: [intake],
