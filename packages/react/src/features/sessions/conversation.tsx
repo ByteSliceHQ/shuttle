@@ -16,7 +16,17 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import type { ThreadNode } from '@swirls/looms/core'
 
@@ -73,6 +83,7 @@ import {
   type DelegationRow,
   type TimelineRow,
 } from './timeline'
+import { runningSummary, toolSummary, toolsDuration } from './tool-summary'
 
 type Row =
   | TimelineRow
@@ -96,12 +107,28 @@ export type OpenArtifact = (
   target?: string,
 ) => void
 
+/** The parts of the feed a row reads that stay as they are while agents work. */
+type RowFeed = Pick<
+  SessionFeed,
+  | 'routes'
+  | 'deliveries'
+  | 'classifying'
+  | 'queued'
+  | 'narratorFor'
+  | 'messageText'
+  | 'draftReviewComments'
+>
+
+/**
+ * What every row is given. Nothing here changes with a word an agent writes or a step it takes,
+ * so a row that has not changed itself is not drawn again for either. What does change that
+ * often is in `LiveTurns` and `LiveState`, read by the few rows that show it.
+ */
 interface ConversationContext {
   readonly runId: string
   /** Whether questions and proposals are shown without the means to answer them. */
   readonly readOnly: boolean
-  readonly feed: SessionFeed
-  readonly activity: SessionActivityState
+  readonly feed: RowFeed
   readonly identities: ReadonlyMap<string, AgentIdentity>
   readonly onInspect: (threadId: string, seq?: number) => void
   readonly onOpenArtifact?: OpenArtifact
@@ -114,13 +141,41 @@ interface ConversationContext {
   readonly repeats: ReadonlySet<string>
   readonly thoughtOpen: ReadonlyMap<string, boolean>
   readonly setThoughtOpen: (key: string, open: boolean) => void
-  readonly liveByToolCardId: ReadonlyMap<string, StreamingTurn>
   readonly inlineNarratorByMessageId: ReadonlyMap<
     string,
     readonly Extract<FeedItem, { kind: 'agent' }>[]
   >
-  readonly streaming: Readonly<Record<string, StreamingTurn>>
 }
+
+/** What agents are writing now. It changes with every word. */
+interface LiveTurnsValue {
+  readonly streaming: Readonly<Record<string, StreamingTurn>>
+  /** Thinking between an agent's steps, by the card of the work it belongs to. */
+  readonly byToolCard: ReadonlyMap<string, StreamingTurn>
+}
+
+const NO_TURNS: LiveTurnsValue = { streaming: {}, byToolCard: new Map() }
+const LiveTurns = createContext<LiveTurnsValue>(NO_TURNS)
+
+/** The whole feed and what each agent is doing. It changes with every step the session records. */
+interface LiveStateValue {
+  readonly feed: SessionFeed
+  readonly activity: SessionActivityState
+}
+
+const LiveState = createContext<LiveStateValue | null>(null)
+
+function useLiveState(): LiveStateValue {
+  const value = useContext(LiveState)
+
+  if (!value) {
+    throw new Error('A conversation row was drawn outside its conversation')
+  }
+
+  return value
+}
+
+const NO_ROWS: readonly Row[] = []
 
 function thoughtKey(threadId: string, turn: number): string {
   return `${threadId}:${turn}`
@@ -242,7 +297,9 @@ export function Conversation({
     return { parents: threadParents(root), threadNodes: nodes }
   }, [root])
 
-  const { rows, liveByToolCardId, inlineNarratorByMessageId } = useMemo(() => {
+  // The settled part of the timeline is worked out when the session records something, and
+  // not again for each word an agent writes after that.
+  const timeline = useMemo(() => {
     let lastUserIndex = -1
 
     for (let index = feed.items.length - 1; index >= 0; index -= 1) {
@@ -268,45 +325,6 @@ export function Conversation({
       }
     }
 
-    const attached = new Map<string, StreamingTurn>()
-    const liveRows: Row[] = []
-
-    for (const [threadId, turn] of Object.entries(streaming)) {
-      // A thread that is folded away or outside this view has no bubble of its own.
-      if (
-        feed.narrators[threadId] !== undefined ||
-        !threadSpeaks(threadId, parents, openThreadId)
-      ) {
-        continue
-      }
-
-      const hasThinking = turn.thinking.trim().length > 0
-      const hasText = turn.text.trim().length > 0
-
-      if (!hasThinking && !hasText) {
-        continue
-      }
-
-      const latest = latestThreadItem.get(threadId)
-
-      // Keep between-tool thinking inside the agent's active tool card instead of popping a temporary bubble.
-      if (!hasText && latest?.kind === 'tools') {
-        attached.set(latest.id, turn)
-        continue
-      }
-
-      liveRows.push({
-        kind: 'stream',
-        id: `stream_${threadId}`,
-        threadId,
-        turn: turn.turn,
-        text: turn.text,
-        thinking: turn.thinking,
-        thinkingStartedAt: turn.thinkingStartedAt,
-        thinkingEndedAt: turn.thinkingEndedAt,
-      })
-    }
-
     const narratorRepliesByMessageId = new Map<string, Extract<FeedItem, { kind: 'agent' }>[]>()
 
     for (const item of feed.items) {
@@ -327,20 +345,91 @@ export function Conversation({
     // A message waiting for an agent to finish its turn sits below that turn's live work.
     const waiting = (item: FeedItem) => item.kind === 'user' && item.messageId in feed.queued
 
+    const settled: readonly Row[] = projectTimeline(
+      visibleItems.filter((item) => !waiting(item)),
+      parents,
+      openThreadId,
+    )
+
+    const queued: readonly Row[] = openThreadId === undefined ? visibleItems.filter(waiting) : []
+
     return {
-      rows: [
-        ...projectTimeline(
-          visibleItems.filter((item) => !waiting(item)),
-          parents,
-          openThreadId,
-        ),
-        ...liveRows,
-        ...(openThreadId === undefined ? visibleItems.filter(waiting) : []),
-      ],
-      liveByToolCardId: attached,
+      latestThreadItem,
+      settled,
+      queued,
       inlineNarratorByMessageId: narratorRepliesByMessageId,
     }
-  }, [feed.items, feed.narrators, feed.queued, streaming, parents, openThreadId])
+  }, [feed.items, feed.queued, parents, openThreadId])
+
+  const { inlineNarratorByMessageId } = timeline
+
+  const turns = useMemo(() => {
+    const attached = new Map<string, StreamingTurn>()
+    const liveRows: Row[] = []
+
+    for (const [threadId, turn] of Object.entries(streaming)) {
+      // A thread that is folded away or outside this view has no bubble of its own.
+      if (
+        feed.narrators[threadId] !== undefined ||
+        !threadSpeaks(threadId, parents, openThreadId)
+      ) {
+        continue
+      }
+
+      const hasThinking = turn.thinking.trim().length > 0
+      const hasText = turn.text.trim().length > 0
+
+      if (!hasThinking && !hasText) {
+        continue
+      }
+
+      const latest = timeline.latestThreadItem.get(threadId)
+
+      // Keep between-tool thinking inside the agent's active tool card instead of popping a temporary bubble.
+      if (!hasText && latest?.kind === 'tools') {
+        attached.set(latest.id, turn)
+        continue
+      }
+
+      liveRows.push({
+        kind: 'stream',
+        id: `stream_${threadId}`,
+        threadId,
+        turn: turn.turn,
+        text: turn.text,
+        thinking: turn.thinking,
+        thinkingStartedAt: turn.thinkingStartedAt,
+        thinkingEndedAt: turn.thinkingEndedAt,
+      })
+    }
+
+    return {
+      rows: liveRows.length > 0 ? liveRows : NO_ROWS,
+      live: { streaming, byToolCard: attached },
+    }
+  }, [streaming, feed.narrators, parents, openThreadId, timeline.latestThreadItem])
+
+  const rows = useMemo(
+    () =>
+      turns.rows.length === 0 && timeline.queued.length === 0
+        ? timeline.settled
+        : [...timeline.settled, ...turns.rows, ...timeline.queued],
+    [timeline.settled, timeline.queued, turns.rows],
+  )
+
+  const liveState = useMemo(() => ({ feed, activity }), [feed, activity])
+
+  // The reader's own latest message. Sending one brings the conversation back to its end,
+  // however far up they had read: they will want to see it land and what comes of it.
+  const me = useTenant().user.id
+
+  const ownLatest = useMemo(
+    () =>
+      feed.items.findLast(
+        (item) => item.kind === 'user' && (item.author === undefined || item.author.id === me),
+      )?.id,
+    [feed.items, me],
+  )
 
   const repeats = useMemo(() => repeatedMessages(feed.items), [feed.items])
 
@@ -365,12 +454,29 @@ export function Conversation({
     animated.current.add(id)
   }, [])
 
+  // Each of these is the same object until the thing it holds changes, so the rows are told of
+  // a new route or a new draft and of nothing else the session records.
+  const { routes, deliveries, classifying, queued, narratorFor, messageText, draftReviewComments } =
+    feed
+
+  const rowFeed = useMemo<RowFeed>(
+    () => ({
+      routes,
+      deliveries,
+      classifying,
+      queued,
+      narratorFor,
+      messageText,
+      draftReviewComments,
+    }),
+    [routes, deliveries, classifying, queued, narratorFor, messageText, draftReviewComments],
+  )
+
   const context = useMemo<ConversationContext>(
     () => ({
       runId,
       readOnly,
-      feed,
-      activity,
+      feed: rowFeed,
       identities,
       onInspect,
       onOpenArtifact,
@@ -380,15 +486,12 @@ export function Conversation({
       repeats,
       thoughtOpen,
       setThoughtOpen,
-      liveByToolCardId,
       inlineNarratorByMessageId,
-      streaming,
     }),
     [
       runId,
       readOnly,
-      feed,
-      activity,
+      rowFeed,
       identities,
       onInspect,
       onOpenArtifact,
@@ -398,51 +501,56 @@ export function Conversation({
       repeats,
       thoughtOpen,
       setThoughtOpen,
-      liveByToolCardId,
       inlineNarratorByMessageId,
-      streaming,
     ],
   )
 
   return (
-    <FollowList
-      // A different thread is a different timeline: start it at its latest, not mid-scroll.
-      key={openThreadId ?? 'session'}
-      items={rows}
-      getKey={(row) => row.id}
-      estimateSize={72}
-      overscan={6}
-      paddingStart={16}
-      paddingEnd={28}
-      viewportClassName="conversation-fade"
-      itemClassName="px-4 sm:px-6"
-      empty={
-        openThreadId === undefined ? (
-          <EmptyState icon={<MessageSquareDashed />} title="Connecting to the session">
-            What the session says and does shows here as soon as it starts.
-          </EmptyState>
-        ) : (
-          <EmptyState icon={<MessageSquareDashed />} title="Nothing here yet">
-            This agent has not said or done anything so far.
-          </EmptyState>
-        )
-      }
-      renderItem={(row, index) => {
-        const previousThreadId = rowSpeakerThreadId(index > 0 ? rows[index - 1] : undefined)
+    <LiveState value={liveState}>
+      <LiveTurns value={turns.live}>
+        <FollowList
+          // A different thread is a different timeline: start it at its latest, not mid-scroll.
+          key={openThreadId ?? 'session'}
+          resumeKey={ownLatest}
+          items={rows}
+          getKey={(row) => row.id}
+          estimateSize={72}
+          overscan={6}
+          paddingStart={16}
+          paddingEnd={28}
+          viewportClassName="conversation-fade"
+          itemClassName="px-4 sm:px-6"
+          empty={
+            openThreadId === undefined ? (
+              <EmptyState icon={<MessageSquareDashed />} title="Connecting to the session">
+                What the session says and does shows here as soon as it starts.
+              </EmptyState>
+            ) : (
+              <EmptyState icon={<MessageSquareDashed />} title="Nothing here yet">
+                This agent has not said or done anything so far.
+              </EmptyState>
+            )
+          }
+          renderItem={(row, index) => {
+            const previousThreadId = rowSpeakerThreadId(index > 0 ? rows[index - 1] : undefined)
 
-        return (
-          <div className="message-row mx-auto w-full max-w-3xl py-1.5">
-            <RowView
-              row={row}
-              previousThreadId={previousThreadId}
-              context={context}
-              animate={('ts' in row ? row.ts >= mountedAt : true) && !animated.current.has(row.id)}
-              onSettled={onSettled}
-            />
-          </div>
-        )
-      }}
-    />
+            return (
+              <div className="message-row mx-auto w-full max-w-3xl py-1.5">
+                <RowView
+                  row={row}
+                  previousThreadId={previousThreadId}
+                  context={context}
+                  animate={
+                    ('ts' in row ? row.ts >= mountedAt : true) && !animated.current.has(row.id)
+                  }
+                  onSettled={onSettled}
+                />
+              </div>
+            )
+          }}
+        />
+      </LiveTurns>
+    </LiveState>
   )
 }
 
@@ -640,9 +748,8 @@ function InlineNarratorReplies({
 }) {
   const narratorThreadId = context.feed.narratorFor[messageId]
   const settled = context.inlineNarratorByMessageId.get(messageId) ?? []
-
-  const streamTurn =
-    narratorThreadId === undefined ? undefined : context.streaming[narratorThreadId]
+  const { streaming } = useContext(LiveTurns)
+  const streamTurn = narratorThreadId === undefined ? undefined : streaming[narratorThreadId]
 
   const hasStream =
     streamTurn !== undefined &&
@@ -742,7 +849,6 @@ function PendingRouteChip({
   classifying,
   forcedKind,
   identities,
-  context,
   onInspect,
 }: {
   runId: string
@@ -751,18 +857,11 @@ function PendingRouteChip({
   classifying: boolean
   forcedKind?: InterjectionKind
   identities: ReadonlyMap<string, AgentIdentity>
-  context: ConversationContext
   onInspect: (threadId: string, seq?: number) => void
 }) {
   const now = useNow(1_000)
-
-  const waitFallback = deriveRouteWaitFallback({
-    messageTs,
-    hasRoute: false,
-    now,
-    activity: context.activity,
-    feed: context.feed,
-  })
+  const { activity, feed } = useLiveState()
+  const waitFallback = deriveRouteWaitFallback({ messageTs, hasRoute: false, now, activity, feed })
 
   const provisionalKind = forcedKind ?? classifyHeuristic(text)
   const style = routeStyles[provisionalKind]
@@ -850,7 +949,6 @@ function RouteChip({
         classifying={classifying}
         forcedKind={forcedKind}
         identities={identities}
-        context={context}
         onInspect={onInspect}
       />
     )
@@ -1362,7 +1460,7 @@ function ToolActivity({
   className?: string
 }) {
   const identity = context.identities.get(item.threadId)
-  const liveTurn = context.liveByToolCardId.get(item.id)
+  const liveTurn = useContext(LiveTurns).byToolCard.get(item.id)
   const liveThinking = liveTurn?.thinking.trim() ?? ''
   const hasThoughts = item.thoughts.length > 0
   const showThoughtHeader = hasThoughts || liveThinking.length > 0
@@ -1379,10 +1477,14 @@ function ToolActivity({
   // A burst shows as its one-line summary until the reader opens it.
   const [open, setOpen] = useState(false)
 
-  const summary =
-    running > 0
-      ? `running ${lastRunningCall?.name ?? 'tool'}…`
-      : `used ${item.calls.length} tool${item.calls.length === 1 ? '' : 's'}`
+  // What the burst did, and how long it took, are worked out when a call changes and not again
+  // for each word of thinking shown above the card.
+  const done = useMemo(
+    () => ({ summary: toolSummary(item.calls), durationMs: toolsDuration(item.calls) }),
+    [item.calls],
+  )
+
+  const summary = running > 0 ? runningSummary(lastRunningCall) : done.summary
 
   const collapsedDetail = !open && lastRunningCall ? toolArgsPreview(lastRunningCall) : ''
 
@@ -1473,6 +1575,11 @@ function ToolActivity({
             </span>
           ) : null}
           <span className="text-muted-foreground min-w-0 truncate">{summary}</span>
+          {running === 0 && done.durationMs !== undefined && done.durationMs >= 1_000 ? (
+            <span className="text-muted-foreground/60 shrink-0 whitespace-nowrap tabular-nums">
+              {formatSeconds(done.durationMs)}
+            </span>
+          ) : null}
           {collapsedDetail !== '' ? (
             <span className="text-muted-foreground/60 min-w-0 truncate font-mono text-[11px]">
               {collapsedDetail}
@@ -1539,7 +1646,8 @@ function DelegationCard({
 }) {
   const identity = context.identities.get(row.threadId)
   const node = context.threadNodes.get(row.threadId)
-  const tone = node ? resolveThreadActivityTone(context.activity, node) : 'idle'
+  const { activity } = useLiveState()
+  const tone = node ? resolveThreadActivityTone(activity, node) : 'idle'
   const label = identity?.label ?? 'Agent'
 
   const facts = [
@@ -1592,6 +1700,33 @@ function DelegationCard({
   )
 }
 
+/** A proposal to publish reads the whole feed, to know whether it is the session's latest. */
+function PublishCard({
+  item,
+  context,
+  className,
+}: {
+  item: Extract<FeedItem, { kind: 'question' }>
+  context: ConversationContext
+  className?: string
+}) {
+  const { feed } = useLiveState()
+
+  return (
+    <PullPublishCard
+      item={item}
+      context={{
+        runId: context.runId,
+        readOnly: context.readOnly,
+        identities: context.identities,
+        onInspect: context.onInspect,
+        feed,
+      }}
+      className={className}
+    />
+  )
+}
+
 function QuestionCard({
   item,
   context,
@@ -1602,7 +1737,7 @@ function QuestionCard({
   className?: string
 }) {
   if (item.approvalId.startsWith('pr_publish_')) {
-    return <PullPublishCard item={item} context={context} className={className} />
+    return <PublishCard item={item} context={context} className={className} />
   }
 
   if (item.approvalId.startsWith('pr_review_')) {

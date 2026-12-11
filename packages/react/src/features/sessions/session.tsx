@@ -133,17 +133,77 @@ export interface SessionValue {
   }
 }
 
-const SessionContext = createContext<SessionValue | null>(null)
+/** What changes with every word an agent writes: the turns being written, and the raw log. */
+type LiveSession = Pick<SessionValue, 'streaming' | 'events' | 'eventCounts'>
 
-/** The session the nearest `<Shuttle.Session>` is following. */
+/**
+ * The session without what changes with every word an agent writes. It changes when the
+ * session records something, a pane opens or an agent's timeline does, which is a few times a
+ * second at most.
+ */
+export type SteadySession = Omit<SessionValue, keyof LiveSession>
+
+const SteadyContext = createContext<SteadySession | null>(null)
+const LiveContext = createContext<LiveSession | null>(null)
+
+const OUTSIDE = 'Session parts must be used inside <Shuttle.Session>'
+
+/**
+ * The session the nearest `<Shuttle.Session>` is following, whole. A part that reads it draws
+ * again with every word an agent writes; one that needs neither the turns being written nor the
+ * raw log reads `useSteadySession()` and does not.
+ */
 export function useSession(): SessionValue {
-  const value = useContext(SessionContext)
+  const steady = useContext(SteadyContext)
+  const live = useContext(LiveContext)
+  const value = useMemo(() => (steady && live ? { ...steady, ...live } : null), [steady, live])
 
   if (!value) {
-    throw new Error('Session parts must be used inside <Shuttle.Session>')
+    throw new Error(OUTSIDE)
   }
 
   return value
+}
+
+/**
+ * The session without the turns agents are writing and without its raw log, for a part that
+ * shows neither: a header, a status, a message box. It draws again when the session records
+ * something, not with every word.
+ */
+export function useSteadySession(): SteadySession {
+  const value = useContext(SteadyContext)
+
+  if (!value) {
+    throw new Error(OUTSIDE)
+  }
+
+  return value
+}
+
+/** The turns agents are writing right now, by thread. */
+export function useStreamingTurns(): Readonly<Record<string, StreamingTurn>> {
+  const value = useContext(LiveContext)
+
+  if (!value) {
+    throw new Error(OUTSIDE)
+  }
+
+  return value.streaming
+}
+
+/**
+ * Follows what changes with every word, apart from the rest of the session, so that the parts
+ * that do not show it are not drawn again for it.
+ */
+function SessionLive({ runId, children }: { runId: string; children: ReactNode }) {
+  const store = useRunStore(runId)
+  const streaming = useLiveFold(store, streamingTurns)
+  const events = useRunEvents(store)
+  const eventCounts = useEventCounts(store)
+
+  const live = useMemo(() => ({ streaming, events, eventCounts }), [streaming, events, eventCounts])
+
+  return <LiveContext value={live}>{children}</LiveContext>
 }
 
 export interface SessionProps {
@@ -208,8 +268,6 @@ function SessionRoot({
   const store = useRunStore(runId)
   const summary = useRunSummary(store)
   const tree = useThreadTree(store)
-  const events = useRunEvents(store)
-  const eventCounts = useEventCounts(store)
   const durableFeed = useProjection(store, sessionFeed)
   const liveVendorSteps = useLiveFold(store, vendorLiveFeed)
 
@@ -219,7 +277,6 @@ function SessionRoot({
   )
 
   const activity = useProjection(store, sessionActivity)
-  const streaming = useLiveFold(store, streamingTurns)
   const reportLiveSession = useReportLiveSession()
 
   const [selectedThreadId, setSelectedThreadId] = useState<string | undefined>()
@@ -428,7 +485,7 @@ function SessionRoot({
     setEventsOpen(true)
   }
 
-  const value: SessionValue = {
+  const value: SteadySession = {
     runId,
     title,
     goal,
@@ -437,9 +494,6 @@ function SessionRoot({
     folder,
     feed,
     activity,
-    streaming,
-    events,
-    eventCounts,
     root: tree.root,
     identities,
     labelFor,
@@ -470,5 +524,9 @@ function SessionRoot({
     },
   }
 
-  return <SessionContext value={value}>{children}</SessionContext>
+  return (
+    <SteadyContext value={value}>
+      <SessionLive runId={runId}>{children}</SessionLive>
+    </SteadyContext>
+  )
 }

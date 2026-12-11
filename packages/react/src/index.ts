@@ -60,3 +60,13 @@ export {
   type WorkspaceTree,
 } from './features/workspace/workspace'
 export { useWorkspace } from './features/workspace/workspace-context'
+export { sessionReplayAnswers } from './replay/answers'
+export {
+  createSessionReplay,
+  readReplay,
+  type ReplayEvent,
+  type ReplayMessage,
+  type ReplayRequest,
+  type SessionReplay,
+  type SessionReplayOptions,
+} from './replay/session-replay'

@@ -54,6 +54,13 @@ export {
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
 export type { ComposerMessage } from '../features/sessions/composer'
-export { useSession, type SessionProps, type SessionValue } from '../features/sessions/session'
+export {
+  useSession,
+  useSteadySession,
+  useStreamingTurns,
+  type SessionProps,
+  type SessionValue,
+  type SteadySession,
+} from '../features/sessions/session'
 export type { SessionActivity } from '../features/sessions/session-activity'
 export type { SessionLayoutProps } from '../features/sessions/session-layout'

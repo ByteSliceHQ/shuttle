@@ -20,11 +20,15 @@ import {
 } from './artifact-types'
 import { invalidateWorktree } from './sandbox'
 import { TabStrip } from './tab-strip'
+import { touchesWorktree } from './worktree-revision'
+
+const NO_EVENTS: readonly SessionEvent[] = []
 
 export function ArtifactPane({
   runId,
   folderId,
-  events,
+  events = NO_EVENTS,
+  revision,
   media,
   identities,
   controller,
@@ -33,7 +37,13 @@ export function ArtifactPane({
 }: {
   runId: string
   folderId?: string
-  events: readonly SessionEvent[]
+  /** The session's events, read for the steps that may have changed its files. */
+  events?: readonly SessionEvent[]
+  /**
+   * A number that goes up whenever the session's files may have changed, in place of `events`
+   * for a page that follows the session's log itself. See `worktreeRevision`.
+   */
+  revision?: number
   /** The session's files: what people attached and what agents shared. */
   media: readonly SessionMedia[]
   identities: ReadonlyMap<string, AgentIdentity>
@@ -56,12 +66,8 @@ export function ArtifactPane({
 
   // Tools are how agents change files, so each tool event in the session's stream marks what
   // the tabs have read from the worktree as out of date. The tabs showing it read it again.
-  const toolEvents = useMemo(
-    () =>
-      events.filter((event) => event.type.startsWith('agent.tool') || event.type.includes('tool'))
-        .length,
-    [events],
-  )
+  const counted = useMemo(() => events.filter(touchesWorktree).length, [events])
+  const toolEvents = revision ?? counted
 
   const queryClient = useQueryClient()
 

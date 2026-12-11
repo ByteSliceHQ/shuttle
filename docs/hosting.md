@@ -270,6 +270,17 @@ const host = createShuttleHost({
   `needs_input`, `idle` or `error` once the session's log has been read, and again whenever it
   changes, so the page around the session can say where it stands without a part of its own to
   read it.
+- **What the message box does by itself.** It keeps what is being written for each session in
+  this browser (`shuttle.composer-drafts` in local storage), so it is there after leaving the
+  page and coming back. Up in an empty box brings back the last message the reader sent, and Up
+  again the one before. While an agent is in the middle of a turn it shows a stop button beside
+  Send; `stop={false}` on `Shuttle.Composer` leaves that out for a page that stops the session
+  some other way.
+- **A part of your own that does not draw with every word.** `useSession()` gives the whole
+  session, and a part that reads it draws again with every word an agent writes. A part that
+  shows neither the turns being written nor the raw log (a status, a title, a toolbar) reads
+  `useSteadySession()`, which changes only when the session records something. The turns being
+  written are `useStreamingTurns()`.
 - **Who is signed in.** `identity.tenant` names the person, their organization and the
   organization's runs. A host that serves `GET /me` reads it from there. One that serves sessions
   only builds it with `sessionTenant` from `@swirls/shuttle/api`, which knows how Shuttle names
@@ -278,6 +289,45 @@ const host = createShuttleHost({
   `SHUTTLE_WORKSPACE_RUN_ID` or `SHUTTLE_PLAYBOOK_RUN_ID`.
 - **No pull request inbox.** A host that keeps none gives `identity.tenant.runs.pulls` as `null`,
   and the parts that read it show nothing from it. `sessionTenant` does.
+
+### Looking at a session without a backend
+
+`createSessionReplay` is a backend that plays a recorded session, for working on a page that
+shows one: its layout, a part of your own, how it looks while an agent is writing. It gives the
+host a `fetch` and the run store's options, and nothing else about the page changes.
+
+```tsx
+import {
+  createSessionReplay,
+  createShuttleHost,
+  readReplay,
+  sessionReplayAnswers,
+} from '@swirls/shuttle/react'
+
+import recorded from './recording.json?raw'
+
+const replay = createSessionReplay({
+  runId: 'o-acme-replay',
+  events: readReplay(recorded),
+  from: 'start', // or 'end' for a finished session, or milliseconds into it
+  speed: 2,
+  answer: sessionReplayAnswers,
+})
+
+const host = createShuttleHost({ fetch: replay.fetch, runStore: replay.runStore })
+```
+
+A recording is a list of `{ at, type, payload, threadId, ephemeral }`, `at` being milliseconds
+from the session's start. The replay serves the session's log and its live stream from it, takes
+a message from the message box (`onSay` says what the session records in answer), and ends an
+agent's part of the recording when it is stopped. `answer` answers everything else the parts
+ask for; `sessionReplayAnswers` has an answer for each thing a session's own parts ask, and a
+request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
+and `replay.finish()` plays the rest at once.
+
+`examples/custom-ade` plays one (`?replay=start`), and
+`packages/engine/scripts/record-session.ts` is how its recording was made: the session module
+run in memory with a scripted agent, so the log is the engine's own.
 
 ## Host ports
 

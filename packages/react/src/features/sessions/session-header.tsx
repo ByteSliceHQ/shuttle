@@ -34,7 +34,7 @@ import {
   type PullInboxState,
 } from '../pulls/pulls'
 import { OpenPullRequestButton } from './open-pull-request'
-import { useSession } from './session'
+import { useSteadySession } from './session'
 import type { PublishedPull } from './session-feed'
 import {
   EVENTS_SHORTCUT,
@@ -173,7 +173,7 @@ export function SessionHeader({
     openThread,
     leaveThread,
     panes,
-  } = useSession()
+  } = useSteadySession()
 
   const [copied, setCopied] = useState(false)
   const pullsStore = useRunStore(usePullsRunId())

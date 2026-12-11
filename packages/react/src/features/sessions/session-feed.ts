@@ -54,6 +54,8 @@ export interface ToolCallItem {
   readonly seq: number
   readonly status: 'running' | 'ok' | 'error'
   readonly startedAt?: number
+  /** When its result came back. */
+  readonly finishedAt?: number
   readonly result?: JsonValue
   readonly error?: string
 }
@@ -662,6 +664,7 @@ function onToolResult(feed: SessionFeed, event: SessionEvent): SessionFeed {
       ? {
           ...call,
           status: hasText(error) ? 'error' : 'ok',
+          finishedAt: event.ts,
           result: payload.result ?? null,
           error,
         }

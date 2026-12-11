@@ -5,9 +5,12 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
+  type TouchEvent,
   type UIEvent,
+  type WheelEvent,
 } from 'react'
 
 import { cn } from '../lib/cn'
@@ -19,7 +22,8 @@ const FOLLOW_SETTLE_MS = 50
 
 /**
  * A virtualized list that stays pinned to its newest item while following, stops following
- * when the reader scrolls up, and resumes when they return to the bottom.
+ * when the reader scrolls up, and resumes when they return to the bottom. While it is not
+ * following it says how many items have arrived since.
  */
 export function FollowList<T>({
   items,
@@ -29,6 +33,7 @@ export function FollowList<T>({
   overscan = 8,
   follow: controlledFollow,
   onFollowChange,
+  resumeKey,
   paddingStart = 4,
   paddingEnd = 4,
   className,
@@ -43,6 +48,11 @@ export function FollowList<T>({
   overscan?: number
   follow?: boolean
   onFollowChange?: (follow: boolean) => void
+  /**
+   * Following starts again whenever this changes, wherever the reader has scrolled to. For
+   * something the reader did that they will want to see land, such as sending a message.
+   */
+  resumeKey?: string | number
   paddingStart?: number
   paddingEnd?: number
   className?: string
@@ -56,6 +66,9 @@ export function FollowList<T>({
   const followLock = useRef(false)
   const lastScrollTop = useRef(0)
   const lastInputAt = useRef(Number.NEGATIVE_INFINITY)
+  /** When the reader last asked to go up: a wheel, a key or a finger moving that way. */
+  const lastUpAt = useRef(Number.NEGATIVE_INFINITY)
+  const lastTouchY = useRef<number | undefined>(undefined)
 
   const setFollow = useCallback(
     (next: boolean) => {
@@ -64,6 +77,24 @@ export function FollowList<T>({
     },
     [onFollowChange],
   )
+
+  const resumedFor = useRef(resumeKey)
+
+  useEffect(() => {
+    if (resumedFor.current !== resumeKey) {
+      resumedFor.current = resumeKey
+      setFollow(true)
+    }
+  }, [resumeKey, setFollow])
+
+  // How many items there were when the reader stopped following, to say how many came since.
+  const [left, setLeft] = useState({ follow, count: items.length })
+
+  if (left.follow !== follow) {
+    setLeft({ follow, count: items.length })
+  }
+
+  const arrived = follow ? 0 : Math.max(0, items.length - left.count)
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -122,6 +153,39 @@ export function FollowList<T>({
     lastInputAt.current = event.timeStamp
   }, [])
 
+  const noteWheel = useCallback((event: WheelEvent) => {
+    lastInputAt.current = event.timeStamp
+
+    if (event.deltaY < 0) {
+      lastUpAt.current = event.timeStamp
+    }
+  }, [])
+
+  const noteKey = useCallback((event: KeyboardEvent) => {
+    lastInputAt.current = event.timeStamp
+
+    if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') {
+      lastUpAt.current = event.timeStamp
+    }
+  }, [])
+
+  const noteTouchStart = useCallback((event: TouchEvent) => {
+    lastTouchY.current = event.touches[0]?.clientY
+  }, [])
+
+  const noteTouchMove = useCallback((event: TouchEvent) => {
+    const y = event.touches[0]?.clientY
+    const from = lastTouchY.current
+
+    lastInputAt.current = event.timeStamp
+    lastTouchY.current = y
+
+    // A finger moving down the screen pulls the list towards its start.
+    if (y !== undefined && from !== undefined && y > from) {
+      lastUpAt.current = event.timeStamp
+    }
+  }, [])
+
   const onScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
       const el = parentRef.current
@@ -135,11 +199,21 @@ export function FollowList<T>({
       const fromReader = event.timeStamp - lastInputAt.current < USER_INPUT_WINDOW
       lastScrollTop.current = el.scrollTop
 
-      if (followLock.current) {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD
+      const readerWentUp = movedUp && event.timeStamp - lastUpAt.current < USER_INPUT_WINDOW
+
+      // The reader going up always wins, even in the middle of following: while an agent writes,
+      // the list is being moved to its end many times a second, and a reader who scrolls up
+      // then would otherwise be pulled straight back.
+      if (follow && readerWentUp && !atBottom) {
+        setFollow(false)
+
         return
       }
 
-      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD
+      if (followLock.current) {
+        return
+      }
 
       if (follow && !atBottom && movedUp && fromReader) {
         setFollow(false)
@@ -156,10 +230,11 @@ export function FollowList<T>({
         viewportRef={parentRef}
         className={cn('size-full', viewportClassName)}
         onViewportScroll={onScroll}
-        onWheel={noteInput}
-        onTouchMove={noteInput}
+        onWheel={noteWheel}
+        onTouchStart={noteTouchStart}
+        onTouchMove={noteTouchMove}
         onPointerDown={noteInput}
-        onKeyDown={noteInput}
+        onKeyDown={noteKey}
       >
         {items.length === 0 && empty !== undefined ? (
           empty
@@ -195,6 +270,9 @@ export function FollowList<T>({
         >
           <ArrowDown className="size-3" />
           Jump to latest
+          {arrived > 0 ? (
+            <span className="text-muted-foreground tabular-nums">{arrived} new</span>
+          ) : null}
         </button>
       ) : null}
     </div>
