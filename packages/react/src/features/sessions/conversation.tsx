@@ -419,7 +419,7 @@ export function Conversation({
       empty={
         openThreadId === undefined ? (
           <EmptyState icon={<MessageSquareDashed />} title="Connecting to the session">
-            Events stream in from the Durable Object as soon as the run starts.
+            What the session says and does shows here as soon as it starts.
           </EmptyState>
         ) : (
           <EmptyState icon={<MessageSquareDashed />} title="Nothing here yet">

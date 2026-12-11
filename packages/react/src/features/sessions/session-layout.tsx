@@ -1,4 +1,5 @@
 import { PanelBottom, PanelRight, Users } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import type { Command } from '../../components/command-palette'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../components/ui/resizable'
@@ -14,6 +15,7 @@ import {
   shortcutLabel,
   useCollapsiblePanel,
   usePaneShortcuts,
+  type PaneShortcut,
 } from './session-panes'
 import {
   SessionAgents,
@@ -32,16 +34,47 @@ const PANE_BREAKPOINTS = [640, 980] as const
 
 type PaneLayout = 'one' | 'two' | 'three'
 
+export interface SessionLayoutProps {
+  /**
+   * What stands in the message box's place, such as `<Shuttle.Composer send={…} />` or a notice
+   * that the session takes no messages now. Left out, Shuttle's own message box.
+   */
+  readonly composer?: ReactNode
+  /** Whether the arrangement has an agents pane. Left out, it does where there is room. */
+  readonly agents?: boolean
+  /** Whether the arrangement has event history. Left out, it does. */
+  readonly events?: boolean
+  /**
+   * Whether the header names the session. A page that names it in a header of its own says
+   * `false`, and the header keeps its controls and the way back out of an agent's timeline.
+   */
+  readonly title?: boolean
+  /**
+   * Whether the panes and the command palette answer to their keys from anywhere on the page.
+   * A page with shortcuts of its own on the same keys says `false`; everything stays reachable
+   * from the header.
+   */
+  readonly shortcuts?: boolean
+}
+
 /**
  * Shuttle's own arrangement of a session: agents, the conversation with its header and message
  * box, and artifacts side by side, with event history in a drawer underneath. Panes dock where
  * there is room and can be dragged, shown and hidden. It is one way to put the parts together;
  * a host that wants another puts them together itself inside `<Shuttle.Session>`.
  */
-export function SessionLayout() {
+export function SessionLayout({
+  composer,
+  agents: hasAgents = true,
+  events: hasEvents = true,
+  title = true,
+  shortcuts = true,
+}: SessionLayoutProps = {}) {
   const { panes } = useSession()
   const [layoutRef, paneCount] = useWidthBucket(PANE_BREAKPOINTS)
-  const layout: PaneLayout = paneCount >= 2 ? 'three' : paneCount === 1 ? 'two' : 'one'
+
+  // Without an agents pane the widest arrangement is the conversation beside its artifacts.
+  const layout: PaneLayout = paneCount >= 2 && hasAgents ? 'three' : paneCount >= 1 ? 'two' : 'one'
 
   // In the one-pane layout the artifacts pane opens over the conversation.
   const artifactsOpen = layout === 'one' ? panes.artifactsOverlay : panes.artifacts
@@ -54,6 +87,10 @@ export function SessionLayout() {
     }
   }
 
+  // How a command's keys read in the palette, where the arrangement answers to keys at all.
+  const keys = (shortcut: Pick<PaneShortcut, 'key' | 'shift'>) =>
+    shortcuts ? shortcutLabel(shortcut) : undefined
+
   const commands: Command[] = [
     ...(layout === 'three'
       ? [
@@ -61,7 +98,7 @@ export function SessionLayout() {
             id: 'agents',
             label: panes.agents ? 'Hide agents' : 'Show agents',
             icon: <Users />,
-            shortcut: shortcutLabel(AGENTS_SHORTCUT),
+            shortcut: keys(AGENTS_SHORTCUT),
             keywords: 'threads tree conductor worker',
             run: () => panes.setAgents(!panes.agents),
           },
@@ -71,18 +108,22 @@ export function SessionLayout() {
       id: 'artifacts',
       label: artifactsOpen ? 'Hide artifacts' : 'Show artifacts',
       icon: <PanelRight />,
-      shortcut: shortcutLabel(ARTIFACTS_SHORTCUT),
+      shortcut: keys(ARTIFACTS_SHORTCUT),
       keywords: 'panel tabs side',
       run: toggleArtifacts,
     },
-    {
-      id: 'events',
-      label: panes.events ? 'Hide event history' : 'Show event history',
-      icon: <PanelBottom />,
-      shortcut: shortcutLabel(EVENTS_SHORTCUT),
-      keywords: 'debug log inspect',
-      run: () => panes.setEvents(!panes.events),
-    },
+    ...(hasEvents
+      ? [
+          {
+            id: 'events',
+            label: panes.events ? 'Hide event history' : 'Show event history',
+            icon: <PanelBottom />,
+            shortcut: keys(EVENTS_SHORTCUT),
+            keywords: 'debug log inspect',
+            run: () => panes.setEvents(!panes.events),
+          },
+        ]
+      : []),
   ]
 
   const agentsPanel = useCollapsiblePanel({
@@ -103,12 +144,16 @@ export function SessionLayout() {
     preferredSize: '38',
   })
 
-  usePaneShortcuts([
-    { ...AGENTS_SHORTCUT, run: () => panes.setAgents(!panes.agents) },
-    { ...ARTIFACTS_SHORTCUT, run: toggleArtifacts },
-    { ...EVENTS_SHORTCUT, run: () => panes.setEvents(!panes.events) },
-    { ...PALETTE_SHORTCUT, run: () => panes.setPalette(!panes.palette) },
-  ])
+  usePaneShortcuts(
+    shortcuts
+      ? [
+          ...(hasAgents ? [{ ...AGENTS_SHORTCUT, run: () => panes.setAgents(!panes.agents) }] : []),
+          { ...ARTIFACTS_SHORTCUT, run: toggleArtifacts },
+          ...(hasEvents ? [{ ...EVENTS_SHORTCUT, run: () => panes.setEvents(!panes.events) }] : []),
+          { ...PALETTE_SHORTCUT, run: () => panes.setPalette(!panes.palette) },
+        ]
+      : [],
+  )
 
   return (
     <div ref={layoutRef} className="flex h-full min-h-0 flex-col">
@@ -138,12 +183,15 @@ export function SessionLayout() {
             <ResizablePanel id="conversation" minSize={layout === 'one' ? 0 : 320}>
               <main className="flex h-full min-h-0 flex-col">
                 <SessionHeader
+                  title={title}
+                  events={hasEvents}
+                  shortcuts={shortcuts}
                   onShowAgents={layout === 'three' ? () => panes.setAgents(true) : undefined}
                   leading={
                     layout === 'three' && !panes.agents ? (
                       <PaneToggle
                         label="Agents"
-                        shortcut={AGENTS_SHORTCUT}
+                        shortcut={shortcuts ? AGENTS_SHORTCUT : undefined}
                         open={panes.agents}
                         onToggle={() => panes.setAgents(true)}
                         align="start"
@@ -155,7 +203,7 @@ export function SessionLayout() {
                   trailing={
                     <PaneToggle
                       label="Artifacts"
-                      shortcut={ARTIFACTS_SHORTCUT}
+                      shortcut={shortcuts ? ARTIFACTS_SHORTCUT : undefined}
                       open={artifactsOpen}
                       onToggle={toggleArtifacts}
                     >
@@ -166,7 +214,7 @@ export function SessionLayout() {
                 {/* Artifacts open over this area in the one-pane layout, under the title bar. */}
                 <div className="relative flex min-h-0 flex-1 flex-col">
                   <SessionConversation />
-                  <SessionComposer />
+                  {composer === undefined ? <SessionComposer /> : composer}
                   {layout === 'one' && panes.artifactsOverlay ? (
                     <aside className="bg-background absolute inset-0 z-20 min-h-0">
                       <SessionArtifacts />
@@ -195,30 +243,34 @@ export function SessionLayout() {
             )}
           </ResizablePanelGroup>
         </ResizablePanel>
-        <ResizableHandle
-          className={cn(
-            'h-px w-full after:inset-x-0 after:inset-y-auto after:top-1/2 after:left-0 after:h-2 after:w-full after:translate-x-0 after:-translate-y-1/2',
-            !panes.events && 'hidden',
-          )}
-        />
-        <ResizablePanel
-          id="events"
-          panelRef={eventsPanel.panelRef}
-          onResize={eventsPanel.onResize}
-          defaultSize={eventsPanel.defaultSize}
-          collapsible
-          collapsedSize={0}
-          minSize={180}
-          maxSize="80"
-        >
-          <section
-            inert={!panes.events}
-            aria-label="Event history"
-            className="bg-sidebar h-full min-h-0"
-          >
-            <SessionEvents onClose={() => panes.setEvents(false)} />
-          </section>
-        </ResizablePanel>
+        {hasEvents ? (
+          <>
+            <ResizableHandle
+              className={cn(
+                'h-px w-full after:inset-x-0 after:inset-y-auto after:top-1/2 after:left-0 after:h-2 after:w-full after:translate-x-0 after:-translate-y-1/2',
+                !panes.events && 'hidden',
+              )}
+            />
+            <ResizablePanel
+              id="events"
+              panelRef={eventsPanel.panelRef}
+              onResize={eventsPanel.onResize}
+              defaultSize={eventsPanel.defaultSize}
+              collapsible
+              collapsedSize={0}
+              minSize={180}
+              maxSize="80"
+            >
+              <section
+                inert={!panes.events}
+                aria-label="Event history"
+                className="bg-sidebar h-full min-h-0"
+              >
+                <SessionEvents onClose={() => panes.setEvents(false)} />
+              </section>
+            </ResizablePanel>
+          </>
+        ) : null}
       </ResizablePanelGroup>
     </div>
   )

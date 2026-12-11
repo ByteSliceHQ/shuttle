@@ -222,6 +222,11 @@ const host = createShuttleHost({
   a run's log, an upload) and added to it. When the backend is on another origin the parts also ask the browser
   to send its cookie. An image, a download and a terminal are addresses the browser opens by
   itself: they carry no header, so they need the cookie.
+- **A terminal without a cookie.** A host that signs requests with a ticket and keeps no cookie
+  gives `socketParams`, which is asked each time a socket's address is made and added to its
+  query: `socketParams: () => ({ ticket: token() })`. The backend reads it where it reads the
+  header. An address is logged along the way, so the ticket must be short-lived and good for
+  nothing else.
 - **A live log across origins.** A run's live log is a WebSocket, which carries no header. When
   the backend is on another origin the parts ask it for a read grant for each run
   (`POST /runs/:id/grant`), open the log with it, and renew it before it runs out. The backend
@@ -234,6 +239,37 @@ const host = createShuttleHost({
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered.
+- **Inside a page of the host's own.** `Shuttle.SessionLayout` is Shuttle's arrangement of the
+  parts: the panes dock where there is room, are dragged, shown and hidden, and the command
+  palette finds the rest. A host takes it and says what differs, in place of putting the parts
+  together by hand:
+
+  ```tsx
+  <Shuttle.Session id={runId} onActivity={setActivity}>
+    <Shuttle.SessionLayout
+      agents={false}
+      events={false}
+      title={false}
+      shortcuts={false}
+      composer={<Shuttle.Composer send={carryOn} disabled={false} />}
+    />
+  </Shuttle.Session>
+  ```
+
+  `agents` and `events` leave those panes out. `title={false}` is for a page that names the
+  session in a header of its own. `shortcuts={false}` is for a page whose own keys are the same
+  ones (⌘K, ⌘J); everything stays reachable from the header. `composer` is what stands in the
+  message box's place.
+
+- **Messages that go through the host.** `send` on `Shuttle.Composer` sends a message in place of
+  the session's own route, for a host whose messages reach the session through something of its
+  own. The box, its files and its `@` picks stay as they are, and a message `send` rejects is
+  handed back to the box with the reason. `disabled={false}` keeps the box open on a session
+  whose run has ended, when `send` is what carries it on.
+- **What the session is doing.** `onActivity` on `Shuttle.Session` is told `working`,
+  `needs_input`, `idle` or `error` once the session's log has been read, and again whenever it
+  changes, so the page around the session can say where it stands without a part of its own to
+  read it.
 - **Who is signed in.** `identity.tenant` names the person, their organization and the
   organization's runs. A host that serves `GET /me` reads it from there. One that serves sessions
   only builds it with `sessionTenant` from `@swirls/shuttle/api`, which knows how Shuttle names

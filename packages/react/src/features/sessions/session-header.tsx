@@ -56,7 +56,8 @@ export function PaneToggle({
   children,
 }: {
   label: string
-  shortcut: Pick<PaneShortcut, 'key' | 'shift'>
+  /** The keys that do the same, shown beside what the button does. Left out, none are. */
+  shortcut?: Pick<PaneShortcut, 'key' | 'shift'>
   open: boolean
   onToggle: () => void
   align?: 'start' | 'end'
@@ -79,7 +80,7 @@ export function PaneToggle({
       <TooltipContent side="bottom" align={align}>
         <span className="inline-flex items-center gap-1.5">
           {open ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-          <Kbd>{shortcutLabel(shortcut)}</Kbd>
+          {shortcut ? <Kbd>{shortcutLabel(shortcut)}</Kbd> : null}
         </span>
       </TooltipContent>
     </Tooltip>
@@ -139,7 +140,19 @@ export function SessionHeader({
   leading,
   trailing,
   onShowAgents,
+  title: namesSession = true,
+  events: hasEvents = true,
+  shortcuts = true,
 }: {
+  /**
+   * Whether the header names the session. A page that names it in a header of its own says
+   * `false`; inside an agent's timeline the way back out still shows.
+   */
+  title?: boolean
+  /** Whether the menu offers event history. An arrangement without that pane says `false`. */
+  events?: boolean
+  /** Whether the menu shows the keys for what it offers. Where they are off, `false`. */
+  shortcuts?: boolean
   /** Sits before the title, such as the control that brings back a closed agents pane. */
   leading?: ReactNode
   /** Sits at the far end, such as the control that shows or hides the artifacts pane. */
@@ -199,9 +212,11 @@ export function SessionHeader({
             </>
           ) : null}
           {viewPath.length === 0 ? (
-            <h1 className="min-w-0 truncate text-[13px] font-medium" dir="auto" title={title}>
-              {title}
-            </h1>
+            namesSession ? (
+              <h1 className="min-w-0 truncate text-[13px] font-medium" dir="auto" title={title}>
+                {title}
+              </h1>
+            ) : null
           ) : (
             <ThreadBreadcrumb
               title={title}
@@ -257,13 +272,15 @@ export function SessionHeader({
             <DropdownMenuItem onSelect={() => panes.setPalette(true)}>
               <Search />
               Commands
-              <Kbd className="ml-auto">{shortcutLabel(PALETTE_SHORTCUT)}</Kbd>
+              {shortcuts ? <Kbd className="ml-auto">{shortcutLabel(PALETTE_SHORTCUT)}</Kbd> : null}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => panes.setEvents(!panes.events)}>
-              <PanelBottom />
-              {panes.events ? 'Hide event history' : 'Show event history'}
-              <Kbd className="ml-auto">{shortcutLabel(EVENTS_SHORTCUT)}</Kbd>
-            </DropdownMenuItem>
+            {hasEvents ? (
+              <DropdownMenuItem onSelect={() => panes.setEvents(!panes.events)}>
+                <PanelBottom />
+                {panes.events ? 'Hide event history' : 'Show event history'}
+                {shortcuts ? <Kbd className="ml-auto">{shortcutLabel(EVENTS_SHORTCUT)}</Kbd> : null}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem
               onSelect={(event) => {
                 // Stay open long enough to show that it copied.

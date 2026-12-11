@@ -40,7 +40,11 @@ import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
 import { agentIdentities, withVendorAgents, type AgentIdentity } from './agents'
 import { rememberSession } from './recent-sessions'
-import { sessionActivity, type SessionActivityState } from './session-activity'
+import {
+  sessionActivity,
+  type SessionActivity,
+  type SessionActivityState,
+} from './session-activity'
 import {
   sessionFeed,
   streamingTurns,
@@ -162,6 +166,13 @@ export interface SessionProps {
    * something else, is driving.
    */
   readonly readOnly?: boolean
+  /**
+   * Told what the session is doing once its log has been read, and again whenever that changes:
+   * working, waiting on an answer, idle, or failed. For a page that shows the session inside
+   * something of its own and says there where it stands. It need not be the same function from
+   * one render to the next.
+   */
+  readonly onActivity?: (activity: SessionActivity) => void
   readonly children: ReactNode
 }
 
@@ -181,6 +192,7 @@ function SessionRoot({
   focusThread,
   artifactTypes: givenArtifactTypes = defaultArtifactTypes,
   readOnly = false,
+  onActivity,
   children,
 }: SessionProps) {
   const host = useShuttleHost()
@@ -377,6 +389,20 @@ function SessionRoot({
       reportLiveSession(runId, { status: summary.status, activity: activity.activity })
     }
   }, [runId, summary.startedAt, summary.status, activity.activity, reportLiveSession])
+
+  // The host hears of a change in what the session is doing, not of a new function to tell.
+  const tellActivity = useRef(onActivity)
+
+  useEffect(() => {
+    tellActivity.current = onActivity
+  }, [onActivity])
+
+  // Before the log has been read the session only looks idle, so nothing is said until it has.
+  useEffect(() => {
+    if (summary.synced) {
+      tellActivity.current?.(activity.activity)
+    }
+  }, [summary.synced, activity.activity])
 
   const labelFor = useCallback(
     (threadId: string | null) => (threadId !== null ? identities.get(threadId)?.label : undefined),

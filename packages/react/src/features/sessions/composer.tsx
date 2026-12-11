@@ -23,6 +23,7 @@ import {
 import type {
   HarnessId,
   HostLlmProvider,
+  MessageReferenceInput,
   Team,
   VendorHarnessId,
   VendorModelChoice,
@@ -113,6 +114,21 @@ function carriesFiles(event: DragEvent) {
 
 const STARTER_KINDS = ['question', 'idea', 'constraint', 'correction'] as const
 
+/** A message as the message box is about to send it, for a host that sends it some other way. */
+export interface ComposerMessage {
+  /** Chosen here, so whatever records the message can tell a repeat of it. */
+  readonly messageId: string
+  readonly text: string
+  /** How the sender asked for it to be taken. Left out, the session decides. */
+  readonly forceKind?: InterjectionKind
+  /** The agent it was aimed at. Left out, the session routes it. */
+  readonly targetThreadId?: string
+  /** Ids of the files attached, already uploaded to the session. */
+  readonly attachments: readonly string[]
+  /** The files and sessions picked after `@`. */
+  readonly references: readonly MessageReferenceInput[]
+}
+
 export function Composer({
   runId,
   identities,
@@ -120,9 +136,17 @@ export function Composer({
   showExamples = true,
   context,
   targetThreadId,
+  send,
 }: {
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
+  /**
+   * Sends the message in place of the session's own `say`, for a host whose messages reach the
+   * session through something of its own. The box is the same: files are still uploaded to the
+   * session first, and a message it rejects is handed back to the box with the reason. The
+   * message is not shown in the conversation until the session records it.
+   */
+  send?: (message: ComposerMessage) => Promise<void>
   disabled?: boolean
   showExamples?: boolean
   /**
@@ -296,6 +320,23 @@ export function Composer({
         const uploaded = await Promise.all(sending.map((attachment) => attachment.uploaded))
 
         const messageId = crypto.randomUUID()
+
+        // The host sends it its own way, and the conversation shows it once the session has it.
+        if (send !== undefined) {
+          await send({
+            messageId,
+            text: message,
+            forceKind,
+            targetThreadId: targetThread,
+            attachments: uploaded.map((asset) => asset.id),
+            references: sendingReferences.map((reference) => reference.input),
+          })
+
+          releaseAttachments(sending)
+
+          return
+        }
+
         // The store reports a failed send in its own words; this keeps the Worker's reason.
         let refused: unknown
 
