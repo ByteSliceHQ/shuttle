@@ -1,5 +1,29 @@
 # @swirls/shuttle
 
+## 0.23.0
+
+### Minor Changes
+
+- d206794: `normalizeWebhook` now reads GitHub's `installation_repositories` `removed` delivery as a new kind, `installation.repos.removed`, with the `fullNames` taken out of the App's access. A host that switches over `NormalizedWebhook` exhaustively has one more kind to handle. `@swirls/shuttle/git` adds `deleteCodeStorageRepo(client, repoName)`, for a host that deletes its Code Storage copy of a repository when it stops linking it. The GitHub access panel's disconnect dialog says when disconnecting deletes the work sessions saved.
+- d994949: A session reads better while agents work, and there is a way to look at one with no backend.
+
+  - **Tool cards say what was done.** A burst of tool calls reads "searched once, read 3 files, edited 2 files, ran 1 command" with how long it took, where it read "used 7 tools". While a call is under way it says what it is doing.
+  - **Scrolling up holds while an agent writes.** A reader who scrolled up during a streamed reply could be pulled back to the end. Now going up always stops the following, "Jump to latest" says how many items have arrived since, and sending a message brings the conversation back to its end.
+  - **The message box keeps drafts.** What is being written is kept for each session in this browser and is there on the way back. Up in an empty box brings back the last message sent. While an agent is in a turn there is a stop button beside Send; `stop={false}` on `Shuttle.Composer` leaves it out.
+  - **Less is drawn for each streamed word.** The header, the message box and the artifacts pane no longer draw again with every word an agent writes. `useSession()` is unchanged. A part of your own that shows neither the turns being written nor the raw log can read `useSteadySession()` to get the same saving, and `useStreamingTurns()` gives the turns being written.
+  - **`createSessionReplay`** plays a recorded session through a host's `fetch` and run store, for working on a page that shows one. `readReplay` reads a recording and `sessionReplayAnswers` answers what a session's own parts ask for. See "Looking at a session without a backend" in the hosting guide.
+
+  `Shuttle.Composer` is a new box for each session now, so a half-written message no longer follows the reader from one session to another on a page that changes `id` in place: each session shows its own draft.
+
+- 31ba0fc: A page that shows a session inside something of its own has less to build. Everything here is new, and a page that uses none of it is unchanged.
+
+  - `Shuttle.SessionLayout` takes `composer` (what stands in the message box's place), `agents` and `events` (leave those panes out), `title` (`false` for a page that names the session itself) and `shortcuts` (`false` for a page whose own keys are ⌘K and ⌘J). `Shuttle.SessionHeader` takes `title`, `events` and `shortcuts` to match.
+  - `Shuttle.Composer` takes `send`, which sends a message in place of the session's own route and is given a `ComposerMessage`, and `disabled`, which says outright whether the box takes a message.
+  - `Shuttle.Session` takes `onActivity`, told what the session is doing once its log has been read and whenever that changes.
+  - `createShuttleHost` takes `socketParams`, added to the address of a socket the browser opens by itself (a session's terminal), for a host that signs requests with a ticket and keeps no cookie.
+
+  The empty conversation no longer names the Durable Object.
+
 ## 0.22.0
 
 ### Minor Changes
