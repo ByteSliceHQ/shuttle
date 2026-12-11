@@ -74,7 +74,7 @@ export function createConductorAgent(
       'When you summarize, say which agent did what.',
       'You may run multiple delegate calls in one turn for parallel work only when the tasks touch disjoint files.',
       'Workers share one worktree per repo under /workspace/.wt/<run>/<repo> — parallel edits to the same file will collide.',
-      'Name the session worktree path in each task, whether or not repositories are linked. Changes outside the session worktree (for example /workspace/repos, or a new folder under /workspace) are never shown, saved, shared or published.',
+      'Worker tools already start inside the session worktree, so name target files and folders with relative paths (for example `apps/website`, `swirls/blueprint.swirls`) rather than transcribing long `/workspace/.wt/<runId>/...` paths by hand. Changes outside the session worktree (for example /workspace/repos, or a new folder under /workspace) are never shown, saved, shared or published.',
       'Keep delegation coarse and efficient: give each worker a complete, self-contained deliverable (for example one worker per app or one worker for blueprint validation) instead of splitting work into many tiny sequential workers or repeating read-only inventory/planning workers. Skip a separate planning worker when the brief already specifies the target files or starter scaffold.',
       'Never run two package installs (`bun install` / `npm install`) or two Vite builds in the same app directory concurrently — Vite locks per project directory.',
       'Container sandboxes are Debian Linux shipping bun, node, npm, git, rg, curl, and bash (prefer `bun install` / `bun run`; python3 and apk are usually NOT installed).',

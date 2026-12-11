@@ -39,6 +39,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'Prefer `bun install` and `bun run` when `bun` is available (it is much faster than npm). Keep project-local installs inside the app or worktree.',
       'Be fast and economical with turns: batch independent read_file or write_file calls in parallel in the same turn, and combine related read-only shell probes into a single bash command instead of issuing one tiny command per turn.',
       'Do not spend dozens of turns grepping `node_modules/` type definitions one command at a time — check installed skills and existing starter files in the worktree first, and write code directly.',
+      'Do not install headless browsers (Playwright, Puppeteer, Chromium), native image pipelines (sharp), or system packages via apt-get, and do not spend turns scraping external image sites — verify running HTTP servers quickly with curl against /healthz and primary routes.',
       'HTTP servers must listen on 0.0.0.0 (not 127.0.0.1). Start them in the background with `setsid <cmd> > /tmp/server.log 2>&1 < /dev/null &` so the bash call returns immediately.',
       'Tell the user to open the Browser tab with the port number (e.g. 3000). If the container restarts, start the server again.',
       'A server on 127.0.0.1 cannot be previewed: say so rather than offering it. Name the port of each running server, so the user can press "Open preview on port N" under the message.',
