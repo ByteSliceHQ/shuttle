@@ -120,8 +120,6 @@ function PasswordForm({ email }: { email: string }) {
   const [newPassword, setNewPassword] = useState('')
   // Counts the changes made, so that each one starts with both fields hidden again.
   const [round, setRound] = useState(0)
-  const currentId = useId()
-  const newId = useId()
 
   const change = useMutation({
     mutationFn: changePassword,
@@ -152,22 +150,23 @@ function PasswordForm({ email }: { email: string }) {
     <form className="flex max-w-xs flex-col gap-3" onSubmit={submit}>
       {/* Not shown: it tells a password manager whose password this is. */}
       <input type="email" value={email} autoComplete="username" readOnly hidden />
-      <Field label="Current password" htmlFor={currentId}>
-        <PasswordInput
-          key={round}
-          id={currentId}
-          value={currentPassword}
-          onChange={(event) => {
-            setCurrentPassword(event.target.value)
-            forgetOutcome()
-          }}
-          autoComplete="current-password"
-          required
-        />
+      <Field label="Current password">
+        {(control) => (
+          <PasswordInput
+            {...control}
+            key={round}
+            value={currentPassword}
+            onChange={(event) => {
+              setCurrentPassword(event.target.value)
+              forgetOutcome()
+            }}
+            autoComplete="current-password"
+            required
+          />
+        )}
       </Field>
       <Field
         label="New password"
-        htmlFor={newId}
         hint={
           unchanged
             ? 'Choose a password you are not using now.'
@@ -175,21 +174,22 @@ function PasswordForm({ email }: { email: string }) {
         }
         invalid={unchanged}
       >
-        <PasswordInput
-          key={round}
-          id={newId}
-          value={newPassword}
-          onChange={(event) => {
-            setNewPassword(event.target.value)
-            forgetOutcome()
-          }}
-          autoComplete="new-password"
-          minLength={MIN_PASSWORD_LENGTH}
-          aria-invalid={unchanged}
-          className={unchanged ? 'border-destructive' : undefined}
-          aria-describedby={`${newId}-hint`}
-          required
-        />
+        {(control) => (
+          <PasswordInput
+            {...control}
+            key={round}
+            value={newPassword}
+            onChange={(event) => {
+              setNewPassword(event.target.value)
+              forgetOutcome()
+            }}
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD_LENGTH}
+            aria-invalid={unchanged}
+            className={unchanged ? 'border-destructive' : undefined}
+            required
+          />
+        )}
       </Field>
       <div className="flex items-center gap-3">
         <Button
@@ -290,29 +290,38 @@ function PasswordInput({ className, ...props }: Omit<ComponentProps<typeof Input
   )
 }
 
+interface FieldControl {
+  readonly id: string
+  readonly 'aria-describedby': string | undefined
+}
+
 function Field({
   label,
-  htmlFor,
   hint,
   invalid = false,
   children,
 }: {
   label: string
-  /** The field's control, which sits beside a button and so cannot be wrapped by the label. */
-  htmlFor: string
   hint?: string
   invalid?: boolean
-  children: ReactNode
+  /**
+   * Draws the field's control, which takes these so the label and the hint are about it. The
+   * label cannot simply wrap it: it sits beside a button, whose name would become part of its own.
+   */
+  children: (control: FieldControl) => ReactNode
 }) {
+  const id = useId()
+  const hintId = `${id}-hint`
+
   return (
     <div className="flex flex-col gap-1.5">
-      <label htmlFor={htmlFor} className="text-muted-foreground text-[12px] font-medium">
+      <label htmlFor={id} className="text-muted-foreground text-[12px] font-medium">
         {label}
       </label>
-      {children}
+      {children({ id, 'aria-describedby': hint !== undefined ? hintId : undefined })}
       {hint !== undefined ? (
         <span
-          id={`${htmlFor}-hint`}
+          id={hintId}
           aria-live="polite"
           className={cn(
             'text-[12px] leading-relaxed',
