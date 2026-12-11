@@ -28,6 +28,42 @@ function backend(body: JsonValue, status = 200) {
 }
 
 describe('createShuttleHost', () => {
+  test('a socket is addressed under the path the backend is mounted at', () => {
+    const host = createShuttleHost({ baseUrl: 'https://engine.example/shuttle/' })
+
+    expect(host.socketUrl('/sessions/s1/sandbox/terminal')).toBe(
+      'wss://engine.example/shuttle/sessions/s1/sandbox/terminal',
+    )
+
+    expect(host.url('/sessions/s1')).toBe('https://engine.example/shuttle/sessions/s1')
+  })
+
+  test("a socket's address carries the host's parameters, asked for each time", () => {
+    let ticket = 'first'
+
+    const host = createShuttleHost({
+      baseUrl: 'http://127.0.0.1:8790/shuttle',
+      socketParams: () => ({ ticket, unused: '' }),
+    })
+
+    expect(host.socketUrl('/sessions/s1/sandbox/terminal')).toBe(
+      'ws://127.0.0.1:8790/shuttle/sessions/s1/sandbox/terminal?ticket=first',
+    )
+
+    ticket = 'a b&c'
+
+    // After the parameters the address already has, and escaped.
+    expect(host.socketUrl('/sessions/s1/sandbox/terminal?cols=80')).toBe(
+      'ws://127.0.0.1:8790/shuttle/sessions/s1/sandbox/terminal?cols=80&ticket=a%20b%26c',
+    )
+  })
+
+  test('a socket with no parameters is addressed as it was', () => {
+    const host = createShuttleHost({ baseUrl: 'https://engine.example' })
+
+    expect(host.socketUrl('/a?cols=80')).toBe('wss://engine.example/a?cols=80')
+  })
+
   test("adds the host's headers to a request, asked for each time", async () => {
     const { fetch, sent } = backend({ modules: [] })
     let token = 'first'

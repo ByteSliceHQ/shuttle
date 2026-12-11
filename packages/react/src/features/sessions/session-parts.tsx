@@ -8,7 +8,7 @@ import { ArtifactPane } from '../artifacts/artifact-pane'
 import { launchableArtifactTypes, servesPreviews } from '../artifacts/artifact-types'
 import { EventStream } from '../events/event-stream'
 import { AgentTree } from './agent-tree'
-import { Composer } from './composer'
+import { Composer, type ComposerMessage } from './composer'
 import { Conversation } from './conversation'
 import { useSession } from './session'
 import { SessionContextButtons } from './session-context'
@@ -89,12 +89,25 @@ export function SessionConversation() {
 /** The message box. Messages go to the open agent while one is, unless the sender picks. */
 export function SessionComposer({
   context,
+  send,
+  disabled,
 }: {
   /**
    * What the session works from, shown under the box on the left. Left out, it is the
    * repositories the session started with and the brief.
    */
   context?: ReactNode
+  /**
+   * Sends a message in place of the session's own `say`, for a host whose messages reach the
+   * session through something of its own (a thread that carries a stopped session on, say). The
+   * box, its files and its `@` picks stay Shuttle's. See `ComposerMessage`.
+   */
+  send?: (message: ComposerMessage) => Promise<void>
+  /**
+   * Whether the box takes a message. Left out, it does until the session's run has ended. A
+   * host that carries an ended session on through `send` says `false`.
+   */
+  disabled?: boolean
 }) {
   const session = useSession()
   const { folder } = session
@@ -109,7 +122,8 @@ export function SessionComposer({
     <Composer
       runId={session.runId}
       identities={session.identities}
-      disabled={session.summary.finished}
+      disabled={disabled ?? session.summary.finished}
+      send={send}
       showExamples={!session.feed.items.some((item) => item.kind === 'user' && !item.goal)}
       targetThreadId={session.openThreadId}
       context={

@@ -59,6 +59,14 @@ export interface ShuttleHostOptions {
    */
   readonly headers?: () => Readonly<Record<string, string>>
   /**
+   * What a WebSocket the browser opens by itself (a session's terminal) tells the backend who is
+   * asking, as query parameters: a browser cannot put a header on one. Asked each time a socket's
+   * address is made, so a renewed credential is the one sent; an empty value is left out. An
+   * address is written to logs along the way, so give only a credential that is short-lived and
+   * good for nothing else. A run's live log does not use this: it has `grants`.
+   */
+  readonly socketParams?: () => Readonly<Record<string, string>>
+  /**
    * Whether to ask the backend for read grants, which a run's live log is opened with when the
    * page cannot put a credential on its WebSocket. Left out, it is on exactly when the backend
    * is on another origin than the page. The backend gives them when it is served with a
@@ -190,6 +198,19 @@ const SESSION_RETAIN_MS = 5 * 60_000
 
 /** How long a page waits on a run's log before going ahead without it. */
 const WAIT_MS = 4000
+
+/** `address` with `params` added to its query, after any it already has. Empty values are left out. */
+function withSocketParams(address: string, params: Readonly<Record<string, string>>): string {
+  const added = Object.entries(params)
+    .filter(([, value]) => value !== '')
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
+
+  if (added.length === 0) {
+    return address
+  }
+
+  return `${address}${address.includes('?') ? '&' : '?'}${added.join('&')}`
+}
 
 export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost {
   const baseUrl = (options.baseUrl ?? '').replace(/\/+$/, '')
@@ -323,7 +344,8 @@ export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost
     fixtures: options.fixtures ?? false,
     origin,
     url: (path) => `${baseUrl}${path}`,
-    socketUrl: (path) => `${origin().replace(/^http/, 'ws')}${path}`,
+    socketUrl: (path) =>
+      withSocketParams(`${origin().replace(/^http/, 'ws')}${path}`, options.socketParams?.() ?? {}),
     headers: extraHeaders,
     crossOrigin,
 
