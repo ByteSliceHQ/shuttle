@@ -76,6 +76,12 @@ export interface ExecOptions {
    * to the process, never written into the command line.
    */
   readonly env?: Readonly<Record<string, string>>
+  /**
+   * Byte cap on stdout/stderr before truncation. Defaults to 32 KiB for agent shell commands;
+   * internal git/workspace plumbing passes a higher cap so large listings or lockfiles are not
+   * silently truncated.
+   */
+  readonly maxOutputBytes?: number
 }
 
 /**

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { isLspDiagnosablePath } from './protocol'
 import { resolveServer, SERVERS, type ServerDefinition } from './registry'
 import { ServerPool } from './servers'
 
@@ -52,6 +53,27 @@ describe('resolveServer', () => {
 
   test('has no server for a file no language covers', () => {
     expect(resolveServer(join(root, 'README.md'))).toBeNull()
+  })
+
+  test('skips files with no ancestor project marker during scaffolding', () => {
+    const bare = mkdtempSync(join(tmpdir(), 'shuttle-lsp-bare-'))
+
+    try {
+      mkdirSync(join(bare, 'src'), { recursive: true })
+      const orphan = join(bare, 'src/orphan.ts')
+      writeFileSync(orphan, 'export const x = 1\n')
+      expect(resolveServer(orphan)).toBeNull()
+    } finally {
+      rmSync(bare, { recursive: true, force: true })
+    }
+  })
+
+  test('isLspDiagnosablePath only matches code extensions', () => {
+    expect(isLspDiagnosablePath('apps/website/src/routes/index.tsx')).toBe(true)
+    expect(isLspDiagnosablePath('apps/website/vite.config.ts')).toBe(true)
+    expect(isLspDiagnosablePath('swirls/blueprint.swirls')).toBe(false)
+    expect(isLspDiagnosablePath('package.json')).toBe(false)
+    expect(isLspDiagnosablePath('README.md')).toBe(false)
   })
 })
 

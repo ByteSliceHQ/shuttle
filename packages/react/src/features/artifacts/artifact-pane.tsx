@@ -71,10 +71,19 @@ export function ArtifactPane({
 
   const queryClient = useQueryClient()
 
+  // Coalesce bursts of tool events (e.g. parallel file writes or multi-step installs) so the UI
+  // does not hammer the sandbox with overlapping `workspaceSummary` (`git add -A`) scripts on
+  // every single tool call.
   useEffect(() => {
-    if (toolEvents > 0) {
-      void invalidateWorktree(host, queryClient, runId)
+    if (toolEvents <= 0) {
+      return
     }
+
+    const timer = window.setTimeout(() => {
+      void invalidateWorktree(host, queryClient, runId)
+    }, 1500)
+
+    return () => window.clearTimeout(timer)
   }, [host, queryClient, runId, toolEvents])
 
   // Go to file, on the shortcut editors use for it. It brings the Files tab forward and opens

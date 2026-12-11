@@ -79,7 +79,7 @@ export interface SummaryRepo {
  * without this an `npm install` shows up as thousands of new files and is uploaded with every save.
  * Files a repository already tracks are unaffected.
  */
-const NEVER_WORK = [
+export const NEVER_WORK = [
   'node_modules/',
   '.venv/',
   'venv/',
@@ -87,6 +87,13 @@ const NEVER_WORK = [
   '.cache/',
   '.next/',
   '.turbo/',
+  '.output/',
+  '.vinxi/',
+  '.tanstack/',
+  '.nitro/',
+  '.vite/',
+  '.vercel/',
+  'dist/',
   '.DS_Store',
 ]
 

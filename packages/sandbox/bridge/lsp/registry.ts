@@ -158,7 +158,9 @@ export function resolveServer(
       }
     }
 
-    return { definition, languageId, root: dir }
+    // No project root marker exists yet (for example, mid-scaffold before package.json or
+    // tsconfig.json is written); skip starting a per-subdirectory language server.
+    return null
   }
 
   return null

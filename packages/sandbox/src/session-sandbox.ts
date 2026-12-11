@@ -344,7 +344,10 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   async workspaceSummary(runId: string, repos: readonly SummaryRepo[]): Promise<WorkspaceSummary> {
     const result = await (
       await this.workspace()
-    ).exec(workspaceSummaryScript(runId, repos), { timeoutMs: SUMMARY_TIMEOUT_MS })
+    ).exec(workspaceSummaryScript(runId, repos), {
+      timeoutMs: SUMMARY_TIMEOUT_MS,
+      maxOutputBytes: 4 * 1024 * 1024,
+    })
 
     return parseWorkspaceSummary(result.stdout)
   }
@@ -356,6 +359,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     ).exec(fileDiffScript(repo.defaultBranch, path, repo.against), {
       cwd: worktreeRepoPath(runId, repo.dir),
       timeoutMs: SUMMARY_TIMEOUT_MS,
+      maxOutputBytes: 4 * 1024 * 1024,
     })
 
     return { diff: result.stdout }
@@ -376,6 +380,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     ).exec(baseFileScript(repo.defaultBranch, path, repo.against, version), {
       cwd: worktreeRepoPath(runId, repo.dir),
       timeoutMs: SUMMARY_TIMEOUT_MS,
+      maxOutputBytes: 4 * 1024 * 1024,
     })
 
     return { content: result.exitCode === 0 ? result.stdout : null }

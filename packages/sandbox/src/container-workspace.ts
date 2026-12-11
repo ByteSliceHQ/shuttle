@@ -43,11 +43,13 @@ import {
   type Workspace,
   type WorktreeResult,
 } from './workspace'
+import { GIT_IGNORING, IGNORE_SETUP, NEVER_WORK } from './workspace-summary'
 
 const DEFAULT_EXEC_TIMEOUT_MS = 120_000
 const MAX_EXEC_TIMEOUT_MS = 600_000
 const GREP_TIMEOUT_MS = 30_000
 const OUTPUT_CAP_BYTES = 32 * 1024
+const INTERNAL_OUTPUT_CAP_BYTES = 4 * 1024 * 1024
 
 /**
  * Records the commit a session branch started from. `--verify` makes an unborn HEAD fail here:
@@ -265,12 +267,19 @@ export class ContainerWorkspace implements Workspace {
       this.exec(`git diff --name-status --no-renames -z ${shellQuote(baseSha)}`, {
         cwd,
         timeoutMs: GREP_TIMEOUT_MS,
+        maxOutputBytes: INTERNAL_OUTPUT_CAP_BYTES,
       }),
-      // Plain `git status` collapses a new directory to `dir/`; list every file instead.
-      this.exec('git ls-files --others --exclude-standard -z', {
-        cwd,
-        timeoutMs: GREP_TIMEOUT_MS,
-      }),
+      // Plain `git status` collapses a new directory to `dir/`; list every file instead, while
+      // still excluding installed dependencies and build outputs (`NEVER_WORK`) even when a
+      // repository has no `.gitignore` yet.
+      this.exec(
+        `${IGNORE_SETUP}; ${GIT_IGNORING} ls-files --others --exclude-standard -z; status=$?; rm -f "$ignore"; exit $status`,
+        {
+          cwd,
+          timeoutMs: GREP_TIMEOUT_MS,
+          maxOutputBytes: INTERNAL_OUTPUT_CAP_BYTES,
+        },
+      ),
     ])
 
     if (diff.exitCode !== 0) {
@@ -456,15 +465,27 @@ export class ContainerWorkspace implements Workspace {
   }
 
   async listFiles(root: string): Promise<string[]> {
+    const pruneDirs = [
+      '.git',
+      ...NEVER_WORK.filter((pattern) => pattern.endsWith('/')).map((pattern) =>
+        pattern.slice(0, -1),
+      ),
+    ]
+
+    const pruneExpr = pruneDirs.map((dir) => `-name ${shellQuote(dir)}`).join(' -o ')
+
     const script = [
       `root=${shellQuote(root)}`,
       `if [ ! -d "$root" ]; then`,
       `  exit 0`,
       `fi`,
-      `find "$root" -type f`,
+      `find "$root" \\( -type d \\( ${pruneExpr} \\) -prune \\) -o -type f -print`,
     ].join('\n')
 
-    const result = await this.exec(script, { timeoutMs: GREP_TIMEOUT_MS })
+    const result = await this.exec(script, {
+      timeoutMs: GREP_TIMEOUT_MS,
+      maxOutputBytes: INTERNAL_OUTPUT_CAP_BYTES,
+    })
 
     if (result.exitCode !== 0) {
       throw new Error(
@@ -632,13 +653,15 @@ export class ContainerWorkspace implements Workspace {
         })
       }, timeoutMs + 5_000)
 
+      const maxBytes = options?.maxOutputBytes ?? OUTPUT_CAP_BYTES
+
       process.output().then(
         (output) => {
           clearTimeout(timer)
 
           resolve({
-            stdout: truncateOutput(new TextDecoder().decode(output.stdout)),
-            stderr: truncateOutput(new TextDecoder().decode(output.stderr)),
+            stdout: truncateOutput(new TextDecoder().decode(output.stdout), maxBytes),
+            stderr: truncateOutput(new TextDecoder().decode(output.stderr), maxBytes),
             exitCode: output.exitCode,
           })
         },
@@ -662,10 +685,10 @@ export class ContainerWorkspace implements Workspace {
   }
 }
 
-function truncateOutput(text: string): string {
-  if (text.length <= OUTPUT_CAP_BYTES) {
+function truncateOutput(text: string, maxBytes: number): string {
+  if (text.length <= maxBytes) {
     return text
   }
 
-  return `${text.slice(0, OUTPUT_CAP_BYTES)}\n...[truncated]\n`
+  return `${text.slice(0, maxBytes)}\n...[truncated]\n`
 }

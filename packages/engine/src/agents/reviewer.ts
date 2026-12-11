@@ -34,7 +34,7 @@ export function createReviewerAgent(env: EngineEnv, runId: string, storage?: Dur
     description: 'Reviews a pull request and drafts inline comments',
     conversational: true,
     maxTurns: 400,
-    compactAt: { inputTokens: 120_000 },
+    compactAt: { inputTokens: 90_000 },
     input: z.object({
       text: z.string(),
       pull: z

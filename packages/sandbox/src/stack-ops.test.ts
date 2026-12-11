@@ -185,4 +185,23 @@ describe('StackWorkspaceOps against a real git worktree', () => {
     expect(git('git show HEAD:a.txt')).toBe('a2')
     expect(git('git show HEAD:b.txt')).toBe('b')
   })
+
+  test('stackStatus and sealLayer exclude node_modules and TanStack/Nitro build artifacts even without .gitignore', async () => {
+    const { ops, runId, repoName, write, git } = setup()
+
+    write('apps/website/src/index.tsx', 'export const page = 1\n')
+    write('apps/website/node_modules/pkg/index.js', 'module.exports = 1\n')
+    write('apps/website/.output/server/index.mjs', 'console.log(1)\n')
+    write('apps/website/.tanstack/tmp/cache.json', '{}')
+
+    const status = await ops.stackStatus(runId, repoName, 'main')
+    expect(status.layers[0]?.files).toEqual(['apps/website/src/index.tsx'])
+
+    const sealed = await ops.sealLayer(runId, repoName, 'add website')
+    expect(sealed.sealed).toBe(true)
+
+    const committed = git('git show --name-only --pretty=format: HEAD').split('\n').filter(Boolean)
+
+    expect(committed).toEqual(['apps/website/src/index.tsx'])
+  })
 })

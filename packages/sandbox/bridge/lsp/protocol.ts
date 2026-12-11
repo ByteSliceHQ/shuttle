@@ -18,7 +18,26 @@ import {
 export const LSP_CLI_PATH = '/opt/shuttle-bridge/lsp/cli.ts'
 
 /** How long a diagnostics request waits for the language server before answering `pending`. */
-export const LSP_DEFAULT_WAIT_MS = 8000
+export const LSP_DEFAULT_WAIT_MS = 2500
+
+/** File extensions covered by a registered sandbox language server. */
+export const LSP_DIAGNOSABLE_EXTENSIONS: readonly string[] = [
+  '.ts',
+  '.mts',
+  '.cts',
+  '.tsx',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.jsx',
+]
+
+/** Whether `path` has an extension any sandbox language server inspects. */
+export function isLspDiagnosablePath(path: string): boolean {
+  const lower = path.toLowerCase()
+
+  return LSP_DIAGNOSABLE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+}
 
 /** Most problems a tool result carries. A file with more says how many were left out. */
 export const LSP_MAX_TOOL_DIAGNOSTICS = 20
