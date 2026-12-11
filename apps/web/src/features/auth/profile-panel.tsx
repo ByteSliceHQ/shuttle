@@ -118,6 +118,8 @@ function NameForm({ name }: { name: string }) {
 function PasswordForm({ email }: { email: string }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  // Counts the changes made, so that each one starts with both fields hidden again.
+  const [round, setRound] = useState(0)
   const currentId = useId()
   const newId = useId()
 
@@ -126,18 +128,24 @@ function PasswordForm({ email }: { email: string }) {
     onSuccess: () => {
       setCurrentPassword('')
       setNewPassword('')
+      setRound((made) => made + 1)
     },
   })
+
+  /** Takes away the last attempt's outcome, which is no longer about what the fields hold. */
+  function forgetOutcome() {
+    // Not while a change is on its way: resetting would let the same one be sent twice.
+    if (!change.isPending) {
+      change.reset()
+    }
+  }
 
   // Checked here because the server takes it: nothing would change, and nobody would be told.
   const unchanged = newPassword !== '' && newPassword === currentPassword
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
-
-    if (!unchanged) {
-      change.mutate({ currentPassword, newPassword })
-    }
+    change.mutate({ currentPassword, newPassword })
   }
 
   return (
@@ -146,11 +154,12 @@ function PasswordForm({ email }: { email: string }) {
       <input type="email" value={email} autoComplete="username" readOnly hidden />
       <Field label="Current password" htmlFor={currentId}>
         <PasswordInput
+          key={round}
           id={currentId}
           value={currentPassword}
           onChange={(event) => {
             setCurrentPassword(event.target.value)
-            change.reset()
+            forgetOutcome()
           }}
           autoComplete="current-password"
           required
@@ -167,15 +176,17 @@ function PasswordForm({ email }: { email: string }) {
         invalid={unchanged}
       >
         <PasswordInput
+          key={round}
           id={newId}
           value={newPassword}
           onChange={(event) => {
             setNewPassword(event.target.value)
-            change.reset()
+            forgetOutcome()
           }}
           autoComplete="new-password"
           minLength={MIN_PASSWORD_LENGTH}
           aria-invalid={unchanged}
+          className={unchanged ? 'border-destructive' : undefined}
           aria-describedby={`${newId}-hint`}
           required
         />
@@ -302,6 +313,7 @@ function Field({
       {hint !== undefined ? (
         <span
           id={`${htmlFor}-hint`}
+          aria-live="polite"
           className={cn(
             'text-[12px] leading-relaxed',
             invalid ? 'text-destructive' : 'text-muted-foreground',
