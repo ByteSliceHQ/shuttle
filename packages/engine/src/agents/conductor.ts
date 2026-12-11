@@ -53,7 +53,8 @@ export function createConductorAgent(
     name: 'conductor',
     description: 'Plans work and delegates to parallel coding workers',
     conversational: true,
-    maxTurns: 500,
+    maxTurns: 1000,
+    compactAt: { inputTokens: 120_000 },
     input: z.object({
       text: z.string(),
       repos: z.array(z.string()).optional().describe('Full names of linked repositories'),

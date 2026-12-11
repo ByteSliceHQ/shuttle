@@ -13,7 +13,8 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
     name: 'worker',
     description: 'Implements a focused coding task in the shared session worktree',
     conversational: false,
-    maxTurns: 60,
+    maxTurns: 300,
+    compactAt: { inputTokens: 120_000 },
     input: z.object({
       text: z.string().describe('Task description from the conductor'),
     }),
