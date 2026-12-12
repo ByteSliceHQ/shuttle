@@ -12,6 +12,7 @@ import { useMemo, useState, type KeyboardEvent } from 'react'
 
 import { host } from '@/host'
 import {
+  appBrief,
   createWorkspaceFolder,
   HarnessSwitcher,
   orderedFolders,
@@ -44,7 +45,6 @@ export const Route = createFileRoute('/_app/')({
   component: HomePage,
 })
 
-const DEFAULT_GOAL = 'Add a zod schema for greet() and cover it with a small test.'
 const FOLDER_PREVIEW = 6
 
 function HomePage() {
@@ -54,7 +54,9 @@ function HomePage() {
 
   const folders = useMemo(() => orderedFolders(tree), [tree])
 
-  const [goal, setGoal] = useState(DEFAULT_GOAL)
+  const [goal, setGoal] = useState('')
+  const [app, setApp] = useState(false)
+  const [plan, setPlan] = useState(false)
   const [folderId, setFolderId] = useState<string>('')
   const attachments = useStartAttachments()
   const agent = useDefaultHarness()
@@ -83,6 +85,7 @@ function HomePage() {
       return startWorkspaceSession(host, {
         folderId: resolvedFolderId,
         goal: trimmed,
+        initialPolicy: plan ? { mode: 'plan', workerTurns: null } : undefined,
         files: attachments.files,
       })
     },
@@ -94,14 +97,18 @@ function HomePage() {
 
   const busy = startSession.isPending
 
+  const incompatible =
+    (plan && agent.harness !== 'shuttle') ||
+    (app && (tree.folders[selectedFolderId]?.repos.length ?? 0) > 1)
+
   function start() {
     const trimmed = goal.trim()
 
-    if (trimmed === '' || busy || gate.blocked) {
+    if (trimmed === '' || busy || gate.blocked || incompatible) {
       return
     }
 
-    startSession.mutate(trimmed)
+    startSession.mutate(app ? appBrief(trimmed) : trimmed)
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -132,6 +139,48 @@ function HomePage() {
                 upcoming
               />
             ) : null}
+            <div className="flex items-center gap-1 px-1.5 pt-1">
+              <Button
+                size="xs"
+                variant={!app ? 'secondary' : 'ghost'}
+                aria-pressed={!app}
+                disabled={busy}
+                onClick={() => setApp(false)}
+              >
+                Coding task
+              </Button>
+              <Button
+                size="xs"
+                variant={app ? 'secondary' : 'ghost'}
+                aria-pressed={app}
+                disabled={busy || (tree.folders[selectedFolderId]?.repos.length ?? 0) > 1}
+                onClick={() => setApp(true)}
+              >
+                Web app
+              </Button>
+              <label className="text-muted-foreground ml-auto flex items-center gap-1.5 px-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={plan}
+                  disabled={busy || (!plan && agent.harness !== 'shuttle')}
+                  onChange={(event) => setPlan(event.target.checked)}
+                />
+                Plan first
+              </label>
+            </div>
+            {plan ? (
+              <p className="text-muted-foreground px-3 pt-2 text-xs">
+                {agent.harness === 'shuttle'
+                  ? "The agent can inspect files. Switch to Build in Agent permissions when you're ready for edits."
+                  : 'Select Shuttle to plan first or clear Plan first.'}
+              </p>
+            ) : null}
+            {app ? (
+              <p className="text-muted-foreground px-3 pt-2 text-xs">
+                Build a self-contained app in app/index.html with a live preview. No backend or
+                external dependencies.
+              </p>
+            ) : null}
             <StartAttachments files={attachments.files} remove={attachments.remove} />
             <Textarea
               value={goal}
@@ -140,14 +189,24 @@ function HomePage() {
               onPaste={attachments.onPaste}
               disabled={busy}
               aria-label="Session goal"
-              placeholder="Describe the change you want…"
+              placeholder={
+                app
+                  ? 'Describe your app and what people should be able to do…'
+                  : 'Describe the change you want…'
+              }
               className="min-h-24 resize-none border-0 bg-transparent text-sm focus-visible:ring-0"
             />
             <div className="flex flex-wrap items-center gap-2 px-1.5 pb-0.5">
               {folders.length > 0 ? (
                 <Select
                   value={selectedFolderId !== '' ? selectedFolderId : undefined}
-                  onValueChange={(value) => setFolderId(value)}
+                  onValueChange={(value) => {
+                    setFolderId(value)
+
+                    if ((tree.folders[value]?.repos.length ?? 0) > 1) {
+                      setApp(false)
+                    }
+                  }}
                 >
                   <SelectTrigger
                     className="h-7 w-auto max-w-56 min-w-36 gap-1.5 text-xs [&>span]:truncate"
@@ -188,10 +247,10 @@ function HomePage() {
               <Button
                 variant="brand"
                 onClick={start}
-                disabled={busy || goal.trim() === '' || gate.blocked}
+                disabled={busy || goal.trim() === '' || gate.blocked || incompatible}
               >
                 {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
-                {busy ? 'Starting' : 'Start session'}
+                {busy ? 'Starting' : plan ? 'Start planning' : app ? 'Build app' : 'Start session'}
               </Button>
             </div>
           </div>

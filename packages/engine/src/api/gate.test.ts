@@ -135,6 +135,10 @@ describe('authorizeLoomsRoute', () => {
     expect(check('POST', `/runs/${session}/signals/shuttle/reroute`)).toEqual(allowedAsAlice)
     expect(check('POST', `/runs/${session}/signals/approval/decision`)).toEqual(allowedAsAlice)
     expect(check('POST', `/runs/${workspace}/signals/workspace/openTab`)).toEqual(allowedAsAlice)
+
+    expect(check('POST', `/runs/${workspace}/signals/workspace/restoreFolder`)).toEqual(
+      allowedAsAlice,
+    )
   })
 
   test('a browser may send only the listed signals', () => {
@@ -168,6 +172,7 @@ describe('authorizeLoomsRoute', () => {
     expect(check('GET', `/runs/${personal}/events`)).toEqual(allowedAsAlice)
     // Folders belong to the organization.
     expect(check('POST', `/runs/${personal}/signals/workspace/createFolder`)).toMatchObject(denied)
+    expect(check('POST', `/runs/${personal}/signals/workspace/restoreFolder`)).toMatchObject(denied)
 
     expect(check('POST', `/runs/${personal}/signals/workspace/requestSession`)).toMatchObject(
       denied,

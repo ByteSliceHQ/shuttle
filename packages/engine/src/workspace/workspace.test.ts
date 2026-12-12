@@ -16,6 +16,7 @@ import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
 import {
   archiveFolder,
+  archiveSession,
   closeTab,
   connectGithub,
   createFolder,
@@ -25,6 +26,8 @@ import {
   openTab,
   reorderTabs,
   requestSession,
+  restoreFolder,
+  restoreSession,
   retargetTab,
   sessionTabs,
   unlinkRepo,
@@ -183,6 +186,14 @@ describe('workspace module', () => {
       }
 
       expect(tree.folders['folder-1']?.archived).toBe(true)
+
+      await looms.signal(runId, [archiveSession({ runId: 'session_1' })])
+      await looms.signal(runId, [restoreFolder({ folderId: 'folder-1' })])
+      await looms.signal(runId, [restoreSession({ runId: 'session_1' })])
+      tree = await looms.project(runId, workspaceTree)
+      expect(tree.folders['folder-1']?.archived).toBe(false)
+      expect(tree.sessions['session_1']?.archived).toBe(false)
+      expect(tree.sessions['session_1']?.goal).toBe('Ship the sidebar')
     } finally {
       await looms.stop()
     }
@@ -443,6 +454,22 @@ describe('workspace module', () => {
       expect(tabs.session_tabs?.tabs.files).toBeUndefined()
       expect(tabs.session_tabs?.tabs.browser?.target).toBe('http://127.0.0.1:3000')
       expect(Object.keys(tabs.session_tabs?.tabs ?? {})).toHaveLength(2)
+
+      // A singleton keeps its identity when reopened, but this is a new action.
+      await looms.signal(runId, [
+        openTab({
+          runId: 'session_tabs',
+          tabId: 'files',
+          kind: 'files',
+          title: 'Workspace',
+          target: '',
+          at: 10,
+        }),
+      ])
+
+      tabs = await looms.project(runId, sessionTabs)
+      expect(tabs.session_tabs?.order).toEqual(['browser', 'events', 'files'])
+      expect(tabs.session_tabs?.tabs.files?.title).toBe('Workspace')
     } finally {
       await looms.stop()
     }

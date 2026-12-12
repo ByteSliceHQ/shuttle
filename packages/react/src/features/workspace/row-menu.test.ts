@@ -26,20 +26,26 @@ describe('sessionMenuEntries', () => {
     ])
 
     expect(sessionMenuEntries(undefined, undefined)).toEqual([])
+
+    expect(sessionMenuEntries(rename, undefined, archive)).toEqual([
+      { kind: 'action', label: 'Rename', onSelect: rename },
+      { kind: 'action', label: 'Restore', onSelect: archive },
+    ])
   })
 })
 
 describe('folderMenuEntries', () => {
-  test('matches the folder menu, and drops archive actions once archived', () => {
-    expect(folderMenuEntries(false, rename, link, archive)).toEqual([
+  test('offers restore for an archived folder', () => {
+    expect(folderMenuEntries(false, rename, link, archive, archive)).toEqual([
       { kind: 'action', label: 'Rename', onSelect: rename },
       { kind: 'action', label: 'Link repositories', onSelect: link },
       { kind: 'separator' },
       { kind: 'action', label: 'Archive', onSelect: archive },
     ])
 
-    expect(folderMenuEntries(true, rename, link, archive)).toEqual([
+    expect(folderMenuEntries(true, rename, link, archive, archive)).toEqual([
       { kind: 'action', label: 'Rename', onSelect: rename },
+      { kind: 'action', label: 'Restore', onSelect: archive },
     ])
   })
 })

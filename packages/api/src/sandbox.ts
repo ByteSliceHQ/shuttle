@@ -314,7 +314,38 @@ export type PreviewAddress = z.infer<typeof PreviewAddress>
 /** A file by its path: `<repository>/<path>`, or absolute inside the session's worktree. */
 const FilePath = z.string().min(1)
 
+const CheckpointId = z.string().regex(/^[a-f0-9]{40}$/)
+export const CheckpointAction = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('list') }),
+  z.object({
+    kind: z.literal('create'),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[^\t\r\n\0]+$/),
+  }),
+  z.object({ kind: z.literal('restore'), id: CheckpointId }),
+  z.object({ kind: z.literal('fork'), id: CheckpointId }),
+  z.object({ kind: z.literal('download'), id: CheckpointId }),
+])
+export type CheckpointAction = z.infer<typeof CheckpointAction>
+export const Checkpoint = z.object({ id: CheckpointId, name: z.string(), at: z.number() })
+export type Checkpoint = z.infer<typeof Checkpoint>
+
 export const sandboxContract = {
+  checkpoints: oc
+    .route({ method: 'POST', path: '/sessions/{id}/sandbox/checkpoints' })
+    .input(SessionParams.extend({ repo: z.string().min(1), action: CheckpointAction }))
+    .output(
+      z.object({
+        items: z.array(Checkpoint),
+        branch: z.string().nullable(),
+        zip: z.string().nullable(),
+      }),
+    ),
+
   /** Every file in the session's worktree. */
   files: oc
     .route({ method: 'GET', path: '/sessions/{id}/sandbox/files' })

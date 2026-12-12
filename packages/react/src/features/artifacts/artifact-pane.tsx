@@ -27,6 +27,7 @@ const NO_EVENTS: readonly SessionEvent[] = []
 export function ArtifactPane({
   runId,
   folderId,
+  readOnly = false,
   events = NO_EVENTS,
   revision,
   media,
@@ -37,6 +38,7 @@ export function ArtifactPane({
 }: {
   runId: string
   folderId?: string
+  readOnly?: boolean
   /** The session's events, read for the steps that may have changed its files. */
   events?: readonly SessionEvent[]
   /**
@@ -106,7 +108,7 @@ export function ArtifactPane({
 
       event.preventDefault()
       onReveal?.()
-      void openTab({ kind: 'files' })
+      void openTab({ kind: 'files' }).catch(() => {})
       setSearchToken(Date.now())
     }
 
@@ -122,16 +124,20 @@ export function ArtifactPane({
         types={types}
         activeTabId={activeTabId}
         onSelect={setActiveTabId}
-        onClose={(tabId) => void closeTab(tabId)}
-        onReorder={(tabIds) => void reorderTabs(tabIds)}
-        onOpen={(kind) => void openTab({ kind })}
+        onClose={(tabId) => void closeTab(tabId).catch(() => {})}
+        onReorder={(tabIds) => void reorderTabs(tabIds).catch(() => {})}
+        onOpen={(kind) => void openTab({ kind }).catch(() => {})}
       />
+
+      {controller.error != null ? (
+        <p role="alert" className="text-destructive shrink-0 border-b px-3 py-2 text-[12px]">
+          Couldn’t save tab changes. {controller.error}
+        </p>
+      ) : null}
 
       {orderedTabs.length === 0 ? (
         <EmptyState icon={<LayoutPanelTop />} title="Nothing open yet">
-          <span className="mb-3 block">
-            Open the workspace to see files and changes, or start a terminal or a browser preview.
-          </span>
+          <span className="mb-3 block">Choose a tab to open beside the conversation.</span>
           <span className="flex flex-wrap justify-center gap-1.5">
             {launchableArtifactTypes(types)
               .filter((type) => type.launcher?.starter === true)
@@ -140,7 +146,7 @@ export function ArtifactPane({
                   key={type.kind}
                   variant="secondary"
                   size="sm"
-                  onClick={() => void openTab({ kind: type.kind })}
+                  onClick={() => void openTab({ kind: type.kind }).catch(() => {})}
                 >
                   {type.icon}
                   {type.label}
@@ -165,12 +171,14 @@ export function ArtifactPane({
               >
                 {artifactTypeFor(types, tab.kind)?.render({
                   tab,
+                  readOnly,
                   runId,
                   folderId,
                   searchToken,
                   media,
                   identities,
-                  retarget: (title, target) => void retargetTab(tab.tabId, title, target),
+                  retarget: (title, target) =>
+                    void retargetTab(tab.tabId, title, target).catch(() => {}),
                 }) ?? (
                   <UnknownArtifact tab={tab} known={Boolean(artifactTypeFor(types, tab.kind))} />
                 )}

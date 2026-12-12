@@ -206,6 +206,7 @@ export function serveShuttle(host: ShuttleHost, options: ServeOptions) {
     if (url.pathname === '/capabilities') {
       return Response.json({
         modules: modules.map((module) => module.name),
+        workbench: modules.includes(sessionApi),
         previews: ports.previews !== null,
         grants: grantSecret !== undefined,
       })

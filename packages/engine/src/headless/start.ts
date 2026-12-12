@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { orgOfRun, scopedRunId } from '@shuttle/api'
+import { AgentPolicy, orgOfRun, scopedRunId } from '@shuttle/api'
 import { decodeRepoRefsSync, RepoRefInvalid, type RepoRef } from '@shuttle/core/repo-ref'
 import {
   ENV_NAME,
@@ -94,6 +94,8 @@ export interface HeadlessSessionRequest {
    * vendor they are for. Left out, the session runs on the deployment's default harness.
    */
   readonly harness?: HarnessId
+  /** Applied before the first turn. Protected modes require an explicit native harness. */
+  readonly initialPolicy?: AgentPolicy
 }
 
 export interface HeadlessSession {
@@ -252,6 +254,18 @@ export async function startHeadlessSession(
   const { env, ports } = resolveHost(host)
   const brief = request.brief.trim()
 
+  if (request.initialPolicy !== undefined) {
+    const policy = AgentPolicy.safeParse(request.initialPolicy)
+
+    if (!policy.success) {
+      throw new HeadlessRequestError('Invalid initial agent policy')
+    }
+
+    if (policy.data.mode !== 'build' && request.harness !== 'shuttle') {
+      throw new HeadlessRequestError('Plan and Review require the Shuttle harness')
+    }
+  }
+
   if (brief === '') {
     throw new HeadlessRequestError('a session needs a brief')
   }
@@ -325,11 +339,15 @@ export async function startHeadlessSession(
 
     // Recorded before the session exists, so there is no moment when it is open to everyone, and
     // its first turn already runs on the harness the host chose.
-    await session.setAccess(access)
+    if (request.initialPolicy !== undefined) {
+      await session.initializeAgentPolicy(request.initialPolicy)
+    }
 
     if (request.harness !== undefined) {
       await session.setHarness(request.harness)
     }
+
+    await session.setAccess(access)
   }
 
   // Asking again leaves the session's access and harness as they are. The request is sent again,

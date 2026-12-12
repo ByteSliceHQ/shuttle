@@ -111,11 +111,11 @@ export function prunePendingOps(
     return []
   }
 
-  if (!hasTabEvents(projected)) {
+  if (projected === undefined) {
     return [...pending]
   }
 
-  const base = projected ?? emptyTabSet
+  const base = projected
   const overlay = applyPendingOps(base, pending)
 
   return tabSetsEqual(overlay, base) ? [] : [...pending]

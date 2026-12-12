@@ -28,6 +28,7 @@ import { loomsStub } from './looms-stub'
 import { billedToLabel, turnCredentials, type CredentialPort } from './ports/credentials'
 import type { HostLlmPort } from './ports/host'
 import { present } from './present'
+import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
 import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
 import { sessionSkills } from './session/skills'
@@ -199,7 +200,49 @@ export function resolveLlm(
       const memberHarness = vendorHarnessOfModel(args.model)
       const harness = memberHarness ?? sessionHarness
 
+      const policy = await readAgentPolicy(storage)
+
+      const restricted = agentRestriction(
+        policy,
+        args.agent.name,
+        args.input,
+        args.turn,
+        isVendorHarness(harness),
+      )
+
+      if (restricted !== null) {
+        return {
+          message: { role: 'assistant', content: restricted },
+          usage: { input: 0, output: 0 },
+        }
+      }
+
       if (!isVendorHarness(harness)) {
+        const mode = taskMode(policy, args.input)
+
+        if (
+          mode !== 'build' &&
+          (args.toolSpecs?.length ?? args.tools.length) > 0 &&
+          (args.agent.name === 'conductor' || args.agent.name === 'worker')
+        ) {
+          const task =
+            mode === 'plan'
+              ? 'Produce an implementation plan with verification steps.'
+              : 'Review the current changes and report actionable findings with file paths.'
+
+          const instructions = `You are a read-only coding assistant. ${task} Use the available inspection tools. Never claim to have changed files or executed tests.`
+          // Looms includes the initial instructions in both fields. Keep compaction calls untouched.
+          return openRouter.complete({
+            ...args,
+            instructions,
+            messages: args.messages.map((message, index) =>
+              index === 0 && message.role === 'system'
+                ? { ...message, content: instructions }
+                : message,
+            ),
+          })
+        }
+
         return openRouter.complete(args)
       }
 

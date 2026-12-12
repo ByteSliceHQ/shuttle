@@ -4,6 +4,7 @@ import type { FeedItem, ToolCallItem } from './session-feed'
 import {
   projectTimeline,
   repeatedMessages,
+  revealThread,
   threadParents,
   threadPath,
   type TimelineThread,
@@ -150,4 +151,12 @@ describe('repeatedMessages', () => {
   test('leaves short messages alone', () => {
     expect(repeatedMessages([agent('worker', 'Done.'), agent('worker', 'Done.')]).size).toBe(0)
   })
+})
+
+test('revealing a thread expands only its ancestors, including the session root', () => {
+  const closed = new Set(['session', 'worker', 'helper', 'other'])
+  expect([...revealThread(closed, 'helper', tree)]).toEqual(['helper', 'other'])
+  expect(revealThread(closed, 'unknown', tree)).toBe(closed)
+  expect(revealThread(closed, undefined, tree)).toBe(closed)
+  expect(closed.size).toBe(4)
 })

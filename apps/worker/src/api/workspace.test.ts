@@ -6,6 +6,7 @@ import {
   FolderSyncReport,
   WorkspaceSnapshotResponse,
   WorkspaceTree,
+  type AgentPolicy,
   type SessionTabsState,
 } from '@shuttle/api'
 import type { FolderSyncReport as SyncReport } from '@shuttle/engine/pulls/folder-sync'
@@ -148,6 +149,8 @@ function fakeRuns(projections: {
 }) {
   const signals: { runId: string; events: readonly EventInput[] }[] = []
   const access: Record<string, SessionAccess> = {}
+  const policies: Record<string, AgentPolicy> = {}
+  const harnesses: Record<string, string> = {}
 
   const stub = (runId: string) => ({
     fetch: async (request: Request) => {
@@ -172,6 +175,12 @@ function fakeRuns(projections: {
 
       return {}
     },
+    setHarness: async (value: string) => {
+      harnesses[runId] = value
+    },
+    initializeAgentPolicy: async (value: AgentPolicy) => {
+      policies[runId] = value
+    },
     setAccess: async (value: SessionAccess) => {
       access[runId] = value
 
@@ -185,7 +194,7 @@ function fakeRuns(projections: {
     LOOMS_RUN: { getByName: stub } as never,
   })
 
-  return { env, signals, access }
+  return { env, signals, access, policies, harnesses }
 }
 
 function call(env: ShuttleEnv, path: string, init?: RequestInit): Promise<Response | null> {
@@ -356,6 +365,22 @@ describe('workspace routes', () => {
     expect(signals[0]?.events[0]).toMatchObject({
       payload: { runId, folderId: 'f1', goal: 'Fix the build', ownerId: 'user1', repos: [LINKED] },
     })
+  })
+
+  test('a plan-first session launches with its restricted tools before the first agent turn', async () => {
+    const { env, policies, harnesses, signals } = fakeRuns({ workspaceTree: tree })
+    const initialPolicy = { mode: 'plan', workerTurns: null } as const
+
+    const response = await send(env, 'POST', '/workspace/sessions', {
+      folderId: 'f1',
+      goal: 'Map the app',
+      initialPolicy,
+    })
+
+    const { runId } = await started(response)
+    expect(policies[runId]).toEqual(initialPolicy)
+    expect(harnesses[runId]).toBe('shuttle')
+    expect(signals).toHaveLength(1)
   })
 
   test('POST /workspace/sessions refuses a missing goal and a malformed device id', async () => {

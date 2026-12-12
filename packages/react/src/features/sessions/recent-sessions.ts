@@ -34,5 +34,9 @@ export function rememberSession(session: { runId: string; goal: string }) {
     ...recentSessions().filter((entry) => entry.runId !== session.runId),
   ].slice(0, LIMIT)
 
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  } catch {
+    // A private window or full quota must not prevent opening a session.
+  }
 }

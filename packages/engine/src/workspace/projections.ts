@@ -111,6 +111,7 @@ const TREE_EVENTS = [
   'workspace.folder.created',
   'workspace.folder.renamed',
   'workspace.folder.archived',
+  'workspace.folder.restored',
   'workspace.folder.reordered',
   'workspace.folder.auto_review.set',
   'workspace.github.connected',
@@ -124,6 +125,7 @@ const TREE_EVENTS = [
   'workspace.session.launched',
   'workspace.session.renamed',
   'workspace.session.archived',
+  'workspace.session.restored',
   'workspace.session.activity',
   'runtime.child.settled',
 ] as const
@@ -181,6 +183,8 @@ export const workspaceTree = workspaceModule.projection({
         }
       }
 
+      case 'workspace.folder.restored':
+
       case 'workspace.folder.archived': {
         const folder = state.folders[event.payload.folderId]
 
@@ -192,7 +196,10 @@ export const workspaceTree = workspaceModule.projection({
           ...state,
           folders: {
             ...state.folders,
-            [event.payload.folderId]: { ...folder, archived: true },
+            [event.payload.folderId]: {
+              ...folder,
+              archived: event.type === 'workspace.folder.archived',
+            },
           },
         }
       }
@@ -412,6 +419,8 @@ export const workspaceTree = workspaceModule.projection({
         }
       }
 
+      case 'workspace.session.restored':
+
       case 'workspace.session.archived': {
         const session = state.sessions[event.payload.runId]
 
@@ -425,7 +434,7 @@ export const workspaceTree = workspaceModule.projection({
             ...state.sessions,
             [event.payload.runId]: {
               ...session,
-              archived: true,
+              archived: event.type === 'workspace.session.archived',
               updatedAt: eventTimestamp(event),
             },
           },

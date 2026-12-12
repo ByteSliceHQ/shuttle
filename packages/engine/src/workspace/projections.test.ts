@@ -4,6 +4,21 @@ import type { EventEnvelope, JsonValue } from '@swirls/looms/core'
 
 import { workspaceTree } from './projections'
 
+test('restoring a folder leaves separately archived sessions archived until restored', () => {
+  let state = launchedSession()
+  state = workspaceTree.reduce(state, event('workspace.session.archived', { runId: 's1' }, 4_000))
+  state = workspaceTree.reduce(state, event('workspace.folder.archived', { folderId: 'f1' }, 5_000))
+  state = workspaceTree.reduce(state, event('workspace.folder.restored', { folderId: 'f1' }, 6_000))
+
+  expect(state.folders.f1?.archived).toBe(false)
+  expect(state.sessions.s1?.archived).toBe(true)
+
+  state = workspaceTree.reduce(state, event('workspace.session.restored', { runId: 's1' }, 7_000))
+  expect(state.sessions.s1?.archived).toBe(false)
+  expect(state.sessions.s1?.updatedAt).toBe(7_000)
+  expect(state.sessions.s1?.createdAt).toBe(2_000)
+})
+
 function event(
   type: string,
   payload: JsonValue,

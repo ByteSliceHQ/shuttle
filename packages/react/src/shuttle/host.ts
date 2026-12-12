@@ -95,6 +95,8 @@ export interface ShuttleCapabilities {
   readonly modules: readonly string[]
   /** Whether sessions have previews. */
   readonly previews: boolean
+  /** The engine can manage agent permissions and worktree checkpoints. */
+  readonly workbench?: boolean
   /** Whether the backend gives read grants for a run's log. */
   readonly grants: boolean
 }
@@ -102,6 +104,7 @@ export interface ShuttleCapabilities {
 const CapabilitiesSchema = z.object({
   modules: z.array(z.string()),
   previews: z.boolean().optional(),
+  workbench: z.boolean().optional(),
   grants: z.boolean().optional(),
 })
 
@@ -357,6 +360,7 @@ export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost
           return said?.success === true
             ? {
                 modules: said.data.modules,
+                workbench: said.data.workbench ?? false,
                 previews: said.data.previews ?? true,
                 grants: said.data.grants ?? false,
               }

@@ -1,9 +1,11 @@
 import { z } from 'zod'
 
+import { AgentMode } from '@shuttle/api'
 import { SKILL_FILE, SKILLS_INDEX_FILE, skillsRoot } from '@shuttle/sandbox/skills'
 import { defineAgent } from '@swirls/looms/agent'
 
 import type { EngineEnv } from '../env'
+import { readAgentPolicy, taskMode } from '../session/agent-policy'
 import { createSandboxTools } from '../tools/sandbox'
 
 export function createWorkerAgent(env: EngineEnv, runId: string, storage?: DurableObjectStorage) {
@@ -16,6 +18,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
     maxTurns: 300,
     compactAt: { inputTokens: 90_000 },
     input: z.object({
+      mode: AgentMode.optional(),
       text: z.string().describe('Task description from the conductor'),
     }),
     instructions: [
@@ -49,14 +52,17 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'When the brief is updated via a steer message, follow the new brief.',
       'When finished, summarize what you changed and call it done.',
     ].join(' '),
-    tools: [
-      tools.readFile,
-      tools.writeFile,
-      tools.editFile,
-      tools.grep,
-      tools.bash,
-      tools.gitDiff,
-      tools.shareFile,
-    ],
+    resolveTools: async ({ input }) =>
+      taskMode(await readAgentPolicy(storage), input) !== 'build'
+        ? [tools.readFile, tools.grep, tools.gitDiff]
+        : [
+            tools.readFile,
+            tools.writeFile,
+            tools.editFile,
+            tools.grep,
+            tools.bash,
+            tools.gitDiff,
+            tools.shareFile,
+          ],
   })
 }

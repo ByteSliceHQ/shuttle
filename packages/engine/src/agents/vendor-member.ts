@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { AgentMode } from '@shuttle/api'
 import { defineAgent } from '@swirls/looms/agent'
 
 import type { VendorHarnessId } from '../harness'
@@ -44,6 +45,7 @@ export function createVendorMemberAgent(harness: VendorMemberHarness) {
     conversational: false,
     maxTurns: 3,
     input: z.object({
+      mode: AgentMode.optional(),
       text: z.string().describe('Task from the conductor'),
     }),
     instructions: `You are ${label}, a member of this Shuttle session's team.`,

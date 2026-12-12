@@ -22,10 +22,10 @@ export function createReviewerAgent(env: EngineEnv, runId: string, storage?: Dur
     agent: worker,
     mapInput: (input) => {
       if (isJsonObject(input) && isJsonString(input.text)) {
-        return { text: input.text }
+        return { text: input.text, mode: 'review' }
       }
 
-      return { text: isJsonString(input) ? input : JSON.stringify(input) }
+      return { mode: 'review', text: isJsonString(input) ? input : JSON.stringify(input) }
     },
   })
 

@@ -1,7 +1,9 @@
 import { PanelBottom, PanelRight, Users } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import type { Command } from '../../components/command-palette'
+import { Button } from '../../components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../components/ui/resizable'
 import { cn } from '../../lib/cn'
 import { useWidthBucket } from '../../lib/use-width-bucket'
@@ -76,6 +78,18 @@ export function SessionLayout({
   // Without an agents pane the widest arrangement is the conversation beside its artifacts.
   const layout: PaneLayout = paneCount >= 2 && hasAgents ? 'three' : paneCount >= 1 ? 'two' : 'one'
 
+  // An agent timeline must remain reachable in a split window. Opening a temporary picker
+  // never changes the reader's preference for a docked tree on larger screens.
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  if (pickerOpen && (layout === 'three' || !hasAgents)) {
+    setPickerOpen(false)
+  }
+
+  const agentsOpen = layout === 'three' ? panes.agents : pickerOpen
+  const setAgents = layout === 'three' ? panes.setAgents : setPickerOpen
+  const toggleAgents = () => setAgents(!agentsOpen)
+
   // In the one-pane layout the artifacts pane opens over the conversation.
   const artifactsOpen = layout === 'one' ? panes.artifactsOverlay : panes.artifacts
 
@@ -92,15 +106,15 @@ export function SessionLayout({
     shortcuts ? shortcutLabel(shortcut) : undefined
 
   const commands: Command[] = [
-    ...(layout === 'three'
+    ...(hasAgents
       ? [
           {
             id: 'agents',
-            label: panes.agents ? 'Hide agents' : 'Show agents',
+            label: agentsOpen ? 'Hide agents' : 'Show agents',
             icon: <Users />,
             shortcut: keys(AGENTS_SHORTCUT),
             keywords: 'threads tree conductor worker',
-            run: () => panes.setAgents(!panes.agents),
+            run: toggleAgents,
           },
         ]
       : []),
@@ -147,7 +161,7 @@ export function SessionLayout({
   usePaneShortcuts(
     shortcuts
       ? [
-          ...(hasAgents ? [{ ...AGENTS_SHORTCUT, run: () => panes.setAgents(!panes.agents) }] : []),
+          ...(hasAgents ? [{ ...AGENTS_SHORTCUT, run: toggleAgents }] : []),
           { ...ARTIFACTS_SHORTCUT, run: toggleArtifacts },
           ...(hasEvents ? [{ ...EVENTS_SHORTCUT, run: () => panes.setEvents(!panes.events) }] : []),
           { ...PALETTE_SHORTCUT, run: () => panes.setPalette(!panes.palette) },
@@ -186,7 +200,7 @@ export function SessionLayout({
                   title={title}
                   events={hasEvents}
                   shortcuts={shortcuts}
-                  onShowAgents={layout === 'three' ? () => panes.setAgents(true) : undefined}
+                  onShowAgents={hasAgents ? () => setAgents(true) : undefined}
                   leading={
                     layout === 'three' && !panes.agents ? (
                       <PaneToggle
@@ -198,6 +212,27 @@ export function SessionLayout({
                       >
                         <Users />
                       </PaneToggle>
+                    ) : hasAgents && layout !== 'three' ? (
+                      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                        <PopoverTrigger asChild>
+                          <Button variant="ghost" size="icon-sm" aria-label="Agents">
+                            <Users />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          aria-label="Choose an agent"
+                          collisionPadding={12}
+                          className="h-[min(26rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-24px)] overflow-hidden"
+                        >
+                          <SessionAgents
+                            onClose={() => setPickerOpen(false)}
+                            onPick={() => {
+                              setPickerOpen(false)
+                              panes.setArtifactsOverlay(false)
+                            }}
+                          />
+                        </PopoverContent>
+                      </Popover>
                     ) : null
                   }
                   trailing={

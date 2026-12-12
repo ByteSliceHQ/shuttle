@@ -546,7 +546,16 @@ export const workspaceRouter = {
     const stub = loomsStub(env.LOOMS_RUN, personalRunId)
 
     // Recorded before the session exists, so there is no moment when it is open to everyone.
-    await loomsStub(env.LOOMS_RUN, runId).setAccess(privateTo(actor))
+    const session = loomsStub(env.LOOMS_RUN, runId)
+    await session.setAccess(privateTo(actor))
+
+    if (input.initialPolicy !== undefined) {
+      if (input.initialPolicy.mode !== 'build') {
+        await session.setHarness('shuttle')
+      }
+
+      await session.initializeAgentPolicy(input.initialPolicy)
+    }
 
     // Also before it exists, so its first turn already runs where it was asked to.
     if (deviceId !== null && deviceId !== '') {

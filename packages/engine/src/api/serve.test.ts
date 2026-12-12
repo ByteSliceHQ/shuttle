@@ -76,6 +76,7 @@ describe('serveShuttle', () => {
 
     expect(Body.parse(await response?.json())).toEqual({
       modules: ['session'],
+      workbench: true,
       previews: false,
       grants: false,
     })
@@ -177,6 +178,7 @@ describe('serveShuttle', () => {
 
       expect(Body.parse(await response?.json())).toEqual({
         modules: ['session', 'firehose'],
+        workbench: true,
         previews: false,
         grants: true,
       })

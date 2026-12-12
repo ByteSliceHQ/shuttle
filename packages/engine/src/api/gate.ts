@@ -34,6 +34,7 @@ const BROWSER_SIGNALS: Record<RunKind, readonly string[]> = {
     'workspace/createFolder',
     'workspace/renameFolder',
     'workspace/archiveFolder',
+    'workspace/restoreFolder',
     'workspace/reorderFolders',
     'workspace/setFolderAutoReview',
     ...TAB_SIGNALS,

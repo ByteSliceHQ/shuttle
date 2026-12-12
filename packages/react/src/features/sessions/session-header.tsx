@@ -42,9 +42,11 @@ import {
   shortcutLabel,
   type PaneShortcut,
 } from './session-panes'
+import { SessionPermissions } from './session-permissions'
 import { SessionPlace } from './session-place'
 import { SessionPrPills } from './session-pr-pills'
 import { SessionShare } from './session-share'
+import { SessionWorktree } from './session-worktree'
 
 /** A header button that shows or hides one of the session's panes, with its shortcut on hover. */
 export function PaneToggle({
@@ -173,6 +175,9 @@ export function SessionHeader({
     openThread,
     leaveThread,
     panes,
+    artifactTypes,
+    readOnly,
+    workbench,
   } = useSteadySession()
 
   const [copied, setCopied] = useState(false)
@@ -244,7 +249,11 @@ export function SessionHeader({
           </a>
         ) : null}
         <SessionPrPills pulls={sessionPulls} labelFor={labelFor} onInspect={inspect} />
-        {folder && folder.repos.length > 0 && !reviewed ? (
+        {workbench === true && !reviewed ? <SessionPermissions /> : null}
+        {artifactTypes.some((type) => type.kind === 'files') ? (
+          <SessionWorktree key={`worktree:${runId}`} />
+        ) : null}
+        {!readOnly && folder && folder.repos.length > 0 && !reviewed ? (
           <OpenPullRequestButton
             runId={runId}
             feed={feed}
@@ -256,12 +265,16 @@ export function SessionHeader({
         {status === 'idle' ? null : (
           <SessionStatusLine status={status} onShowAgents={onShowAgents} />
         )}
-        <SessionPlace
-          key={`place:${runId}`}
-          runId={runId}
-          working={status === 'working' || status === 'running'}
-        />
-        <SessionShare key={runId} runId={runId} />
+        {!readOnly ? (
+          <>
+            <SessionPlace
+              key={`place:${runId}`}
+              runId={runId}
+              working={status === 'working' || status === 'running'}
+            />
+            <SessionShare key={runId} runId={runId} />
+          </>
+        ) : null}
         <DropdownMenu onOpenChange={(open) => !open && setCopied(false)}>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label="More session actions">

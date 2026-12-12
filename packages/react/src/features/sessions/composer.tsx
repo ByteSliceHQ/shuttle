@@ -13,6 +13,8 @@ import {
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
+  type Ref,
   useRef,
   useState,
   type ClipboardEvent,
@@ -135,6 +137,8 @@ export interface ComposerMessage {
 }
 
 export interface ComposerProps {
+  /** Append a reference from a session artifact without submitting or overwriting existing text. */
+  draftRef?: Ref<(note: string) => boolean>
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
   /**
@@ -179,6 +183,7 @@ export function Composer(props: ComposerProps) {
 const NO_HISTORY: readonly string[] = []
 
 function ComposerBox({
+  draftRef,
   runId,
   identities,
   disabled = false,
@@ -251,6 +256,22 @@ function ComposerBox({
   const [mention, setMention] = useState<Mention | null>(null)
   const [inputFocused, setInputFocused] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  useImperativeHandle(
+    draftRef,
+    () => (note: string) => {
+      if (disabled) {
+        return false
+      }
+
+      setRecalled(null)
+      setText((current) => (current === '' ? note : current + '\n' + note))
+      requestAnimationFrame(() => inputRef.current?.focus())
+      return true
+    },
+    [disabled],
+  )
+
   const fileInputRef = useRef<HTMLInputElement>(null)
   const files = useComposerAttachments(runId)
   const store = useRunStore(runId)

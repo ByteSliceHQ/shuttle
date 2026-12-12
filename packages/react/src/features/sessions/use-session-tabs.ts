@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { isCustomArtifactTabKind } from '@shuttle/api'
 
+import { errorMessage } from '../../lib/cn'
 import { useShuttleHost } from '../../shuttle'
 import {
   artifactTypeFor,
@@ -47,6 +48,8 @@ export interface SessionTabsController {
   readonly reorderTabs: (tabIds: string[]) => Promise<void>
   readonly retargetTab: (tabId: string, title: string, target: string) => Promise<void>
   readonly focusKind: (kind: ArtifactTabKind) => Promise<string>
+  /** The latest refused tab change. A later change clears it. */
+  readonly error?: string | null
 }
 
 export function useSessionTabs(
@@ -65,6 +68,7 @@ export function useSessionTabs(
 
   const projected = workspace === null ? kept : workspace.tabs[sessionRunId]
   const [pendingRaw, setPendingRaw] = useState<PendingTabOp[]>([])
+  const [error, setError] = useState<string | null>(null)
   const [activeByRun, setActiveByRun] = useState<Record<string, string | null>>({})
 
   const pending = prunePendingOps(projected, pendingRaw)
@@ -108,6 +112,20 @@ export function useSessionTabs(
     [sessionRunId],
   )
 
+  const persist = useCallback(async (op: PendingTabOp, save: () => Promise<void>) => {
+    setError(null)
+    setPendingRaw((previous) => [...previous, op])
+
+    try {
+      await save()
+    } catch (cause) {
+      // Only remove the refused operation: other changes may still be on their way.
+      setPendingRaw((previous) => previous.filter((pendingOp) => pendingOp !== op))
+      setError(errorMessage(cause))
+      throw cause
+    }
+  }, [])
+
   const openTab = useCallback(
     async (input: { kind: ArtifactTabKind; title?: string; target?: string; tabId?: string }) => {
       const current = tabsRef.current
@@ -138,23 +156,24 @@ export function useSessionTabs(
         openedAt: Date.now(),
       }
 
-      setPendingRaw((prev) => [...prev, { kind: 'open', tab }])
       setActiveTabId(tabId)
 
-      if (workspace) {
-        await openSessionTab(host, workspace.listingRunId(sessionRunId), {
-          runId: sessionRunId,
-          tabId,
-          kind: input.kind,
-          title,
-          target,
-          at: tab.openedAt,
-        })
-      }
+      await persist({ kind: 'open', tab }, async () => {
+        if (workspace) {
+          await openSessionTab(host, workspace.listingRunId(sessionRunId), {
+            runId: sessionRunId,
+            tabId,
+            kind: input.kind,
+            title,
+            target,
+            at: tab.openedAt,
+          })
+        }
+      })
 
       return tabId
     },
-    [host, sessionRunId, setActiveTabId, types, workspace],
+    [host, sessionRunId, setActiveTabId, types, workspace, persist],
   )
 
   const closeTab = useCallback(
@@ -162,56 +181,58 @@ export function useSessionTabs(
       const current = tabsRef.current
 
       const nextActive = neighborAfterClose(current.order, tabId)
-      setPendingRaw((prev) => [...prev, { kind: 'close', tabId }])
 
       if (preferredRef.current === tabId || resolvedActiveRef.current === tabId) {
         setActiveByRun((prev) => ({ ...prev, [sessionRunId]: nextActive }))
         writeActiveTabId(sessionRunId, nextActive)
       }
 
-      if (workspace) {
-        await closeSessionTab(host, workspace.listingRunId(sessionRunId), {
-          runId: sessionRunId,
-          tabId,
-        })
-      }
+      await persist({ kind: 'close', tabId }, async () => {
+        if (workspace) {
+          await closeSessionTab(host, workspace.listingRunId(sessionRunId), {
+            runId: sessionRunId,
+            tabId,
+          })
+        }
+      })
     },
-    [host, sessionRunId, workspace],
+    [host, sessionRunId, workspace, persist],
   )
 
   const reorderTabs = useCallback(
     async (tabIds: string[]) => {
-      setPendingRaw((prev) => [...prev, { kind: 'reorder', tabIds }])
-
-      if (workspace) {
-        await reorderSessionTabs(host, workspace.listingRunId(sessionRunId), {
-          runId: sessionRunId,
-          tabIds,
-        })
-      }
+      await persist({ kind: 'reorder', tabIds }, async () => {
+        if (workspace) {
+          await reorderSessionTabs(host, workspace.listingRunId(sessionRunId), {
+            runId: sessionRunId,
+            tabIds,
+          })
+        }
+      })
     },
-    [host, sessionRunId, workspace],
+    [host, sessionRunId, workspace, persist],
   )
 
   const retargetTab = useCallback(
     async (tabId: string, title: string, target: string) => {
-      setPendingRaw((prev) => [...prev, { kind: 'retarget', tabId, title, target }])
-
-      if (workspace) {
-        await retargetSessionTab(host, workspace.listingRunId(sessionRunId), {
-          runId: sessionRunId,
-          tabId,
-          title,
-          target,
-        })
-      }
+      await persist({ kind: 'retarget', tabId, title, target }, async () => {
+        if (workspace) {
+          await retargetSessionTab(host, workspace.listingRunId(sessionRunId), {
+            runId: sessionRunId,
+            tabId,
+            title,
+            target,
+          })
+        }
+      })
     },
-    [host, sessionRunId, workspace],
+    [host, sessionRunId, workspace, persist],
   )
 
   const focusKind = useCallback(async (kind: ArtifactTabKind) => openTab({ kind }), [openTab])
 
   return {
+    error,
     tabs,
     activeTabId: resolvedActive,
     setActiveTabId,

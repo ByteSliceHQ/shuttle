@@ -1,6 +1,7 @@
 import {
   FileCode2,
   Files,
+  PanelsTopLeft,
   GitCompareArrows,
   Globe,
   Images,
@@ -14,6 +15,7 @@ import type { ShuttleCapabilities } from '../../shuttle'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
+import { AppViewer } from './app-viewer'
 import { BrowserViewer } from './browser-viewer'
 import { MediaViewer } from './media-viewer'
 import { ReviewViewer } from './review-viewer'
@@ -22,6 +24,8 @@ import { WorkspaceViewer } from './workspace-viewer'
 
 /** What an artifact type is given to draw one of its tabs. */
 export interface ArtifactViewProps {
+  /** True when the host has opened the session for observation only. */
+  readonly readOnly?: boolean
   readonly tab: ArtifactTab
   readonly runId: string
   readonly folderId?: string
@@ -87,12 +91,13 @@ function worktreePath(runId: string, target: string): string {
 
 // One tab shows the workspace. Tabs saved under its earlier names open it too: a Changes tab on
 // what changed, a single-file tab on that file.
-function workspace({ tab, runId, searchToken }: ArtifactViewProps): ReactNode {
+function workspace({ tab, runId, searchToken, readOnly }: ArtifactViewProps): ReactNode {
   return (
     <WorkspaceViewer
       key={runId}
       runId={runId}
       searchToken={searchToken}
+      readOnly={readOnly}
       initialFilter={tab.kind === 'changes' ? 'changed' : undefined}
       initialPath={tab.kind === 'file' ? worktreePath(runId, tab.target) : undefined}
     />
@@ -131,11 +136,21 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
     ),
   },
   {
+    kind: 'shuttle:app',
+    label: 'App preview',
+    icon: <PanelsTopLeft />,
+    single: true,
+    launcher: { keywords: 'starter website inspect responsive', starter: true },
+    render: ({ runId }) => <AppViewer runId={runId} />,
+  },
+  {
     kind: 'review',
     label: 'Review',
     icon: <GitCompareArrows />,
     launcher: { keywords: 'pull request diff' },
-    render: ({ runId, folderId }) => <ReviewViewer runId={runId} folderId={folderId} />,
+    render: ({ runId, folderId, readOnly }) => (
+      <ReviewViewer runId={runId} folderId={folderId} readOnly={readOnly} />
+    ),
   },
   {
     kind: 'media',
@@ -165,10 +180,15 @@ export function serves(capabilities: ShuttleCapabilities, need: string): boolean
 export function servedArtifactTypes(
   types: readonly ArtifactType[],
   capabilities: ShuttleCapabilities | null,
+  readOnly = false,
 ): readonly ArtifactType[] {
+  // Interactive terminals can write to the checkout. Do not reconnect even a previously open
+  // tab while the page has a watch ticket, including before capabilities arrive.
+  const available = readOnly ? types.filter((type) => type.kind !== 'terminal') : types
+
   return capabilities === null
-    ? types
-    : types.filter((type) => (type.needs ?? []).every((need) => serves(capabilities, need)))
+    ? available
+    : available.filter((type) => (type.needs ?? []).every((need) => serves(capabilities, need)))
 }
 
 /** The type that draws tabs of `kind`. The last one registered for a kind wins. */

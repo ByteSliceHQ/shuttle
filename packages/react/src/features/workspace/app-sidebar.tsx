@@ -7,7 +7,9 @@ import {
   PanelLeftOpen,
   Plug,
   Radio,
+  Search,
   SquarePen,
+  X,
 } from 'lucide-react'
 import { createContext, useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { z } from 'zod'
@@ -17,8 +19,16 @@ import { useProjection, useRunStore } from '@swirls/looms/react'
 
 import { ShuttleMark } from '../../components/shuttle-mark'
 import { Button } from '../../components/ui/button'
+import { Input } from '../../components/ui/input'
 import { Kbd } from '../../components/ui/panel'
 import { ScrollArea } from '../../components/ui/scroll-area'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
@@ -54,20 +64,23 @@ import { FixtureToggle } from './fixture-toggle'
 import { FolderGroup } from './folder-group'
 import { InlineNameInput } from './inline-name-input'
 import { LinkRepoDialog } from './link-repo-dialog'
+import { matchesSession, sessionList, type SessionListFilter } from './session-list'
 import { SessionRow } from './session-row'
-import {
-  createWorkspaceFolder,
-  orderedFolders,
-  rememberLastFolder,
-  sessionsForFolder,
-  type GithubInstallation,
-} from './workspace'
+import { createWorkspaceFolder, rememberLastFolder, type GithubInstallation } from './workspace'
 import { useWorkspace, WorkspaceProvider, type WorkspaceValue } from './workspace-context'
 
 const COLLAPSED_KEY = 'shuttle.sidebar-collapsed'
 const EXPANDED_KEY = 'shuttle.sidebar-expanded'
 const SHOW_ARCHIVED_KEY = 'shuttle.sidebar-show-archived'
 const UNFILED_LIMIT = 8
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
 
 function readExpanded(): Record<string, boolean> {
   try {
@@ -153,9 +166,7 @@ function AppSidebar({ status, account }: SidebarSlots) {
     markSessionSeen(activeRunId, latestAt)
   }, [activeRunId, activeSession?.lastCompletedAt, activeSession?.updatedAt])
 
-  const [collapsedPref, setCollapsedPref] = useState(
-    () => localStorage.getItem(COLLAPSED_KEY) === '1',
-  )
+  const [collapsedPref, setCollapsedPref] = useState(() => readFlag(COLLAPSED_KEY))
 
   /** On narrow screens the drawer stays open only on the page it was opened from. */
   const [drawerPath, setDrawerPath] = useState<string | null>(null)
@@ -169,7 +180,13 @@ function AppSidebar({ status, account }: SidebarSlots) {
     }
 
     const next = !collapsedPref
-    localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0')
+
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0')
+    } catch {
+      // The sidebar remains usable when storage is unavailable.
+    }
+
     setCollapsedPref(next)
   }
 
@@ -510,37 +527,85 @@ function FolderTree({
   const pullCounts = useMemo(() => authoredPullCounts(inbox), [inbox])
   const orgPrefix = `o-${useTenant().org.id}-`
 
-  const [showArchived, setShowArchived] = useState(
-    () => localStorage.getItem(SHOW_ARCHIVED_KEY) === '1',
-  )
+  const [showArchived, setShowArchived] = useState(() => readFlag(SHOW_ARCHIVED_KEY))
 
   const [expanded, setExpanded] = useState(readExpanded)
   const [creating, setCreating] = useState(false)
   const [linkFolderId, setLinkFolderId] = useState<string | null>(null)
 
-  const folders = orderedFolders(tree, { includeArchived: showArchived })
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<SessionListFilter>('all')
+  const filtering = query.trim() !== '' || filter !== 'all'
+
+  const options = useMemo(
+    () => ({ query, filter, includeArchived: showArchived, snapshot: seenSnapshot }),
+    [query, filter, showArchived, seenSnapshot],
+  )
+
+  const folders = useMemo(() => sessionList(tree, options), [tree, options])
+  const activeFolderId = activeRunId === null ? undefined : tree.sessions[activeRunId]?.folderId
+
+  const [revealed, setRevealed] = useState<{ runId: string | null; folderId: string | undefined }>({
+    runId: null,
+    folderId: undefined,
+  })
+
+  // Adjust on navigation, rather than continually forcing the current folder open.
+  if (revealed.runId !== activeRunId || revealed.folderId !== activeFolderId) {
+    setRevealed({ runId: activeRunId, folderId: activeFolderId })
+
+    if (activeFolderId !== undefined) {
+      setExpanded((previous) => ({ ...previous, [activeFolderId]: true }))
+    }
+  }
 
   const unfiled = useMemo(
     () =>
       recentSessions()
         // This browser may have opened sessions in another organization; those are not ours.
         .filter((session) => session.runId.startsWith(orgPrefix) && !tree.sessions[session.runId])
-        .slice(0, UNFILED_LIMIT),
-    [tree.sessions, orgPrefix],
+        .filter((session) => {
+          const live = liveSessions[session.runId]
+          return matchesSession(
+            {
+              runId: session.runId,
+              title: session.goal,
+              goal: session.goal,
+              activity: live?.activity ?? 'idle',
+              status: live?.status ?? 'unknown',
+            },
+            '',
+            options,
+          )
+        })
+        .slice(0, filtering ? undefined : UNFILED_LIMIT),
+    [tree.sessions, orgPrefix, liveSessions, options, filtering],
   )
 
   const linkFolder = hasText(linkFolderId) ? tree.folders[linkFolderId] : undefined
 
   function toggleArchived() {
     const next = !showArchived
-    localStorage.setItem(SHOW_ARCHIVED_KEY, next ? '1' : '0')
+
+    try {
+      localStorage.setItem(SHOW_ARCHIVED_KEY, next ? '1' : '0')
+    } catch {
+      // The filter still works when browser storage is unavailable.
+    }
+
     setShowArchived(next)
   }
 
   function setFolderOpen(folderId: string, open: boolean) {
     setExpanded((prev) => {
       const next = { ...prev, [folderId]: open }
-      localStorage.setItem(EXPANDED_KEY, JSON.stringify(next))
+
+      try {
+        localStorage.setItem(EXPANDED_KEY, JSON.stringify(next))
+      } catch {
+        // Expanding a folder must not depend on storage being writable.
+      }
+
       return next
     })
   }
@@ -582,6 +647,61 @@ function FolderTree({
         </IconTip>
       </div>
 
+      <div className="shrink-0 space-y-1 px-2 pb-2">
+        <div className="relative">
+          <Search
+            aria-hidden
+            className="text-muted-foreground pointer-events-none absolute top-2 left-2 size-3.5"
+          />
+          <Input
+            type="search"
+            aria-label="Search sessions"
+            placeholder="Find a session…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query !== '') {
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery('')
+              }
+            }}
+            className="h-8 pr-7 pl-7 text-[12px]"
+          />
+          {query !== '' ? (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+              className="absolute top-1 right-1"
+            >
+              <X />
+            </Button>
+          ) : null}
+        </div>
+        <Select
+          value={filter}
+          onValueChange={(value) => {
+            if (value === 'all' || value === 'attention' || value === 'working') {
+              setFilter(value)
+            }
+          }}
+        >
+          <SelectTrigger
+            aria-label="Filter sessions"
+            className="h-7 w-full justify-between px-1.5 text-[11px]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All sessions</SelectItem>
+            <SelectItem value="attention">Needs attention</SelectItem>
+            <SelectItem value="working">Working</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
       <ScrollArea className="scroll-fade min-h-0 flex-1">
         <div className="px-1.5 pt-0.5 pb-5">
           {creating ? (
@@ -599,7 +719,27 @@ function FolderTree({
             </div>
           ) : null}
 
-          {folders.length === 0 && !creating ? (
+          {filtering && folders.length === 0 && unfiled.length === 0 ? (
+            <div role="status" className="text-muted-foreground px-3 py-4 text-[12px]">
+              <p>No matching sessions.</p>
+              <button
+                type="button"
+                className="text-foreground mt-2 underline underline-offset-4"
+                onClick={() => {
+                  setQuery('')
+                  setFilter('all')
+                }}
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : null}
+          {createFolder.error ? (
+            <p role="alert" className="text-destructive px-3 py-2 text-[11px]">
+              {createFolder.error.message}
+            </p>
+          ) : null}
+          {folders.length === 0 && !creating && !filtering ? (
             <div className="mx-1.5 my-1 rounded-lg border border-dashed px-3 py-3">
               <p className="text-muted-foreground text-[11.5px] leading-relaxed">
                 Folders group sessions and the GitHub repos their agents can work in.
@@ -616,8 +756,8 @@ function FolderTree({
             </div>
           ) : null}
 
-          {folders.map((folder) => {
-            const open = expanded[folder.folderId] ?? !folder.archived
+          {folders.map(({ folder, sessions }) => {
+            const open = filtering || (expanded[folder.folderId] ?? !folder.archived)
 
             const pullAttention = attentionPullCount(
               pullsForFolder(
@@ -631,9 +771,8 @@ function FolderTree({
                 key={folder.folderId}
                 runId={runId}
                 folder={folder}
-                sessions={sessionsForFolder(tree, folder.folderId, {
-                  includeArchived: showArchived,
-                })}
+                sessions={sessions}
+                filtering={filtering}
                 open={open}
                 onToggle={() => setFolderOpen(folder.folderId, !open)}
                 location={location}

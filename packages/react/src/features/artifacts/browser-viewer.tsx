@@ -30,7 +30,7 @@ export function BrowserViewer({
   const [draft, setDraft] = useState(target)
   const [syncedTarget, setSyncedTarget] = useState(target)
   const [history, setHistory] = useState<string[]>(() => (target !== '' ? [target] : []))
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(target === '' ? -1 : 0)
   const [blocked, setBlocked] = useState(false)
 
   // Keep the address bar in sync when the tab target changes externally.
@@ -53,6 +53,11 @@ export function BrowserViewer({
 
     setBlocked(false)
     onRetarget(tabTitleForKind('browser', resolved), resolved)
+
+    if (history[index] === resolved) {
+      return
+    }
+
     setHistory((prev) => [...prev.slice(0, index + 1), resolved])
     setIndex((prev) => prev + 1)
   }
@@ -65,6 +70,7 @@ export function BrowserViewer({
       return
     }
 
+    setBlocked(false)
     setIndex(nextIndex)
     setDraft(entry)
     onRetarget(tabTitleForKind('browser', entry), entry)

@@ -1,4 +1,5 @@
 import type {
+  AgentPolicy,
   ArtifactTabKind,
   SessionTabsState,
   WorkspaceFolder,
@@ -194,6 +195,8 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
         }
       }
 
+      case 'workspace.folder.restored':
+
       case 'workspace.folder.archived': {
         const payload = event.payload
         const folder = state.folders[payload.folderId]
@@ -206,7 +209,7 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
           ...state,
           folders: {
             ...state.folders,
-            [payload.folderId]: { ...folder, archived: true },
+            [payload.folderId]: { ...folder, archived: event.type === 'workspace.folder.archived' },
           },
         }
       }
@@ -381,6 +384,8 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
         }
       }
 
+      case 'workspace.session.restored':
+
       case 'workspace.session.archived': {
         const payload = event.payload
         const session = state.sessions[payload.runId]
@@ -397,7 +402,7 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
             ...state.sessions,
             [payload.runId]: {
               ...session,
-              archived: true,
+              archived: event.type === 'workspace.session.archived',
               updatedAt: at,
             },
           },
@@ -496,6 +501,7 @@ export const sessionTabs = defineProjection<SessionTabsState, WorkspaceEvent>({
       case 'workspace.folder.renamed':
       case 'workspace.folder.auto_review.set':
       case 'workspace.folder.archived':
+      case 'workspace.folder.restored':
       case 'workspace.folder.reordered':
       case 'workspace.github.connected':
       case 'workspace.github.disconnected':
@@ -506,6 +512,7 @@ export const sessionTabs = defineProjection<SessionTabsState, WorkspaceEvent>({
       case 'workspace.session.launched':
       case 'workspace.session.renamed':
       case 'workspace.session.archived':
+      case 'workspace.session.restored':
       case 'workspace.session.activity':
       case 'workspace.session.listed':
       case 'workspace.session.unlisted':
@@ -539,8 +546,14 @@ async function startsOnThisMachine(host: ShuttleHost): Promise<{ deviceId?: stri
  */
 export async function startWorkspaceSession(
   host: ShuttleHost,
-  input: { folderId: string; goal: string; files?: readonly File[] },
+  input: { folderId: string; goal: string; files?: readonly File[]; initialPolicy?: AgentPolicy },
 ): Promise<{ runId: string }> {
+  if (input.initialPolicy !== undefined && (await host.capabilities())?.workbench !== true) {
+    throw new Error(
+      'This engine cannot enforce the requested permissions. Update the engine and reload before starting.',
+    )
+  }
+
   const { files = [], ...fields } = input
 
   return host.client.workspace.createSession({
@@ -573,6 +586,10 @@ export async function renameWorkspaceFolder(
 
 export async function archiveWorkspaceFolder(host: ShuttleHost, runId: string, folderId: string) {
   await host.signalRun(runId, 'workspace/archiveFolder', { folderId })
+}
+
+export async function restoreWorkspaceFolder(host: ShuttleHost, runId: string, folderId: string) {
+  await host.signalRun(runId, 'workspace/restoreFolder', { folderId })
 }
 
 export async function openSessionTab(
@@ -682,11 +699,19 @@ export function repoCountLabel(count: number): string {
 const LAST_FOLDER_KEY = 'shuttle.last-folder'
 
 export function rememberLastFolder(folderId: string) {
-  localStorage.setItem(LAST_FOLDER_KEY, folderId)
+  try {
+    localStorage.setItem(LAST_FOLDER_KEY, folderId)
+  } catch {
+    // Remembering a preference must not block navigation.
+  }
 }
 
 export function lastFolderId(): string | null {
-  return localStorage.getItem(LAST_FOLDER_KEY)
+  try {
+    return localStorage.getItem(LAST_FOLDER_KEY)
+  } catch {
+    return null
+  }
 }
 
 /** The last folder the user worked in, else the first active one. */

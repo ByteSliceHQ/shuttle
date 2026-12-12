@@ -90,6 +90,7 @@ describe('createShuttleHost', () => {
       modules: ['session', 'runs'],
       previews: false,
       grants: true,
+      workbench: false,
     })
 
     await host.capabilities()

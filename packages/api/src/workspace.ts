@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { Ok } from './common'
 import { RepoRefZ, StoredRepoZ } from './repo-ref'
+import { AgentPolicy } from './sessions'
 
 /** Which pull requests in a folder's repositories Shuttle reviews without being asked. */
 export const AutoReviewMode = z.enum(['off', 'others', 'all'])
@@ -202,6 +203,7 @@ export const workspaceContract = {
       z.object({
         folderId: z.string().min(1),
         goal: z.string().trim().min(1),
+        initialPolicy: AgentPolicy.optional(),
         /** One of the caller's own machines to start on, as the desktop app asks for. */
         deviceId: z.string().nullish(),
         /**

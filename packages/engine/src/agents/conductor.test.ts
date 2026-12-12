@@ -97,7 +97,7 @@ describe('delegate tools', () => {
     ])
   })
 
-  test("a preset puts each agent's role on its tool", () => {
+  test('a preset cannot expose a read-only vendor role as a writable tool', () => {
     const [, codex, claude] = tools({
       codex: true,
       claudeCode: true,
@@ -105,7 +105,8 @@ describe('delegate tools', () => {
     })
 
     expect(codex?.description).toContain('Codex builds')
-    expect(claude?.description).toContain('Claude Code reviews')
+    expect(claude).toBeUndefined()
+    expect(codex?.description).toContain('Claude Code reviews are unavailable')
     expect(tools({ codex: true })[1]?.description).not.toContain('Role this session')
   })
 
