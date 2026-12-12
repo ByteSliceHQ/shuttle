@@ -8,6 +8,7 @@
  */
 export * from './parts'
 export * from './shuttle'
+export { appBrief } from './features/artifacts/app-preview'
 
 // The pieces Shuttle's own pages are built from, beyond the session's parts. They are here
 // because the app uses them, and stay until each becomes a part with a settled shape.

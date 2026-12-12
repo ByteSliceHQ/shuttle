@@ -12,6 +12,7 @@ import { useApi } from '../../shuttle'
 import type { AgentIdentity } from './agents'
 import { agentRole, isSystemAgent } from './agents'
 import { resolveThreadActivityTone, type SessionActivityState } from './session-activity'
+import { revealThread } from './timeline'
 
 const INDENT = 14
 
@@ -88,6 +89,12 @@ export function AgentTree({
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [systemOpen, setSystemOpen] = useState(false)
+  const [lastSelection, setLastSelection] = useState(selectedThreadId)
+
+  if (lastSelection !== selectedThreadId) {
+    setLastSelection(selectedThreadId)
+    setCollapsed(revealThread(collapsed, selectedThreadId, root))
+  }
 
   // Intake, narrators and the reflector run for every message. They are most of the tree and
   // rarely what the reader came for, so they sit in one group that starts closed.

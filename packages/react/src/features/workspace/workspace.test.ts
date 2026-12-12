@@ -4,6 +4,27 @@ import type { AnyEventEnvelope, JsonValue } from '@swirls/looms/core'
 
 import { emptySessionTabs, emptyWorkspaceTree, sessionTabs, workspaceTree } from './workspace'
 
+test('archived folders and sessions can be restored without changing their work', () => {
+  let state = workspaceTree.reduce(
+    emptyWorkspaceTree,
+    event('workspace.folder.created', { folderId: 'f1', name: 'Shuttle', createdAt: 1 }),
+  )
+
+  state = workspaceTree.reduce(
+    state,
+    event('workspace.session.requested', { runId: 's1', folderId: 'f1', goal: 'Keep my work' }),
+  )
+
+  state = workspaceTree.reduce(state, event('workspace.session.archived', { runId: 's1' }))
+  state = workspaceTree.reduce(state, event('workspace.folder.archived', { folderId: 'f1' }))
+  state = workspaceTree.reduce(state, event('workspace.folder.restored', { folderId: 'f1' }))
+  state = workspaceTree.reduce(state, event('workspace.session.restored', { runId: 's1' }))
+
+  expect(state.folders.f1?.archived).toBe(false)
+  expect(state.sessions.s1?.archived).toBe(false)
+  expect(state.sessions.s1?.goal).toBe('Keep my work')
+})
+
 function event(type: string, payload: JsonValue, idempotencyKey?: string): AnyEventEnvelope {
   const envelope: AnyEventEnvelope = {
     type,

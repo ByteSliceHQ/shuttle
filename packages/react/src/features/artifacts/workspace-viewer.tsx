@@ -207,11 +207,13 @@ const STATUS_CLASS: Record<ChangeStatus, string> = {
  */
 export function WorkspaceViewer({
   runId,
+  readOnly = false,
   initialPath,
   initialFilter,
   searchToken = 0,
 }: {
   runId: string
+  readOnly?: boolean
   /** A file to have open from the start. */
   initialPath?: string
   /** The filter to start on. Left out, it starts on the changes when there are any. */
@@ -531,8 +533,9 @@ export function WorkspaceViewer({
     ? (repos.find((repo) => repo.name === repoOfPath(active))?.comparison?.against ?? SESSION)
     : SESSION
 
-  const editBlock =
-    workspace.source !== 'sandbox'
+  const editBlock = readOnly
+    ? 'You are watching this session. Editing requires write access.'
+    : workspace.source !== 'sandbox'
       ? 'A saved copy cannot be edited. Send a message to wake the sandbox.'
       : fileAgainst.startsWith('range:')
         ? 'This shows the file at a commit. Go back to all changes to edit it.'
@@ -611,7 +614,7 @@ export function WorkspaceViewer({
         </>
       ) : null}
       {workspace.strays.map((stray) => (
-        <StrayNotice key={stray.path} runId={runId} stray={stray} />
+        <StrayNotice key={stray.path} runId={runId} stray={stray} readOnly={readOnly} />
       ))}
       <FileQuickOpen
         open={searching}
@@ -670,10 +673,12 @@ export function WorkspaceViewer({
 
 /** Says an agent left work outside the workspace, where nobody else can see it, and offers to move it in. */
 function StrayNotice({
+  readOnly,
   runId,
   stray,
 }: {
   runId: string
+  readOnly: boolean
   stray: { readonly path: string; readonly files: number }
 }) {
   const host = useShuttleHost()
@@ -706,7 +711,7 @@ function StrayNotice({
         variant="outline"
         size="sm"
         className="h-6 shrink-0 px-2 text-[11px]"
-        disabled={adopt.isPending}
+        disabled={readOnly || adopt.isPending}
         onClick={() => adopt.mutate({ id: runId, path: stray.path })}
       >
         {adopt.isPending ? 'Moving…' : 'Move in'}

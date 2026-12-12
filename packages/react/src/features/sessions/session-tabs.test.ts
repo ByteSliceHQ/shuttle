@@ -48,6 +48,12 @@ function set(tabs: ArtifactTab[], order?: string[]): SessionTabSet {
 }
 
 describe('session-tabs', () => {
+  test('absorbs closing the last tab once the server projects an empty set', () => {
+    const pending: PendingTabOp[] = [{ kind: 'close', tabId: 'files' }]
+    expect(prunePendingOps(set([]), pending)).toEqual([])
+    expect(prunePendingOps(undefined, pending)).toEqual(pending)
+  })
+
   test('shows no tabs when nothing is open', () => {
     expect(resolveTabSet(undefined).order).toEqual([])
     expect(resolveTabSet({ order: [], tabs: {} }).order).toEqual([])

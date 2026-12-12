@@ -29,6 +29,7 @@ describe('artifact types', () => {
       'files',
       'terminal',
       'browser',
+      'shuttle:app',
       'review',
       'media',
       'acme:designs',
@@ -79,7 +80,7 @@ describe('what the backend serves', () => {
       grants: false,
     })
 
-    expect(kinds(served)).toEqual(['files', 'review', 'changes', 'file', 'events'])
+    expect(kinds(served)).toEqual(['files', 'shuttle:app', 'review', 'changes', 'file', 'events'])
   })
 
   test("a host's own type names the module of its own that it needs", () => {
@@ -114,4 +115,14 @@ describe('what the backend serves', () => {
     expect(unservedArtifact('terminal')?.title).toBe('Terminal is not available here')
     expect(unservedArtifact('acme:designs')).toBeNull()
   })
+})
+
+test('watching a session keeps its files and previews but never offers a terminal', () => {
+  for (const capabilities of [null, { modules: ['terminal'], previews: true, grants: true }]) {
+    const types = servedArtifactTypes([...defaultArtifactTypes, designs], capabilities, true)
+    expect(kinds(types)).not.toContain('terminal')
+    expect(kinds(types)).toContain('files')
+    expect(kinds(types)).toContain('browser')
+    expect(kinds(types)).toContain('acme:designs')
+  }
 })

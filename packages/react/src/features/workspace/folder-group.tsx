@@ -24,11 +24,13 @@ import { resolveFolderIndicator, resolveSessionIndicator } from '../sessions/ses
 import { ActivityDot } from './activity-dot'
 import { InlineNameInput } from './inline-name-input'
 import { folderMenuEntries, RowContextMenu, RowDropdownMenuItems } from './row-menu'
+import { sessionPreview } from './session-list'
 import { revealOnRowHover, SessionRow, sidebarRowClass, yieldOnRowHover } from './session-row'
 import {
   archiveWorkspaceFolder,
   rememberLastFolder,
   renameWorkspaceFolder,
+  restoreWorkspaceFolder,
   repoCountLabel,
   type WorkspaceFolder,
   type WorkspaceSession,
@@ -49,6 +51,7 @@ export function FolderGroup({
   pullAttention = 0,
   pullCounts,
   onLinkRepo,
+  filtering = false,
 }: {
   runId: string
   folder: WorkspaceFolder
@@ -63,6 +66,7 @@ export function FolderGroup({
   /** Open PRs per session run id. */
   pullCounts: ReadonlyMap<string, number>
   onLinkRepo: () => void
+  filtering?: boolean
 }) {
   const host = useShuttleHost()
   const api = useApi()
@@ -80,11 +84,28 @@ export function FolderGroup({
     mutationFn: () => archiveWorkspaceFolder(host, runId, folder.folderId),
   })
 
+  const restoreFolder = useMutation({
+    mutationFn: () => restoreWorkspaceFolder(host, runId, folder.folderId),
+  })
+
   const renameSession = useMutation(api.sessions.rename.mutationOptions())
   const archiveSession = useMutation(api.sessions.archive.mutationOptions())
+  const restoreSession = useMutation(api.sessions.restore.mutationOptions())
 
-  const visible = showAll ? sessions : sessions.slice(0, SESSION_PREVIEW)
+  const visible =
+    showAll || filtering ? sessions : sessionPreview(sessions, activeRunId, SESSION_PREVIEW)
+
+  const visibleIds = new Set(visible.map((session) => session.runId))
   const hidden = sessions.length - visible.length
+
+  const error =
+    renameFolder.error ??
+    archiveFolder.error ??
+    restoreFolder.error ??
+    renameSession.error ??
+    archiveSession.error ??
+    restoreSession.error
+
   const folderActive = location?.page === 'folder' && location.folderId === folder.folderId
   const FolderIcon = folder.archived ? Archive : open ? FolderOpen : Folder
   const repoCount = folder.repos.length
@@ -109,7 +130,7 @@ export function FolderGroup({
     open && !showAll && hidden > 0
       ? resolveFolderIndicator(
           sessions
-            .slice(SESSION_PREVIEW)
+            .filter((session) => !visibleIds.has(session.runId))
             .filter((session) => !session.archived)
             .map((session) =>
               resolveSessionIndicator({
@@ -126,6 +147,7 @@ export function FolderGroup({
     () => setRenaming(true),
     onLinkRepo,
     () => archiveFolder.mutate(),
+    () => restoreFolder.mutate(),
   )
 
   const row = (
@@ -263,6 +285,9 @@ export function FolderGroup({
                 onArchive={
                   session.archived ? undefined : () => archiveSession.mutate({ id: session.runId })
                 }
+                onRestore={
+                  session.archived ? () => restoreSession.mutate({ id: session.runId }) : undefined
+                }
               />
             )
           })}
@@ -278,7 +303,7 @@ export function FolderGroup({
             </Link>
           ) : null}
 
-          {sessions.length > SESSION_PREVIEW ? (
+          {sessions.length > SESSION_PREVIEW && !filtering ? (
             <button
               type="button"
               onClick={() => setShowAll((value) => !value)}
@@ -291,6 +316,11 @@ export function FolderGroup({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-destructive px-2 py-1 text-[11px]">
+          {error.message}
+        </p>
       ) : null}
     </div>
   )

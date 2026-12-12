@@ -23,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
-import { Link, useShuttleHost } from '../../shuttle'
+import { capabilitiesQuery, Link, useShuttleHost } from '../../shuttle'
 import { signedInAt, type SignInPlace } from '../connections/places'
 import { connectionsQuery } from '../connections/queries'
 import { useSetSessionDefaults } from './session-queries'
@@ -131,6 +131,7 @@ export function HarnessSwitcher({
   provider?: HostLlmProvider | null
 }) {
   const host = useShuttleHost()
+  const protectedRoles = useQuery(capabilitiesQuery(host)).data?.workbench === true
   const { data: state, refetch } = useQuery(connectionsQuery(host))
   const connections = state?.connections ?? []
   const shuttleLabel = provider?.harnessLabel ?? SHUTTLE_LABEL
@@ -242,6 +243,12 @@ export function HarnessSwitcher({
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel>Roles</DropdownMenuLabel>
+                {protectedRoles ? (
+                  <p className="text-muted-foreground max-w-64 px-2 py-1 text-xs">
+                    Read-only work requires Shuttle workers. Vendor planning and review roles are
+                    paused. Choose Conductor decides to use both agents for edits.
+                  </p>
+                ) : null}
                 <DropdownMenuRadioGroup
                   value={shown.preset}
                   onValueChange={(next) => {
@@ -255,6 +262,7 @@ export function HarnessSwitcher({
                   {TEAM_PRESETS.map((preset) => (
                     <DropdownMenuRadioItem
                       key={preset}
+                      disabled={protectedRoles && preset !== 'none'}
                       value={preset}
                       onSelect={(event) => event.preventDefault()}
                     >

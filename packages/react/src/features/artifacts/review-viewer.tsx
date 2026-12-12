@@ -120,7 +120,15 @@ function withSuggestion(body: string, suggestion: string | undefined): string {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: string }) {
+export function ReviewViewer({
+  runId,
+  folderId,
+  readOnly = false,
+}: {
+  runId: string
+  folderId?: string
+  readOnly?: boolean
+}) {
   const host = useShuttleHost()
   const api = useApi()
   const feed = useProjection(useRunStore(runId), sessionFeed)
@@ -150,7 +158,7 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
   const summary = summaryEdit ?? feed.reviewProposal?.summary ?? ''
   const verdict = verdictEdit ?? feed.reviewProposal?.verdict ?? 'comment'
   const outcome = feed.reviewOutcome
-  const approvalId = feed.pendingReviewApprovalId
+  const approvalId = readOnly ? undefined : feed.pendingReviewApprovalId
 
   const [edits, setEdits] = useState<Record<string, { enabled?: boolean; editedBody?: string }>>({})
 
@@ -182,10 +190,10 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
 
   const pullOnGithub = useMemo(
     () =>
-      hasText(folderId) && hasText(fullName) && number !== undefined
+      !readOnly && hasText(folderId) && hasText(fullName) && number !== undefined
         ? { folderId, fullName, number }
         : null,
-    [folderId, fullName, number],
+    [readOnly, folderId, fullName, number],
   )
 
   const sync = useMutation({
@@ -211,7 +219,7 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
 
   const actions = useMemo<ReviewActions | null>(
     () =>
-      hasText(folderId) && hasText(fullName) && number !== undefined
+      !readOnly && hasText(folderId) && hasText(fullName) && number !== undefined
         ? {
             comment: (target, body) =>
               postPullComment(host, folderId, fullName, number, target, body),
@@ -219,7 +227,7 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
               setPullThreadResolved(host, folderId, fullName, number, rootId, resolved),
           }
         : null,
-    [host, folderId, fullName, number],
+    [readOnly, host, folderId, fullName, number],
   )
 
   const files = useMemo(() => (hasText(diffText) ? reviewFiles(diffText) : []), [diffText])
@@ -456,7 +464,9 @@ export function ReviewViewer({ runId, folderId }: { runId: string; folderId?: st
                       ? 'Sent to GitHub'
                       : outcome?.status === 'failed'
                         ? 'Not sent'
-                        : 'The reviewer is still drafting…'}
+                        : readOnly
+                          ? 'Watching this review'
+                          : 'The reviewer is still drafting…'}
                   </span>
                 )}
               </div>

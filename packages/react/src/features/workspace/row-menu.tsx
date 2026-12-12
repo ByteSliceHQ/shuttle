@@ -17,6 +17,7 @@ export type RowMenuEntry =
 export function sessionMenuEntries(
   onRename: (() => void) | undefined,
   onArchive: (() => void) | undefined,
+  onRestore?: () => void,
 ): readonly RowMenuEntry[] {
   const entries: RowMenuEntry[] = []
 
@@ -28,6 +29,10 @@ export function sessionMenuEntries(
     entries.push({ kind: 'action', label: 'Archive', onSelect: onArchive })
   }
 
+  if (onRestore !== undefined) {
+    entries.push({ kind: 'action', label: 'Restore', onSelect: onRestore })
+  }
+
   return entries
 }
 
@@ -36,9 +41,13 @@ export function folderMenuEntries(
   onRename: () => void,
   onLinkRepo: () => void,
   onArchive: () => void,
+  onRestore: () => void,
 ): readonly RowMenuEntry[] {
   if (archived) {
-    return [{ kind: 'action', label: 'Rename', onSelect: onRename }]
+    return [
+      { kind: 'action', label: 'Rename', onSelect: onRename },
+      { kind: 'action', label: 'Restore', onSelect: onRestore },
+    ]
   }
 
   return [

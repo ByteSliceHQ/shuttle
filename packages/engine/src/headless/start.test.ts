@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { AgentPolicy } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput } from '@swirls/looms/core'
 
@@ -31,6 +32,7 @@ interface Recorded {
   readonly run: string
   readonly signals: EventInput[]
   access: SessionAccess | null
+  policy?: AgentPolicy
   harness: string | null
 }
 
@@ -56,6 +58,9 @@ function recordingNamespace() {
       setAccess: async (access: SessionAccess) => {
         recorded.access = access
         return access
+      },
+      initializeAgentPolicy: async (policy: AgentPolicy) => {
+        recorded.policy = policy
       },
       setHarness: async (harness: string) => {
         recorded.harness = harness
@@ -291,6 +296,34 @@ describe('startHeadlessSession', () => {
         metadata: { threadId: 't1' },
       },
     ])
+  })
+
+  test('a protected host launch requires native execution and a retry cannot change its policy', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const initialPolicy = { mode: 'plan', workerTurns: 5 } as const
+
+    const error = await rejection(
+      startHeadlessSession({ env }, request({ harness: 'codex', initialPolicy })),
+    )
+
+    expect(error.message).toContain('Shuttle harness')
+
+    const { runId } = await startHeadlessSession(
+      { env },
+      request({ harness: 'shuttle', initialPolicy, idempotencyKey: 'plan' }),
+    )
+
+    await startHeadlessSession(
+      { env },
+      request({
+        harness: 'shuttle',
+        initialPolicy: { mode: 'build', workerTurns: null },
+        idempotencyKey: 'plan',
+      }),
+    )
+
+    expect(runs.get(runId)?.policy).toEqual(initialPolicy)
   })
 
   test('the session runs on the harness the host chose, set before it is requested', async () => {

@@ -55,6 +55,14 @@ export const archiveFolder = workspaceModule.signal({
   build: (input) => workspaceModule.input('folder.archived', input),
 })
 
+export const restoreFolder = workspaceModule.signal({
+  description: 'Restore an archived workspace folder.',
+  input: Schema.Struct({
+    folderId: Schema.String,
+  }),
+  build: (input) => workspaceModule.input('folder.restored', input),
+})
+
 export const reorderFolders = workspaceModule.signal({
   description: 'Reorder workspace folders.',
   input: Schema.Struct({
@@ -201,6 +209,14 @@ export const archiveSession = workspaceModule.signal({
   build: (input) => workspaceModule.input('session.archived', input),
 })
 
+export const restoreSession = workspaceModule.signal({
+  description: 'Restore an archived coding session in the sidebar.',
+  input: Schema.Struct({
+    runId: Schema.String,
+  }),
+  build: (input) => workspaceModule.input('session.restored', input),
+})
+
 export const reportActivity = workspaceModule.signal({
   description: 'Report live activity for a coding session.',
   input: Schema.Struct({
@@ -222,10 +238,9 @@ export const openTab = workspaceModule.signal({
     target: Schema.String,
     at: Schema.Finite,
   }),
-  build: (input) =>
-    workspaceModule.input('tab.opened', input, {
-      idempotencyKey: `workspace-tab:${input.runId}:${input.tabId}`,
-    }),
+  // The reducer already ignores an open tab. A lifetime idempotency key would also discard
+  // a later reopen after it was closed (singletons deliberately reuse the same tab id).
+  build: (input) => workspaceModule.input('tab.opened', input),
 })
 
 export const closeTab = workspaceModule.signal({

@@ -25,7 +25,10 @@ import { SessionRepos } from './session-repos'
  */
 export function SessionAgents({
   onClose,
+  onPick,
 }: {
+  /** Lets a compact layout close its agent picker when a timeline opens. */
+  onPick?: () => void
   /** Adds a close button to the header. */
   onClose?: () => void
 }) {
@@ -62,8 +65,9 @@ export function SessionAgents({
           session.selectThread(threadId)
           session.selectEvent(undefined)
           session.openThread(threadId)
+          onPick?.()
         }}
-        stopIn={session.runId}
+        stopIn={session.readOnly ? undefined : session.runId}
       />
     </aside>
   )
@@ -158,6 +162,7 @@ export function SessionComposer({
 
   return (
     <Composer
+      draftRef={session.draftRef}
       runId={session.runId}
       identities={session.identities}
       disabled={disabled ?? session.summary.finished}
@@ -192,6 +197,7 @@ export function SessionArtifacts() {
       media={session.feed.media}
       identities={session.identities}
       controller={session.tabs}
+      readOnly={session.readOnly}
       onReveal={session.panes.revealArtifacts}
       types={session.artifactTypes}
     />

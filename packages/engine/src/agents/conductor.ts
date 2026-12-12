@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { orgOfRun } from '@shuttle/api'
+import { AgentMode, orgOfRun } from '@shuttle/api'
 import { asAgentTool, asEffectsTool, defineAgent } from '@swirls/looms/agent'
 import { gate } from '@swirls/looms/approval'
 import { isJsonObject, isJsonString, type JsonValue } from '@swirls/looms/core'
@@ -8,6 +8,7 @@ import { isJsonObject, isJsonString, type JsonValue } from '@swirls/looms/core'
 import { resolveTeam, workspaceRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
+import { readAgentPolicy } from '../session/agent-policy'
 import { readSponsor } from '../session/sponsor'
 import { DEFAULT_TEAM, frameTask, presetRoles, type Team } from '../team'
 import { createSandboxTools } from '../tools/sandbox'
@@ -25,7 +26,7 @@ export function createConductorAgent(
   const worker = createWorkerAgent(env, runId, storage)
   const proposePullRequest = createProposePullRequestTool()
   const stackLayer = createStackLayerTool(env, runId, storage)
-  const { shareFile } = createSandboxTools(env, runId, storage)
+  const { shareFile, readFile, grep, gitDiff } = createSandboxTools(env, runId, storage)
 
   const askUser = asEffectsTool({
     name: 'ask_user',
@@ -67,9 +68,10 @@ export function createConductorAgent(
       'You are the Shuttle conductor for a coding session.',
       'Break the goal into focused tasks and delegate them with your delegate tools.',
       'Your team is whichever delegate tools you have this turn: delegate is a Shuttle worker, delegate_codex is Codex, delegate_claude is Claude Code, delegate_cursor is Cursor, delegate_antigravity is Antigravity. The team can change between turns. Codex, Claude Code, Cursor and Antigravity are full coding agents that plan and run their own tools and remember their earlier tasks in this session, so give them a goal and the relevant context rather than step-by-step edits; prefer them for larger or open-ended work when they are on the team.',
-      'If a delegate tool description states a role for this session, follow it.',
+      'Only native Shuttle workers support read-only planning and review. Use delegate with mode plan or review for those tasks. A vendor tool cannot perform a read-only task. Never retry a refused read-only task in build mode.',
+      'If a delegate tool description states a role for this session, follow it within these permissions.',
       'Every team member works in the same worktree, so the disjoint-files rule for parallel work applies across all of them.',
-      'Cross-review: after a substantial change, if a different agent is on the team, send that agent a review of the change with mode "review". Pass real findings back to the agent that wrote the code, through its own delegate tool, to fix. Stop after two review rounds and report anything still open.',
+      'After a substantial change, if a Shuttle worker is available and no specific reviewer was requested, use delegate with mode "review". Pass real findings back to the agent that wrote the code, through its own delegate tool, to fix. Stop after two review rounds and report anything still open.',
       "When the user addresses an agent directly with @codex, @claude, @cursor, @antigravity or @worker, pass that request to that agent through its delegate tool, in the user's words, without re-planning it or splitting it up. If you have no delegate tool for that agent, it is not on the team: do not do the work another way or offer to wait. Tell the user to tick that agent under the team section of the agent picker below the message box, then send the message again.",
       'When you summarize, say which agent did what.',
       'You may run multiple delegate calls in one turn for parallel work only when the tasks touch disjoint files.',
@@ -105,13 +107,20 @@ export function createConductorAgent(
       'Everything you write is shown to the user as you write it, including text beside tool calls. When you have already answered part of a message (for example confirming you can see an attachment), do not answer it again in your summary; report only what changed since.',
       'When you change something that already has a pull request, say which one you are updating ("pushing this to #13") before you propose it.',
     ].join(' '),
-    tools: [askUser, shareFile],
+    tools: [askUser],
     // The team and the linked repositories decide which tools exist, and both can change
     // between turns: the developer edits the team from the agent picker mid-session.
-    resolveTools: async ({ input }) => [
-      ...delegateTools(await sessionTeam(env, runId, storage), { worker }),
-      ...(hasRepos(input) ? [stackLayer, proposePullRequest] : []),
-    ],
+    resolveTools: async ({ input }) => {
+      if ((await readAgentPolicy(storage)).mode !== 'build') {
+        return [readFile, grep, gitDiff]
+      }
+
+      return [
+        shareFile,
+        ...delegateTools(await sessionTeam(env, runId, storage), { worker }),
+        ...(hasRepos(input) ? [stackLayer, proposePullRequest] : []),
+      ]
+    },
   })
 }
 
@@ -158,19 +167,16 @@ async function sessionTeam(
 
 const delegateInput = z.object({
   text: z.string().describe('Clear, self-contained task for the agent'),
-  mode: z
-    .enum(['build', 'review', 'plan'])
-    .optional()
-    .describe(
-      'build (default) changes code. review inspects the current changes without editing and reports findings. plan produces an implementation plan without editing.',
-    ),
+  mode: AgentMode.optional().describe(
+    'build (default) changes code. review inspects the current changes without editing and reports findings. plan produces an implementation plan without editing.',
+  ),
 })
 
-function taskInput(input: JsonValue) {
+function taskInput(input: JsonValue): JsonValue {
   if (isJsonObject(input) && isJsonString(input.text)) {
     const mode = delegateInput.shape.mode.safeParse(input.mode).data
 
-    return { text: frameTask(input.text, mode) }
+    return mode === undefined ? { text: input.text } : { text: frameTask(input.text, mode), mode }
   }
 
   return { text: isJsonString(input) ? input : JSON.stringify(input) }
@@ -197,7 +203,7 @@ export function delegateTools(
     )
   }
 
-  if (team.codex) {
+  if (team.codex && roles.readOnlyMember !== 'codex') {
     tools.push(
       asAgentTool({
         name: 'delegate_codex',
@@ -214,7 +220,7 @@ export function delegateTools(
     )
   }
 
-  if (team.claudeCode) {
+  if (team.claudeCode && roles.readOnlyMember !== 'claude-code') {
     tools.push(
       asAgentTool({
         name: 'delegate_claude',

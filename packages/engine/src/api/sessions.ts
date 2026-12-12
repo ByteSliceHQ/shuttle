@@ -2,7 +2,6 @@ import { ORPCError } from '@orpc/server'
 
 import { orgOfRun, PlaybookState, scopedRunId } from '@shuttle/api'
 import { githubLoginOf } from '@shuttle/git/github/person'
-import { scratchOf } from '@shuttle/sandbox/stores'
 import { ACTOR_HEADER } from '@swirls/looms/runtime'
 
 import { headAsset, type AssetRef } from '../assets/store'
@@ -19,7 +18,7 @@ import { canShareSession, isPublicSession, type Actor, type SessionAccess } from
 import { vendorHarnessInfo } from '../vendor/harnesses'
 import { parseVendorModelChoice } from '../vendor/models'
 import { moveListings, signalListings } from '../workspace/listings'
-import { archiveSession, renameSession } from '../workspace/module'
+import { archiveSession, renameSession, restoreSession } from '../workspace/module'
 import { api, badRequest, forbidden, notFound } from './base'
 
 const sessions = api.sessions
@@ -233,15 +232,15 @@ export const sessionsRouter = {
 
     await signalListings(env, actor.orgId, access, [archiveSession({ runId: input.id })])
 
-    // An archived session is finished with. If it had a scratch repository of its own, only
-    // there to carry it between sandboxes, that goes too.
-    await scratchOf(env)
-      ?.delete(input.id)
-      .catch((cause: unknown) => {
-        console.warn('could not delete the scratch repository', cause)
-      })
-
+    // Archive hides a listing. Saved work must remain available for reopening and restore.
     return { runId: input.id, archived: true as const }
+  }),
+
+  restore: sessions.restore.handler(async ({ input, context: { env, actor } }) => {
+    const access = await loomsStub(env.LOOMS_RUN, input.id).getAccess()
+    await signalListings(env, actor.orgId, access, [restoreSession({ runId: input.id })])
+
+    return { runId: input.id, archived: false as const }
   }),
 
   stop: sessions.stop.handler(async ({ input, context: { env } }) => {
@@ -346,6 +345,23 @@ export const sessionsRouter = {
     set: sessions.harness.set.handler(({ input, context: { env } }) =>
       loomsStub(env.LOOMS_RUN, input.id).setHarness(input.harness),
     ),
+  },
+
+  policy: {
+    get: sessions.policy.get.handler(({ input, context: { env } }) =>
+      loomsStub(env.LOOMS_RUN, input.id).getAgentPolicy(),
+    ),
+    set: sessions.policy.set.handler(async ({ input, context: { env } }) => {
+      const saved = await loomsStub(env.LOOMS_RUN, input.id).setAgentPolicy(input.policy)
+
+      if (saved === null) {
+        throw new ORPCError('CONFLICT', {
+          message: 'Wait for the session to be idle before changing agent permissions.',
+        })
+      }
+
+      return saved
+    }),
   },
 
   team: {

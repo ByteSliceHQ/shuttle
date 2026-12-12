@@ -11,6 +11,7 @@ import {
 import { githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
 import { gitAuthEnv } from '@shuttle/git/git-auth'
 import { LSP_CLI_PATH, LSP_DEFAULT_WAIT_MS } from '@shuttle/sandbox/bridge/lsp/protocol'
+import { checkpointScript, checkpointResult } from '@shuttle/sandbox/checkpoints'
 import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import {
   DEMO_REPO,
@@ -500,7 +501,82 @@ function measuredRepo(
   }
 }
 
+/** Keep binary data out of exec's truncated stdout and remove the temporary archive after reading. */
+async function readCheckpointZip(stub: SandboxStub, path: string) {
+  const { bytes, size } = await stub.readBytes(path, 8 * 1024 * 1024)
+
+  if (!bytes || bytes.byteLength !== size) {
+    throw new ORPCError('CONFLICT', {
+      message:
+        size === null
+          ? 'The archive could not be read.'
+          : 'The archive exceeds the 8 MB download limit. Export it via the terminal.',
+    })
+  }
+
+  let data = ''
+
+  for (let i = 0; i < bytes.length; i += 16384) {
+    data += String.fromCharCode(...bytes.subarray(i, i + 16384))
+  }
+
+  return btoa(data)
+}
+
 export const sandboxRouter = {
+  checkpoints: sandbox.checkpoints.handler(async ({ input, context: { env } }) => {
+    const { id, action } = input
+    const repo = (await sessionRepos(env, id)).find((item) => item.dir === input.repo)
+
+    if (!repo) {
+      throw notFound('No such repository in this session')
+    }
+
+    const home = await sessionSandbox(env, id)
+
+    if (!(await home.stub.isAwake()).awake || (await home.stub.getMode()).mode === 'memory') {
+      throw new ORPCError('CONFLICT', { message: 'Checkpoints need a running Git sandbox.' })
+    }
+
+    const state = await loomsStub(env.LOOMS_RUN, id).getSessionActivitySnapshot()
+
+    if (state?.activity !== 'idle' && state?.activity !== 'error') {
+      throw new ORPCError('CONFLICT', {
+        message: 'Wait for the agents to finish before managing checkpoints.',
+      })
+    }
+
+    const path = action.kind === 'download' ? '/tmp/shuttle-' + crypto.randomUUID() + '.zip' : null
+
+    try {
+      const result = await home.stub.exec(
+        checkpointScript(JSON.stringify([id, repo.dir]), action, path ?? ''),
+        {
+          cwd: worktreeRepoPath(id, repo.dir),
+          timeoutMs: 30000,
+        },
+      )
+
+      if (result.exitCode !== 0) {
+        const reason = result.stderr.trim().slice(-500)
+
+        throw new ORPCError('CONFLICT', {
+          message: reason !== '' ? reason : 'Checkpoint failed. Refresh to check the worktree.',
+        })
+      }
+
+      return {
+        ...checkpointResult(result.stdout),
+        zip: path === null ? null : await readCheckpointZip(home.stub, path),
+      }
+    } finally {
+      if (path !== null) {
+        await home.stub
+          .exec('rm -f -- ' + shellQuote(path), { timeoutMs: 5000 })
+          .catch(() => undefined)
+      }
+    }
+  }),
   files: sandbox.files.handler(async ({ input, context: { env } }) => {
     const runId = input.id
     const sessionRoot = `/workspace/.wt/${runId}`

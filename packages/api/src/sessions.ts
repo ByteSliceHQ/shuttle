@@ -11,6 +11,15 @@ import {
   VendorModelChoice,
 } from './harness'
 
+/** Agent permissions. A person may still edit between turns. */
+export const AgentMode = z.enum(['build', 'plan', 'review'])
+export const AgentPolicy = z.object({
+  mode: AgentMode,
+  /** Additional cap per native worker task. Null keeps the engine's own limit. */
+  workerTurns: z.number().int().min(1).max(60).nullable(),
+})
+export type AgentPolicy = z.infer<typeof AgentPolicy>
+
 export const SessionVisibility = z.enum(['private', 'public'])
 export type SessionVisibility = z.infer<typeof SessionVisibility>
 
@@ -250,6 +259,11 @@ export const sessionsContract = {
     .input(SessionParams)
     .output(z.object({ runId: z.string(), archived: z.literal(true) })),
 
+  restore: oc
+    .route({ method: 'POST', path: '/sessions/{id}/restore' })
+    .input(SessionParams)
+    .output(z.object({ runId: z.string(), archived: z.literal(false) })),
+
   /** Stops the turn an agent thread is in. */
   stop: oc
     .route({ method: 'POST', path: '/sessions/{id}/stop' })
@@ -295,6 +309,17 @@ export const sessionsContract = {
       .route({ method: 'PUT', path: '/sessions/{id}/harness' })
       .input(SessionParams.extend({ harness: HarnessId }))
       .output(SessionHarness),
+  },
+
+  policy: {
+    get: oc
+      .route({ method: 'GET', path: '/sessions/{id}/agent-policy' })
+      .input(SessionParams)
+      .output(AgentPolicy),
+    set: oc
+      .route({ method: 'PUT', path: '/sessions/{id}/agent-policy' })
+      .input(SessionParams.extend({ policy: AgentPolicy }))
+      .output(AgentPolicy),
   },
 
   team: {

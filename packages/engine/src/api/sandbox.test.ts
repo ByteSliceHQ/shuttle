@@ -667,3 +667,38 @@ describe('publishedBranches', () => {
     ])
   })
 })
+
+test('checkpoints require a session repository, an idle agent and a running machine', async () => {
+  const request = { repo: 'demo', action: { kind: 'list' } }
+
+  for (const world of [{ awake: false }, { activity: 'working' as const }]) {
+    const { env, commands } = envWith(world)
+    expect((await call(env, 'POST', 'checkpoints', request)).status).toBe(409)
+    expect(commands).toHaveLength(0)
+  }
+
+  const { env, commands } = envWith({ stdout: 'done\n' })
+
+  expect((await call(env, 'POST', 'checkpoints', { ...request, repo: '../outside' })).status).toBe(
+    404,
+  )
+
+  expect(
+    (
+      await call(env, 'POST', 'checkpoints', {
+        ...request,
+        action: { kind: 'restore', id: 'HEAD' },
+      })
+    ).status,
+  ).toBe(400)
+
+  expect(commands).toHaveLength(0)
+
+  expect((await call(env, 'POST', 'checkpoints', request)).body).toEqual({
+    items: [],
+    branch: null,
+    zip: null,
+  })
+
+  expect(commands).toHaveLength(1)
+})

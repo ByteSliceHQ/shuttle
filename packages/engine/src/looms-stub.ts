@@ -1,3 +1,4 @@
+import type { AgentPolicy } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput, JsonValue, RunState, RunStatusSnapshot } from '@swirls/looms/core'
 
@@ -49,6 +50,9 @@ export interface LoomsRunStub {
   setLlmModel(model: string): Promise<{ model: string }>
   getHarness(): Promise<{ harness: HarnessId }>
   setHarness(harness: string): Promise<{ harness: HarnessId }>
+  initializeAgentPolicy(policy: AgentPolicy): Promise<void>
+  getAgentPolicy(): Promise<AgentPolicy>
+  setAgentPolicy(policy: AgentPolicy): Promise<AgentPolicy | null>
   getTeam(): Promise<{ team: Team }>
   setTeam(team: TeamInput | null): Promise<{ team: Team }>
   getVendorModelChoices(): Promise<{ choices: VendorModelChoices }>

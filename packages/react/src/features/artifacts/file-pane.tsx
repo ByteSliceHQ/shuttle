@@ -415,7 +415,7 @@ export default function FilePane({
   function save() {
     const next = draft.current
 
-    if (saving) {
+    if (saving || editBlock !== null) {
       return
     }
 
@@ -532,7 +532,13 @@ export default function FilePane({
               >
                 Cancel
               </Button>
-              <Button size="sm" className="h-5 px-2 text-[11px]" disabled={saving} onClick={save}>
+              <Button
+                size="sm"
+                className="h-5 px-2 text-[11px]"
+                disabled={saving || editBlock !== null}
+                title={editBlock ?? undefined}
+                onClick={save}
+              >
                 {saving ? 'Saving…' : 'Save'}
               </Button>
             </>

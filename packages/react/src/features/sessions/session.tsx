@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react'
 
 import type { ThreadNode } from '@swirls/looms/core'
@@ -29,6 +30,7 @@ import {
   useShuttleHost,
   useTenant,
 } from '../../shuttle'
+import { isStarterGoal } from '../artifacts/app-preview'
 import {
   defaultArtifactTypes,
   servedArtifactTypes,
@@ -68,6 +70,8 @@ export interface SessionValue {
   readonly runId: string
   /** The session's name: the one it was given, else what it was asked to do. */
   readonly title: string
+  readonly workbench?: boolean
+  readonly draftRef?: RefObject<((note: string) => boolean) | null>
   /** What the session was first asked to do. */
   readonly goal: string | undefined
   /** How the run ended, or what it is doing now. */
@@ -261,8 +265,8 @@ function SessionRoot({
   const { data: capabilities = null } = useQuery(capabilitiesQuery(host))
 
   const artifactTypes = useMemo(
-    () => servedArtifactTypes(givenArtifactTypes, capabilities),
-    [givenArtifactTypes, capabilities],
+    () => servedArtifactTypes(givenArtifactTypes, capabilities, readOnly),
+    [givenArtifactTypes, capabilities, readOnly],
   )
 
   const store = useRunStore(runId)
@@ -316,7 +320,7 @@ function SessionRoot({
       if (existing) {
         setActiveTabId(existing.tabId)
       } else {
-        void openTab({ kind, target })
+        void openTab({ kind, target }).catch(() => {})
       }
     },
     [revealArtifacts, tabSet, openTab, setActiveTabId],
@@ -350,7 +354,7 @@ function SessionRoot({
     }
 
     // The pane shows itself once it has a tab, unless it was deliberately hidden.
-    void openTab({ kind: 'review' })
+    void openTab({ kind: 'review' }).catch(() => {})
   }, [reviewing, runId, openTab])
 
   // The open timeline is the host's to keep when it asks to hear of changes, and otherwise ours.
@@ -419,6 +423,36 @@ function SessionRoot({
 
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
   const goal = firstMessage?.kind === 'user' ? firstMessage.text : undefined
+  const offered = useRef(false)
+
+  useEffect(() => {
+    if (
+      offered.current ||
+      readOnly ||
+      !isStarterGoal(goal) ||
+      !artifactTypes.some((type) => type.kind === 'shuttle:app')
+    ) {
+      return
+    }
+
+    offered.current = true
+    const key = 'shuttle:app-opened:' + runId
+
+    try {
+      if (localStorage.getItem(key) !== null) {
+        return
+      }
+
+      localStorage.setItem(key, '1')
+    } catch {
+      // Session-local behavior still works without persistent preferences.
+    }
+
+    if (tabSet.order.length === 0) {
+      void openTab({ kind: 'shuttle:app' }).catch(() => {})
+    }
+  }, [goal, runId, openTab, tabSet.order.length, artifactTypes, readOnly])
+
   const workspaceTree = useOptionalWorkspace()?.tree
   const listed = workspaceTree?.sessions[runId]
 
@@ -485,7 +519,11 @@ function SessionRoot({
     setEventsOpen(true)
   }
 
+  const draftRef = useRef<((note: string) => boolean) | null>(null)
+
   const value: SteadySession = {
+    draftRef,
+    workbench: capabilities?.workbench === true,
     runId,
     title,
     goal,

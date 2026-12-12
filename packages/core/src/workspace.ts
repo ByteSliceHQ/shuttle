@@ -120,6 +120,9 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
   'folder.archived': Schema.Struct({
     folderId: Schema.String,
   }),
+  'folder.restored': Schema.Struct({
+    folderId: Schema.String,
+  }),
   'folder.reordered': Schema.Struct({
     folderIds: Schema.Array(Schema.String),
   }),
@@ -219,6 +222,9 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
     title: Schema.String,
   }),
   'session.archived': Schema.Struct({
+    runId: Schema.String,
+  }),
+  'session.restored': Schema.Struct({
     runId: Schema.String,
   }),
   'session.activity': Schema.Struct({

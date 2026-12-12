@@ -38,6 +38,7 @@ export function invalidateWorktree(
   return Promise.all([
     queries.invalidateQueries({ queryKey: api.sandbox.workspace.key({ input }) }),
     queries.invalidateQueries({ queryKey: api.sandbox.files.key({ input }) }),
+    queries.invalidateQueries({ queryKey: api.sandbox.paths.key({ input }) }),
     queries.invalidateQueries({ queryKey: api.sandbox.file.key({ input }) }),
     queries.invalidateQueries({ queryKey: api.sandbox.diff.key({ input }) }),
     queries.invalidateQueries({ queryKey: api.sandbox.diagnostics.saved.key({ input }) }),
@@ -150,13 +151,15 @@ export function sanitizeFolderLabel(folderId: string): string {
 export function loopbackPreviewPort(target: string): number | null {
   const trimmed = target.trim()
 
-  if (/^\d+$/.test(trimmed)) {
-    const port = Number(trimmed)
+  const bare = /^(\d+)(?:[/?#]|$)/.exec(trimmed)
+
+  if (bare) {
+    const port = Number(bare[1])
     return Number.isFinite(port) && port >= 1 && port <= 65535 ? port : null
   }
 
   const match = trimmed.match(
-    /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?(?:[/?#]|$)/i,
+    /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::(\d+))?(?:[/?#]|$)/i,
   )
 
   if (!match) {
@@ -184,7 +187,14 @@ export function resolveBrowserTarget(
   // A port belongs to the sandbox, so it has no address until the sandbox's preview key is known.
   // Read as an address it would be `http://3000` (the IP 0.0.11.184) or the viewer's own machine.
   if (loopbackPort !== null) {
-    return hasText(folderId) ? previewUrl(loopbackPort, folderId, previewHost, backend) : ''
+    if (!hasText(folderId)) {
+      return ''
+    }
+
+    const address = previewUrl(loopbackPort, folderId, previewHost, backend)
+    const route = trimmed.replace(/^https?:\/\//i, '').replace(/^[^/?#]+/, '')
+    // Concatenation preserves the proxy origin even when the path starts with two slashes.
+    return route === '/' ? address : address + route
   }
 
   if (/^https?:\/\//i.test(trimmed)) {

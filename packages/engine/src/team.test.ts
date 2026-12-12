@@ -97,12 +97,12 @@ describe('stored team', () => {
 })
 
 describe('presets and task framing', () => {
-  test('a preset gives each agent it names a role', () => {
+  test('a preset distinguishes the read-only agent from the builder', () => {
     expect(presetRoles('none')).toEqual({})
 
     const roles = presetRoles('claude-plans-codex-implements')
 
-    expect(roles.claudeCode).toContain('plans')
+    expect(roles.readOnlyMember).toBe('claude-code')
     expect(roles.codex).toContain('implements')
   })
 

@@ -42,6 +42,7 @@ export function SessionRow({
   pullCount = 0,
   onRename,
   onArchive,
+  onRestore,
 }: {
   runId: string
   title: string
@@ -56,8 +57,9 @@ export function SessionRow({
   pullCount?: number
   onRename?: () => void
   onArchive?: () => void
+  onRestore?: () => void
 }) {
-  const entries = sessionMenuEntries(onRename, onArchive)
+  const entries = sessionMenuEntries(onRename, onArchive, onRestore)
   const hasMenu = entries.length > 0
   const tone = resolveSessionIndicator({ activity, status, unread })
   const needsAttention = !active && (tone === 'needs_input' || tone === 'ready')
@@ -67,6 +69,7 @@ export function SessionRow({
       <Link
         to={{ page: 'session', sessionId: runId }}
         title={title}
+        aria-current={active ? 'page' : undefined}
         className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 pl-1.5 outline-none focus-visible:ring-2"
       >
         <ActivityDot tone={tone} />

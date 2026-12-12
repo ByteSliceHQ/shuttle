@@ -108,6 +108,7 @@ export async function writeStoredTeam(
 }
 
 export interface PresetRoles {
+  readonly readOnlyMember?: 'codex' | 'claude-code'
   readonly codex?: string
   readonly claudeCode?: string
 }
@@ -117,26 +118,25 @@ export function presetRoles(preset: PresetId): PresetRoles {
   switch (preset) {
     case 'codex-builds-claude-reviews': {
       return {
-        codex: 'Role this session: Codex builds. Give it the implementation work.',
-        claudeCode:
-          'Role this session: Claude Code reviews. After Codex changes code, send Claude Code a review (mode "review") before you report to the user.',
+        readOnlyMember: 'claude-code',
+        codex:
+          'Role this session: Codex builds. Give it the implementation work. Claude Code reviews are unavailable. Tell the user and ask before assigning another reviewer.',
       }
     }
 
     case 'claude-builds-codex-reviews': {
       return {
-        claudeCode: 'Role this session: Claude Code builds. Give it the implementation work.',
-        codex:
-          'Role this session: Codex reviews. After Claude Code changes code, send Codex a review (mode "review") before you report to the user.',
+        readOnlyMember: 'codex',
+        claudeCode:
+          'Role this session: Claude Code builds. Give it the implementation work. Codex reviews are unavailable. Tell the user and ask before assigning another reviewer.',
       }
     }
 
     case 'claude-plans-codex-implements': {
       return {
-        claudeCode:
-          'Role this session: Claude Code plans. For anything non-trivial, first ask it for an implementation plan (mode "plan").',
+        readOnlyMember: 'claude-code',
         codex:
-          'Role this session: Codex implements. Include the plan Claude Code produced in the task you give it.',
+          'Role this session: Codex implements. Claude Code planning is unavailable. Explain this and ask the user before implementing without that plan.',
       }
     }
 

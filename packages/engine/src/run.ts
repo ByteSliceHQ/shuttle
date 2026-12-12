@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { orgOfRun } from '@shuttle/api'
+import { orgOfRun, type AgentPolicy } from '@shuttle/api'
 import {
   durableObjectLauncher,
   LoomsDurableObject,
@@ -32,6 +32,7 @@ import {
 import { loomsStub, type LoomsRunStub } from './looms-stub'
 import { shuttleModules } from './modules'
 import { projectorsFor, type ShuttleHost } from './ports/host'
+import { readAgentPolicy, saveAgentPolicy } from './session/agent-policy'
 import {
   readSandboxBinding,
   readSandboxPlacement,
@@ -282,6 +283,25 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
     }
 
     return loomsStub(this.env.LOOMS_RUN, workspace).getTeam()
+  }
+
+  /** Trusted launchers only, before the workspace receives the request. */
+  async initializeAgentPolicy(policy: AgentPolicy): Promise<void> {
+    await saveAgentPolicy(this.ctx.storage, policy)
+  }
+
+  async getAgentPolicy(): Promise<AgentPolicy> {
+    return readAgentPolicy(this.ctx.storage)
+  }
+
+  async setAgentPolicy(policy: AgentPolicy): Promise<AgentPolicy | null> {
+    const state = await this.getSessionActivitySnapshot()
+
+    if (state === null || (state.activity !== 'idle' && state.activity !== 'error')) {
+      return null
+    }
+
+    return saveAgentPolicy(this.ctx.storage, policy)
   }
 
   async setTeam(team: TeamInput | null): Promise<{ team: Team }> {

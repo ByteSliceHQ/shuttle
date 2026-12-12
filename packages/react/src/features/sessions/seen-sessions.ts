@@ -79,7 +79,13 @@ export function getSeenSessionsSnapshot(): SeenSessionsSnapshot {
     return cachedSnapshot
   }
 
-  const fromStorage = hasLocalStorage() ? parseSnapshot(localStorage.getItem(STORAGE_KEY)) : null
+  let fromStorage: SeenSessionsSnapshot | null = null
+
+  try {
+    fromStorage = hasLocalStorage() ? parseSnapshot(localStorage.getItem(STORAGE_KEY)) : null
+  } catch {
+    // Unread tracking still works for this visit when storage access is blocked.
+  }
 
   if (fromStorage) {
     cachedSnapshot = fromStorage

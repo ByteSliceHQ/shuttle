@@ -61,6 +61,26 @@ function lineage(threadId: string, parents: ReadonlyMap<string, string | null>):
   return chain
 }
 
+/** Reveal an agent picked in the conversation without disturbing unrelated branches. */
+export function revealThread(
+  collapsed: ReadonlySet<string>,
+  selected: string | undefined,
+  root: TimelineThread | null,
+): ReadonlySet<string> {
+  if (selected === undefined || collapsed.size === 0) {
+    return collapsed
+  }
+
+  const parents = threadParents(root)
+  const ancestors = lineage(selected, parents).slice(1)
+
+  if (!ancestors.some((id) => collapsed.has(id))) {
+    return collapsed
+  }
+
+  return new Set([...collapsed].filter((id) => !ancestors.includes(id)))
+}
+
 /** The thread's ancestors from the top down, then the thread, leaving out the root. */
 export function threadPath(
   threadId: string,
