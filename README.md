@@ -57,6 +57,9 @@ packages/runner-protocol What the worker and a runner say to each other
 Sandboxes are pluggable (memory, Cloudflare, Daytona, a person's own machine) and a session
 moves between them with its work. See [docs/sandboxes.md](docs/sandboxes.md).
 
+What a person can do with a session (the worktree inspector, checkpoints, agent permissions, the
+app preview) is in [docs/sessions.md](docs/sessions.md).
+
 ## Local Looms development
 
 Shuttle depends on the published `@swirls/looms` package. To work against a

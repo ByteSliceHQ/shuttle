@@ -238,7 +238,11 @@ const host = createShuttleHost({
   `needs: ['<module name>']`, and is left out the same way until the host mounts that module.
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
-  answered.
+  answered. The parts also leave out stopping an agent, interactive terminals, changing files in
+  the workspace, changing agent permissions and submitting a review. An artifact type of the
+  host's own is given `readOnly` and decides what that means for it. This is what the page
+  offers and no more: the backend still has to refuse a watcher on every request, and a signed
+  ticket already handed out is good until its own expiry.
 - **Inside a page of the host's own.** `Shuttle.SessionLayout` is Shuttle's arrangement of the
   parts: the panes dock where there is room, are dragged, shown and hidden, and the command
   palette finds the rest. A host takes it and says what differs, in place of putting the parts
@@ -256,8 +260,10 @@ const host = createShuttleHost({
   </Shuttle.Session>
   ```
 
-  `agents` and `events` leave those panes out. `title={false}` is for a page that names the
-  session in a header of its own. `shortcuts={false}` is for a page whose own keys are the same
+  `agents` and `events` leave those panes out. Where the session's area is under 980 CSS pixels
+  wide the agents pane has no room to dock, and the header has an Agents button in its place:
+  choosing a timeline there closes the picker and shows that conversation. `title={false}` is
+  for a page that names the session in a header of its own. `shortcuts={false}` is for a page whose own keys are the same
   ones (⌘K, ⌘J); everything stays reachable from the header. `composer` is what stands in the
   message box's place.
 
@@ -645,6 +651,11 @@ deployment's default. A vendor harness runs on the credential the `credentials` 
 host paying with an organization's own API key picks the vendor that key is for. A
 person's session is private to them; an organization's is open to the organization. `metadata` is a
 string map Shuttle carries on the session (`hostMetadata` in the session input) and never reads.
+`initialPolicy` sets the agents' permissions before the first turn, as "Plan first" does for a
+person: `harness: 'shuttle'` with `initialPolicy: { mode: 'plan', workerTurns: 5 }` starts a
+session that plans and changes nothing. `plan` and `review` are refused with
+`HeadlessRequestError` on any harness but `shuttle`, which is the only one the engine can hold
+to them. See "Agent permissions" in [sessions.md](./sessions.md).
 `repositories` is 1 to 20 `RepoRef`s. `baseShas` names, per repository id, the 40-character commit to
 start from: the checkout (or the memory workspace's snapshot) is made at exactly that commit even
 when the branch has moved past it, and the session fails when it starts if it cannot be read. A key
