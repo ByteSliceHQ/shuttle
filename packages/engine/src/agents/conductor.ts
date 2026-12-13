@@ -12,6 +12,7 @@ import { readAgentPolicy } from '../session/agent-policy'
 import { readSponsor } from '../session/sponsor'
 import { DEFAULT_TEAM, frameTask, presetRoles, type Team } from '../team'
 import { createSandboxTools } from '../tools/sandbox'
+import { harnessOffered } from '../vendor/harnesses'
 import { AttachmentInputSchema } from './attachment-input'
 import { createProposePullRequestTool } from './tools/pulls'
 import { createStackLayerTool } from './tools/stack'
@@ -143,7 +144,8 @@ async function sessionTeam(
     return team
   }
 
-  // Vendor agents run on the sign-in of the person the session is working for.
+  // Vendor agents run on the sign-in of the person the session is working for, and only those the
+  // host offers are ever handed work.
   const ownerId = await readSponsor(storage)
 
   const connected = new Set(
@@ -158,10 +160,12 @@ async function sessionTeam(
 
   return {
     ...team,
-    codex: team.codex && connected.has('codex'),
-    claudeCode: team.claudeCode && connected.has('claude-code'),
-    cursor: team.cursor && connected.has('cursor'),
-    antigravity: team.antigravity && connected.has('antigravity'),
+    codex: team.codex && connected.has('codex') && harnessOffered(env, 'codex'),
+    claudeCode:
+      team.claudeCode && connected.has('claude-code') && harnessOffered(env, 'claude-code'),
+    cursor: team.cursor && connected.has('cursor') && harnessOffered(env, 'cursor'),
+    antigravity:
+      team.antigravity && connected.has('antigravity') && harnessOffered(env, 'antigravity'),
   }
 }
 

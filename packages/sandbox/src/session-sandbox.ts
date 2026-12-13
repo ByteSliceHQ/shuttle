@@ -4,6 +4,8 @@ import { DurableObject } from 'cloudflare:workers'
 import {
   agentRunState,
   collectAgentFiles,
+  removeAgentHome,
+  sweepAgentHomes,
   listAgentModels,
   readAgentEvents,
   readAgentLog,
@@ -19,7 +21,7 @@ import type { SandboxEnv } from './env'
 import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
-import { isDemoRepo, sandboxIsPersonal } from './names'
+import { isDemoRepo, userOfSandbox } from './names'
 import { placeFiles } from './place-files'
 import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
@@ -491,6 +493,18 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { state: await agentRunState(await this.agentContainer(), runKey) }
   }
 
+  /**
+   * A run's state, only looking: a sandbox that is not running is never woken or created to
+   * answer, and has no agent running (`asleep`).
+   */
+  async peekAgentRunState(runKey: string): Promise<{ state: AgentRunState | 'asleep' }> {
+    if (!(await this.machine.isAwake())) {
+      return { state: 'asleep' }
+    }
+
+    return this.agentRunState(runKey)
+  }
+
   /** The end of a run's bridge output, for explaining a run that died. */
   async readAgentLog(runKey: string): Promise<{ log: string }> {
     return { log: await readAgentLog(await this.agentContainer(), runKey) }
@@ -506,17 +520,36 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { ok: true }
   }
 
-  /** Reads an agent's sign-in files so they can be stored and placed again in a new container. */
   /**
-   * Reads sign-in files back out, for a sandbox that is not a person's. A person's own sandbox
-   * keeps its sign-ins on its disk, and they are never read out of it.
+   * Reads sign-in files back out, for a sandbox that is not a person's: from the home of its own
+   * the run `ownHomeOf` was given, or else the sandbox's home. A person's own sandbox keeps its
+   * sign-ins on its disk, and they are never read out of it.
    */
-  async collectAgentFiles(paths: readonly string[]): Promise<{ files: Record<string, string> }> {
-    if (sandboxIsPersonal(this.ctx.id.name ?? '', this.hosted)) {
+  async collectAgentFiles(
+    paths: readonly string[],
+    ownHomeOf?: string,
+  ): Promise<{ files: Record<string, string> }> {
+    // Judged by the name: on a provider where every sandbox counts as personal, a folder's
+    // sandbox still belongs to no one.
+    if (userOfSandbox(this.ctx.id.name ?? '') !== null) {
       throw new Error('Sign-ins in a personal sandbox stay there; Shuttle does not read them')
     }
 
-    return { files: await collectAgentFiles(await this.agentContainer(), paths) }
+    return {
+      files: await collectAgentFiles(await this.agentContainer(), paths, { ownHomeOf }),
+    }
+  }
+
+  /** Removes the homes of their own that runs which have stopped left behind. */
+  async sweepAgentHomes(): Promise<{ ok: true }> {
+    await sweepAgentHomes(await this.agentContainer())
+    return { ok: true }
+  }
+
+  /** Removes the home of its own a run was given, with whatever sign-in it held. */
+  async removeAgentHome(runKey: string): Promise<{ ok: true }> {
+    await removeAgentHome(await this.agentContainer(), runKey)
+    return { ok: true }
   }
 
   /** The models an agent reports for itself. The caller validates them. */

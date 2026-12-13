@@ -912,6 +912,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':
         case 'shuttle.team.changed':
+        case 'shuttle.turn.billed':
         case 'shuttle.turn.thinking_delta':
         case 'shuttle.turn.thought':
         case 'shuttle.vendor.message':

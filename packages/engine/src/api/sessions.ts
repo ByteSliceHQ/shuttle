@@ -13,9 +13,9 @@ import { noPeople } from '../ports/people'
 import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
 import { requestPullRequest, say } from '../session/signals'
-import { parseTeam } from '../team'
+import { parseTeam, teamOffered } from '../team'
 import { canShareSession, isPublicSession, type Actor, type SessionAccess } from '../tenancy/access'
-import { vendorHarnessInfo } from '../vendor/harnesses'
+import { harnessOffered, vendorHarnessInfo } from '../vendor/harnesses'
 import { parseVendorModelChoice } from '../vendor/models'
 import { moveListings, signalListings } from '../workspace/listings'
 import { archiveSession, renameSession, restoreSession } from '../workspace/module'
@@ -342,9 +342,13 @@ export const sessionsRouter = {
     get: sessions.harness.get.handler(({ input, context: { env } }) =>
       loomsStub(env.LOOMS_RUN, input.id).getHarness(),
     ),
-    set: sessions.harness.set.handler(({ input, context: { env } }) =>
-      loomsStub(env.LOOMS_RUN, input.id).setHarness(input.harness),
-    ),
+    set: sessions.harness.set.handler(({ input, context: { env } }) => {
+      if (!harnessOffered(env, input.harness)) {
+        throw badRequest(`${input.harness} is not offered here`)
+      }
+
+      return loomsStub(env.LOOMS_RUN, input.id).setHarness(input.harness)
+    }),
   },
 
   policy: {
@@ -371,7 +375,13 @@ export const sessionsRouter = {
     set: sessions.team.set.handler(async ({ input, context: { env } }) => {
       const stub = loomsStub(env.LOOMS_RUN, input.id)
       // The shape is checked at the edge; this settles what a team must always hold true.
-      const saved = await stub.setTeam(parseTeam(input.team))
+      const team = parseTeam(input.team)
+
+      if (team !== null && !teamOffered(env, team)) {
+        throw badRequest('the team has an agent that is not offered here')
+      }
+
+      const saved = await stub.setTeam(team)
 
       // The change takes effect on the conductor's next turn. Put it in the session's history so
       // "was Codex on the team when I asked?" can be answered from the events.
@@ -397,7 +407,12 @@ export const sessionsRouter = {
       const { harness } = input
       const choice = parseVendorModelChoice(input)
 
-      if (!isVendorHarness(harness) || !vendorHarnessInfo(harness).supported || !choice) {
+      if (
+        !isVendorHarness(harness) ||
+        !vendorHarnessInfo(harness).supported ||
+        !harnessOffered(env, harness) ||
+        !choice
+      ) {
         throw badRequest('unknown agent or invalid model')
       }
 

@@ -23,6 +23,7 @@
     "@shuttle/api": "workspace:*",
     "@shuttle/core": "workspace:*",
     "@shuttle/git": "workspace:*",
+    "@shuttle/runner-protocol": "workspace:*",
     "@shuttle/sandbox": "workspace:*",
     "@swirls/looms": "0.35.3",
     "ai": "^7.0.0",

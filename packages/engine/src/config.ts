@@ -3,9 +3,9 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
 import { environmentValues } from '@shuttle/sandbox/environment'
-import { isLocalSandbox, sandboxIsPersonal } from '@shuttle/sandbox/names'
+import { isLocalSandbox, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
-import type { LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
+import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
 import { vercelEvaluator, type AttachmentResolver } from '@swirls/looms/ai-vercel'
 import type {
   EvaluatorAdapter,
@@ -23,19 +23,34 @@ import { shuttleAttributes } from './attributes'
 import { sandboxStub, type EngineEnv } from './env'
 import { createFirehoseProjector } from './firehose/projector'
 import { isVendorHarness, readPinnedHarness, writeStoredHarness } from './harness'
-import { createReasoningLlm, createStubThinkingLlm, getTurnThread, reasoningEffortFor } from './llm'
+import {
+  createReasoningLlm,
+  createStubThinkingLlm,
+  getTurnThread,
+  NO_PAYER,
+  reasoningEffortFor,
+  recordTurnPayer,
+  type TurnPayer,
+} from './llm'
 import { loomsStub } from './looms-stub'
-import { billedToLabel, turnCredentials, type CredentialPort } from './ports/credentials'
+import {
+  billedToLabel,
+  payerOf,
+  resolveTurnOwner,
+  turnCredentials,
+  type CredentialPort,
+} from './ports/credentials'
 import type { HostLlmPort } from './ports/host'
 import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
-import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
+import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
+import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
-import { resolveSponsor } from './session/sponsor'
+import { askerOfTurn, rememberAsker } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
 import { runNames } from './tenancy/run-names'
-import { signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
+import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
 import { readVendorModelChoice } from './vendor/models'
 import { runVendorTurn } from './vendor/turn'
 import { createWorkspaceActivityProjector } from './workspace/activity'
@@ -76,6 +91,7 @@ async function stageMessageAttachments(
   runId: string,
   boundSandboxName: string,
   messages: LlmCompleteArgs['messages'],
+  owner: SessionOwner,
 ): Promise<void> {
   const attachments = messages.flatMap((message) =>
     (message.attachments ?? []).map((attachment) => ({
@@ -89,7 +105,7 @@ async function stageMessageAttachments(
   }
 
   try {
-    const sandboxName = await sandboxNameForSession(env, storage, runId, boundSandboxName)
+    const sandboxName = await sandboxNameForSession(env, storage, runId, boundSandboxName, owner)
 
     await stageAttachments({
       bucket: env.ASSETS,
@@ -171,13 +187,12 @@ export function resolveLlm(
         return openRouter.complete(args)
       }
 
-      // Every agent can open an attached file by path, so the files are in the sandbox before
-      // the turn that first mentions them.
-      await stageMessageAttachments(env, storage, runId, binding.sandboxName, args.messages)
-
       // Worked out on every turn, including the ones OpenRouter runs: a conductor on OpenRouter
       // may hand its work to a vendor agent, which then runs on this person's sign-in.
-      const sponsorId = await resolveSponsor(storage, args.messages)
+      // Remembered only once the turn goes ahead, below: a turn that is refused must not change
+      // whom the session, its tools and its delegated agents work for.
+      const asker = await askerOfTurn(storage, args.messages)
+      const { sponsorId } = asker
 
       // A session with no harness of its own takes the workspace default on its first turn and
       // keeps it, so changing the default later does not switch a session that is under way.
@@ -199,6 +214,66 @@ export function resolveLlm(
       // names its harness as its model, whatever the session itself runs on.
       const memberHarness = vendorHarnessOfModel(args.model)
       const harness = memberHarness ?? sessionHarness
+
+      // An agent the host does not offer never runs, whatever set it on the session or team.
+      if (!harnessOffered(env, harness)) {
+        return {
+          message: {
+            role: 'assistant',
+            content: `${isVendorHarness(harness) ? vendorHarnessInfo(harness).label : harness} is not offered here. Pick another agent for this session.`,
+          },
+          usage: { input: 0, output: 0 },
+        }
+      }
+
+      const orgId = orgOfRun(runId)
+      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
+
+      // Whose credential a vendor turn runs on is the port's to say, once per turn. A standalone
+      // Shuttle says: the person it is working for, and nobody's when no one has asked.
+      const owner = isVendorHarness(harness)
+        ? await resolveTurnOwner(credentialPort, {
+            runId,
+            orgId,
+            harness,
+            sponsorId,
+            sponsorConnected:
+              sponsorId === null
+                ? []
+                : (await credentials.listCredentials(sponsorId)).map((entry) => entry.harness),
+          })
+        : null
+
+      // Where the session works is decided by its own turns, from its own harness, and passed
+      // straight on. A turn of an agent the conductor delegated to runs where the session is.
+      const session = await sessionOwner(
+        env,
+        storage,
+        runId,
+        memberHarness === null
+          ? { sponsorId, harness, owner: isVendorHarness(harness) ? owner : undefined }
+          : undefined,
+        decisionSandbox(env, storage, runId, binding.sandboxName),
+      )
+
+      // The session is still working for someone else in their own sandbox, and stays there until
+      // that agent is done. This turn neither runs there nor moves the work out from under it.
+      if (memberHarness === null && session.personal && session.sponsorId !== sponsorId) {
+        return stillWorkingElsewhere(sponsorId === null ? null : session.sponsorId)
+      }
+
+      await rememberAsker(storage, asker)
+
+      // Every agent can open an attached file by path, so the files are in the sandbox before
+      // the turn that first mentions them.
+      await stageMessageAttachments(
+        env,
+        storage,
+        runId,
+        binding.sandboxName,
+        args.messages,
+        session,
+      )
 
       const policy = await readAgentPolicy(storage)
 
@@ -261,8 +336,24 @@ export function resolveLlm(
         }
       }
 
-      const sandboxName = await sandboxNameForSession(env, storage, runId, binding.sandboxName)
+      const sandboxName = await sandboxNameForSession(
+        env,
+        storage,
+        runId,
+        binding.sandboxName,
+        session,
+      )
+
       const sandbox = sandboxStub(env, sandboxName)
+      // Judged by the name: where every sandbox counts as personal, a folder's still belongs to
+      // no one.
+      const holder = userOfSandbox(sandboxName)
+
+      // A person's own sandbox or machine runs only their turns. A turn the port gives to anyone
+      // else, an organization or nobody included, does not run there.
+      if (holder !== null && !(owner?.kind === 'person' && owner.userId === holder)) {
+        return notInThisSandbox(label)
+      }
 
       if ((await sandbox.getMode()).mode !== 'container') {
         return {
@@ -275,25 +366,18 @@ export function resolveLlm(
       }
 
       // Sets the sandbox up, and first moves the session into it if it was working elsewhere.
-      await prepareSessionSandbox(env, storage, runId, binding)
+      await prepareSessionSandbox(env, storage, runId, binding, session)
 
-      const orgId = orgOfRun(runId)
-      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-
-      // Whose credential this turn runs on is the port's to say. A standalone Shuttle says: the
-      // person it is working for, and nobody's when no one has asked for anything.
-      const turn = turnCredentials(credentialPort, credentials, {
-        runId,
-        orgId,
-        harness,
-        sponsorId,
-      })
+      const turn = turnCredentials(credentialPort, credentials, { orgId }, owner)
 
       // Read last, so a model picked while the sandbox was being prepared still applies. A
       // session with no choice of its own uses the most recent one made anywhere.
       const choice =
         (await readVendorModelChoice(storage, harness)) ??
         (await credentials.getVendorModelChoices()).choices[harness]
+
+      // A metering host reads who paid from the session's log, beside the turn's usage.
+      recordTurnPayer(args.signal, payerOf(turn.owner))
 
       return runVendorTurn(
         {
@@ -311,7 +395,7 @@ export function resolveLlm(
           // The turn runs on the sign-in of the person it is working for, and on no one else's.
           // A session Shuttle started itself, which nobody has spoken in, has no one's.
           billedTo: turn.owner === null ? undefined : billedToLabel(turn.owner),
-          signInStaysInSandbox: sandboxIsPersonal(sandboxName, env),
+          signInStaysInSandbox: holder !== null,
           signInPresent: async () =>
             (await sandbox.exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles)))
               .exitCode === 0,
@@ -334,6 +418,31 @@ export function resolveLlm(
 }
 
 /**
+ * A turn for someone else while the session works for one person in their own sandbox. `holder` is
+ * named to a person who asked, who is in the session's organization as the holder is.
+ */
+function stillWorkingElsewhere(holder: string | null): AgentTurnResult {
+  return {
+    message: {
+      role: 'assistant',
+      content: `This session is still working for ${holder ?? 'someone else'} in their own sandbox, and that clears by itself when their agent finishes: send your message again then.`,
+    },
+    usage: { input: 0, output: 0 },
+  }
+}
+
+/** A turn that the sandbox the session works in may not run. */
+function notInThisSandbox(label: string): AgentTurnResult {
+  return {
+    message: {
+      role: 'assistant',
+      content: `${label} is not connected for this session's sandbox: it belongs to one person and runs only their own sign-ins. Pick another agent for this task, or start a session of your own.`,
+    },
+    usage: { input: 0, output: 0 },
+  }
+}
+
+/**
  * The OpenRouter adapter for a run. When the host's credentials port names a model key for the
  * run's organization, its model calls are made with that key, asked for on each call so a key
  * the organization changes is taken up; otherwise with the deployment's `OPENROUTER_API_KEY`.
@@ -350,31 +459,51 @@ function resolveOpenRouterLlm(
     (hostLlm === undefined || hostLlm === null) &&
     (credentialPort.modelKey === undefined || runId === undefined || runId === '')
   ) {
-    return openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
+    const deployment = openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
+
+    // The deployment's own key is nobody's in particular.
+    return {
+      complete: (args) => {
+        recordTurnPayer(args.signal, NO_PAYER)
+
+        return deployment.complete(args)
+      },
+    }
   }
 
   // One adapter per key, so a run keeps the models it learned reject reasoning settings.
   const adapters = new Map<string, LlmAdapter>()
+  const orgId = runId === undefined || runId === '' ? null : orgOfRun(runId)
+  const organization: TurnPayer = orgId === null ? NO_PAYER : { kind: 'organization', id: orgId }
 
   return {
     complete: async (args: LlmCompleteArgs) => {
       if (hostLlm !== undefined && hostLlm !== null && runId !== undefined && runId !== '') {
-        const custom = await hostLlm.resolve({ orgId: orgOfRun(runId), runId })
+        const custom = await hostLlm.resolve({ orgId, runId })
 
         if (custom !== null) {
           const stored = storage ? await storage.get<string>(LLM_MODEL_STORAGE_KEY) : undefined
           const selected = present(stored?.trim())
 
+          // The host's model port answers for the organization the run belongs to.
+          recordTurnPayer(args.signal, organization)
+
           return custom.complete(selected === undefined ? args : { ...args, model: selected })
         }
       }
 
-      const key =
-        (runId !== undefined && runId !== ''
-          ? await credentialPort.modelKey?.({ orgId: orgOfRun(runId), runId })
-          : null) ??
-        env.OPENROUTER_API_KEY ??
-        ''
+      const modelKey =
+        runId !== undefined && runId !== ''
+          ? await credentialPort.modelKey?.({ orgId, runId })
+          : null
+
+      const hasModelKey = modelKey !== undefined && modelKey !== null
+
+      // A key the host named for the organization is the organization's; the deployment's own
+      // is nobody's in particular.
+      recordTurnPayer(args.signal, hasModelKey ? organization : NO_PAYER)
+
+      const key = modelKey ?? env.OPENROUTER_API_KEY ?? ''
 
       const adapter = adapters.get(key) ?? openRouterLlm(env, key, storage, runId)
 

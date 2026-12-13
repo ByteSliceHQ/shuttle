@@ -42,9 +42,9 @@ Every JSON route is declared once, in `packages/api` (`@shuttle/api`), as an
 [oRPC](https://orpc.dev) contract: method, path, and zod schemas for input and output.
 
 - **Where routes live:** what any host serves (a session, its sandbox, assets, the terminal, the
-  firehose, a run's log) is in `packages/engine/src/api`, grouped into the `ApiModule`s that
-  `serveShuttle` mounts. What only Shuttle's own app serves (the workspace, connections, runners,
-  GitHub, the tenant) is in `apps/worker/src/api`, mounted as one more module.
+  firehose, a run's log, subscription sign-in) is in `packages/engine/src/api`, grouped into the
+  `ApiModule`s that `serveShuttle` mounts. What only Shuttle's own app serves (the workspace,
+  runners, GitHub, the tenant) is in `apps/worker/src/api`, mounted as one more module.
 - **Adding a route:** declare it in `packages/api/src/<domain>.ts` and implement it with
   `api.<domain>.<name>.handler(...)` in whichever of the two it belongs to. Input and output are
   validated against the contract; throw `ORPCError` (or `badRequest`/`forbidden`/`notFound`) for

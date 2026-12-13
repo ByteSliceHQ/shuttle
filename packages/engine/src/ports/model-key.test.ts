@@ -4,8 +4,14 @@ import { scopedRunId } from '@shuttle/api'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
 
 import { resolveLlm } from '../config'
+import { takeTurnPayer } from '../llm'
 import { fakeEnv } from '../testing/fake-env'
-import { sponsorCredentials, type CredentialPort, type ModelKeyRequest } from './credentials'
+import {
+  payerOf,
+  sponsorCredentials,
+  type CredentialPort,
+  type ModelKeyRequest,
+} from './credentials'
 
 const runId = scopedRunId('org1', 'session_a')
 
@@ -81,5 +87,57 @@ describe('the model key for Shuttle’s own loop', () => {
     }).complete(args)
 
     expect(fellBack.message.content).toContain('[stub]')
+  })
+})
+
+/** Who the turn a call to `llm` made said pays for it. */
+async function payerOfCall(llm: ReturnType<typeof resolveLlm>) {
+  const signal = new AbortController().signal
+
+  await llm.complete({ ...args, signal })
+
+  return takeTurnPayer(signal)
+}
+
+describe('who pays for a turn of Shuttle’s own loop', () => {
+  test('the deployment’s own key is nobody’s in particular', async () => {
+    expect(await payerOfCall(resolveLlm(fakeEnv(), sponsorCredentials, undefined, runId))).toEqual({
+      kind: 'none',
+    })
+  })
+
+  test('a model key the host names is the organization’s, and none from it is nobody’s', async () => {
+    const named: CredentialPort = { ...sponsorCredentials, modelKey: async () => '' }
+    const unnamed: CredentialPort = { ...sponsorCredentials, modelKey: async () => null }
+
+    expect(await payerOfCall(resolveLlm(fakeEnv(), named, undefined, runId))).toEqual({
+      kind: 'organization',
+      id: 'org1',
+    })
+
+    expect(await payerOfCall(resolveLlm(fakeEnv(), unnamed, undefined, runId))).toEqual({
+      kind: 'none',
+    })
+  })
+
+  test('the host’s model port answers for the organization', async () => {
+    const llm = resolveLlm(fakeEnv(), sponsorCredentials, undefined, runId, {
+      resolve: () => ({ complete: async () => ({ message: { role: 'assistant', content: '' } }) }),
+    })
+
+    expect(await payerOfCall(llm)).toEqual({ kind: 'organization', id: 'org1' })
+  })
+})
+
+describe('payerOf', () => {
+  test('names the person or organization a vendor turn runs on, and nobody without one', () => {
+    expect(payerOf({ kind: 'person', userId: 'user_1' })).toEqual({ kind: 'person', id: 'user_1' })
+
+    expect(payerOf({ kind: 'organization', orgId: 'org1' })).toEqual({
+      kind: 'organization',
+      id: 'org1',
+    })
+
+    expect(payerOf(null)).toEqual({ kind: 'none' })
   })
 })

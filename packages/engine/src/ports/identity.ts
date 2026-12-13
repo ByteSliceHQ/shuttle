@@ -32,6 +32,17 @@ export function ownerOfActing(acting: ActingFor): string | null {
   return acting.kind === 'person' ? acting.actor.userId : null
 }
 
+/** How the id of an organization's service actor starts: `service_<service>`. */
+export const SERVICE_ACTOR_PREFIX = 'service_'
+
+/**
+ * Whether an actor id is an organization's service rather than a person. Such an actor never
+ * owns a sign-in or a sandbox, and the work it asks for is the organization's.
+ */
+export function isServiceActorId(userId: string): boolean {
+  return userId.startsWith(SERVICE_ACTOR_PREFIX)
+}
+
 /** The `Actor` the HTTP layer works with. An organization's is a member named for its service. */
 export function actorOfActing(acting: ActingFor): Actor {
   if (acting.kind === 'person') {
@@ -39,7 +50,7 @@ export function actorOfActing(acting: ActingFor): Actor {
   }
 
   return {
-    userId: `service_${acting.service}`,
+    userId: `${SERVICE_ACTOR_PREFIX}${acting.service}`,
     orgId: acting.orgId,
     role: 'member',
     name: acting.service,

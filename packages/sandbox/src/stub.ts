@@ -95,10 +95,16 @@ export interface SessionSandboxStub {
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
   agentRunState(runKey: string): Promise<{ state: AgentRunState }>
+  peekAgentRunState(runKey: string): Promise<{ state: AgentRunState | 'asleep' }>
   readAgentLog(runKey: string): Promise<{ log: string }>
   stopAgentRun(runKey: string): Promise<{ ok: true }>
   sendAgentInput(runKey: string, text: string): Promise<{ ok: true }>
-  collectAgentFiles(paths: readonly string[]): Promise<{ files: Record<string, string> }>
+  collectAgentFiles(
+    paths: readonly string[],
+    ownHomeOf?: string,
+  ): Promise<{ files: Record<string, string> }>
+  removeAgentHome(runKey: string): Promise<{ ok: true }>
+  sweepAgentHomes(): Promise<{ ok: true }>
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }

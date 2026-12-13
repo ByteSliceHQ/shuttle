@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { vendorStepEvent } from './thinking-middleware'
+import { validateEventInputSync, type EventInput } from '@swirls/looms/core'
+
+import type { TurnPayer } from '../llm'
+import { shuttleCatalog } from './scope'
+import { vendorStepEvent, withPayer } from './thinking-middleware'
 
 describe('vendorStepEvent', () => {
   test('shapes tool steps like Looms tool events so the session view reuses its rendering', () => {
@@ -44,5 +48,51 @@ describe('vendorStepEvent', () => {
     expect(vendorStepEvent({ type: 'thought', text: 'hm', durationMs: 5 }, 1, 'thr')).toMatchObject(
       { type: 'shuttle.turn.thought', payload: { turn: 1, text: 'hm', durationMs: 5 } },
     )
+  })
+})
+
+describe('withPayer', () => {
+  const usage: EventInput = {
+    type: 'agent.turn.usage',
+    payload: { turn: 2, input: 120, output: 30, model: 'm' },
+    threadId: 'thr',
+  }
+
+  test('follows each usage with who pays for it, and leaves every other event as it is', () => {
+    const message: EventInput = { type: 'agent.message', payload: { turn: 2 }, threadId: 'thr' }
+
+    expect(withPayer([message, usage], { kind: 'person', id: 'user_1' })).toEqual([
+      message,
+      usage,
+      {
+        type: 'shuttle.turn.billed',
+        payload: {
+          turn: 2,
+          input: 120,
+          output: 30,
+          model: 'm',
+          payer: { kind: 'person', id: 'user_1' },
+        },
+        threadId: 'thr',
+      },
+    ])
+  })
+
+  test('says who pays in a shape the session catalogue keeps, for a person, an organization or nobody', () => {
+    const payers: readonly TurnPayer[] = [
+      { kind: 'person', id: 'user_1' },
+      { kind: 'organization', id: 'org1' },
+      { kind: 'none' },
+    ]
+
+    for (const payer of payers) {
+      const billed = withPayer([usage], payer)[1]
+
+      if (billed === undefined) {
+        throw new Error('no billed event')
+      }
+
+      expect(validateEventInputSync([shuttleCatalog], billed).payload).toMatchObject({ payer })
+    }
   })
 })

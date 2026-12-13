@@ -378,6 +378,22 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     result: Schema.String,
     error: Schema.optional(Schema.String),
   }),
+  // Who pays for a turn's tokens, with the usage Looms records for it (`agent.turn.usage`),
+  // right after it on the same thread. One for each usage, so a host's metering reads this one.
+  'turn.billed': Schema.Struct({
+    turn: Schema.Finite,
+    payer: Schema.Union([
+      Schema.Struct({ kind: Schema.Literal('person'), id: Schema.String }),
+      Schema.Struct({ kind: Schema.Literal('organization'), id: Schema.String }),
+      Schema.Struct({ kind: Schema.Literal('none') }),
+    ]),
+    input: Schema.Finite,
+    output: Schema.Finite,
+    cacheRead: Schema.optional(Schema.Finite),
+    cacheWrite: Schema.optional(Schema.Finite),
+    reasoning: Schema.optional(Schema.Finite),
+    model: Schema.optional(Schema.String),
+  }),
   'turn.thought': Schema.Struct({
     turn: Schema.Finite,
     text: Schema.String,

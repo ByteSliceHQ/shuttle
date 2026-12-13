@@ -1,3 +1,4 @@
+import { connectionsApi } from '@shuttle/engine/api/connections'
 import { serveShuttle, type ApiModule } from '@shuttle/engine/api/serve'
 import { loomsStub } from '@shuttle/engine/looms-stub'
 import type { ShuttleHost } from '@shuttle/engine/ports/host'
@@ -109,10 +110,11 @@ async function route(
     return runner
   }
 
-  // Everything else is for someone signed in: the engine's own modules, then this app's routes.
+  // Everything else is for someone signed in: the engine's own modules, subscription sign-in,
+  // then this app's routes.
   // `serveShuttle` finds who is asking and checks the run a path names before any of them answer.
   const serve = serveShuttle(workerHost(env), {
-    modules: [...shuttleApiModules, appApi(env)],
+    modules: [...shuttleApiModules, connectionsApi(), appApi(env)],
     origins: trustedWebOrigins(env),
   })
 
@@ -121,7 +123,7 @@ async function route(
 
 /**
  * This app's own routes, as one more module beside the engine's: the rest of the API contract
- * (the workspace, connections, runners) and GitHub's. It is offered whatever no other module
+ * (the workspace, runners) and GitHub's. It is offered whatever no other module
  * answered.
  */
 function appApi(env: ShuttleEnv): ApiModule {

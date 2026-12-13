@@ -1,28 +1,10 @@
 import { ORPCError } from '@orpc/server'
 
-import { workspaceRunId } from '@shuttle/engine/config'
-import { CredentialsKeyMissingError } from '@shuttle/engine/credentials/store'
-import { isVendorHarness, parseHarness, type VendorHarnessId } from '@shuttle/engine/harness'
-import { loomsStub } from '@shuttle/engine/looms-stub'
-import { parseTeam } from '@shuttle/engine/team'
-import type { Actor } from '@shuttle/engine/tenancy/access'
-import {
-  CONNECTABLE_HARNESSES,
-  signInFilesPresent,
-  storedSignInFiles,
-  vendorHarnessInfo,
-} from '@shuttle/engine/vendor/harnesses'
-import {
-  builtInVendorModels,
-  CATALOGUE_TTL_MS,
-  listsOwnModels,
-  parseVendorModels,
-  type VendorModel,
-} from '@shuttle/engine/vendor/models'
+import type { ConnectableHarness } from '@shuttle/api'
 import { DEVICE_ID } from '@shuttle/runner-protocol'
 import { isTerminalBridgeEvent, type BridgeEvent } from '@shuttle/sandbox/bridge/protocol'
-import { shellQuote } from '@shuttle/sandbox/exec-argv'
 import {
+  connectionsSandboxName,
   isLocalSandbox,
   localSandboxName,
   sandboxesArePersonal,
@@ -30,8 +12,33 @@ import {
   userSandboxName,
 } from '@shuttle/sandbox/names'
 
-import { sandboxStub, type ShuttleEnv } from '../env'
-import { api, badRequest, notFound, type ApiContext } from './base'
+import { workspaceRunId } from '../config'
+import { CredentialsKeyMissingError } from '../credentials/store'
+import { sandboxStub, type EngineEnv } from '../env'
+import { parseHarness, type VendorHarnessId } from '../harness'
+import { loomsStub } from '../looms-stub'
+import { isServiceActorId } from '../ports/identity'
+import { parseTeam, teamOffered } from '../team'
+import type { Actor } from '../tenancy/access'
+import {
+  CONNECTABLE_HARNESSES,
+  harnessOffered,
+  offeredHarnesses,
+  removeSignInFiles,
+  signInFilesPresent,
+  storedSignInFiles,
+  vendorHarnessInfo,
+} from '../vendor/harnesses'
+import {
+  builtInVendorModels,
+  CATALOGUE_TTL_MS,
+  listsOwnModels,
+  parseVendorModels,
+  type VendorModel,
+} from '../vendor/models'
+import { api, badRequest, forbidden, notFound, type ApiContext } from './base'
+import { apiHandler } from './handler'
+import type { ApiModule } from './serve'
 
 /**
  * Connecting a coding agent subscription. Sign-in is always the vendor CLI's own flow, run in a
@@ -53,7 +60,7 @@ import { api, badRequest, notFound, type ApiContext } from './base'
 const DEVICE_HEADER = 'x-shuttle-device'
 
 /** Sign-ins run in a sandbox of the person's own, apart from any folder's workspace. */
-function connectionsSandbox(env: ShuttleEnv, actor: Actor, request: Request): string {
+function connectionsSandbox(env: EngineEnv, actor: Actor, request: Request): string {
   const deviceId = request.headers.get(DEVICE_HEADER)
 
   // Asked from the desktop app, a sign-in happens on that machine and stays there: a session
@@ -66,7 +73,7 @@ function connectionsSandbox(env: ShuttleEnv, actor: Actor, request: Request): st
   // Where each person has a sandbox of their own, they sign in there, where their sessions run.
   return sandboxesArePersonal(env)
     ? userSandboxName(actor.orgId, actor.userId)
-    : `connections:${actor.userId}`
+    : connectionsSandboxName(actor.orgId, actor.userId)
 }
 
 /** Where the caller's sign-ins are recorded and where they happen. */
@@ -83,15 +90,16 @@ function places({ env, actor, request }: ApiContext) {
   }
 }
 
-/** The agent a path names, when it is one Shuttle can sign in to. */
-function connectable(value: string): VendorHarnessId {
+/** The agent a path names, when it is one this host offers for sign-in (`ShuttleHost.harnesses`). */
+function connectable(value: string, env: EngineEnv): ConnectableHarness {
   const harness = parseHarness(value)
+  const found = offeredHarnesses(env).find((entry) => entry === harness)
 
-  if (harness === null || !isVendorHarness(harness) || !vendorHarnessInfo(harness).supported) {
+  if (found === undefined || !vendorHarnessInfo(found).supported) {
     throw notFound('unknown harness')
   }
 
-  return harness
+  return found
 }
 
 /** Why a sign-in process that stopped without a word did, in terms someone can act on. */
@@ -112,13 +120,6 @@ export function explainDeadRun(label: string, log: string): string {
   return lastLine !== undefined && lastLine !== ''
     ? `${label} sign-in stopped before it started: ${lastLine.trim().slice(0, 300)}`
     : `${label} sign-in stopped before it started, and left no explanation.`
-}
-
-/** A command that deletes the sign-in files. */
-export function removeSignInFiles(homeRelativePaths: readonly string[]): string {
-  return homeRelativePaths.length === 0
-    ? 'true'
-    : `rm -f ${homeRelativePaths.map((path) => `"$HOME"/${shellQuote(path)}`).join(' ')}`
 }
 
 /**
@@ -171,7 +172,19 @@ const explainFailures = api.middleware(async ({ next }) => {
   }
 })
 
-const connections = api.connections.use(explainFailures)
+/**
+ * A sign-in is a person's own. A service acting through the host signs in to nothing and reads
+ * no one's connections, so every route refuses it.
+ */
+const peopleOnly = api.middleware(async ({ context, next }) => {
+  if (isServiceActorId(context.actor.userId)) {
+    throw forbidden('connections belong to people, not services')
+  }
+
+  return next()
+})
+
+const connections = api.connections.use(peopleOnly).use(explainFailures)
 
 type Places = ReturnType<typeof places>
 type LoginBridgeEvent = Extract<BridgeEvent, { type: 'login_prompt' | 'login_done' }>
@@ -315,155 +328,192 @@ async function followLogin(
   return { ...progress(), connected: true }
 }
 
-export const connectionsRouter = {
-  list: connections.list.handler(async ({ context }) => {
-    const { env, actor } = context
-    const { credentials, sandbox, onMachine: asksMachine } = places(context)
+/** The connection routes, answering only for the agents the host offers. */
+function connectionsRouter() {
+  return {
+    list: connections.list.handler(async ({ context }) => {
+      const { env, actor } = context
+      const { credentials, sandbox, onMachine: asksMachine } = places(context)
+      const offered = offeredHarnesses(env)
 
-    // Signed in in the cloud: recorded on the workspace run.
-    const inCloud = new Map(
-      (await credentials.listCredentials(actor.userId)).map((entry) => [
-        entry.harness,
-        entry.updatedAt,
-      ]),
-    )
+      // Signed in in the cloud: recorded on the workspace run.
+      const inCloud = new Map(
+        (await credentials.listCredentials(actor.userId)).map((entry) => [
+          entry.harness,
+          entry.updatedAt,
+        ]),
+      )
 
-    // Asked from the desktop app, also on this machine. There the sign-in is a file in the
-    // machine's sandbox and nowhere else, so that is what is asked. A machine whose sandbox is
-    // not running has none that can be used.
-    const onMachine = asksMachine
-      ? new Set(
-          (
-            await Promise.all(
-              CONNECTABLE_HARNESSES.map(async (harness) =>
-                (
-                  await sandbox
-                    .exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles))
-                    .catch(() => ({ exitCode: 1 }))
-                ).exitCode === 0
-                  ? harness
-                  : null,
-              ),
-            )
-          ).filter((harness) => harness !== null),
-        )
-      : null
+      // Asked from the desktop app, also on this machine. There the sign-in is a file in the
+      // machine's sandbox and nowhere else, so that is what is asked. A machine whose sandbox is
+      // not running has none that can be used.
+      const onMachine = asksMachine
+        ? new Set(
+            (
+              await Promise.all(
+                offered.map(async (harness) =>
+                  (
+                    await sandbox
+                      .exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles))
+                      .catch(() => ({ exitCode: 1 }))
+                  ).exitCode === 0
+                    ? harness
+                    : null,
+                ),
+              )
+            ).filter((harness) => harness !== null),
+          )
+        : null
 
-    return {
-      machine: onMachine !== null,
-      defaultHarness: (await credentials.getHarness()).harness,
-      defaultTeam: (await credentials.getTeam()).team,
-      mode: (await sandbox.getMode()).mode,
-      canStore: Boolean(env.SHUTTLE_CREDENTIALS_KEY?.trim()),
-      connections: CONNECTABLE_HARNESSES.map((harness) => {
-        const cloud = inCloud.has(harness)
-        const local = onMachine ? onMachine.has(harness) : null
+      return {
+        machine: onMachine !== null,
+        defaultHarness: (await credentials.getHarness()).harness,
+        defaultTeam: (await credentials.getTeam()).team,
+        mode: (await sandbox.getMode()).mode,
+        canStore: Boolean(env.SHUTTLE_CREDENTIALS_KEY?.trim()),
+        // Only the agents this host offers. The parts show what is listed and nothing else.
+        connections: offered.map((harness) => {
+          const cloud = inCloud.has(harness)
+          const local = onMachine ? onMachine.has(harness) : null
 
-        return {
-          harness,
-          label: vendorHarnessInfo(harness).label,
-          // Signed in somewhere: the agent can be picked, and runs where it is signed in.
-          connected: cloud || local === true,
-          cloud,
-          local,
-          updatedAt: inCloud.get(harness) ?? null,
-        }
-      }),
-    }
-  }),
+          return {
+            harness,
+            label: vendorHarnessInfo(harness).label,
+            // Signed in somewhere: the agent can be picked, and runs where it is signed in.
+            connected: cloud || local === true,
+            cloud,
+            local,
+            updatedAt: inCloud.get(harness) ?? null,
+          }
+        }),
+      }
+    }),
 
-  setDefault: connections.setDefault.handler(async ({ input, context }) => {
-    const { credentials } = places(context)
+    setDefault: connections.setDefault.handler(async ({ input, context }) => {
+      const { credentials } = places(context)
 
-    if (input.harness === undefined && input.team === undefined) {
-      throw badRequest('unknown harness or invalid team')
-    }
-
-    // The shape is checked at the edge; this settles what a team must always hold true.
-    const team = input.team === undefined ? null : parseTeam(input.team)
-
-    // New sessions start with these. They are stored on the workspace run.
-    return {
-      defaultHarness:
-        input.harness === undefined
-          ? (await credentials.getHarness()).harness
-          : (await credentials.setHarness(input.harness)).harness,
-      defaultTeam:
-        team !== null ? (await credentials.setTeam(team)).team : (await credentials.getTeam()).team,
-    }
-  }),
-
-  disconnect: connections.disconnect.handler(async ({ input, context }) => {
-    const harness = connectable(input.harness)
-    const { credentials, sandbox, personal, onMachine } = places(context)
-
-    // Where the sign-in lives in the person's sandbox, disconnecting deletes it there.
-    if (personal) {
-      await sandbox
-        .exec(removeSignInFiles(storedSignInFiles(vendorHarnessInfo(harness))))
-        .catch(() => {})
-    }
-
-    // A machine's sign-in was never recorded in the cloud, so the cloud one stays.
-    if (onMachine) {
-      return { removed: true }
-    }
-
-    const removed = await credentials.removeCredential(context.actor.userId, harness)
-
-    // A person's cloud sandbox with no agent left signed in is deleted, disk and all, where the
-    // provider deletes machines (Archil). Its work is already saved to the git store.
-    if (personal && !(await anySignInLeft(sandbox))) {
-      await sandbox.destroy()
-    }
-
-    return { removed }
-  }),
-
-  models: connections.models.handler(async ({ input, context }) => {
-    const harness = connectable(input.harness)
-
-    return { harness, models: await vendorModels(harness, places(context)) }
-  }),
-
-  login: {
-    start: connections.login.start.handler(async ({ input, context }) => {
-      const harness = connectable(input.harness)
-
-      if ((context.env.SHUTTLE_CREDENTIALS_KEY?.trim() ?? '') === '') {
-        throw new CredentialsKeyMissingError()
+      if (input.harness === undefined && input.team === undefined) {
+        throw badRequest('unknown harness or invalid team')
       }
 
-      const loginId = `login_${harness.replaceAll(/[^a-z0-9]/g, '-')}_${crypto.randomUUID()}`
+      // Only an agent the host offers can be what new sessions start on, or be on their team.
+      if (input.harness !== undefined && !harnessOffered(context.env, input.harness)) {
+        throw badRequest('unknown harness or invalid team')
+      }
 
-      await places(context).sandbox.startAgentRun({
-        runKey: loginId,
-        mode: 'login',
-        request: { harness },
-      })
+      // The shape is checked at the edge; this settles what a team must always hold true.
+      const team = input.team === undefined ? null : parseTeam(input.team)
 
-      return { loginId }
+      if (team !== null && !teamOffered(context.env, team)) {
+        throw badRequest('unknown harness or invalid team')
+      }
+
+      // New sessions start with these. They are stored on the workspace run.
+      return {
+        defaultHarness:
+          input.harness === undefined
+            ? (await credentials.getHarness()).harness
+            : (await credentials.setHarness(input.harness)).harness,
+        defaultTeam:
+          team !== null
+            ? (await credentials.setTeam(team)).team
+            : (await credentials.getTeam()).team,
+      }
     }),
 
-    follow: connections.login.follow.handler(async ({ input, context }) =>
-      followLogin(connectable(input.harness), input.loginId, input.offset ?? 0, {
-        ...places(context),
-        userId: context.actor.userId,
+    disconnect: connections.disconnect.handler(async ({ input, context }) => {
+      const harness = connectable(input.harness, context.env)
+      const { credentials, sandbox, personal, onMachine } = places(context)
+
+      // Where the sign-in lives in the person's sandbox, disconnecting deletes it there.
+      if (personal) {
+        await sandbox
+          .exec(removeSignInFiles(storedSignInFiles(vendorHarnessInfo(harness))))
+          .catch(() => {})
+      }
+
+      // A machine's sign-in was never recorded in the cloud, so the cloud one stays.
+      if (onMachine) {
+        return { removed: true }
+      }
+
+      const removed = await credentials.removeCredential(context.actor.userId, harness)
+
+      // A person's cloud sandbox with no agent left signed in is deleted, disk and all, where the
+      // provider deletes machines (Archil). Its work is already saved to the git store.
+      if (personal && !(await anySignInLeft(sandbox))) {
+        await sandbox.destroy()
+      }
+
+      return { removed }
+    }),
+
+    models: connections.models.handler(async ({ input, context }) => {
+      const harness = connectable(input.harness, context.env)
+
+      return { harness, models: await vendorModels(harness, places(context)) }
+    }),
+
+    login: {
+      start: connections.login.start.handler(async ({ input, context }) => {
+        const harness = connectable(input.harness, context.env)
+
+        if ((context.env.SHUTTLE_CREDENTIALS_KEY?.trim() ?? '') === '') {
+          throw new CredentialsKeyMissingError()
+        }
+
+        const loginId = `login_${harness.replaceAll(/[^a-z0-9]/g, '-')}_${crypto.randomUUID()}`
+
+        await places(context).sandbox.startAgentRun({
+          runKey: loginId,
+          mode: 'login',
+          request: { harness },
+        })
+
+        return { loginId }
       }),
-    ),
 
-    sendCode: connections.login.sendCode.handler(async ({ input, context }) => {
-      connectable(input.harness)
-      await places(context).sandbox.sendAgentInput(input.loginId, input.code)
+      follow: connections.login.follow.handler(async ({ input, context }) =>
+        followLogin(connectable(input.harness, context.env), input.loginId, input.offset ?? 0, {
+          ...places(context),
+          userId: context.actor.userId,
+        }),
+      ),
 
-      return { ok: true as const }
-    }),
+      sendCode: connections.login.sendCode.handler(async ({ input, context }) => {
+        connectable(input.harness, context.env)
+        await places(context).sandbox.sendAgentInput(input.loginId, input.code)
 
-    cancel: connections.login.cancel.handler(async ({ input, context }) => {
-      connectable(input.harness)
-      await places(context).sandbox.stopAgentRun(input.loginId)
+        return { ok: true as const }
+      }),
 
-      return { ok: true as const }
-    }),
-  },
+      cancel: connections.login.cancel.handler(async ({ input, context }) => {
+        connectable(input.harness, context.env)
+        await places(context).sandbox.stopAgentRun(input.loginId)
+
+        return { ok: true as const }
+      }),
+    },
+  }
+}
+
+/**
+ * Signing in to coding agents with a person's own subscription: the routes under
+ * `/workspace/connections` that the Connections page, the sign-in gate in the message box and the
+ * agent picker call. They answer only for the agents the host offers (`ShuttleHost.harnesses`).
+ * Sign-in runs the vendor CLI in a sandbox; where sandboxes are personal that is always the
+ * person's own (`user:<org>:<user>`), from the desktop app it is the machine's, and otherwise one
+ * kept for the person (`connections:<org>:<user>`). A finished sign-in is stored encrypted with
+ * `SHUTTLE_CREDENTIALS_KEY`, so the host has to set it, and the host's identity port has to
+ * resolve a person: each sign-in is theirs alone, and a service acting for the organization is
+ * refused.
+ */
+export function connectionsApi(): ApiModule {
+  const handle = apiHandler({ connections: connectionsRouter() })
+
+  return {
+    name: 'connections',
+    claims: (pathname) => /^\/workspace\/connections(?:\/|$)/.test(pathname),
+    handle: (context) => handle(context),
+  }
 }

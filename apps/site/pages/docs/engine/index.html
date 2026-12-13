@@ -378,13 +378,27 @@ export default {
                 </td>
                 <td></td>
               </tr>
+              <tr>
+                <td><code>connectionsApi()</code></td>
+                <td>
+                  Signing in to coding agents with a person's own subscription.
+                  <code>/workspace/connections/…</code>
+                </td>
+                <td>A container sandbox and <code>SHUTTLE_CREDENTIALS_KEY</code></td>
+              </tr>
             </tbody>
           </table>
         </div>
         <ul>
           <li>
-            <code>shuttleApiModules</code> is all of them. <code>portableApiModules</code>, from
-            <code>@swirls/shuttle/engine</code>, is all but <code>runsApi</code>, for code that
+            <code>connectionsApi()</code> is mounted by name: it is not in
+            <code>shuttleApiModules</code>. Which agents people may use is said once, on the host,
+            as <code>harnesses: ['claude-code', 'codex']</code> on its <code>ShuttleHost</code>;
+            every route and turn holds to it. See <code>docs/hosting.md</code> for what it needs.
+          </li>
+          <li>
+            <code>shuttleApiModules</code> is all of the others. <code>portableApiModules</code>,
+            from <code>@swirls/shuttle/engine</code>, is all but <code>runsApi</code>, for code that
             loads outside a Worker. Every page that shows a session reads its run's log, so mount
             <code>runsApi</code> with whatever else you mount.
           </li>

@@ -65,6 +65,13 @@ export type AgentRunInput = {
   readonly env?: Readonly<Record<string, string>>
   /** Sign-in files to place in the agent's home directory first, as base64 by relative path. */
   readonly files?: Readonly<Record<string, string>>
+  /**
+   * Gives the run a home directory of its own, for a sandbox whose runs are not all one
+   * person's. Its sign-in files are placed there and the agent runs there, so two runs at once
+   * never see or overwrite each other's. Read the files back with `collectAgentFiles` and remove
+   * the directory with `removeAgentHome`, both by the run's key.
+   */
+  readonly ownHome?: boolean
 } & (
   | { readonly mode: 'turn'; readonly request: BridgeTurnRequest }
   | { readonly mode: 'login'; readonly request: BridgeLoginRequest }
@@ -89,6 +96,25 @@ const DEFAULTS = {
 /** Holds the pid the launcher saw for the bridge, before the bridge writes its own. */
 const LAUNCH_PID_FILE = 'launch.pid'
 
+/** Which boot of the machine a run started in, so a pid from before a restart is not taken as it. */
+const BOOT_FILE = 'boot'
+
+/** Shell that prints an id for this boot of the machine (Linux, else macOS). */
+const BOOT_ID =
+  '{ cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime 2>/dev/null || echo unknown; }'
+
+/**
+ * Shell function `alive <pid file> <run dir>`: whether the process the file names is running, in
+ * the boot the run started in. After a restart on a disk that persists, the same pid is someone
+ * else's.
+ */
+const ALIVE = [
+  'alive() {',
+  '  [ -e "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null || return 1',
+  `  [ ! -e "$2/${BOOT_FILE}" ] || [ "$(cat "$2/${BOOT_FILE}")" = "$(${BOOT_ID})" ]`,
+  '}',
+].join('\n')
+
 const RUN_KEY = /^[A-Za-z0-9_-]{1,120}$/
 const MAX_READ_BYTES = 1024 * 1024
 
@@ -102,6 +128,50 @@ function runDir(runKey: string, options: AgentRunOptions): string {
 
 function bridgeArgv(options: AgentRunOptions, ...args: string[]): string[] {
   return [...(options.runtime ?? DEFAULTS.runtime), options.bridge ?? DEFAULTS.bridge, ...args]
+}
+
+/** Where a run with a home of its own keeps it, under the sandbox's home directory. */
+export const AGENT_HOMES_DIR = '.shuttle/homes'
+
+/**
+ * Variables the vendors read their sign-in and settings from. One that points into the
+ * sandbox's home is moved into the run's own, so the agent keeps its files beside the rest.
+ */
+const HOME_VARIABLES = [
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+] as const
+
+/**
+ * Runs `command` with `$HOME` set to the run's own home, made if it is missing. The tools
+ * installed under the sandbox's `~/.local` stay reachable from it; no sign-in is kept there.
+ */
+function inOwnHome(runKey: string, command: readonly string[]): string[] {
+  if (!RUN_KEY.test(runKey)) {
+    throw new Error('invalid agent run key')
+  }
+
+  const script = [
+    'set -e',
+    'old="$HOME"',
+    `new="$HOME/${AGENT_HOMES_DIR}/$1"`,
+    'shift',
+    'mkdir -p "$new"',
+    'chmod 700 "$new"',
+    '[ -e "$old/.local" ] && [ ! -e "$new/.local" ] && ln -s "$old/.local" "$new/.local"',
+    `for name in ${HOME_VARIABLES.join(' ')}; do`,
+    '  value="${!name:-}"',
+    '  case "$value" in "$old" | "$old"/*) export "$name=$new${value#"$old"}" ;; esac',
+    'done',
+    'export HOME="$new"',
+    'exec "$@"',
+  ].join('\n')
+
+  return ['bash', '-c', script, 'bash', runKey, ...command]
 }
 
 function textStream(text: string): ReadableStream {
@@ -133,8 +203,11 @@ export async function startAgentRun(
 ): Promise<{ started: boolean }> {
   const dir = runDir(input.runKey, options)
 
+  const at = (command: string[]) =>
+    input.ownHome === true ? inOwnHome(input.runKey, command) : command
+
   if (input.files && Object.keys(input.files).length > 0) {
-    const seeded = await run(container, bridgeArgv(options, 'seed'), {
+    const seeded = await run(container, at(bridgeArgv(options, 'seed')), {
       stdin: textStream(JSON.stringify(input.files)),
     })
 
@@ -152,6 +225,7 @@ export async function startAgentRun(
     `if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then echo existing; exit 0; fi`,
     `cat > "$dir/${BRIDGE_REQUEST_FILE}.tmp"`,
     `mv "$dir/${BRIDGE_REQUEST_FILE}.tmp" "$dir/${BRIDGE_REQUEST_FILE}"`,
+    `${BOOT_ID} > "$dir/${BOOT_FILE}"`,
     `nohup "$@" >> "$dir/${BRIDGE_LOG_FILE}" 2>&1 < /dev/null &`,
     // The bridge records its own pid once it is up. Until then this is how a bridge that died
     // on the way up (a missing entry point, say) is told from one that is still starting.
@@ -161,7 +235,7 @@ export async function startAgentRun(
 
   const launched = await run(
     container,
-    ['bash', '-c', script, 'bash', dir, ...bridgeArgv(options, input.mode, '--dir', dir)],
+    ['bash', '-c', script, 'bash', dir, ...at(bridgeArgv(options, input.mode, '--dir', dir))],
     {
       env: input.env === undefined ? undefined : { ...input.env },
       stdin: textStream(JSON.stringify(input.request)),
@@ -206,10 +280,11 @@ export async function agentRunState(
   options: AgentRunOptions = {},
 ): Promise<AgentRunState> {
   const script = [
+    ALIVE,
     `[ -e "$1/${BRIDGE_REQUEST_FILE}" ] || { echo missing; exit 0; }`,
     `if [ -e "$1/${BRIDGE_PID_FILE}" ]; then`,
-    `  if kill -0 "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; then echo running; else echo exited; fi`,
-    `elif [ -e "$1/${LAUNCH_PID_FILE}" ] && ! kill -0 "$(cat "$1/${LAUNCH_PID_FILE}")" 2>/dev/null; then`,
+    `  if alive "$1/${BRIDGE_PID_FILE}" "$1"; then echo running; else echo exited; fi`,
+    `elif [ -e "$1/${LAUNCH_PID_FILE}" ] && ! alive "$1/${LAUNCH_PID_FILE}" "$1"; then`,
     // It was launched and is gone without ever reporting in.
     '  echo exited',
     'else',
@@ -246,7 +321,11 @@ export async function stopAgentRun(
   runKey: string,
   options: AgentRunOptions = {},
 ): Promise<void> {
-  const script = `[ -e "$1/${BRIDGE_PID_FILE}" ] && kill -TERM "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; true`
+  // A pid from before a restart is someone else's process now, and is left alone.
+  const script = [
+    ALIVE,
+    `alive "$1/${BRIDGE_PID_FILE}" "$1" && kill -TERM "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; true`,
+  ].join('\n')
 
   await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options)])
 }
@@ -269,23 +348,91 @@ export async function sendAgentInput(
   }
 }
 
-/** Reads sign-in files back out of the agent's home directory, as base64 by relative path. */
+/**
+ * Reads sign-in files back out of the agent's home directory, as base64 by relative path. With
+ * `ownHomeOf`, out of the home of its own that run was given.
+ */
 export async function collectAgentFiles(
   container: AgentRunContainer,
   paths: readonly string[],
-  options: AgentRunOptions = {},
+  options: AgentRunOptions & { readonly ownHomeOf?: string } = {},
 ): Promise<Record<string, string>> {
   if (paths.length === 0) {
     return {}
   }
 
-  const collected = await run(container, bridgeArgv(options, 'collect', '--paths', paths.join(',')))
+  const collect = bridgeArgv(options, 'collect', '--paths', paths.join(','))
+
+  const collected = await run(
+    container,
+    options.ownHomeOf === undefined ? collect : inOwnHome(options.ownHomeOf, collect),
+  )
 
   if (collected.exitCode !== 0) {
     throw new Error(`could not read agent sign-in files: ${collected.stderr.trim()}`)
   }
 
   return signInFiles.parse(JSON.parse(new TextDecoder().decode(collected.stdout)))
+}
+
+/** Removes the home of its own a run was given, sign-in files and all. */
+export async function removeAgentHome(container: AgentRunContainer, runKey: string): Promise<void> {
+  if (!RUN_KEY.test(runKey)) {
+    throw new Error('invalid agent run key')
+  }
+
+  const removed = await run(container, [
+    'bash',
+    '-c',
+    `rm -rf -- "$HOME/${AGENT_HOMES_DIR}/$1"`,
+    'bash',
+    runKey,
+  ])
+
+  if (removed.exitCode !== 0) {
+    throw new Error(`could not remove the agent's home: ${removed.stderr.trim()}`)
+  }
+}
+
+/** How long a run's home is kept once the run has stopped, for a retried turn to rejoin it. */
+const QUIET_MINUTES = 30
+
+/**
+ * Removes the homes of their own that runs left behind: a run that has stopped and gone quiet
+ * for `quietMinutes`, or a home with no run at all that old (one whose run never started).
+ * A home whose run is alive, or stopped only lately, is kept: a turn whose reading failed comes
+ * back to it. Covers a Worker or Durable Object that went away in the middle of a turn.
+ */
+export async function sweepAgentHomes(
+  container: AgentRunContainer,
+  options: AgentRunOptions & { readonly quietMinutes?: number } = {},
+): Promise<void> {
+  const script = [
+    ALIVE,
+    'root="$1"; quiet="$2"; homes="$HOME/' + AGENT_HOMES_DIR + '"',
+    // Removing through a link would remove whatever it points at.
+    '[ -L "$homes" ] && exit 0',
+    '[ -d "$homes" ] || exit 0',
+    'for home in "$homes"/*; do',
+    '  [ -d "$home" ] && [ ! -L "$home" ] || continue',
+    '  dir="$root/$(basename "$home")"',
+    `  if [ -e "$dir/${BRIDGE_PID_FILE}" ]; then pid="$dir/${BRIDGE_PID_FILE}"; else pid="$dir/${LAUNCH_PID_FILE}"; fi`,
+    '  if alive "$pid" "$dir"; then continue; fi',
+    `  if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then recent="$(find "$dir" -maxdepth 1 -mmin -"$quiet" | head -n 1)"`,
+    '  else recent="$(find "$home" -maxdepth 0 -mmin -"$quiet")"; fi',
+    '  [ -n "$recent" ] && continue',
+    '  rm -rf -- "$home"',
+    'done',
+  ].join('\n')
+
+  await run(container, [
+    'bash',
+    '-c',
+    script,
+    'bash',
+    options.root ?? DEFAULTS.root,
+    String(Math.max(0, Math.floor(options.quietMinutes ?? QUIET_MINUTES))),
+  ])
 }
 
 /**

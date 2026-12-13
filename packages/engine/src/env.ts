@@ -1,9 +1,11 @@
+import type { ConnectableHarness } from '@shuttle/api'
 import type { SandboxEnv } from '@shuttle/sandbox/env'
 import type { SandboxBindingEnv } from '@shuttle/sandbox/stub'
 import type { DurableObjectNamespaceLike } from '@swirls/looms/cloudflare'
 
 import type { EventFirehose } from './firehose/durable-object'
 import type { LoomsRunStub } from './looms-stub'
+import type { CredentialPort } from './ports/credentials'
 
 export { sandboxStub, type SandboxBindingEnv, type SessionSandboxStub } from '@shuttle/sandbox/stub'
 
@@ -34,4 +36,14 @@ export interface EngineEnv extends SandboxEnv, SandboxBindingEnv {
   readonly SHUTTLE_WEB_URL?: string
   /** Long random secret that encrypts stored vendor agent credentials. */
   readonly SHUTTLE_CREDENTIALS_KEY?: string
+  /**
+   * The vendor agents the host offers (`ShuttleHost.harnesses`), put here by `resolveHost`.
+   * Every agent Shuttle can sign in to when left out.
+   */
+  readonly HARNESSES?: readonly ConnectableHarness[]
+  /**
+   * The host's credential port (`HostPorts.credentials`), put here by `resolveHost`, so that
+   * deciding where a session works outside a turn asks the same port a turn does.
+   */
+  readonly CREDENTIALS?: CredentialPort
 }

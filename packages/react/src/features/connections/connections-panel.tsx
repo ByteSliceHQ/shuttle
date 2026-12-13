@@ -9,20 +9,35 @@ import { cn } from '../../lib/cn'
 import { useApi, useShuttleHost } from '../../shuttle'
 import { SignInProgress, useSignIn } from './agent-sign-in'
 import { placeContext, signedInAt, type SignInPlace } from './places'
-import { connectionsQuery } from './queries'
+import { connectionsQuery, useServesConnections } from './queries'
 
 /**
  * Connect, check and remove coding agent subscriptions. Each agent shows every place it can be
  * signed in at once: in the desktop app that is this machine and the cloud, which keep separate
- * sign-ins because a session uses the one where it runs.
+ * sign-ins because a session uses the one where it runs. Only the agents the backend offers are
+ * listed.
  *
  * The page's loader has the connections ready before this renders.
  */
-export function ConnectionsPanel() {
+export function ConnectionsPanel({
+  setupHint,
+}: {
+  /**
+   * Shown under a notice that the backend cannot take sign-ins yet: how whoever runs it sets
+   * that up, in the host's own words (such as where its settings file is).
+   */
+  setupHint?: ReactNode
+} = {}) {
   const host = useShuttleHost()
   const { data: state, error } = useSuspenseQuery(connectionsQuery(host))
+  const served = useServesConnections()
 
   const places: readonly SignInPlace[] = state.machine ? ['local', 'cloud'] : ['cloud']
+  const unready = state.mode !== 'container' || !state.canStore
+
+  if (served === false) {
+    return <Notice>Signing in to coding agents is not available here.</Notice>
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -38,19 +53,19 @@ export function ConnectionsPanel() {
 
       {state.mode !== 'container' ? (
         <Notice>
-          Subscriptions need the container sandbox. Set{' '}
-          <code className="text-foreground">SHUTTLE_WORKSPACE_MODE=container</code> in{' '}
-          <code className="text-foreground">apps/worker/.dev.vars</code> and restart.
+          Subscriptions need sandboxes that run in containers, and this backend runs them in memory
+          (<code className="text-foreground">SHUTTLE_WORKSPACE_MODE</code>).
         </Notice>
       ) : null}
 
       {!state.canStore ? (
         <Notice>
-          <code className="text-foreground">SHUTTLE_CREDENTIALS_KEY</code> is not set, so sign-ins
-          cannot be stored. Restart with <code className="text-foreground">bun run dev</code> to
-          generate one.
+          <code className="text-foreground">SHUTTLE_CREDENTIALS_KEY</code> is not set on the
+          backend, so sign-ins cannot be stored.
         </Notice>
       ) : null}
+
+      {unready && setupHint !== undefined ? <Notice>{setupHint}</Notice> : null}
 
       {state.connections.map((connection) => (
         <div key={connection.harness} className="bg-card rounded-xl border">
@@ -62,7 +77,7 @@ export function ConnectionsPanel() {
                 connection={connection}
                 place={place}
                 showPlace={places.length > 1}
-                disabled={state.mode !== 'container' || !state.canStore}
+                disabled={unready}
               />
             ))}
           </div>

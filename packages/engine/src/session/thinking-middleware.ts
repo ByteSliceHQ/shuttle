@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 
 import { callLlmEffect } from '@swirls/looms/agent'
-import { onEffect, type EventInput } from '@swirls/looms/core'
+import { isJsonObject, onEffect, type EventInput } from '@swirls/looms/core'
 
 import {
   bindStepObserver,
@@ -9,6 +9,8 @@ import {
   bindTurnThread,
   clearStepObserver,
   clearThinkingObserver,
+  takeTurnPayer,
+  type TurnPayer,
   type VendorStep,
 } from '../llm'
 import type { JsonObjectBuilder } from './json-object'
@@ -62,7 +64,7 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
     })
 
     try {
-      const produced = yield* next()
+      const produced = withPayer(yield* next(), takeTurnPayer(ctx.signal))
       const events = insertBeforeMessage(produced, steps)
       const text = thinking.trim()
 
@@ -83,6 +85,30 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
     }
   })
 })
+
+/**
+ * The turn's events with a `shuttle.turn.billed` after each `agent.turn.usage`: the same usage,
+ * and who pays for it.
+ */
+export function withPayer(
+  events: ReadonlyArray<EventInput>,
+  payer: TurnPayer,
+): ReadonlyArray<EventInput> {
+  return events.flatMap((event): ReadonlyArray<EventInput> => {
+    if (event.type !== 'agent.turn.usage' || !isJsonObject(event.payload)) {
+      return [event]
+    }
+
+    return [
+      event,
+      {
+        type: 'shuttle.turn.billed',
+        payload: { ...event.payload, payer },
+        threadId: event.threadId,
+      },
+    ]
+  })
+}
 
 /** Places `extra` just before the turn's message, or at the end when the turn produced none. */
 function insertBeforeMessage<T extends { readonly type: string }>(

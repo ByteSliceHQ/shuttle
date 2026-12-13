@@ -25,7 +25,7 @@ import {
 import { cn } from '../../lib/cn'
 import { capabilitiesQuery, Link, useShuttleHost } from '../../shuttle'
 import { signedInAt, type SignInPlace } from '../connections/places'
-import { connectionsQuery } from '../connections/queries'
+import { connectionsQuery, useServesConnections } from '../connections/queries'
 import { useSetSessionDefaults } from './session-queries'
 import { canRunAt, DEFAULT_TEAM, effectiveTeam, withTeamChange } from './team'
 import { sectionLabel } from './vendor-models'
@@ -133,6 +133,8 @@ export function HarnessSwitcher({
   const host = useShuttleHost()
   const protectedRoles = useQuery(capabilitiesQuery(host)).data?.workbench === true
   const { data: state, refetch } = useQuery(connectionsQuery(host))
+  // A backend that does not serve sign-in has no connections to manage.
+  const served = useServesConnections()
   const connections = state?.connections ?? []
   const shuttleLabel = provider?.harnessLabel ?? SHUTTLE_LABEL
   const providerSubtitle = provider?.providerLabel ?? 'OpenRouter'
@@ -274,10 +276,14 @@ export function HarnessSwitcher({
             ) : null}
           </>
         ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to={{ page: 'connections' }}>Manage connections</Link>
-        </DropdownMenuItem>
+        {served === false ? null : (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link to={{ page: 'connections' }}>Manage connections</Link>
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -301,6 +307,8 @@ export function useDefaultHarness(): DefaultHarness {
   // What the person picked on this form. Until they pick, the form shows the saved defaults.
   const [chosen, setChosen] = useState<{ harness: HarnessId; team: Team } | null>(null)
   const { mutateAsync: saveDefaults } = useSetSessionDefaults()
+  // The defaults are kept by the connections routes. A backend without them keeps none.
+  const served = useServesConnections()
 
   const harness = chosen?.harness ?? state?.defaultHarness ?? 'shuttle'
 
@@ -313,7 +321,7 @@ export function useDefaultHarness(): DefaultHarness {
     team,
     setTeam: (next) => setChosen({ harness, team: next }),
     save: async () => {
-      if (chosen !== null) {
+      if (chosen !== null && served !== false) {
         await saveDefaults(chosen)
       }
     },

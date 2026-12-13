@@ -68,6 +68,32 @@ export const CONNECTABLE_HARNESSES = [
   'antigravity',
 ] as const satisfies VendorHarnessId[]
 
+type Connectable = (typeof CONNECTABLE_HARNESSES)[number]
+
+/**
+ * The agents people sign in to that the host offers (`ShuttleHost.harnesses`), in the order
+ * Shuttle lists them. Every one when the host did not say.
+ */
+export function offeredHarnesses(env: {
+  readonly HARNESSES?: readonly string[]
+}): readonly Connectable[] {
+  const wanted = env.HARNESSES
+
+  return wanted === undefined
+    ? CONNECTABLE_HARNESSES
+    : CONNECTABLE_HARNESSES.filter((harness) => wanted.includes(harness))
+}
+
+/**
+ * Whether a session may run on `harness`. An agent people sign in to must be one the host
+ * offers; Shuttle's own loop and an agent a host registered itself always may.
+ */
+export function harnessOffered(env: { readonly HARNESSES?: readonly string[] }, harness: string) {
+  const connectable = CONNECTABLE_HARNESSES.some((entry) => entry === harness)
+
+  return !connectable || offeredHarnesses(env).some((entry) => entry === harness)
+}
+
 /** Every file Shuttle saves and places for an agent's sign-in, companions included. */
 export function storedSignInFiles(info: VendorHarnessInfo): readonly string[] {
   return [...info.credentialFiles, ...(info.companionFiles ?? [])]
@@ -78,4 +104,11 @@ export function signInFilesPresent(homeRelativePaths: readonly string[]): string
   return homeRelativePaths.length === 0
     ? 'false'
     : homeRelativePaths.map((path) => `test -s "$HOME"/${shellQuote(path)}`).join(' && ')
+}
+
+/** A command that deletes the sign-in files, reading none of them. */
+export function removeSignInFiles(homeRelativePaths: readonly string[]): string {
+  return homeRelativePaths.length === 0
+    ? 'true'
+    : `rm -f ${homeRelativePaths.map((path) => `"$HOME"/${shellQuote(path)}`).join(' ')}`
 }

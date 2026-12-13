@@ -1,7 +1,6 @@
 import { z } from 'zod'
 
 import type {
-  ConnectionsState,
   LlmModel,
   SandboxPlace,
   SessionAccess,
@@ -48,15 +47,6 @@ const place: SandboxPlace = {
   cloud: { provider: 'replay', movable: false },
 }
 
-const connections: ConnectionsState = {
-  machine: false,
-  defaultHarness: 'shuttle',
-  defaultTeam: team.team,
-  mode: 'memory',
-  canStore: false,
-  connections: [],
-}
-
 const ModelChoice = z.object({ model: z.string().min(1) })
 
 const answers: ReadonlyArray<readonly [RegExp, object]> = [
@@ -67,7 +57,6 @@ const answers: ReadonlyArray<readonly [RegExp, object]> = [
   [/^\/sessions\/[^/]+\/llm-model$/, llmModel],
   [/^\/sessions\/[^/]+\/access$/, access],
   [/^\/sessions\/[^/]+\/sandbox\/place$/, place],
-  [/^\/workspace\/connections$/, connections],
 ]
 
 /**

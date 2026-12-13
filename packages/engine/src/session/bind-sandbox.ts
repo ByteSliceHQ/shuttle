@@ -14,7 +14,8 @@ import { localSandboxName, sandboxesArePersonal, userSandboxName } from '@shuttl
 
 import type { EngineEnv } from '../env'
 import { shuttleModule } from './scope'
-import { readSponsor } from './sponsor'
+import { sessionOwner, type DecisionSandbox, type SessionOwner } from './session-owner'
+import { askedByService, readSponsor } from './sponsor'
 
 const PullRefSchema = Schema.Struct({
   /** The `RepoRef` id of the pull request's repository. Absent in earlier releases. */
@@ -181,35 +182,82 @@ export async function writeSandboxPlacement(
  * ever runs its owner's turns, on its owner's sign-ins. The session's work follows it either way
  * (see `handoff.ts`).
  *
- * On Daytona each person has a sandbox of their own, and a session runs in the one that belongs
- * to whoever it is working for (see `sponsor.ts`), so that person's sign-ins are the only ones
- * near the work. Elsewhere a session runs in the sandbox it was bound to: its folder's.
+ * Where each person has a sandbox of their own (Daytona, Archil), a session works in its
+ * sponsor's sandbox when its own harness runs on that person's credential, and in the sandbox it
+ * was bound to otherwise (`sessionOwner`). Work an organization's service asked for has no person
+ * and runs in the bound sandbox. Elsewhere a session runs in the sandbox it was bound to: its
+ * folder's.
+ *
+ * `owner` is what the session's own turn decided, passed straight on; anything else, a delegated
+ * agent's turn included, reads the session's decision.
  */
 export async function sandboxNameForSession(
-  env: Pick<EngineEnv, 'SHUTTLE_WORKSPACE_MODE'>,
-  storage: DurableObjectStorage | undefined,
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get' | 'put' | 'list'> | undefined,
   runId: string,
   boundName: string,
+  owner?: SessionOwner,
 ): Promise<string> {
   if (!storage) {
     return boundName
   }
 
+  const decided =
+    owner ??
+    (await sessionOwner(
+      env,
+      storage,
+      runId,
+      undefined,
+      decisionSandbox(env, storage, runId, boundName),
+    ))
+
+  return placedFor(env, storage, runId, boundName, decided, await readSponsor(storage))
+}
+
+/** The sandbox the runs of a decision work in, for asking whether any of them is still going. */
+export function decisionSandbox(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+  runId: string,
+  boundName: string,
+): DecisionSandbox {
+  return (decided) => placedFor(env, storage, runId, boundName, decided, decided.sponsorId)
+}
+
+/**
+ * Where work for `sponsorId` runs, given what was decided for the session. A person's own sandbox
+ * only ever takes that person's work: when the decision kept is for someone else (it is kept while
+ * their agent works), the work runs in the bound sandbox instead.
+ */
+async function placedFor(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+  runId: string,
+  boundName: string,
+  decided: SessionOwner,
+  sponsorId: string | null,
+): Promise<string> {
   const orgId = orgOfRun(runId)
-  const sponsorId = await readSponsor(storage)
   const placement = await readSandboxPlacement(storage)
 
   if (
     placement !== null &&
     isPresent(orgId) &&
-    (sponsorId === null || sponsorId === placement.userId)
+    (sponsorId === placement.userId || (sponsorId === null && !(await askedByService(storage))))
   ) {
     return localSandboxName(orgId, placement.userId, placement.deviceId)
   }
 
-  if (!sandboxesArePersonal(env)) {
+  if (
+    !sandboxesArePersonal(env) ||
+    !isPresent(orgId) ||
+    !isPresent(sponsorId) ||
+    !decided.personal ||
+    decided.sponsorId !== sponsorId
+  ) {
     return boundName
   }
 
-  return isPresent(orgId) && isPresent(sponsorId) ? userSandboxName(orgId, sponsorId) : boundName
+  return userSandboxName(orgId, sponsorId)
 }

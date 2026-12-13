@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,8 +18,10 @@ import {
   collectAgentFiles,
   readAgentEvents,
   readAgentLog,
+  removeAgentHome,
   startAgentRun,
   stopAgentRun,
+  sweepAgentHomes,
   type AgentRunContainer,
   type AgentRunOptions,
 } from './agent-runs'
@@ -172,6 +183,162 @@ describe('agent runs', () => {
     ).toEqual({ '.codex/auth.json': auth })
 
     await follow(container, 'turn_files', options)
+  })
+
+  test('gives each run that asks a home of its own, and removes it', async () => {
+    const { container, options, home } = localContainer('turn')
+    const envFile = join(home, 'seen.json')
+    const alice = btoa('alice')
+    const bob = btoa('bob')
+
+    // The sandbox points Codex at a directory in its home, which the run's own home follows.
+    const withCodexHome: AgentRunContainer = {
+      exec: (argv, execOptions) =>
+        container.exec(argv, {
+          ...execOptions,
+          env: {
+            CODEX_HOME: join(home, '.codex'),
+            FAKE_CODEX_ENV_FILE: envFile,
+            ...execOptions?.env,
+          },
+        }),
+    }
+
+    const start = (runKey: string, auth: string) =>
+      startAgentRun(
+        withCodexHome,
+        { runKey, mode: 'turn', request, files: { '.codex/auth.json': auth }, ownHome: true },
+        options,
+      )
+
+    await start('turn_alice', alice)
+    await follow(container, 'turn_alice', options)
+
+    const aliceHome = join(home, '.shuttle/homes/turn_alice')
+
+    expect(JSON.parse(readFileSync(envFile, 'utf8'))).toEqual({
+      HOME: aliceHome,
+      CODEX_HOME: join(aliceHome, '.codex'),
+    })
+
+    await start('turn_bob', bob)
+
+    // Neither run's sign-in is in the sandbox's home or the other's.
+    expect(existsSync(join(home, '.codex/auth.json'))).toBe(false)
+
+    const paths = ['.codex/auth.json']
+
+    expect(
+      await collectAgentFiles(container, paths, { ...options, ownHomeOf: 'turn_alice' }),
+    ).toEqual({ '.codex/auth.json': alice })
+
+    expect(
+      await collectAgentFiles(container, paths, { ...options, ownHomeOf: 'turn_bob' }),
+    ).toEqual({
+      '.codex/auth.json': bob,
+    })
+
+    expect(await collectAgentFiles(container, paths, options)).toEqual({})
+
+    await removeAgentHome(container, 'turn_alice')
+
+    expect(existsSync(aliceHome)).toBe(false)
+    expect(existsSync(join(home, '.shuttle/homes/turn_bob/.codex/auth.json'))).toBe(true)
+
+    await follow(container, 'turn_bob', options)
+  })
+
+  test('sweeps the homes of runs that have stopped and gone quiet, and only those', async () => {
+    const { container, options, home } = localContainer('turn')
+    const { container: hanging } = localContainer('hang')
+    const homes = join(home, '.shuttle/homes')
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    const own = (runKey: string, via = container) =>
+      startAgentRun(
+        via,
+        { runKey, mode: 'turn', request, files: { '.codex/auth.json': 'eA==' }, ownHome: true },
+        options,
+      )
+
+    const backdate = (path: string) => {
+      for (const name of readdirSync(path)) {
+        utimesSync(join(path, name), hourAgo, hourAgo)
+      }
+
+      utimesSync(path, hourAgo, hourAgo)
+    }
+
+    // Ended an hour ago: its home goes.
+    await own('turn_old')
+    await follow(container, 'turn_old', options)
+    backdate(join(options.root, 'turn_old'))
+
+    // Ended just now: kept, for a turn whose reading failed to come back to.
+    await own('turn_new')
+    await follow(container, 'turn_new', options)
+
+    // Still working, however long ago it started.
+    await own('turn_live', {
+      exec: (argv, o) => hanging.exec(argv, { ...o, env: { ...o?.env, HOME: home } }),
+    })
+
+    backdate(join(options.root, 'turn_live'))
+
+    // Never started, an hour ago: its home goes.
+    mkdirSync(join(homes, 'turn_lost'), { recursive: true })
+    backdate(join(homes, 'turn_lost'))
+
+    await sweepAgentHomes(container, options)
+
+    expect(readdirSync(homes).toSorted()).toEqual(['turn_live', 'turn_new'])
+
+    await stopAgentRun(container, 'turn_live', options)
+  })
+
+  test('a pid from before the machine restarted is not the run, however alive it is', async () => {
+    const { container, options, home } = localContainer('turn')
+    const dir = join(options.root, 'turn_reused')
+
+    // The disk outlived the machine: the recorded pid now belongs to another process (this one).
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'request.json'), '{}')
+    writeFileSync(join(dir, 'pid'), String(process.pid))
+    writeFileSync(join(dir, 'boot'), 'a boot long gone')
+
+    expect(await agentRunState(container, 'turn_reused', options)).toBe('exited')
+
+    // Stopping it leaves that other process alone.
+    await stopAgentRun(container, 'turn_reused', options)
+
+    // And its home, once quiet, is swept.
+    mkdirSync(join(home, '.shuttle/homes/turn_reused'), { recursive: true })
+
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    for (const name of readdirSync(dir)) {
+      utimesSync(join(dir, name), hourAgo, hourAgo)
+    }
+
+    utimesSync(dir, hourAgo, hourAgo)
+    await sweepAgentHomes(container, options)
+
+    expect(existsSync(join(home, '.shuttle/homes/turn_reused'))).toBe(false)
+  })
+
+  test('never sweeps through a link where the homes should be', async () => {
+    const { container, options, home } = localContainer('turn')
+    const elsewhere = mkdtempSync(join(tmpdir(), 'shuttle-not-homes-'))
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    mkdirSync(join(elsewhere, 'precious'))
+    utimesSync(join(elsewhere, 'precious'), hourAgo, hourAgo)
+    mkdirSync(join(home, '.shuttle'), { recursive: true })
+    symlinkSync(elsewhere, join(home, '.shuttle/homes'))
+
+    await sweepAgentHomes(container, options)
+
+    expect(existsSync(join(elsewhere, 'precious'))).toBe(true)
   })
 
   test('reads back sign-in files larger than a pipe buffer', async () => {

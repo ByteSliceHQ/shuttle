@@ -102,7 +102,19 @@ function ConnectionsPage() {
 
         <section className="flex flex-col gap-3">
           <h2 className="text-sm font-medium">Subscriptions</h2>
-          <ConnectionsPanel />
+          <ConnectionsPanel
+            setupHint={
+              import.meta.env.DEV ? (
+                <>
+                  In development, set{' '}
+                  <code className="text-foreground">SHUTTLE_WORKSPACE_MODE=container</code> in{' '}
+                  <code className="text-foreground">apps/worker/.dev.vars</code> and restart with{' '}
+                  <code className="text-foreground">bun run dev</code>, which also generates a{' '}
+                  <code className="text-foreground">SHUTTLE_CREDENTIALS_KEY</code>.
+                </>
+              ) : undefined
+            }
+          />
         </section>
 
         <section className="flex flex-col gap-3">
