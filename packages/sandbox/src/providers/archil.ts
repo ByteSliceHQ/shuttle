@@ -220,7 +220,9 @@ export class ArchilMachine implements SandboxMachine {
 
   /**
    * Makes the config directories a person's sandbox pins (`PINNED_CONFIG_ENV`), once each time
-   * it is found running, before anything runs there. A host's sandbox pins none.
+   * it is found running, before anything runs there. A host's sandbox pins none. A failure is
+   * logged and never fails the command it came before: the vendor that needs a missing directory
+   * says so itself. One that never reached the sandbox is tried again before the next command.
    */
   private async pinDirs(processes: SandboxProcesses): Promise<void> {
     if (!this.personal) {
@@ -228,16 +230,26 @@ export class ArchilMachine implements SandboxMachine {
     }
 
     this.pinned ??= (async () => {
-      const made = await processes.run(pinnedConfigDirsCommand())
+      try {
+        const made = await processes.run(pinnedConfigDirsCommand())
 
-      await made.closeStdin()
-      // A directory that cannot be made is reported by the vendor that needs it.
-      await made.wait()
-    })().catch((cause: unknown) => {
-      this.pinned = null
+        await made.closeStdin()
 
-      throw cause
-    })
+        const exit = await made.wait()
+
+        if (exit.exitCode !== 0) {
+          console.warn(
+            `Archil sandbox ${this.name}: could not make the pinned config directories (${exit.status}, exit ${String(exit.exitCode)})`,
+          )
+        }
+      } catch (cause) {
+        this.pinned = null
+
+        console.warn(
+          `Archil sandbox ${this.name}: could not make the pinned config directories: ${cause instanceof Error ? cause.message : String(cause)}`,
+        )
+      }
+    })()
 
     await this.pinned
   }

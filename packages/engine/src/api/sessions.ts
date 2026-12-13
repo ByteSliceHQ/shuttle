@@ -418,11 +418,14 @@ export const sessionsRouter = {
 
       await loomsStub(env.LOOMS_RUN, input.id).setVendorModelChoice(harness, choice)
 
-      // Remembered as the starting point for sessions that have not picked a model.
-      await loomsStub(env.LOOMS_RUN, workspaceRunId(env, actor.orgId)).setVendorModelChoice(
-        harness,
-        choice,
-      )
+      // Remembered as the starting point for sessions that have not picked a model, unless the
+      // host keeps the defaults for new sessions as they are (`lockSessionDefaults`).
+      if (env.SESSION_DEFAULTS_LOCKED !== true) {
+        await loomsStub(env.LOOMS_RUN, workspaceRunId(env, actor.orgId)).setVendorModelChoice(
+          harness,
+          choice,
+        )
+      }
 
       return vendorModelChoices(env, actor.orgId, input.id)
     }),

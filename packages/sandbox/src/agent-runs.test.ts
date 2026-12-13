@@ -531,16 +531,38 @@ describe('agent runs', () => {
       expect(await agentRunState(container, 'turn_restart', options)).toBe('running')
 
       // The container restarted and the same pid went to another process: the host's boot id
-      // is the same, the start time is not.
-      writeFileSync(join(dir, 'launch.start'), `${pid} ${Number(started) - 1}`)
+      // is the same, the start time is not. The record is read with or without a final newline.
+      for (const end of ['', '\n']) {
+        writeFileSync(join(dir, 'launch.start'), `${pid} ${Number(started) - 1}${end}`)
 
-      expect(await agentRunState(container, 'turn_restart', options)).toBe('exited')
+        expect(await agentRunState(container, 'turn_restart', options)).toBe('exited')
+      }
 
       writeFileSync(join(dir, 'launch.start'), `${pid} ${started}`)
       await stopAgentRun(container, 'turn_restart', options)
       await follow(container, 'turn_restart', options)
     },
   )
+
+  test('a pid file naming no process of its own (0, -1, 1) is not the run, and is not signalled', async () => {
+    const { container, options } = localContainer('turn')
+
+    for (const pid of ['0', '-1', '1', 'nonsense']) {
+      const dir = join(options.root, 'turn_bogus')
+
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'request.json'), '{}')
+      writeFileSync(join(dir, 'pid'), pid)
+      writeFileSync(join(dir, 'group'), pid)
+
+      expect(await agentRunState(container, 'turn_bogus', options)).toBe('exited')
+
+      // `kill -TERM 0` would reach this test's own process group.
+      await stopAgentRun(container, 'turn_bogus', { ...options, graceSeconds: 0 })
+    }
+
+    expect(running(process.pid)).toBe(true)
+  })
 
   test("a run with its own home gets the vendors' config directories it names, owner only", async () => {
     const { container, options, home } = localContainer('turn')

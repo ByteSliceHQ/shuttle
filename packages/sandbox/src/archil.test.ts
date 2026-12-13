@@ -21,6 +21,7 @@ import {
 } from './archil'
 import { ArchilClient } from './archil-client'
 import { archilHost } from './archil-host'
+import type { SandboxProcesses } from './archil-process'
 import {
   personalSandboxesAllowed,
   providerIdForSandbox,
@@ -590,6 +591,59 @@ describe('machine', () => {
       pinnedConfigDirsCommand(),
       "'true'",
     ])
+  })
+
+  test('a failure to make the pinned config directories is logged and the command still runs', async () => {
+    const fake = new FakeArchil()
+    const warnings: string[] = []
+    const realWarn = console.warn
+    let refusals = 0
+
+    // Archil refuses the first try at making them, as a connection that drops would.
+    const failing = (): ArchilClient => {
+      const client = fake.client()
+      const processesOf = client.processes.bind(client)
+
+      client.processes = (id: string): SandboxProcesses => {
+        const processes = processesOf(id)
+        const run = processes.run.bind(processes)
+
+        processes.run = async (command, options) => {
+          if (command === pinnedConfigDirsCommand() && refusals === 0) {
+            refusals += 1
+            throw new Error('connection lost')
+          }
+
+          return run(command, options)
+        }
+
+        return processes
+      }
+
+      return client
+    }
+
+    console.warn = (message: string) => warnings.push(message)
+
+    try {
+      const sandboxMachine = new ArchilMachine(alarms(), env, PERSON, failing)
+      const first = await (await (await sandboxMachine.host()).exec(['echo', 'ran'])).output()
+
+      expect(decoder.decode(first.stdout)).toBe('ran\n')
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('connection lost')
+
+      // Tried again before the next command, since it never reached the sandbox.
+      await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+      expect(fake.commands.map((entry) => entry.command)).toEqual([
+        "'echo' 'ran'",
+        pinnedConfigDirsCommand(),
+        "'true'",
+      ])
+    } finally {
+      console.warn = realWarn
+    }
   })
 
   test('the pinned config directories are made, owner only, and an existing one is left as it is', async () => {

@@ -13,7 +13,11 @@ import { serveShuttle, sessionApi } from './serve'
 
 const RUN = 'o-org1-session_1'
 
-function fixture(busy = false, harnesses?: readonly ('codex' | 'claude-code')[]) {
+function fixture(
+  busy = false,
+  harnesses?: readonly ('codex' | 'claude-code')[],
+  lockSessionDefaults = false,
+) {
   let policy: AgentPolicy = { mode: 'build', workerTurns: null }
   const signals: { runId: string; events: readonly EventInput[] }[] = []
   const deleted: string[] = []
@@ -49,7 +53,7 @@ function fixture(busy = false, harnesses?: readonly ('codex' | 'claude-code')[])
         return { team }
       },
       setVendorModelChoice: async (harness: string) => {
-        changed.push(['model', harness])
+        changed.push(['model', harness, runId])
       },
       getVendorModelChoices: async () => ({ choices: {} }),
     }),
@@ -61,6 +65,7 @@ function fixture(busy = false, harnesses?: readonly ('codex' | 'claude-code')[])
   const serve = serveShuttle(
     {
       harnesses,
+      lockSessionDefaults,
       env: fakeEnv({
         LOOMS_RUN,
         SCRATCH_STORES: {
@@ -173,4 +178,24 @@ test('an agent the host does not offer cannot be set on a session, its team or i
   )
 
   expect(changed.map(([kind]) => kind)).toEqual(['harness', 'harness', 'team'])
+})
+
+test("a host that keeps the defaults as they are: a session's model is not the workspace's", async () => {
+  for (const locked of [false, true]) {
+    const { serve, changed } = fixture(false, undefined, locked)
+
+    const response = await serve(
+      new Request(`http://host.test/sessions/${RUN}/vendor-models`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ harness: 'codex', model: 'gpt-5.5' }),
+      }),
+    )
+
+    expect(response?.status).toBe(200)
+
+    const written = changed.map(([, , runId]) => runId)
+
+    expect(written).toEqual(locked ? [RUN] : [RUN, 'o-org1-shuttle-workspace'])
+  }
 })

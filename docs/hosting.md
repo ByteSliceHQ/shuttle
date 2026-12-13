@@ -227,7 +227,8 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
 - **The defaults for new sessions.** Changing a session's agent or team in the composer also makes
   it what new sessions start with, for the whole workspace. A host where people may not change
   that sets `lockSessionDefaults: true` on its `ShuttleHost`: `PUT /workspace/connections/default`
-  then answers 403 to everyone, the listing says `defaultsLocked: true`, and the parts change only
+  then answers 403 to everyone, the listing says `defaultsLocked: true`, a session's model choice is
+  not remembered as the workspace's starting model, and the parts change only
   the session (the new-session form's `useDefaultHarness().save` saves nothing, so a host with such
   a form starts the session on the picked agent itself). Left out, anyone may change them.
 - **The key.** A finished sign-in is stored encrypted on the organization's workspace run, with
