@@ -6,10 +6,12 @@ import { defineAgent } from '@swirls/looms/agent'
 
 import type { EngineEnv } from '../env'
 import { readAgentPolicy, taskMode } from '../session/agent-policy'
+import { createInspectBrowserTool, INSPECT_BROWSER_INSTRUCTIONS } from '../tools/browser'
 import { createSandboxTools } from '../tools/sandbox'
 
 export function createWorkerAgent(env: EngineEnv, runId: string, storage?: DurableObjectStorage) {
   const tools = createSandboxTools(env, runId, storage)
+  const inspectBrowser = createInspectBrowserTool()
 
   return defineAgent({
     name: 'worker',
@@ -44,6 +46,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       'Do not spend dozens of turns grepping `node_modules/` type definitions one command at a time — check installed skills and existing starter files in the worktree first, and write code directly.',
       'Do not install headless browsers (Playwright, Puppeteer, Chromium), native image pipelines (sharp), or system packages via apt-get, and do not spend turns scraping external image sites — verify running HTTP servers quickly with curl against /healthz and primary routes.',
       'HTTP servers must listen on 0.0.0.0 (not 127.0.0.1). Start each server in its own bash call using `;` (NEVER `cd ... && <cmd> &`, because `&` backgrounds the entire `&&` subshell with unredirected pipes and hangs bash for 120s!), in a process group of its own so it outlives the command: `cd apps/<name>; (set -m; nohup <cmd> > /tmp/server-<port>.log 2>&1 < /dev/null & echo $! > /tmp/server-<port>.pid)` (never `pkill` sibling workers’ servers), then verify it in the next turn with `curl -sf -m 10`.',
+      INSPECT_BROWSER_INSTRUCTIONS,
       'Tell the user to open the Browser tab with the port number (e.g. 3000). If the container restarts, start the server again.',
       'A server on 127.0.0.1 cannot be previewed: say so rather than offering it. Name the port of each running server, so the user can press "Open preview on port N" under the message.',
       'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
@@ -54,7 +57,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
     ].join(' '),
     resolveTools: async ({ input }) =>
       taskMode(await readAgentPolicy(storage), input) !== 'build'
-        ? [tools.readFile, tools.grep, tools.gitDiff]
+        ? [tools.readFile, tools.grep, tools.gitDiff, inspectBrowser]
         : [
             tools.readFile,
             tools.writeFile,
@@ -63,6 +66,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
             tools.bash,
             tools.gitDiff,
             tools.shareFile,
+            inspectBrowser,
           ],
   })
 }

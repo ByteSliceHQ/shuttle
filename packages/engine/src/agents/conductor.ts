@@ -11,6 +11,7 @@ import { loomsStub } from '../looms-stub'
 import { readAgentPolicy } from '../session/agent-policy'
 import { readSponsor } from '../session/sponsor'
 import { DEFAULT_TEAM, frameTask, presetRoles, type Team } from '../team'
+import { createInspectBrowserTool, INSPECT_BROWSER_INSTRUCTIONS } from '../tools/browser'
 import { createSandboxTools } from '../tools/sandbox'
 import { harnessOffered } from '../vendor/harnesses'
 import { AttachmentInputSchema } from './attachment-input'
@@ -28,6 +29,7 @@ export function createConductorAgent(
   const proposePullRequest = createProposePullRequestTool()
   const stackLayer = createStackLayerTool(env, runId, storage)
   const { shareFile, readFile, grep, gitDiff } = createSandboxTools(env, runId, storage)
+  const inspectBrowser = createInspectBrowserTool()
 
   const askUser = asEffectsTool({
     name: 'ask_user',
@@ -102,6 +104,7 @@ export function createConductorAgent(
       'propose_pull_request returns once publishing finishes with a shuttle.pr.published event, a discard by the user, or an error. On GitHub repositories, published PRs appear in pulls (with number, url, and outcome opened/updated/unchanged). On store-hosted repositories (such as Swirls-hosted repos), publishing commits a reviewable change branch directly: pulls is empty by design, and each published layer appears in layers with review.kind === "branch", branch, remoteSha, and outcome (opened/updated/unchanged). Treat a layer with review.kind === "branch" and remoteSha as a successful publish — report the branch name and outcome (opened/updated/already up to date) so the user can review and merge it, and never claim it failed or blame GitHub because pulls is empty. On an actual error, fix the cause and propose again.',
       'People can attach images, video, audio, PDFs and other files to their messages. You are shown images and PDFs directly; every attachment is also saved in the sandbox at the path listed under the message. Workers and other agents only see what you tell them, so when a task depends on an attached file, describe what matters in it and give its sandbox path.',
       'To show people a file from the sandbox (a screenshot, chart, recording, PDF), call share_file with its path, or ask the agent that made it to share it. Shared files appear in the conversation.',
+      INSPECT_BROWSER_INSTRUCTIONS,
       'Respect brief updates delivered as steer messages.',
       'When the user sends a new request as a steer, acknowledge it and act on it — do not ignore follow-up tasks.',
       'Summarize progress for the user after workers return.',
@@ -113,11 +116,12 @@ export function createConductorAgent(
     // between turns: the developer edits the team from the agent picker mid-session.
     resolveTools: async ({ input }) => {
       if ((await readAgentPolicy(storage)).mode !== 'build') {
-        return [readFile, grep, gitDiff]
+        return [readFile, grep, gitDiff, inspectBrowser]
       }
 
       return [
         shareFile,
+        inspectBrowser,
         ...delegateTools(await sessionTeam(env, runId, storage), { worker }),
         ...(hasRepos(input) ? [stackLayer, proposePullRequest] : []),
       ]

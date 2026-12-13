@@ -60,7 +60,7 @@ import { sandboxStub } from '../env'
 import { loomsStub } from '../looms-stub'
 import type { SessionStacks } from '../session/stack-state'
 import type { Actor } from '../tenancy/access'
-import { isSessionRunKey } from '../vendor/run-key'
+import { isNativeRunKey, isSessionRunKey } from '../vendor/run-key'
 import { api, badRequest, forbidden, notFound } from './base'
 
 const sandbox = api.sandbox
@@ -1137,10 +1137,21 @@ export const sandboxRouter = {
 
   /**
    * Hands an agent the answer to its browser question. The run key must be one of this session's
-   * own, so an answer can only reach an agent working here. A sandbox that is asleep has no agent
-   * waiting, and is not woken for one.
+   * own, so an answer can only reach an agent working here. Shuttle's own agents wait in the
+   * session's run, under its native run key; a vendor agent waits in the sandbox. A sandbox that
+   * is asleep has no agent waiting, and is not woken for one.
    */
   browserAnswer: sandbox.browserAnswer.handler(async ({ input, context: { env } }) => {
+    if (isNativeRunKey(input.id, input.runKey)) {
+      // The run's agents cannot look at a picture, and never ask for one.
+      const answer =
+        input.failed === true ? { text: input.text, failed: true } : { text: input.text }
+
+      return reporting(() =>
+        loomsStub(env.LOOMS_RUN, input.id).answerBrowserQuery(input.requestId, answer),
+      )
+    }
+
     if (!isSessionRunKey(input.id, input.runKey)) {
       throw forbidden('That agent run is not part of this session')
     }
