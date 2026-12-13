@@ -9,6 +9,8 @@ import {
   shuttleApiModules,
 } from '@shuttle/engine/worker'
 import { sandboxNameFor } from '@shuttle/engine/workspace/thread'
+import { bridge, bridgeHash } from '@shuttle/quilt/bridge'
+import { quiltPreviews } from '@shuttle/quilt/worker'
 import { httpsRedirect, withHsts } from '@shuttle/sandbox/https'
 import { sandboxesArePersonal } from '@shuttle/sandbox/names'
 import { isOwnHost, parsePreviewHost } from '@shuttle/sandbox/preview-host'
@@ -21,7 +23,6 @@ import { refuseSignUp } from './auth/signup-code'
 import type { ShuttleEnv } from './env'
 import { sandboxStub } from './env'
 import { workerHost, workerPreviews } from './host'
-import { quiltScript, withQuilt } from './quilt'
 import { handleGithubPublicRoutes, handleGithubRoutes } from './routes/github'
 import { handleRunnerTokenRoutes } from './routes/runners'
 import { runTimingObserver } from './timing'
@@ -137,6 +138,8 @@ function appApi(env: ShuttleEnv): ApiModule {
   }
 }
 
+const quilt = quiltPreviews({ bridge, bridgeHash })
+
 async function handlePreviewHost(request: Request, env: ShuttleEnv): Promise<Response | null> {
   const url = new URL(request.url)
   const parsed = parsePreviewHost(url.hostname)
@@ -150,7 +153,7 @@ async function handlePreviewHost(request: Request, env: ShuttleEnv): Promise<Res
   const runId = (await workerPreviews(env)?.runOf(parsed.folderId)) ?? null
 
   if (runId !== null) {
-    const script = quiltScript(request)
+    const script = quilt.script(request)
 
     if (script) {
       return script
@@ -158,7 +161,7 @@ async function handlePreviewHost(request: Request, env: ShuttleEnv): Promise<Res
 
     const sandboxName = (await loomsStub(env.LOOMS_RUN, runId).getSandboxName()) ?? runId
 
-    return withQuilt(
+    return quilt.instrument(
       request,
       await sandboxStub(env, sandboxName).fetch(request),
       trustedWebOrigins(env),

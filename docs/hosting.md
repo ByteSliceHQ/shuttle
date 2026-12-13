@@ -319,7 +319,9 @@ const host = createShuttleHost({
   tab without the `previews` port. An artifact type of the host's own says what it needs with
   `needs: ['<module name>']`, and is left out the same way until the host mounts that module.
 - **Browser context.** Serve the [Quilt bridge](../packages/quilt/README.md) on sandbox
-  preview origins to enable annotations, screenshots and diagnostics. The Browser artifact
+  preview origins to enable annotations, screenshots and diagnostics: on Workers,
+  `quiltPreviews` from `@swirls/shuttle/quilt/worker` serves it and adds it to framed preview
+  pages. The Browser artifact
   connects to it automatically. A mounted, editable `Shuttle.Composer` receives the draft,
   including when the host supplies `send`. Screenshot uploads require `assetsApi`. Vendor agents
   get an `inspect_browser` tool: the question reaches the browsers that have the session open as
