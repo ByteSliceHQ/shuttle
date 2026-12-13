@@ -4,7 +4,7 @@ import { scopedRunId } from '@shuttle/api'
 import { daytonaSandboxName } from '@shuttle/sandbox/daytona'
 import { orgOfSandbox, sandboxesArePersonal, userSandboxName } from '@shuttle/sandbox/names'
 
-import { sandboxNameForSession } from '../session/bind-sandbox'
+import { sandboxNameForSession, TURN_OWNER_STORAGE_KEY } from '../session/bind-sandbox'
 import { SPONSOR_STORAGE_KEY } from '../session/sponsor'
 import { ACCESS_STORAGE_KEY } from '../tenancy/access'
 
@@ -17,7 +17,7 @@ interface StoredAccess {
   readonly visibility: 'private'
 }
 
-type Stored = string | StoredAccess
+type Stored = string | StoredAccess | { readonly sponsorId: string; readonly personal: boolean }
 
 function storageWith(values: Record<string, Stored>): DurableObjectStorage {
   const map = new Map(Object.entries(values))
@@ -99,5 +99,49 @@ describe('sandboxNameForSession', () => {
     expect(
       await sandboxNameForSession(daytona, storageWith(ownedByAlice), 'session_1', 'folder:f1'),
     ).toBe('folder:f1')
+  })
+})
+
+describe('sandboxNameForSession with a host that pays for some people', () => {
+  const daytona = { SHUTTLE_WORKSPACE_MODE: 'daytona' }
+
+  test("a turn the organization pays for stays in the session's sandbox, not the person's", async () => {
+    const storage = storageWith({
+      ...ownedByAlice,
+      [SPONSOR_STORAGE_KEY]: 'bob',
+      [TURN_OWNER_STORAGE_KEY]: { sponsorId: 'bob', personal: false },
+    })
+
+    expect(await sandboxNameForSession(daytona, storage, session, 'folder:f1')).toBe('folder:f1')
+  })
+
+  test("a turn on the person's own sign-in goes to their sandbox", async () => {
+    const storage = storageWith({
+      ...ownedByAlice,
+      [SPONSOR_STORAGE_KEY]: 'bob',
+      [TURN_OWNER_STORAGE_KEY]: { sponsorId: 'bob', personal: true },
+    })
+
+    expect(await sandboxNameForSession(daytona, storage, session, 'folder:f1')).toBe(
+      userSandboxName(ORG, 'bob'),
+    )
+  })
+
+  test('what was decided for someone else does not hold for the person asking now', async () => {
+    const storage = storageWith({
+      ...ownedByAlice,
+      [SPONSOR_STORAGE_KEY]: 'bob',
+      [TURN_OWNER_STORAGE_KEY]: { sponsorId: 'alice', personal: false },
+    })
+
+    expect(await sandboxNameForSession(daytona, storage, session, 'folder:f1')).toBe(
+      userSandboxName(ORG, 'bob'),
+    )
+  })
+
+  test('a host acting as an organization is nobody, and has no sandbox of its own', async () => {
+    const storage = storageWith({ ...ownedByAlice, [SPONSOR_STORAGE_KEY]: 'service_engine' })
+
+    expect(await sandboxNameForSession(daytona, storage, session, 'folder:f1')).toBe('folder:f1')
   })
 })

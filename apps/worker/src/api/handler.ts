@@ -1,7 +1,6 @@
 import { apiHandler, engineRouter, refuseMultipart } from '@shuttle/engine/api/handler'
 
 import type { ApiContext } from './base'
-import { connectionsRouter } from './connections'
 import { githubRouter } from './github'
 import { runnersRouter } from './runners'
 import { tenantRouter } from './tenant'
@@ -11,12 +10,12 @@ import { workspaceRouter } from './workspace'
 export { refuseMultipart }
 
 /**
- * The whole API contract: the routes the engine answers by itself (a session, its playbook, its
- * sandbox) beside the ones that are this app's own.
+ * The API contract this app answers: the routes the engine answers by itself (a session, its
+ * playbook, its sandbox) beside the ones that are this app's own. Connections are the engine's
+ * `connectionsApi`, mounted as a module of their own.
  */
 export const router = {
   ...engineRouter,
-  connections: connectionsRouter,
   workspace: workspaceRouter,
   github: githubRouter,
   runners: runnersRouter,

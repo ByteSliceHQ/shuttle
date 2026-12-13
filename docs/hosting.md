@@ -157,7 +157,13 @@ export default {
 | `terminalApi` | A session's terminal. `/sessions/:id/sandbox/terminal`                      | A container sandbox |
 | `firehoseApi` | The organization's stream of what its public sessions do. `/firehose`       |                     |
 
-`shuttleApiModules` is all of them. `runsApi` forwards to Durable Objects, so it is exported from
+One more module is left out of `shuttleApiModules`, because a host turns it on deliberately:
+
+| Module             | Serves                                                                                   | Needs                                             |
+| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `connectionsApi()` | Signing in to coding agents with a person's own subscription. `/workspace/connections/…` | A container sandbox and `SHUTTLE_CREDENTIALS_KEY` |
+
+`shuttleApiModules` is all of the others. `runsApi` forwards to Durable Objects, so it is exported from
 `@swirls/shuttle/engine/worker`; the others, in `portableApiModules`, load anywhere. Every module
 shows what `runsApi` streams, so a host that mounts any of them mounts it. A module is an object
 (`ApiModule`: a name, the paths it claims, a handler), so a host adds its own beside these, as
@@ -193,6 +199,43 @@ A page on the host's own origin needs nothing more. For a page on another origin
 Two more ports feed the API: `people` says who is in an organization, which sharing a session is
 checked against, and `previews` keeps the keys of preview hostnames. Without them a session is
 shared with no one and has no preview.
+
+### Subscription sign-in
+
+A person can run their sessions' vendor agents (Claude Code, Codex, Cursor, Antigravity) on their
+own subscription. They sign in to the agent itself, with the vendor CLI's own flow run in a
+sandbox, and Shuttle keeps the sign-in for their turns. A host turns this on by mounting
+`connectionsApi` from `@swirls/shuttle/engine` beside the other modules:
+
+```ts
+import { connectionsApi, serveShuttle } from '@swirls/shuttle/engine'
+import { shuttleApiModules } from '@swirls/shuttle/engine/worker'
+
+const shuttle = serveShuttle(host(env), {
+  modules: [...shuttleApiModules, connectionsApi({ harnesses: ['claude-code', 'codex'] })],
+})
+```
+
+- **Which agents.** `harnesses` lists the agents people may sign in to. The listing shows only
+  those, and signing in, listing models and disconnecting answer 404 for any other. Left out, every
+  agent Shuttle can sign in to is offered.
+- **The key.** A finished sign-in is stored encrypted on the organization's workspace run, with
+  `SHUTTLE_CREDENTIALS_KEY`, a long random secret in the host's environment. Without it the listing
+  says sign-ins cannot be stored and signing in is refused.
+- **A person.** Every sign-in belongs to one person, so the `identity` port has to resolve the
+  request to a person. An organization's service has no sign-ins of its own.
+- **Where sign-in happens.** Sign-in needs sandboxes that run in containers. Where each person has a
+  sandbox of their own (Daytona, Archil), they always sign in in it (`user:<org>:<user>`), the
+  sign-in stays on its disk, and Shuttle only records that they connected. Elsewhere the sign-in
+  runs in a sandbox kept for it (`connections:<user>`), and its files are stored and placed in each
+  of the person's turns. In a sandbox several people's sessions share, a turn's sign-in files are
+  removed when the turn ends, a turn never reads back files it did not place, and a turn for
+  someone who has not connected the agent stops before the agent starts.
+- **The page.** The parts read `GET /capabilities`. On a host that does not mount the module they
+  show no agents to connect, the message box never waits for a sign-in, and the agent picker
+  offers Shuttle's own loop alone. `ConnectionsPanel` is the page that signs in; a host with a page
+  of its own builds it from `useSignIn` and `SignInProgress`. `setupHint` on `ConnectionsPanel` is
+  shown when the backend cannot take sign-ins yet, in the host's own words.
 
 ## Showing a session
 
@@ -552,6 +595,38 @@ person's turns: a port cannot read it, hold it, or supply one. An organization h
 nothing. `modelKey` is the same for Shuttle's own agent loop: the OpenRouter key a run's model calls
 use, so the organization it works for pays; without one the run uses the deployment's
 `OPENROUTER_API_KEY`.
+
+`ownerOf` is asked once for each vendor turn and may answer with a promise, for a host that has to
+look something up to decide. Its request carries the turn's run, organization and agent, the person
+it works for (`sponsorId`, null when nobody has asked or when an organization's service sent the
+message), and the agents that person has connected with Shuttle (`sponsorConnected`). A host that
+pays for whoever has not connected the agent answers:
+
+```ts
+const credentials: CredentialPort = {
+  ownerOf: ({ sponsorId, sponsorConnected, harness, orgId }) =>
+    sponsorId !== null && sponsorConnected.includes(harness)
+      ? { kind: 'person', userId: sponsorId }
+      : orgId === null
+        ? null
+        : { kind: 'organization', orgId },
+  apiKeys: async ({ owner, harness }) => (owner.kind === 'organization' ? keysFor(harness) : null),
+}
+```
+
+The same answer places the turn. Where each person has a sandbox of their own, a turn that is the
+person's runs in their sandbox, beside their sign-in; a turn an organization pays for, or nobody,
+runs in the sandbox the session was bound to, as it would with personal sandboxes off. A session
+whose turns alternate between such people moves its work between the two sandboxes, as it does
+between two people's. Shuttle's own agent loop asks no port: until a vendor turn has asked
+`ownerOf` for a person, that person's turns are taken to be their own, and run in their sandbox.
+
+Who paid for each turn is on the session's log. After every `agent.turn.usage`, the session records
+`shuttle.turn.billed` on the same thread, with the same usage (`turn`, `input`, `output`, and
+`cacheRead`, `cacheWrite`, `reasoning` and `model` when known) and `payer`: `{ kind: 'person', id }`
+for a turn on a person's sign-in or key, `{ kind: 'organization', id }` for one on an organization's
+key (an `apiKeys` key, a `modelKey`, or the host's `llm` port), and `{ kind: 'none' }` for one on
+the deployment's own key or on nothing. A metering projector reads that event alone.
 
 Approval expiry covers the pull request publish gate. A decision after the expiry is refused and the
 agent is told the proposal expired. Nothing wakes the session when the time passes; the gate is

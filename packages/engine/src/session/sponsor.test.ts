@@ -79,3 +79,30 @@ describe('resolveSponsor', () => {
     expect(writes()).toBe(1)
   })
 })
+
+describe('a message a host sent as an organization', () => {
+  test('makes nobody the sponsor: a service is never a person to run on', async () => {
+    const { storage } = memoryStorage(owned)
+
+    expect(sponsorOfMessages([user('add a footer', 'service_engine')])).toBeNull()
+
+    expect(
+      await resolveSponsor(storage, [
+        user('add dark mode', 'bob'),
+        user('go on', 'service_engine'),
+      ]),
+    ).toBeNull()
+
+    // The turns it delegates run for nobody too, not for the owner or whoever asked before.
+    expect(await readSponsor(storage)).toBeNull()
+  })
+
+  test('a person asking again afterwards is the sponsor again', async () => {
+    const { storage } = memoryStorage(owned)
+
+    await resolveSponsor(storage, [user('go on', 'service_engine')])
+
+    expect(await resolveSponsor(storage, [user('add a footer', 'bob')])).toBe('bob')
+    expect(await readSponsor(storage)).toBe('bob')
+  })
+})

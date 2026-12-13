@@ -23,13 +23,31 @@ import { shuttleAttributes } from './attributes'
 import { sandboxStub, type EngineEnv } from './env'
 import { createFirehoseProjector } from './firehose/projector'
 import { isVendorHarness, readPinnedHarness, writeStoredHarness } from './harness'
-import { createReasoningLlm, createStubThinkingLlm, getTurnThread, reasoningEffortFor } from './llm'
+import {
+  createReasoningLlm,
+  createStubThinkingLlm,
+  getTurnThread,
+  NO_PAYER,
+  reasoningEffortFor,
+  recordTurnPayer,
+  type TurnPayer,
+} from './llm'
 import { loomsStub } from './looms-stub'
-import { billedToLabel, turnCredentials, type CredentialPort } from './ports/credentials'
+import {
+  billedToLabel,
+  payerOf,
+  resolveTurnOwner,
+  turnCredentials,
+  type CredentialPort,
+} from './ports/credentials'
 import type { HostLlmPort } from './ports/host'
 import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
-import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
+import {
+  readSandboxBinding,
+  sandboxNameForSession,
+  writeTurnOwnerDecision,
+} from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
 import { sessionSkills } from './session/skills'
 import { resolveSponsor } from './session/sponsor'
@@ -261,6 +279,33 @@ export function resolveLlm(
         }
       }
 
+      const orgId = orgOfRun(runId)
+      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
+
+      // Whose credential this turn runs on is the port's to say, once per turn: where the turn
+      // runs and what it runs on both follow this one answer. A standalone Shuttle says: the
+      // person it is working for, and nobody's when no one has asked for anything.
+      const request = {
+        runId,
+        orgId,
+        harness,
+        sponsorId,
+        sponsorConnected:
+          sponsorId === null
+            ? []
+            : (await credentials.listCredentials(sponsorId)).map((entry) => entry.harness),
+      }
+
+      const owner = await resolveTurnOwner(credentialPort, request)
+
+      // Only a turn that is the person's own goes to their sandbox where sandboxes are personal.
+      if (sponsorId !== null) {
+        await writeTurnOwnerDecision(storage, {
+          sponsorId,
+          personal: owner?.kind === 'person',
+        })
+      }
+
       const sandboxName = await sandboxNameForSession(env, storage, runId, binding.sandboxName)
       const sandbox = sandboxStub(env, sandboxName)
 
@@ -277,23 +322,16 @@ export function resolveLlm(
       // Sets the sandbox up, and first moves the session into it if it was working elsewhere.
       await prepareSessionSandbox(env, storage, runId, binding)
 
-      const orgId = orgOfRun(runId)
-      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-
-      // Whose credential this turn runs on is the port's to say. A standalone Shuttle says: the
-      // person it is working for, and nobody's when no one has asked for anything.
-      const turn = turnCredentials(credentialPort, credentials, {
-        runId,
-        orgId,
-        harness,
-        sponsorId,
-      })
+      const turn = turnCredentials(credentialPort, credentials, request, owner)
 
       // Read last, so a model picked while the sandbox was being prepared still applies. A
       // session with no choice of its own uses the most recent one made anywhere.
       const choice =
         (await readVendorModelChoice(storage, harness)) ??
         (await credentials.getVendorModelChoices()).choices[harness]
+
+      // A metering host reads who paid from the session's log, beside the turn's usage.
+      recordTurnPayer(args.signal, payerOf(turn.owner))
 
       return runVendorTurn(
         {
@@ -350,31 +388,51 @@ function resolveOpenRouterLlm(
     (hostLlm === undefined || hostLlm === null) &&
     (credentialPort.modelKey === undefined || runId === undefined || runId === '')
   ) {
-    return openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
+    const deployment = openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
+
+    // The deployment's own key is nobody's in particular.
+    return {
+      complete: (args) => {
+        recordTurnPayer(args.signal, NO_PAYER)
+
+        return deployment.complete(args)
+      },
+    }
   }
 
   // One adapter per key, so a run keeps the models it learned reject reasoning settings.
   const adapters = new Map<string, LlmAdapter>()
+  const orgId = runId === undefined || runId === '' ? null : orgOfRun(runId)
+  const organization: TurnPayer = orgId === null ? NO_PAYER : { kind: 'organization', id: orgId }
 
   return {
     complete: async (args: LlmCompleteArgs) => {
       if (hostLlm !== undefined && hostLlm !== null && runId !== undefined && runId !== '') {
-        const custom = await hostLlm.resolve({ orgId: orgOfRun(runId), runId })
+        const custom = await hostLlm.resolve({ orgId, runId })
 
         if (custom !== null) {
           const stored = storage ? await storage.get<string>(LLM_MODEL_STORAGE_KEY) : undefined
           const selected = present(stored?.trim())
 
+          // The host's model port answers for the organization the run belongs to.
+          recordTurnPayer(args.signal, organization)
+
           return custom.complete(selected === undefined ? args : { ...args, model: selected })
         }
       }
 
-      const key =
-        (runId !== undefined && runId !== ''
-          ? await credentialPort.modelKey?.({ orgId: orgOfRun(runId), runId })
-          : null) ??
-        env.OPENROUTER_API_KEY ??
-        ''
+      const modelKey =
+        runId !== undefined && runId !== ''
+          ? await credentialPort.modelKey?.({ orgId, runId })
+          : null
+
+      const hasModelKey = modelKey !== undefined && modelKey !== null
+
+      // A key the host named for the organization is the organization's; the deployment's own
+      // is nobody's in particular.
+      recordTurnPayer(args.signal, hasModelKey ? organization : NO_PAYER)
+
+      const key = modelKey ?? env.OPENROUTER_API_KEY ?? ''
 
       const adapter = adapters.get(key) ?? openRouterLlm(env, key, storage, runId)
 

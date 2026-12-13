@@ -79,3 +79,10 @@ export function signInFilesPresent(homeRelativePaths: readonly string[]): string
     ? 'false'
     : homeRelativePaths.map((path) => `test -s "$HOME"/${shellQuote(path)}`).join(' && ')
 }
+
+/** A command that deletes the sign-in files, reading none of them. */
+export function removeSignInFiles(homeRelativePaths: readonly string[]): string {
+  return homeRelativePaths.length === 0
+    ? 'true'
+    : `rm -f ${homeRelativePaths.map((path) => `"$HOME"/${shellQuote(path)}`).join(' ')}`
+}

@@ -1,5 +1,6 @@
 import type { CredentialPayload } from '../credentials/store'
 import type { VendorHarnessId } from '../harness'
+import { NO_PAYER, type TurnPayer } from '../llm'
 
 /**
  * Whose credential a vendor agent turn runs on: the host port for credentials.
@@ -18,8 +19,17 @@ export interface TurnCredentialRequest {
   readonly runId: string
   readonly orgId: string | null
   readonly harness: VendorHarnessId
-  /** The person the turn is working for, or null when nobody has asked for anything. */
+  /**
+   * The person the turn is working for, or null when nobody has asked for anything or an
+   * organization's service asked.
+   */
   readonly sponsorId: string | null
+  /**
+   * The agents that person has connected with Shuttle, from the sign-ins kept for them. Empty
+   * when there is no sponsor. Where sandboxes are personal it says that they connected, not that
+   * the sign-in is on any one machine.
+   */
+  readonly sponsorConnected: readonly VendorHarnessId[]
 }
 
 export interface CredentialAccess {
@@ -32,8 +42,10 @@ export interface CredentialPort {
   /**
    * Whose credential the turn runs on: the person it is working for (`sponsorId`), an
    * organization, or null for nobody's. An answer that names any other person counts as nobody.
+   * Asked once for each vendor turn, before the turn is placed: where sandboxes are personal, only
+   * a turn that is the person's runs in their own sandbox; any other runs in the session's.
    */
-  ownerOf(request: TurnCredentialRequest): CredentialOwner | null
+  ownerOf(request: TurnCredentialRequest): CredentialOwner | null | Promise<CredentialOwner | null>
   /**
    * API keys the host holds for `owner`, as environment variables for the agent process. Null
    * when it holds none, and then a person's turn runs on the sign-in Shuttle keeps for them.
@@ -62,6 +74,17 @@ export function billedToLabel(owner: CredentialOwner): string {
   return owner.kind === 'person' ? owner.userId : `org:${owner.orgId}`
 }
 
+/** Who pays for a turn that runs on `owner`'s credential: nobody in particular without one. */
+export function payerOf(owner: CredentialOwner | null): TurnPayer {
+  if (owner === null) {
+    return NO_PAYER
+  }
+
+  return owner.kind === 'person'
+    ? { kind: 'person', id: owner.userId }
+    : { kind: 'organization', id: owner.orgId }
+}
+
 /** Where Shuttle keeps each person's own sign-in: the workspace run of their organization. */
 export interface SignInStore {
   getCredential(userId: string, harness: VendorHarnessId): Promise<CredentialPayload | null>
@@ -82,19 +105,32 @@ export interface TurnCredentials {
 }
 
 /**
- * The credentials of the turn `request` describes. The host's keys come first. A person without
- * one runs on their own sign-in, which only ever travels between `signIns` and their turns.
+ * Whose credential the turn `request` describes runs on, as the port answers. An answer that
+ * names a person other than the sponsor counts as nobody. Asked once per turn: the turn's
+ * placement and its credentials are both worked out from this one answer.
+ */
+export async function resolveTurnOwner(
+  port: CredentialPort,
+  request: TurnCredentialRequest,
+): Promise<CredentialOwner | null> {
+  const named = await port.ownerOf(request)
+
+  return named !== null && named.kind === 'person' && named.userId !== request.sponsorId
+    ? null
+    : named
+}
+
+/**
+ * The credentials of the turn `request` describes, which runs on `owner` (`resolveTurnOwner`).
+ * The host's keys come first. A person without one runs on their own sign-in, which only ever
+ * travels between `signIns` and their turns.
  */
 export function turnCredentials(
   port: CredentialPort,
   signIns: SignInStore,
-  request: TurnCredentialRequest,
+  request: Pick<TurnCredentialRequest, 'orgId'>,
+  owner: CredentialOwner | null,
 ): TurnCredentials {
-  const named = port.ownerOf(request)
-
-  const owner =
-    named !== null && named.kind === 'person' && named.userId !== request.sponsorId ? null : named
-
   const fromHost = new Set<VendorHarnessId>()
 
   return {

@@ -17,7 +17,7 @@ import type { VendorHarnessId } from '../harness'
 import { getStepObserver, getThinkingObserver, type VendorStep } from '../llm'
 import { present } from '../present'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
-import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
+import { removeSignInFiles, storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
 
 /**
@@ -28,7 +28,12 @@ import type { VendorModelChoice } from './models'
 
 type SandboxForTurn = Pick<
   SessionSandboxStub,
-  'startAgentRun' | 'readAgentEvents' | 'agentRunState' | 'stopAgentRun' | 'collectAgentFiles'
+  | 'startAgentRun'
+  | 'readAgentEvents'
+  | 'agentRunState'
+  | 'stopAgentRun'
+  | 'collectAgentFiles'
+  | 'exec'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -262,18 +267,24 @@ export async function runVendorTurn(
     !deps.member && args.tools.some((tool) => tool.name === SHUTTLE_PROPOSE_PULL_REQUEST)
 
   const stored = await deps.credentials.get(harness)
+  const ownSandbox = deps.signInStaysInSandbox === true
 
-  if (deps.signInStaysInSandbox === true && conversation.pending === undefined) {
+  // A sandbox that is not the person's own is shared: every turn's sign-in passes through the
+  // same home directory. Only what this turn placed there is its own to read back.
+  const signsInWithFiles = info.credentialFiles.length > 0
+  const seeded = !ownSandbox && Object.keys(stored?.files ?? {}).length > 0
+
+  // In a shared sandbox the files of whoever ran last may still be there. The work never runs
+  // on them: with no sign-in of its own the turn stops before the agent starts.
+  if (!ownSandbox && conversation.pending === undefined && signsInWithFiles && stored === null) {
+    return notConnected(info.label)
+  }
+
+  if (ownSandbox && conversation.pending === undefined) {
     // The work never falls back to someone else's sign-in. The person it is for has to connect.
     // On a machine, the sign-in is a file there and is never recorded, so only the file counts.
     if (stored === null && deps.onMachine !== true) {
-      return {
-        message: {
-          role: 'assistant',
-          content: `${info.label} is not connected for the person this work is for. They can connect it on the Connections page, then send the message again.`,
-        },
-        usage: { input: 0, output: 0 },
-      }
+      return notConnected(info.label)
     }
 
     // Connected somewhere, but not where this turn runs. Starting the agent would only end in
@@ -352,10 +363,14 @@ export async function runVendorTurn(
 
     const withEnv = Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
 
+    // Whatever an earlier turn left in a shared sandbox's home goes first, so the agent runs on
+    // this turn's sign-in or on its keys, and never falls back on someone else's.
+    if (!ownSandbox && signsInWithFiles) {
+      await sandbox.exec(removeSignInFiles(storedSignInFiles(info)))
+    }
+
     await sandbox.startAgentRun(
-      deps.signInStaysInSandbox === true || stored?.files === undefined
-        ? withEnv
-        : { ...withEnv, files: stored.files },
+      seeded && stored?.files !== undefined ? { ...withEnv, files: stored.files } : withEnv,
     )
   }
 
@@ -544,12 +559,9 @@ export async function runVendorTurn(
   await save(resumable(conversation))
 
   // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
-  // would start from a stale one.
-  if (
-    info.credentialFiles.length > 0 &&
-    deps.signInStaysInSandbox !== true &&
-    deps.credentials.keepsSignIn !== false
-  ) {
+  // would start from a stale one. Only a sign-in this turn placed is read back: anything else in
+  // a shared sandbox's home is someone else's.
+  if (seeded && deps.credentials.keepsSignIn !== false) {
     try {
       const { files } = await sandbox.collectAgentFiles(storedSignInFiles(info))
 
@@ -559,6 +571,12 @@ export async function runVendorTurn(
     } catch {
       // Saving the refreshed sign-in is best effort; the turn's result still stands.
     }
+  }
+
+  // A shared sandbox keeps no one's sign-in once their turn is over. A turn that never gets
+  // here leaves nothing for the next one either: that one clears the home before it starts.
+  if (!ownSandbox && signsInWithFiles) {
+    await sandbox.exec(removeSignInFiles(storedSignInFiles(info))).catch(() => {})
   }
 
   if (signal?.aborted === true) {
@@ -755,5 +773,16 @@ function readProposalResult(result: string): z.infer<typeof ProposalResultSchema
   } catch {
     // Not JSON: say what it says.
     return NO_PROPOSAL_RESULT
+  }
+}
+
+/** What a turn says instead of running when the person it is for has not connected the agent. */
+function notConnected(label: string): AgentTurnResult {
+  return {
+    message: {
+      role: 'assistant',
+      content: `${label} is not connected for the person this work is for. They can connect it on the Connections page, then send the message again.`,
+    },
+    usage: { input: 0, output: 0 },
   }
 }

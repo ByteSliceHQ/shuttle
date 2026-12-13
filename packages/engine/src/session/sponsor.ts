@@ -1,5 +1,6 @@
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
 
+import { isServiceActorId } from '../ports/identity'
 import { readSessionAccess } from '../tenancy/access'
 
 /**
@@ -12,6 +13,10 @@ import { readSessionAccess } from '../tenancy/access'
  *
  * The answer is remembered, because the agents a conductor delegates to see only the conductor's
  * instructions, with nobody's name on them.
+ *
+ * A message a host sent as an organization (`service_<name>`, see `ports/identity.ts`) is nobody's:
+ * the turn it starts, and the turns that one delegates, work for the organization and have no
+ * sponsor until a person asks again.
  */
 
 export const SPONSOR_STORAGE_KEY = 'shuttle:sponsor'
@@ -19,7 +24,7 @@ export const SPONSOR_STORAGE_KEY = 'shuttle:sponsor'
 type SponsorStorage = Pick<DurableObjectStorage, 'get' | 'put'>
 
 /** The author of the latest message in `messages` that asked for work, if any did. */
-export function sponsorOfMessages(messages: LlmCompleteArgs['messages']): string | null {
+function askerOfMessages(messages: LlmCompleteArgs['messages']): string | null {
   const asked = messages
     .toReversed()
     .find((message) => message.role === 'user' && message.name !== undefined && message.name !== '')
@@ -27,9 +32,23 @@ export function sponsorOfMessages(messages: LlmCompleteArgs['messages']): string
   return asked?.name ?? null
 }
 
-/** The current sponsor, without looking at a turn: the remembered one, else the owner. */
+/** The person who wrote the latest message that asked for work. Nobody when a service did. */
+export function sponsorOfMessages(messages: LlmCompleteArgs['messages']): string | null {
+  const asked = askerOfMessages(messages)
+
+  return asked === null || isServiceActorId(asked) ? null : asked
+}
+
+/**
+ * The current sponsor, without looking at a turn: the remembered one, else the owner. Nobody
+ * when the last to ask was an organization's service.
+ */
 export async function readSponsor(storage: SponsorStorage): Promise<string | null> {
   const remembered = await storage.get<string>(SPONSOR_STORAGE_KEY)
+
+  if (remembered !== undefined && isServiceActorId(remembered)) {
+    return null
+  }
 
   return remembered ?? (await readSessionAccess(storage))?.ownerId ?? null
 }
@@ -39,15 +58,24 @@ export async function resolveSponsor(
   storage: SponsorStorage,
   messages: LlmCompleteArgs['messages'],
 ): Promise<string | null> {
-  const asked = sponsorOfMessages(messages)
+  const asked = askerOfMessages(messages)
 
   if (asked === null) {
     return readSponsor(storage)
   }
 
+  // Who asked is remembered as it is, a service included, so the turns this one delegates work
+  // for the same party.
   if ((await storage.get<string>(SPONSOR_STORAGE_KEY)) !== asked) {
     await storage.put(SPONSOR_STORAGE_KEY, asked)
   }
 
-  return asked
+  return isServiceActorId(asked) ? null : asked
+}
+
+/** Whether the last to ask for work was an organization's service rather than a person. */
+export async function askedByService(storage: Pick<DurableObjectStorage, 'get'>): Promise<boolean> {
+  const remembered = await storage.get<string>(SPONSOR_STORAGE_KEY)
+
+  return remembered !== undefined && isServiceActorId(remembered)
 }

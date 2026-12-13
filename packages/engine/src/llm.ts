@@ -98,6 +98,38 @@ export function getTurnThread(signal: AbortSignal | undefined): string | undefin
   return signal ? turnThreads.get(signal) : undefined
 }
 
+/**
+ * Who pays for a turn's tokens: the person whose subscription or key it ran on, the organization
+ * whose key it ran on, or nobody in particular (the deployment's own key, or no model at all).
+ * Recorded on the session's log beside the turn's usage, as `shuttle.turn.billed`, so a host's
+ * metering decides per turn.
+ */
+export type TurnPayer =
+  | { readonly kind: 'person'; readonly id: string }
+  | { readonly kind: 'organization'; readonly id: string }
+  | { readonly kind: 'none' }
+
+export const NO_PAYER: TurnPayer = { kind: 'none' }
+
+/** Who pays for each running turn, keyed like the other per-turn observers. */
+const turnPayers = new WeakMap<AbortSignal, TurnPayer>()
+
+/** Says who pays for the turn `signal` belongs to. The last word for a turn stands. */
+export function recordTurnPayer(signal: AbortSignal | undefined, payer: TurnPayer): void {
+  if (signal) {
+    turnPayers.set(signal, payer)
+  }
+}
+
+/** Who pays for the turn, once: nobody when nothing said. */
+export function takeTurnPayer(signal: AbortSignal): TurnPayer {
+  const payer = turnPayers.get(signal) ?? NO_PAYER
+
+  turnPayers.delete(signal)
+
+  return payer
+}
+
 function isJsonSchema(value: unknown): value is JSONSchema7 {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

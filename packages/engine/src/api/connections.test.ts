@@ -2,16 +2,17 @@ import { describe, expect, test } from 'bun:test'
 
 import { z } from 'zod'
 
-import type { CredentialPayload } from '@shuttle/engine/credentials/store'
-import type { Actor } from '@shuttle/engine/tenancy/access'
-import { signInFilesPresent } from '@shuttle/engine/vendor/harnesses'
+import type { ConnectableHarness } from '@shuttle/api'
 import type { BridgeEvent } from '@shuttle/sandbox/bridge/protocol'
 import type { JsonValue } from '@swirls/looms/core'
 
-import type { SessionSandboxStub, ShuttleEnv } from '../env'
+import type { CredentialPayload } from '../credentials/store'
+import type { EngineEnv, SessionSandboxStub } from '../env'
+import type { Actor } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
-import { explainDeadRun, removeSignInFiles } from './connections'
-import { handleApi } from './handler'
+import { removeSignInFiles, signInFilesPresent } from '../vendor/harnesses'
+import { connectionsApi, explainDeadRun } from './connections'
+import { serveShuttle } from './serve'
 
 describe('explainDeadRun', () => {
   test('a sandbox without the bridge says what to do about it', () => {
@@ -77,10 +78,12 @@ const ReplySchema = z.looseObject({
   models: z.array(z.looseObject({ id: z.string() })).optional(),
 })
 
-/** A worker whose workspace run and sandboxes are in memory, with a record of what was asked. */
+/** A host whose workspace run and sandboxes are in memory, with a record of what was asked. */
 function fakeWorker(
   options: {
-    env?: Partial<ShuttleEnv>
+    env?: Partial<EngineEnv>
+    /** The agents the host offers for sign-in. Every one when left out. */
+    harnesses?: readonly ConnectableHarness[]
     events?: BridgeEvent[]
     files?: Record<string, string>
     /** Sign-in files that exist in the sandbox, as `exec` sees them. */
@@ -125,7 +128,11 @@ function fakeWorker(
       return { events: options.events ?? [], offset: offset + 10, done: true }
     },
     agentRunState: async () => ({ state: 'running' }),
-    collectAgentFiles: async () => ({ files: options.files ?? {} }),
+    collectAgentFiles: async () => {
+      calls.push(['collectAgentFiles', name])
+
+      return { files: options.files ?? {} }
+    },
     sendAgentInput: async (runKey: string, text: string) => {
       calls.push(['sendAgentInput', name, runKey, text])
 
@@ -152,6 +159,11 @@ function fakeWorker(
     ...options.env,
   })
 
+  const serve = serveShuttle(
+    { env, ports: { identity: { resolve: async () => ({ kind: 'person', actor }) } } },
+    { modules: [connectionsApi({ harnesses: options.harnesses })] },
+  )
+
   const call = async (
     method: string,
     path: string,
@@ -169,12 +181,10 @@ function fakeWorker(
       request.body = JSON.stringify(init.body)
     }
 
-    const response = await handleApi({
-      env,
-      actor,
-      // The web app sends the content type on every call, with a body or without.
-      request: new Request(`https://shuttle.test/workspace/connections${path}`, request),
-    })
+    // The web app sends the content type on every call, with a body or without.
+    const response = await serve(
+      new Request(`https://shuttle.test/workspace/connections${path}`, request),
+    )
 
     if (!response) {
       throw new Error(`${method} ${path} is not in the contract`)
@@ -483,5 +493,112 @@ describe('signing in', () => {
 
     expect((await call('POST', `/codex/login/${LOGIN}/cancel`)).body).toEqual({ ok: true })
     expect(calls).toEqual([['stopAgentRun', 'connections:user_1', LOGIN]])
+  })
+})
+
+describe('a host that offers only some agents', () => {
+  const only = { harnesses: ['claude-code'] as const }
+
+  test('lists only those', async () => {
+    const { call } = fakeWorker(only)
+    const { body } = await call('GET', '')
+
+    expect(body.connections).toEqual([
+      {
+        harness: 'claude-code',
+        label: 'Claude Code',
+        connected: false,
+        cloud: false,
+        local: null,
+        updatedAt: null,
+      },
+    ])
+  })
+
+  test('refuses to sign in to, list models of, or disconnect any other', async () => {
+    const { call, calls } = fakeWorker(only)
+
+    for (const [method, path] of [
+      ['POST', '/codex/login'],
+      ['GET', '/codex/models'],
+      ['DELETE', '/codex'],
+      ['GET', '/codex/login/login_codex_abc'],
+      ['POST', '/codex/login/login_codex_abc/cancel'],
+    ] as const) {
+      expect(await call(method, path)).toMatchObject({
+        status: 404,
+        body: { error: 'unknown harness' },
+      })
+    }
+
+    expect(calls).toEqual([])
+    expect((await call('POST', '/claude-code/login')).status).toBe(200)
+  })
+
+  test('does not start new sessions on another', async () => {
+    const { call } = fakeWorker(only)
+
+    expect((await call('PUT', '/default', { body: { harness: 'codex' } })).status).toBe(400)
+
+    expect((await call('PUT', '/default', { body: { harness: 'claude-code' } })).body).toEqual({
+      defaultHarness: 'claude-code',
+      defaultTeam: TEAM,
+    })
+  })
+})
+
+describe('where sandboxes are personal', () => {
+  for (const mode of ['archil', 'daytona'] as const) {
+    test(`on ${mode}, sign-in happens in the person's own sandbox`, async () => {
+      const { call, calls } = fakeWorker({ env: { SHUTTLE_WORKSPACE_MODE: mode } })
+      const { body } = await call('POST', '/codex/login')
+
+      await call('GET', `/codex/login/${String(body.loginId)}`)
+      await call('POST', `/codex/login/${String(body.loginId)}/cancel`)
+
+      const sandboxes = new Set(calls.map(([, name]) => name))
+
+      expect(sandboxes).toEqual(new Set(['user:org1:user_1']))
+    })
+  }
+
+  test('a finished sign-in stays in that sandbox and only being connected is recorded', async () => {
+    // SAFETY: the fixture has every field of a `login_done` event.
+    const done = { type: 'login_done', success: true, seq: 2, at: 9 } as BridgeEvent
+
+    const { call, stored, calls } = fakeWorker({
+      env: { SHUTTLE_WORKSPACE_MODE: 'archil' },
+      events: [done],
+      files: { '.codex/auth.json': 'secret' },
+      signedInOnDisk: true,
+    })
+
+    expect((await call('GET', '/codex/login/login_codex_abc')).body.connected).toBe(true)
+    expect(stored.get('codex')).toEqual({})
+    expect(calls.some(([kind]) => kind === 'collectAgentFiles')).toBe(false)
+  })
+})
+
+describe('mounted with serveShuttle', () => {
+  test('is named in the capabilities, so a page knows sign-in is served', async () => {
+    const serve = serveShuttle(
+      { env: fakeEnv(), ports: { identity: { resolve: async () => null } } },
+      { modules: [connectionsApi()] },
+    )
+
+    const response = await serve(new Request('https://shuttle.test/capabilities'))
+
+    expect(z.object({ modules: z.array(z.string()) }).parse(await response?.json())).toEqual({
+      modules: ['connections'],
+    })
+  })
+
+  test('claims only the connection routes', () => {
+    const module = connectionsApi()
+
+    expect(module.claims('/workspace/connections')).toBe(true)
+    expect(module.claims('/workspace/connections/codex/login')).toBe(true)
+    expect(module.claims('/workspace/connectionsx')).toBe(false)
+    expect(module.claims('/workspace/folders')).toBe(false)
   })
 })

@@ -71,6 +71,7 @@ describe('a host that replaces nothing', () => {
         orgId: 'org1',
         harness: 'codex',
         sponsorId: 'ada',
+        sponsorConnected: [],
       }),
     ).toEqual({ kind: 'person', userId: 'ada' })
 

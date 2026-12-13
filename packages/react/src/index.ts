@@ -12,9 +12,21 @@ export { appBrief } from './features/artifacts/app-preview'
 
 // The pieces Shuttle's own pages are built from, beyond the session's parts. They are here
 // because the app uses them, and stay until each becomes a part with a settled shape.
-export { SignInGate, useAgentGate, useStartPlace } from './features/connections/agent-sign-in'
+export {
+  SignInGate,
+  SignInProgress,
+  useAgentGate,
+  useSignIn,
+  useStartPlace,
+  type SignInStep,
+} from './features/connections/agent-sign-in'
 export { ConnectionsPanel } from './features/connections/connections-panel'
-export { connectionsQuery } from './features/connections/queries'
+export {
+  connectionsQuery,
+  NO_CONNECTIONS,
+  useServesConnections,
+} from './features/connections/queries'
+export type { SignInPlace } from './features/connections/places'
 export { GithubAccessPanel } from './features/github/github-access-panel'
 export { githubAccessQuery } from './features/github/queries'
 export { forgetEventCache } from './features/events/event-cache'
