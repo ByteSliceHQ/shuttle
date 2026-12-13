@@ -1,5 +1,14 @@
 # @swirls/shuttle
 
+## 0.27.0
+
+### Minor Changes
+
+- a8c1a25: Shuttle's own agents (the conductor and its workers) can ask the browser preview for context too, with an `inspect_browser` tool: a page summary, console, network, elements with their component and source, or the person's marks. The question goes out as the same live `shuttle.browser.requested` event under the session's native run key, and `sandbox.browserAnswer` hands an answer under that key to the session's run instead of the sandbox, so the browser side is unchanged. Hosts that subclass `ShuttleRun` get the new `answerBrowserQuery` method. Screenshots are left out for now: a Looms tool result cannot carry an image.
+- a8c1a25: Add Quilt tools to the Browser artifact for inspecting, commenting on and drawing over sandbox previews. Review screenshots, interactions, console output and network activity before adding them to a session draft. Hosts serving their own previews can install the bridge from `@swirls/shuttle/quilt/bridge`.
+
+  Coding agents can ask for browser context themselves: vendor agents get an `inspect_browser` MCP tool for a page summary, console, network, elements with their component and source, a screenshot, or the person's marks. The browsers following the session answer through the new `sandbox.browserAnswer` route, and a toolbar switch turns agent access off. `answerBrowserQuery` and `browserQuerySchema` in `@swirls/shuttle/quilt` let any host answer the same questions.
+
 ## 0.26.0
 
 ### Minor Changes
