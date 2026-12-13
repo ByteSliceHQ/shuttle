@@ -326,6 +326,10 @@ const host = createShuttleHost({
   the live `shuttle.browser.requested` event, and the first one showing the page answers through
   `POST /sessions/{id}/sandbox/browser-answers`. A host with no Browser tab of its own passes
   `browser: false` to `runVendorTurn`, so its agents are not offered a tool nobody answers.
+  Shuttle's own agents (the conductor and its workers) have the same `inspect_browser` tool and
+  send the same event, under a run key of the session kept for them. The route hands an
+  answer under that key to the session's run, where the call waits, through
+  `ShuttleRun.answerBrowserQuery`; their tool cannot ask for a screenshot.
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered. The parts also leave out stopping an agent, interactive terminals, changing files in

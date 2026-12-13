@@ -41,6 +41,7 @@ import {
   type SandboxBinding,
   type SandboxPlacement,
 } from './session/bind-sandbox'
+import { deliverBrowserAnswer, type NativeBrowserAnswer } from './session/browser-queries'
 import { readDigestSource, type DigestSource } from './session/digest-source'
 import {
   LAST_MOVE_KEY,
@@ -382,6 +383,23 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
   async listCredentials(userId: string): Promise<CredentialSummary[]> {
     return this.credentialStore().list(userId)
+  }
+
+  /**
+   * Hands a browser's answer to the question one of this run's own agents asked, which waits in
+   * this object. Only the first answer reaches it.
+   */
+  async answerBrowserQuery(
+    requestId: string,
+    answer: NativeBrowserAnswer,
+  ): Promise<{ delivered: boolean }> {
+    const runId = this.ctx.id.name
+
+    if (runId === undefined || runId === '') {
+      return { delivered: false }
+    }
+
+    return { delivered: deliverBrowserAnswer(runId, requestId, answer) }
   }
 
   /** Authoritative log tail for this run. */

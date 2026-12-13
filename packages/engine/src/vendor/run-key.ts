@@ -1,4 +1,4 @@
-/** How every vendor run key of a session starts: the session's id, made safe for a path. */
+/** How every agent run key of a session starts: the session's id, made safe for a path. */
 export function runKeyPrefix(runId: string): string {
   return `${runId.replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}_`
 }
@@ -13,4 +13,17 @@ export function isSessionRunKey(runId: string, runKey: string): boolean {
       runKey.slice(prefix.length),
     )
   )
+}
+
+/**
+ * The run key Shuttle's own agents ask the browser under. They run in the session's run, not in
+ * the sandbox, so an answer under this key goes to the run and never to a vendor run directory.
+ */
+export function nativeRunKey(runId: string): string {
+  return `${runKeyPrefix(runId)}native`
+}
+
+/** Whether `runKey` is the key Shuttle's own agents of the session `runId` ask under. */
+export function isNativeRunKey(runId: string, runKey: string): boolean {
+  return runKey === nativeRunKey(runId)
 }

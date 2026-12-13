@@ -29,6 +29,7 @@ describe('conductor tools', () => {
     expect(await toolNames({ text: 'Fix login', repos: ['acme/glue'] })).toEqual([
       'ask_user',
       'share_file',
+      'inspect_browser',
       'delegate',
       'stack_layer',
       'propose_pull_request',
@@ -39,6 +40,7 @@ describe('conductor tools', () => {
     expect(await toolNames({ text: 'Build a todo app', repos: [] })).toEqual([
       'ask_user',
       'share_file',
+      'inspect_browser',
       'delegate',
     ])
   })

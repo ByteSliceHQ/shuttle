@@ -37,7 +37,7 @@ test('only build workers have write, command and share tools at execution', asyn
       expect(names).toContain('write_file')
       expect(names).toContain('bash')
     } else {
-      expect(names).toEqual(['read_file', 'grep', 'git_diff'])
+      expect(names).toEqual(['read_file', 'grep', 'git_diff', 'inspect_browser'])
     }
   }
 })
@@ -65,6 +65,7 @@ test('a protected session has no publish, share or delegation tools even when it
     'read_file',
     'grep',
     'git_diff',
+    'inspect_browser',
   ])
 })
 

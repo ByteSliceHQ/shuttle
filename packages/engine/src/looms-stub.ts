@@ -6,6 +6,7 @@ import type { CredentialPayload, CredentialSummary } from './credentials/store'
 import type { EngineEnv } from './env'
 import type { HarnessId, VendorHarnessId } from './harness'
 import type { SandboxPlacement } from './session/bind-sandbox'
+import type { NativeBrowserAnswer } from './session/browser-queries'
 import type { DigestSource } from './session/digest-source'
 import type { PendingPlacement, SessionMove } from './session/handoff'
 import type { SessionSkills, SkillsRefresh } from './session/place-skills'
@@ -85,6 +86,11 @@ export interface LoomsRunStub {
   getDigestSource(): Promise<DigestSource>
   getSessionStacks(): Promise<SessionStacks>
   getSessionActivitySnapshot(): Promise<{ activity: SessionActivity; tail: number } | null>
+  /** Hands a browser's answer to the question one of this run's own agents is waiting on. */
+  answerBrowserQuery(
+    requestId: string,
+    answer: NativeBrowserAnswer,
+  ): Promise<{ delivered: boolean }>
 }
 
 export function loomsStub(namespace: EngineEnv['LOOMS_RUN'], runId: string): LoomsRunStub {
