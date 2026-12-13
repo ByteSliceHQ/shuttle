@@ -1,4 +1,4 @@
-import type { HostLlmProvider } from '@shuttle/api'
+import type { ConnectableHarness, HostLlmProvider } from '@shuttle/api'
 import type { GitAccess, GithubPeople } from '@shuttle/git/access'
 import type { StoreAccess } from '@shuttle/git/store/port'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
@@ -127,6 +127,14 @@ export interface ShuttleHost {
    * TypeIDs. In a browser, pass the same format through `runStore` on the React host.
    */
   readonly ids?: LoomsIds
+  /**
+   * The vendor agents people may use, such as `['claude-code', 'codex']`. An agent left out
+   * cannot be reached by any route: it is not listed or signed in to (`connectionsApi`), not set
+   * as a session's or the default harness, not put on a team, not chosen a model for, not asked
+   * for by a headless start, and a turn on it is refused. Shuttle's own loop is always offered.
+   * Standalone: every agent Shuttle can sign in to.
+   */
+  readonly harnesses?: readonly ConnectableHarness[]
 }
 
 /** The projectors a run gets: Shuttle's own first, then the host's, in the order it gave them. */
@@ -142,7 +150,8 @@ export interface ResolvedHost {
   /**
    * `host.env`, with the host's Git access, its people's GitHub tokens, git store, snapshot source,
    * environment and skills in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `STORE`, `SNAPSHOT_SOURCE`,
-   * `ENVIRONMENT`, `SKILLS`) when it supplied them.
+   * `ENVIRONMENT`, `SKILLS`) when it supplied them, the agents it offers (`HARNESSES`) when it
+   * said, and its credential port, or Shuttle's own (`CREDENTIALS`).
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -183,6 +192,15 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     env = { ...env, SKILLS: supplied.skills }
   }
 
+  const credentials = supplied.credentials ?? sponsorCredentials
+
+  // Read wherever a session's placement or harness is decided, in a turn or outside one.
+  env = { ...env, CREDENTIALS: credentials }
+
+  if (host.harnesses !== undefined) {
+    env = { ...env, HARNESSES: host.harnesses }
+  }
+
   const store = supplied.store ?? storeOf(host.env)
   const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
 
@@ -191,7 +209,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
     ports: {
       identity: supplied.identity ?? noIdentity,
       sessionStart: supplied.sessionStart ?? openSessionStart,
-      credentials: supplied.credentials ?? sponsorCredentials,
+      credentials,
       approvals: supplied.approvals ?? neverExpire,
       git,
       githubPeople: supplied.githubPeople ?? null,

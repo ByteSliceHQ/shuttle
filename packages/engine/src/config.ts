@@ -3,9 +3,9 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
 import { environmentValues } from '@shuttle/sandbox/environment'
-import { isLocalSandbox, sandboxIsPersonal } from '@shuttle/sandbox/names'
+import { isLocalSandbox, sandboxIsPersonal, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
-import type { LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
+import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
 import { vercelEvaluator, type AttachmentResolver } from '@swirls/looms/ai-vercel'
 import type {
   EvaluatorAdapter,
@@ -43,17 +43,14 @@ import {
 import type { HostLlmPort } from './ports/host'
 import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
-import {
-  readSandboxBinding,
-  sandboxNameForSession,
-  writeTurnOwnerDecision,
-} from './session/bind-sandbox'
+import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
+import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { resolveSponsor } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
 import { runNames } from './tenancy/run-names'
-import { signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
+import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
 import { readVendorModelChoice } from './vendor/models'
 import { runVendorTurn } from './vendor/turn'
 import { createWorkspaceActivityProjector } from './workspace/activity'
@@ -94,6 +91,7 @@ async function stageMessageAttachments(
   runId: string,
   boundSandboxName: string,
   messages: LlmCompleteArgs['messages'],
+  owner: SessionOwner,
 ): Promise<void> {
   const attachments = messages.flatMap((message) =>
     (message.attachments ?? []).map((attachment) => ({
@@ -107,7 +105,7 @@ async function stageMessageAttachments(
   }
 
   try {
-    const sandboxName = await sandboxNameForSession(env, storage, runId, boundSandboxName)
+    const sandboxName = await sandboxNameForSession(env, storage, runId, boundSandboxName, owner)
 
     await stageAttachments({
       bucket: env.ASSETS,
@@ -189,10 +187,6 @@ export function resolveLlm(
         return openRouter.complete(args)
       }
 
-      // Every agent can open an attached file by path, so the files are in the sandbox before
-      // the turn that first mentions them.
-      await stageMessageAttachments(env, storage, runId, binding.sandboxName, args.messages)
-
       // Worked out on every turn, including the ones OpenRouter runs: a conductor on OpenRouter
       // may hand its work to a vendor agent, which then runs on this person's sign-in.
       const sponsorId = await resolveSponsor(storage, args.messages)
@@ -217,6 +211,57 @@ export function resolveLlm(
       // names its harness as its model, whatever the session itself runs on.
       const memberHarness = vendorHarnessOfModel(args.model)
       const harness = memberHarness ?? sessionHarness
+
+      // An agent the host does not offer never runs, whatever set it on the session or team.
+      if (!harnessOffered(env, harness)) {
+        return {
+          message: {
+            role: 'assistant',
+            content: `${isVendorHarness(harness) ? vendorHarnessInfo(harness).label : harness} is not offered here. Pick another agent for this session.`,
+          },
+          usage: { input: 0, output: 0 },
+        }
+      }
+
+      const orgId = orgOfRun(runId)
+      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
+
+      // Whose credential a vendor turn runs on is the port's to say, once per turn. A standalone
+      // Shuttle says: the person it is working for, and nobody's when no one has asked.
+      const owner = isVendorHarness(harness)
+        ? await resolveTurnOwner(credentialPort, {
+            runId,
+            orgId,
+            harness,
+            sponsorId,
+            sponsorConnected:
+              sponsorId === null
+                ? []
+                : (await credentials.listCredentials(sponsorId)).map((entry) => entry.harness),
+          })
+        : null
+
+      // Where the session works is decided by its own turns, from its own harness, and passed
+      // straight on. A turn of an agent the conductor delegated to runs where the session is.
+      const session = await sessionOwner(
+        env,
+        storage,
+        runId,
+        memberHarness === null
+          ? { sponsorId, harness, owner: isVendorHarness(harness) ? owner : undefined }
+          : undefined,
+      )
+
+      // Every agent can open an attached file by path, so the files are in the sandbox before
+      // the turn that first mentions them.
+      await stageMessageAttachments(
+        env,
+        storage,
+        runId,
+        binding.sandboxName,
+        args.messages,
+        session,
+      )
 
       const policy = await readAgentPolicy(storage)
 
@@ -279,35 +324,26 @@ export function resolveLlm(
         }
       }
 
-      const orgId = orgOfRun(runId)
-      const credentials = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-
-      // Whose credential this turn runs on is the port's to say, once per turn: where the turn
-      // runs and what it runs on both follow this one answer. A standalone Shuttle says: the
-      // person it is working for, and nobody's when no one has asked for anything.
-      const request = {
+      const sandboxName = await sandboxNameForSession(
+        env,
+        storage,
         runId,
-        orgId,
-        harness,
-        sponsorId,
-        sponsorConnected:
-          sponsorId === null
-            ? []
-            : (await credentials.listCredentials(sponsorId)).map((entry) => entry.harness),
-      }
+        binding.sandboxName,
+        session,
+      )
 
-      const owner = await resolveTurnOwner(credentialPort, request)
-
-      // Only a turn that is the person's own goes to their sandbox where sandboxes are personal.
-      if (sponsorId !== null) {
-        await writeTurnOwnerDecision(storage, {
-          sponsorId,
-          personal: owner?.kind === 'person',
-        })
-      }
-
-      const sandboxName = await sandboxNameForSession(env, storage, runId, binding.sandboxName)
       const sandbox = sandboxStub(env, sandboxName)
+      const holder = sandboxIsPersonal(sandboxName, env) ? userOfSandbox(sandboxName) : null
+
+      // A person's own sandbox runs only their turns. A delegated agent whose turn the port gives
+      // to someone else, an organization included, does not run there.
+      if (
+        holder !== null &&
+        owner !== null &&
+        !(owner.kind === 'person' && owner.userId === holder)
+      ) {
+        return notInThisSandbox(label)
+      }
 
       if ((await sandbox.getMode()).mode !== 'container') {
         return {
@@ -320,9 +356,9 @@ export function resolveLlm(
       }
 
       // Sets the sandbox up, and first moves the session into it if it was working elsewhere.
-      await prepareSessionSandbox(env, storage, runId, binding)
+      await prepareSessionSandbox(env, storage, runId, binding, session)
 
-      const turn = turnCredentials(credentialPort, credentials, request, owner)
+      const turn = turnCredentials(credentialPort, credentials, { orgId }, owner)
 
       // Read last, so a model picked while the sandbox was being prepared still applies. A
       // session with no choice of its own uses the most recent one made anywhere.
@@ -368,6 +404,17 @@ export function resolveLlm(
         args,
       )
     },
+  }
+}
+
+/** A delegated agent's turn that the sandbox the session works in may not run. */
+function notInThisSandbox(label: string): AgentTurnResult {
+  return {
+    message: {
+      role: 'assistant',
+      content: `${label} is not connected for this session's sandbox: it belongs to one person and runs only their own sign-ins. Pick another agent for this task, or start a session of your own.`,
+    },
+    usage: { input: 0, output: 0 },
   }
 }
 

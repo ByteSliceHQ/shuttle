@@ -4,6 +4,7 @@ import { DurableObject } from 'cloudflare:workers'
 import {
   agentRunState,
   collectAgentFiles,
+  removeAgentHome,
   listAgentModels,
   readAgentEvents,
   readAgentLog,
@@ -506,17 +507,28 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { ok: true }
   }
 
-  /** Reads an agent's sign-in files so they can be stored and placed again in a new container. */
   /**
-   * Reads sign-in files back out, for a sandbox that is not a person's. A person's own sandbox
-   * keeps its sign-ins on its disk, and they are never read out of it.
+   * Reads sign-in files back out, for a sandbox that is not a person's: from the home of its own
+   * the run `ownHomeOf` was given, or else the sandbox's home. A person's own sandbox keeps its
+   * sign-ins on its disk, and they are never read out of it.
    */
-  async collectAgentFiles(paths: readonly string[]): Promise<{ files: Record<string, string> }> {
+  async collectAgentFiles(
+    paths: readonly string[],
+    ownHomeOf?: string,
+  ): Promise<{ files: Record<string, string> }> {
     if (sandboxIsPersonal(this.ctx.id.name ?? '', this.hosted)) {
       throw new Error('Sign-ins in a personal sandbox stay there; Shuttle does not read them')
     }
 
-    return { files: await collectAgentFiles(await this.agentContainer(), paths) }
+    return {
+      files: await collectAgentFiles(await this.agentContainer(), paths, { ownHomeOf }),
+    }
+  }
+
+  /** Removes the home of its own a run was given, with whatever sign-in it held. */
+  async removeAgentHome(runKey: string): Promise<{ ok: true }> {
+    await removeAgentHome(await this.agentContainer(), runKey)
+    return { ok: true }
   }
 
   /** The models an agent reports for itself. The caller validates them. */

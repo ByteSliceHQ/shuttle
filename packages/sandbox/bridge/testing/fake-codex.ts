@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 import {
@@ -13,7 +14,8 @@ import {
 
 /**
  * A stand-in for `codex app-server` that speaks just enough of the protocol for the bridge tests.
- * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `crash` or `login`.
+ * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `crash` or `login`. With
+ * FAKE_CODEX_ENV_FILE set, it writes the home it ran in there when a turn starts.
  */
 
 const mode = process.env.FAKE_CODEX_MODE ?? 'turn'
@@ -95,6 +97,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
 
     case 'turn/start': {
+      const envFile = process.env.FAKE_CODEX_ENV_FILE
+
+      if (envFile) {
+        const { HOME = null, CODEX_HOME = null } = process.env
+
+        writeFileSync(envFile, JSON.stringify({ HOME, CODEX_HOME }))
+      }
+
       reply({ turn: turn('inProgress') })
 
       if (mode === 'crash') {

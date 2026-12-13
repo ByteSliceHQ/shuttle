@@ -1,5 +1,5 @@
 import type { CredentialPayload } from '../credentials/store'
-import type { VendorHarnessId } from '../harness'
+import type { HarnessId, VendorHarnessId } from '../harness'
 import { NO_PAYER, type TurnPayer } from '../llm'
 
 /**
@@ -14,11 +14,16 @@ export type CredentialOwner =
   | { readonly kind: 'person'; readonly userId: string }
   | { readonly kind: 'organization'; readonly orgId: string }
 
-/** What a turn is about to run, for the port to decide whose credential it takes. */
+/**
+ * What a turn is about to run, for the port to decide whose credential it takes. Also what a
+ * session runs on, for deciding where it works (see `session/session-owner.ts`): then `harness`
+ * may be `shuttle`, Shuttle's own loop, which runs on the organization's model key or the
+ * deployment's.
+ */
 export interface TurnCredentialRequest {
   readonly runId: string
   readonly orgId: string | null
-  readonly harness: VendorHarnessId
+  readonly harness: HarnessId
   /**
    * The person the turn is working for, or null when nobody has asked for anything or an
    * organization's service asked.
@@ -29,7 +34,7 @@ export interface TurnCredentialRequest {
    * when there is no sponsor. Where sandboxes are personal it says that they connected, not that
    * the sign-in is on any one machine.
    */
-  readonly sponsorConnected: readonly VendorHarnessId[]
+  readonly sponsorConnected: readonly HarnessId[]
 }
 
 export interface CredentialAccess {
@@ -42,8 +47,10 @@ export interface CredentialPort {
   /**
    * Whose credential the turn runs on: the person it is working for (`sponsorId`), an
    * organization, or null for nobody's. An answer that names any other person counts as nobody.
-   * Asked once for each vendor turn, before the turn is placed: where sandboxes are personal, only
-   * a turn that is the person's runs in their own sandbox; any other runs in the session's.
+   * Asked once for each vendor turn. Where sandboxes are personal it is also asked for the
+   * session's own harness, `shuttle` included, once for each person the session works for: a
+   * session whose harness runs on that person's credential works in their own sandbox, and any
+   * other in the sandbox it was bound to. A person's own sandbox runs only their turns.
    */
   ownerOf(request: TurnCredentialRequest): CredentialOwner | null | Promise<CredentialOwner | null>
   /**

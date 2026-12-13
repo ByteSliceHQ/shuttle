@@ -33,7 +33,7 @@ describe('a host that replaces nothing', () => {
     const { env: resolved, ports } = resolveHost({ env })
     const { snapshots, ...rest } = ports
 
-    expect(resolved).toBe(env)
+    expect(resolved).toEqual({ ...env, CREDENTIALS: sponsorCredentials })
 
     // The default snapshot source reads what `env` reaches; there is no other port to compare.
     expect(snapshots).not.toBeNull()

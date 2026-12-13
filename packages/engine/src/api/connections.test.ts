@@ -8,6 +8,7 @@ import type { JsonValue } from '@swirls/looms/core'
 
 import type { CredentialPayload } from '../credentials/store'
 import type { EngineEnv, SessionSandboxStub } from '../env'
+import type { ActingFor } from '../ports/identity'
 import type { Actor } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { removeSignInFiles, signInFilesPresent } from '../vendor/harnesses'
@@ -89,6 +90,8 @@ function fakeWorker(
     /** Sign-in files that exist in the sandbox, as `exec` sees them. */
     signedInOnDisk?: boolean
     getMode?: () => Promise<{ mode: 'memory' | 'container' }>
+    /** Who calls: a person by default, or a service acting for the organization. */
+    acting?: ActingFor
   } = {},
 ) {
   const calls: unknown[][] = []
@@ -160,8 +163,12 @@ function fakeWorker(
   })
 
   const serve = serveShuttle(
-    { env, ports: { identity: { resolve: async () => ({ kind: 'person', actor }) } } },
-    { modules: [connectionsApi({ harnesses: options.harnesses })] },
+    {
+      env,
+      harnesses: options.harnesses,
+      ports: { identity: { resolve: async () => options.acting ?? { kind: 'person', actor } } },
+    },
+    { modules: [connectionsApi()] },
   )
 
   const call = async (
@@ -397,7 +404,7 @@ describe('signing in', () => {
     expect(calls).toEqual([
       [
         'startAgentRun',
-        'connections:user_1',
+        'connections:org1:user_1',
         { runKey: body.loginId, mode: 'login', request: { harness: 'codex' } },
       ],
     ])
@@ -424,7 +431,7 @@ describe('signing in', () => {
       connected: false,
     })
 
-    expect(calls).toEqual([['readAgentEvents', 'connections:user_1', LOGIN, 7]])
+    expect(calls).toEqual([['readAgentEvents', 'connections:org1:user_1', LOGIN, 7]])
   })
 
   test('stores the sign-in files once the CLI reports success', async () => {
@@ -485,14 +492,14 @@ describe('signing in', () => {
     )
 
     expect((await call('POST', `/codex/login/${LOGIN}/code`)).status).toBe(400)
-    expect(calls).toEqual([['sendAgentInput', 'connections:user_1', LOGIN, '1234']])
+    expect(calls).toEqual([['sendAgentInput', 'connections:org1:user_1', LOGIN, '1234']])
   })
 
   test('cancelling stops the CLI', async () => {
     const { call, calls } = fakeWorker()
 
     expect((await call('POST', `/codex/login/${LOGIN}/cancel`)).body).toEqual({ ok: true })
-    expect(calls).toEqual([['stopAgentRun', 'connections:user_1', LOGIN]])
+    expect(calls).toEqual([['stopAgentRun', 'connections:org1:user_1', LOGIN]])
   })
 })
 
@@ -540,6 +547,10 @@ describe('a host that offers only some agents', () => {
 
     expect((await call('PUT', '/default', { body: { harness: 'codex' } })).status).toBe(400)
 
+    expect(
+      (await call('PUT', '/default', { body: { team: { ...TEAM, codex: true } } })).status,
+    ).toBe(400)
+
     expect((await call('PUT', '/default', { body: { harness: 'claude-code' } })).body).toEqual({
       defaultHarness: 'claude-code',
       defaultTeam: TEAM,
@@ -576,6 +587,28 @@ describe('where sandboxes are personal', () => {
     expect((await call('GET', '/codex/login/login_codex_abc')).body.connected).toBe(true)
     expect(stored.get('codex')).toEqual({})
     expect(calls.some(([kind]) => kind === 'collectAgentFiles')).toBe(false)
+  })
+})
+
+describe('a service acting for the organization', () => {
+  test('is refused on every connection route, and nothing is asked of a sandbox', async () => {
+    const { call, calls } = fakeWorker({
+      acting: { kind: 'organization', orgId: 'org1', service: 'bot' },
+    })
+
+    const answers = await Promise.all([
+      call('GET', ''),
+      call('PUT', '/default', { body: { harness: 'codex' } }),
+      call('DELETE', '/codex'),
+      call('GET', '/codex/models'),
+      call('POST', '/codex/login'),
+      call('GET', '/codex/login/login_codex_abc'),
+      call('POST', '/codex/login/login_codex_abc/code', { body: { code: '1234' } }),
+      call('POST', '/codex/login/login_codex_abc/cancel'),
+    ])
+
+    expect(answers.map((answer) => answer.status)).toEqual([403, 403, 403, 403, 403, 403, 403, 403])
+    expect(calls).toEqual([])
   })
 })
 

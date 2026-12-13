@@ -4,6 +4,7 @@ import type { ConnectableHarness } from '@shuttle/api'
 import { DEVICE_ID } from '@shuttle/runner-protocol'
 import { isTerminalBridgeEvent, type BridgeEvent } from '@shuttle/sandbox/bridge/protocol'
 import {
+  connectionsSandboxName,
   isLocalSandbox,
   localSandboxName,
   sandboxesArePersonal,
@@ -16,10 +17,13 @@ import { CredentialsKeyMissingError } from '../credentials/store'
 import { sandboxStub, type EngineEnv } from '../env'
 import { parseHarness, type VendorHarnessId } from '../harness'
 import { loomsStub } from '../looms-stub'
-import { parseTeam } from '../team'
+import { isServiceActorId } from '../ports/identity'
+import { parseTeam, teamOffered } from '../team'
 import type { Actor } from '../tenancy/access'
 import {
   CONNECTABLE_HARNESSES,
+  harnessOffered,
+  offeredHarnesses,
   removeSignInFiles,
   signInFilesPresent,
   storedSignInFiles,
@@ -32,7 +36,7 @@ import {
   parseVendorModels,
   type VendorModel,
 } from '../vendor/models'
-import { api, badRequest, notFound, type ApiContext } from './base'
+import { api, badRequest, forbidden, notFound, type ApiContext } from './base'
 import { apiHandler } from './handler'
 import type { ApiModule } from './serve'
 
@@ -69,7 +73,7 @@ function connectionsSandbox(env: EngineEnv, actor: Actor, request: Request): str
   // Where each person has a sandbox of their own, they sign in there, where their sessions run.
   return sandboxesArePersonal(env)
     ? userSandboxName(actor.orgId, actor.userId)
-    : `connections:${actor.userId}`
+    : connectionsSandboxName(actor.orgId, actor.userId)
 }
 
 /** Where the caller's sign-ins are recorded and where they happen. */
@@ -86,13 +90,10 @@ function places({ env, actor, request }: ApiContext) {
   }
 }
 
-/** The agents a host offers for sign-in, in the order Shuttle lists them. */
-type Offered = readonly ConnectableHarness[]
-
-/** The agent a path names, when it is one this host offers for sign-in. */
-function connectable(value: string, offered: Offered): ConnectableHarness {
+/** The agent a path names, when it is one this host offers for sign-in (`ShuttleHost.harnesses`). */
+function connectable(value: string, env: EngineEnv): ConnectableHarness {
   const harness = parseHarness(value)
-  const found = offered.find((entry) => entry === harness)
+  const found = offeredHarnesses(env).find((entry) => entry === harness)
 
   if (found === undefined || !vendorHarnessInfo(found).supported) {
     throw notFound('unknown harness')
@@ -171,7 +172,19 @@ const explainFailures = api.middleware(async ({ next }) => {
   }
 })
 
-const connections = api.connections.use(explainFailures)
+/**
+ * A sign-in is a person's own. A service acting through the host signs in to nothing and reads
+ * no one's connections, so every route refuses it.
+ */
+const peopleOnly = api.middleware(async ({ context, next }) => {
+  if (isServiceActorId(context.actor.userId)) {
+    throw forbidden('connections belong to people, not services')
+  }
+
+  return next()
+})
+
+const connections = api.connections.use(peopleOnly).use(explainFailures)
 
 type Places = ReturnType<typeof places>
 type LoginBridgeEvent = Extract<BridgeEvent, { type: 'login_prompt' | 'login_done' }>
@@ -315,19 +328,13 @@ async function followLogin(
   return { ...progress(), connected: true }
 }
 
-/** Whether `harness` is an agent people sign in to with a vendor. */
-function signsIn(harness: string): boolean {
-  return CONNECTABLE_HARNESSES.some((entry) => entry === harness)
-}
-
-/** The connection routes, answering only for the agents in `offered`. */
-function connectionsRouter(offered: Offered) {
-  const isOffered = (harness: string) => offered.some((entry) => entry === harness)
-
+/** The connection routes, answering only for the agents the host offers. */
+function connectionsRouter() {
   return {
     list: connections.list.handler(async ({ context }) => {
       const { env, actor } = context
       const { credentials, sandbox, onMachine: asksMachine } = places(context)
+      const offered = offeredHarnesses(env)
 
       // Signed in in the cloud: recorded on the workspace run.
       const inCloud = new Map(
@@ -389,14 +396,17 @@ function connectionsRouter(offered: Offered) {
         throw badRequest('unknown harness or invalid team')
       }
 
-      // An agent that signs in with a vendor runs on a sign-in, so only one offered here can be
-      // what new sessions start on.
-      if (input.harness !== undefined && signsIn(input.harness) && !isOffered(input.harness)) {
+      // Only an agent the host offers can be what new sessions start on, or be on their team.
+      if (input.harness !== undefined && !harnessOffered(context.env, input.harness)) {
         throw badRequest('unknown harness or invalid team')
       }
 
       // The shape is checked at the edge; this settles what a team must always hold true.
       const team = input.team === undefined ? null : parseTeam(input.team)
+
+      if (team !== null && !teamOffered(context.env, team)) {
+        throw badRequest('unknown harness or invalid team')
+      }
 
       // New sessions start with these. They are stored on the workspace run.
       return {
@@ -412,7 +422,7 @@ function connectionsRouter(offered: Offered) {
     }),
 
     disconnect: connections.disconnect.handler(async ({ input, context }) => {
-      const harness = connectable(input.harness, offered)
+      const harness = connectable(input.harness, context.env)
       const { credentials, sandbox, personal, onMachine } = places(context)
 
       // Where the sign-in lives in the person's sandbox, disconnecting deletes it there.
@@ -439,14 +449,14 @@ function connectionsRouter(offered: Offered) {
     }),
 
     models: connections.models.handler(async ({ input, context }) => {
-      const harness = connectable(input.harness, offered)
+      const harness = connectable(input.harness, context.env)
 
       return { harness, models: await vendorModels(harness, places(context)) }
     }),
 
     login: {
       start: connections.login.start.handler(async ({ input, context }) => {
-        const harness = connectable(input.harness, offered)
+        const harness = connectable(input.harness, context.env)
 
         if ((context.env.SHUTTLE_CREDENTIALS_KEY?.trim() ?? '') === '') {
           throw new CredentialsKeyMissingError()
@@ -464,21 +474,21 @@ function connectionsRouter(offered: Offered) {
       }),
 
       follow: connections.login.follow.handler(async ({ input, context }) =>
-        followLogin(connectable(input.harness, offered), input.loginId, input.offset ?? 0, {
+        followLogin(connectable(input.harness, context.env), input.loginId, input.offset ?? 0, {
           ...places(context),
           userId: context.actor.userId,
         }),
       ),
 
       sendCode: connections.login.sendCode.handler(async ({ input, context }) => {
-        connectable(input.harness, offered)
+        connectable(input.harness, context.env)
         await places(context).sandbox.sendAgentInput(input.loginId, input.code)
 
         return { ok: true as const }
       }),
 
       cancel: connections.login.cancel.handler(async ({ input, context }) => {
-        connectable(input.harness, offered)
+        connectable(input.harness, context.env)
         await places(context).sandbox.stopAgentRun(input.loginId)
 
         return { ok: true as const }
@@ -487,28 +497,19 @@ function connectionsRouter(offered: Offered) {
   }
 }
 
-/** What a host decides about subscription sign-in when it mounts `connectionsApi`. */
-export interface ConnectionsApiOptions {
-  /**
-   * The agents people may sign in to, such as `['claude-code']`. The listing shows only these,
-   * and sign-in, models and disconnecting answer 404 for any other. Defaults to every agent
-   * Shuttle can sign in to.
-   */
-  readonly harnesses?: readonly ConnectableHarness[]
-}
-
 /**
  * Signing in to coding agents with a person's own subscription: the routes under
  * `/workspace/connections` that the Connections page, the sign-in gate in the message box and the
- * agent picker call. Sign-in runs the vendor CLI in a sandbox; where sandboxes are personal that
- * is always the person's own (`user:<org>:<user>`), and from the desktop app it is the machine's.
- * A finished sign-in is stored encrypted with `SHUTTLE_CREDENTIALS_KEY`, so the host has to set it,
- * and the host's identity port has to resolve a person: each sign-in is theirs alone.
+ * agent picker call. They answer only for the agents the host offers (`ShuttleHost.harnesses`).
+ * Sign-in runs the vendor CLI in a sandbox; where sandboxes are personal that is always the
+ * person's own (`user:<org>:<user>`), from the desktop app it is the machine's, and otherwise one
+ * kept for the person (`connections:<org>:<user>`). A finished sign-in is stored encrypted with
+ * `SHUTTLE_CREDENTIALS_KEY`, so the host has to set it, and the host's identity port has to
+ * resolve a person: each sign-in is theirs alone, and a service acting for the organization is
+ * refused.
  */
-export function connectionsApi(options: ConnectionsApiOptions = {}): ApiModule {
-  const wanted = options.harnesses ?? CONNECTABLE_HARNESSES
-  const offered = CONNECTABLE_HARNESSES.filter((harness) => wanted.includes(harness))
-  const handle = apiHandler({ connections: connectionsRouter(offered) })
+export function connectionsApi(): ApiModule {
+  const handle = apiHandler({ connections: connectionsRouter() })
 
   return {
     name: 'connections',

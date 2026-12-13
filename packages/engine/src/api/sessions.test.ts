@@ -3,19 +3,21 @@ import { expect, test } from 'bun:test'
 import { z } from 'zod'
 
 import type { AgentPolicy } from '@shuttle/api'
-import type { EventInput } from '@swirls/looms/core'
+import type { EventInput, JsonValue } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
+import type { TeamInput } from '../team'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { serveShuttle, sessionApi } from './serve'
 
 const RUN = 'o-org1-session_1'
 
-function fixture(busy = false) {
+function fixture(busy = false, harnesses?: readonly ('codex' | 'claude-code')[]) {
   let policy: AgentPolicy = { mode: 'build', workerTurns: null }
   const signals: { runId: string; events: readonly EventInput[] }[] = []
   const deleted: string[] = []
+  const changed: unknown[][] = []
 
   const access: SessionAccess = {
     ownerId: 'alice',
@@ -38,6 +40,18 @@ function fixture(busy = false) {
       signal: async (events: readonly EventInput[]) => {
         signals.push({ runId, events })
       },
+      setHarness: async (harness: string) => {
+        changed.push(['harness', harness])
+        return { harness }
+      },
+      setTeam: async (team: TeamInput) => {
+        changed.push(['team', team])
+        return { team }
+      },
+      setVendorModelChoice: async (harness: string) => {
+        changed.push(['model', harness])
+      },
+      getVendorModelChoices: async () => ({ choices: {} }),
     }),
   }
 
@@ -46,6 +60,7 @@ function fixture(busy = false) {
 
   const serve = serveShuttle(
     {
+      harnesses,
       env: fakeEnv({
         LOOMS_RUN,
         SCRATCH_STORES: {
@@ -74,7 +89,7 @@ function fixture(busy = false) {
     { modules: [sessionApi] },
   )
 
-  return { serve, signals, deleted }
+  return { serve, signals, deleted, changed }
 }
 
 test('archive preserves saved work and restore reaches every private listing', async () => {
@@ -121,4 +136,41 @@ test('agent permissions survive a new request, validate limits and cannot change
   const current = await serve(new Request(url))
   expect(await current?.json()).toEqual({ mode: 'review', workerTurns: 5 })
   expect((await fixture(true).serve(put(5)))?.status).toBe(409)
+})
+
+test('an agent the host does not offer cannot be set on a session, its team or its models', async () => {
+  const { serve, changed } = fixture(false, ['claude-code'])
+
+  const put = (path: string, body: JsonValue) =>
+    serve(
+      new Request(`http://host.test/sessions/${RUN}/${path}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    )
+
+  const team = {
+    workers: true,
+    codex: true,
+    claudeCode: false,
+    cursor: false,
+    antigravity: false,
+    preset: 'none',
+  }
+
+  expect((await put('harness', { harness: 'codex' }))?.status).toBe(400)
+  expect((await put('team', { team }))?.status).toBe(400)
+  expect((await put('vendor-models', { harness: 'codex', model: 'gpt-5.5' }))?.status).toBe(400)
+  expect(changed).toEqual([])
+
+  // Shuttle's own loop, and an agent the host offers, are always fine.
+  expect((await put('harness', { harness: 'shuttle' }))?.status).toBe(200)
+  expect((await put('harness', { harness: 'claude-code' }))?.status).toBe(200)
+
+  expect((await put('team', { team: { ...team, codex: false, claudeCode: true } }))?.status).toBe(
+    200,
+  )
+
+  expect(changed.map(([kind]) => kind)).toEqual(['harness', 'harness', 'team'])
 })

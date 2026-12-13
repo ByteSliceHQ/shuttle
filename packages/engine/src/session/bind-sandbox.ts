@@ -14,7 +14,8 @@ import { localSandboxName, sandboxesArePersonal, userSandboxName } from '@shuttl
 
 import type { EngineEnv } from '../env'
 import { shuttleModule } from './scope'
-import { askedByService, readSponsor } from './sponsor'
+import { sessionOwner, type SessionOwner } from './session-owner'
+import { askedByService } from './sponsor'
 
 const PullRefSchema = Schema.Struct({
   /** The `RepoRef` id of the pull request's repository. Absent in earlier releases. */
@@ -156,33 +157,6 @@ export interface SandboxPlacement {
 
 type PlacementStorage = Pick<DurableObjectStorage, 'get' | 'put' | 'delete'>
 
-/**
- * Whether the credential port said the latest vendor turn for `sponsorId` runs on that person's
- * own credential. Where sandboxes are personal, only such a turn goes to the person's sandbox.
- */
-export const TURN_OWNER_STORAGE_KEY = 'shuttle:turnOwner'
-
-interface TurnOwnerDecision {
-  readonly sponsorId: string
-  /** True when the turn is the person's own; false when an organization, or nobody, pays. */
-  readonly personal: boolean
-}
-
-/**
- * Remembers whose a sponsor's turns are, as the credential port answered for the turn about to
- * run, so that turn and everything it does in a sandbox are placed by that one answer.
- */
-export async function writeTurnOwnerDecision(
-  storage: Pick<DurableObjectStorage, 'get' | 'put'>,
-  decision: TurnOwnerDecision,
-): Promise<void> {
-  const known = await storage.get<TurnOwnerDecision>(TURN_OWNER_STORAGE_KEY)
-
-  if (known?.sponsorId !== decision.sponsorId || known.personal !== decision.personal) {
-    await storage.put(TURN_OWNER_STORAGE_KEY, decision)
-  }
-}
-
 export async function readSandboxPlacement(
   storage: Pick<DurableObjectStorage, 'get'>,
 ): Promise<SandboxPlacement | null> {
@@ -208,27 +182,29 @@ export async function writeSandboxPlacement(
  * ever runs its owner's turns, on its owner's sign-ins. The session's work follows it either way
  * (see `handoff.ts`).
  *
- * Where each person has a sandbox of their own (Daytona, Archil), a session runs in the one that
- * belongs to whoever it is working for (see `sponsor.ts`), so that person's sign-ins are the only
- * ones near the work. That holds for a turn on the person's own credential. When the host's
- * credential port says an organization pays for that person's turns, they run in the sandbox the
- * session was bound to, as they would with personal sandboxes off. Until a vendor turn has asked
- * the port, the person's own is assumed, which is Shuttle's standalone answer. Work an
- * organization's service asked for has no person and runs in the bound sandbox. Elsewhere a
- * session runs in the sandbox it was bound to: its folder's.
+ * Where each person has a sandbox of their own (Daytona, Archil), a session works in its
+ * sponsor's sandbox when its own harness runs on that person's credential, and in the sandbox it
+ * was bound to otherwise (`sessionOwner`). Work an organization's service asked for has no person
+ * and runs in the bound sandbox. Elsewhere a session runs in the sandbox it was bound to: its
+ * folder's.
+ *
+ * `owner` is what the session's own turn decided, passed straight on; anything else, a delegated
+ * agent's turn included, reads the session's decision.
  */
 export async function sandboxNameForSession(
-  env: Pick<EngineEnv, 'SHUTTLE_WORKSPACE_MODE'>,
-  storage: DurableObjectStorage | undefined,
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get' | 'put' | 'list'> | undefined,
   runId: string,
   boundName: string,
+  owner?: SessionOwner,
 ): Promise<string> {
   if (!storage) {
     return boundName
   }
 
   const orgId = orgOfRun(runId)
-  const sponsorId = await readSponsor(storage)
+  const decided = owner ?? (await sessionOwner(env, storage, runId))
+  const { sponsorId } = decided
   const placement = await readSandboxPlacement(storage)
 
   if (
@@ -239,13 +215,14 @@ export async function sandboxNameForSession(
     return localSandboxName(orgId, placement.userId, placement.deviceId)
   }
 
-  if (!sandboxesArePersonal(env) || !isPresent(orgId) || !isPresent(sponsorId)) {
+  if (
+    !sandboxesArePersonal(env) ||
+    !isPresent(orgId) ||
+    !isPresent(sponsorId) ||
+    !decided.personal
+  ) {
     return boundName
   }
 
-  const decided = await storage.get<TurnOwnerDecision>(TURN_OWNER_STORAGE_KEY)
-
-  return decided?.sponsorId === sponsorId && !decided.personal
-    ? boundName
-    : userSandboxName(orgId, sponsorId)
+  return userSandboxName(orgId, sponsorId)
 }

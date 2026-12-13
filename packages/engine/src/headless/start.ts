@@ -26,6 +26,7 @@ import {
 import { say } from '../session/signals'
 import type { InterjectionKind } from '../session/thread'
 import { canOpenSession, type Actor, type SessionAccess } from '../tenancy/access'
+import { harnessOffered } from '../vendor/harnesses'
 import { NO_FOLDER } from '../workspace/scope'
 import { requestSession } from '../workspace/signals'
 import {
@@ -284,6 +285,10 @@ export async function startHeadlessSession(
 
   if (request.harness !== undefined && parseHarness(request.harness) === null) {
     throw new HeadlessRequestError(`"${request.harness}" is not a harness Shuttle can run`)
+  }
+
+  if (request.harness !== undefined && !harnessOffered(env, request.harness)) {
+    throw new HeadlessRequestError(`"${request.harness}" is not offered by this host`)
   }
 
   const repos = requestRepos(request.repositories)

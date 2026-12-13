@@ -391,10 +391,10 @@ export default {
         </div>
         <ul>
           <li>
-            <code>connectionsApi</code> is mounted by name, as
-            <code>connectionsApi({ harnesses: ['claude-code', 'codex'] })</code>: it is not in
-            <code>shuttleApiModules</code>, and <code>harnesses</code> says which agents people may
-            sign in to. See <code>docs/hosting.md</code> for what it needs.
+            <code>connectionsApi()</code> is mounted by name: it is not in
+            <code>shuttleApiModules</code>. Which agents people may use is said once, on the host,
+            as <code>harnesses: ['claude-code', 'codex']</code> on its <code>ShuttleHost</code>;
+            every route and turn holds to it. See <code>docs/hosting.md</code> for what it needs.
           </li>
           <li>
             <code>shuttleApiModules</code> is all of the others. <code>portableApiModules</code>,

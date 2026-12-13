@@ -106,6 +106,14 @@ export function userSandboxName(orgId: string, userId: string): string {
   return `user:${orgId}:${userId}`
 }
 
+/**
+ * The sandbox a person signs in to coding agents in, where sandboxes are not each person's own.
+ * It names the organization, so the same person in two organizations signs in twice, apart.
+ */
+export function connectionsSandboxName(orgId: string, userId: string): string {
+  return `connections:${orgId}:${userId}`
+}
+
 /** The organization a person's sandbox belongs to. Null for a sandbox that is not a person's. */
 export function orgOfSandbox(sandboxName: string): string | null {
   const [kind, orgId, userId] = sandboxName.split(':')

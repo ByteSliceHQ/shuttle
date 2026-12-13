@@ -98,7 +98,11 @@ export interface SessionSandboxStub {
   readAgentLog(runKey: string): Promise<{ log: string }>
   stopAgentRun(runKey: string): Promise<{ ok: true }>
   sendAgentInput(runKey: string, text: string): Promise<{ ok: true }>
-  collectAgentFiles(paths: readonly string[]): Promise<{ files: Record<string, string> }>
+  collectAgentFiles(
+    paths: readonly string[],
+    ownHomeOf?: string,
+  ): Promise<{ files: Record<string, string> }>
+  removeAgentHome(runKey: string): Promise<{ ok: true }>
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }

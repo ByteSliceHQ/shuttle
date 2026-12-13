@@ -31,7 +31,7 @@ import {
 } from './harness'
 import { loomsStub, type LoomsRunStub } from './looms-stub'
 import { shuttleModules } from './modules'
-import { projectorsFor, type ShuttleHost } from './ports/host'
+import { projectorsFor, resolveHost, type ShuttleHost } from './ports/host'
 import { readAgentPolicy, saveAgentPolicy } from './session/agent-policy'
 import {
   readSandboxBinding,
@@ -98,6 +98,14 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
   /** The host this run works for: its environment and the ports it replaces. */
   protected abstract host(env: Env): ShuttleHost
 
+  /**
+   * The environment the run's modules see, with the host's ports in it, so what this object
+   * decides outside a turn is decided as a turn would.
+   */
+  private engineEnv(): EngineEnv {
+    return resolveHost(this.host(this.env)).env
+  }
+
   override configure(env: Env): LoomsDurableObjectConfig {
     const runId = this.ctx.id.name
 
@@ -160,7 +168,7 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
     return (
       (await this.ctx.storage.get<string>(SANDBOX_HOME_KEY)) ??
-      sandboxNameForSession(this.env, this.ctx.storage, runId, binding.sandboxName)
+      sandboxNameForSession(this.engineEnv(), this.ctx.storage, runId, binding.sandboxName)
     )
   }
 
@@ -191,7 +199,7 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
     }
 
     try {
-      await prepareSessionSandbox(this.env, this.ctx.storage, runId, binding)
+      await prepareSessionSandbox(this.engineEnv(), this.ctx.storage, runId, binding)
     } catch (cause) {
       await writeSandboxPlacement(this.ctx.storage, before)
 
@@ -208,12 +216,12 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
   /** The skills in this session's sandbox, and what the host offered that was left out. */
   async getSkills(): Promise<SessionSkills> {
-    return readSessionSkills(this.env, this.ctx.storage, this.ctx.id.name ?? '')
+    return readSessionSkills(this.engineEnv(), this.ctx.storage, this.ctx.id.name ?? '')
   }
 
   /** Asks the host for this session's skills anew and makes its sandbox hold those. */
   async refreshSkills(): Promise<SkillsRefresh> {
-    return refreshSessionSkills(this.env, this.ctx.storage, this.ctx.id.name ?? '')
+    return refreshSessionSkills(this.engineEnv(), this.ctx.storage, this.ctx.id.name ?? '')
   }
 
   /** Asks for a move that happens when the session next stops working. */

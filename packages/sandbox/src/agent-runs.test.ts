@@ -9,6 +9,7 @@ import {
   collectAgentFiles,
   readAgentEvents,
   readAgentLog,
+  removeAgentHome,
   startAgentRun,
   stopAgentRun,
   type AgentRunContainer,
@@ -172,6 +173,69 @@ describe('agent runs', () => {
     ).toEqual({ '.codex/auth.json': auth })
 
     await follow(container, 'turn_files', options)
+  })
+
+  test('gives each run that asks a home of its own, and removes it', async () => {
+    const { container, options, home } = localContainer('turn')
+    const envFile = join(home, 'seen.json')
+    const alice = btoa('alice')
+    const bob = btoa('bob')
+
+    // The sandbox points Codex at a directory in its home, which the run's own home follows.
+    const withCodexHome: AgentRunContainer = {
+      exec: (argv, execOptions) =>
+        container.exec(argv, {
+          ...execOptions,
+          env: {
+            CODEX_HOME: join(home, '.codex'),
+            FAKE_CODEX_ENV_FILE: envFile,
+            ...execOptions?.env,
+          },
+        }),
+    }
+
+    const start = (runKey: string, auth: string) =>
+      startAgentRun(
+        withCodexHome,
+        { runKey, mode: 'turn', request, files: { '.codex/auth.json': auth }, ownHome: true },
+        options,
+      )
+
+    await start('turn_alice', alice)
+    await follow(container, 'turn_alice', options)
+
+    const aliceHome = join(home, '.shuttle/homes/turn_alice')
+
+    expect(JSON.parse(readFileSync(envFile, 'utf8'))).toEqual({
+      HOME: aliceHome,
+      CODEX_HOME: join(aliceHome, '.codex'),
+    })
+
+    await start('turn_bob', bob)
+
+    // Neither run's sign-in is in the sandbox's home or the other's.
+    expect(existsSync(join(home, '.codex/auth.json'))).toBe(false)
+
+    const paths = ['.codex/auth.json']
+
+    expect(
+      await collectAgentFiles(container, paths, { ...options, ownHomeOf: 'turn_alice' }),
+    ).toEqual({ '.codex/auth.json': alice })
+
+    expect(
+      await collectAgentFiles(container, paths, { ...options, ownHomeOf: 'turn_bob' }),
+    ).toEqual({
+      '.codex/auth.json': bob,
+    })
+
+    expect(await collectAgentFiles(container, paths, options)).toEqual({})
+
+    await removeAgentHome(container, 'turn_alice')
+
+    expect(existsSync(aliceHome)).toBe(false)
+    expect(existsSync(join(home, '.shuttle/homes/turn_bob/.codex/auth.json'))).toBe(true)
+
+    await follow(container, 'turn_bob', options)
   })
 
   test('reads back sign-in files larger than a pipe buffer', async () => {

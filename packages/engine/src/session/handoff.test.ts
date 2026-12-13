@@ -58,10 +58,13 @@ function memoryStorage(values: Map<string, StoredValue>): DurableObjectStorage {
       values.set(key, value)
     },
     delete: async (key: string) => values.delete(key),
+    list: async (options: { readonly prefix?: string } = {}) =>
+      new Map([...values].filter(([key]) => key.startsWith(options.prefix ?? ''))),
   }
 
-  // SAFETY: the code under test only calls `get`, `put` and `delete` with a single key, which
-  // `fake` answers as Durable Object storage does; no other method or overload is reached.
+  // SAFETY: the code under test only calls `get`, `put` and `delete` with a single key, and
+  // `list` with a prefix, which `fake` answers as Durable Object storage does; no other method
+  // or overload is reached.
   return fake as DurableObjectStorage
 }
 

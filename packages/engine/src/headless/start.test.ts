@@ -298,6 +298,18 @@ describe('startHeadlessSession', () => {
     ])
   })
 
+  test('a harness the host does not offer is refused before anything starts', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+
+    const error = await rejection(
+      startHeadlessSession({ env, harnesses: ['claude-code'] }, request({ harness: 'codex' })),
+    )
+
+    expect(error.message).toContain('not offered')
+    expect(runs.size).toBe(0)
+  })
+
   test('a protected host launch requires native execution and a retry cannot change its policy', async () => {
     const { namespace, runs } = recordingNamespace()
     const env = fakeEnv({ LOOMS_RUN: namespace })

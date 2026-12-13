@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import type { VendorHarnessId } from './harness'
+import { harnessOffered } from './vendor/harnesses'
 
 /**
  * Who Shuttle's conductor may hand work to in a session: its own workers and any connected
@@ -84,6 +85,18 @@ export function onTeam(team: Team, harness: VendorHarnessId): boolean {
     (harness === 'cursor' && team.cursor) ||
     (harness === 'antigravity' && team.antigravity)
   )
+}
+
+/** Whether every agent on `team` is one the host offers (`harnessOffered`). */
+export function teamOffered(env: { readonly HARNESSES?: readonly string[] }, team: Team): boolean {
+  const members: readonly (readonly [boolean, VendorHarnessId])[] = [
+    [team.codex, 'codex'],
+    [team.claudeCode, 'claude-code'],
+    [team.cursor, 'cursor'],
+    [team.antigravity, 'antigravity'],
+  ]
+
+  return members.every(([on, harness]) => !on || harnessOffered(env, harness))
 }
 
 type TeamStorage = Pick<DurableObjectStorage, 'get' | 'put'>

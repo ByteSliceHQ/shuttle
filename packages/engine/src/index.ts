@@ -209,4 +209,4 @@ export {
   type ServeOptions,
 } from './api/serve'
 export type { ApiContext } from './api/base'
-export { connectionsApi, type ConnectionsApiOptions } from './api/connections'
+export { connectionsApi } from './api/connections'

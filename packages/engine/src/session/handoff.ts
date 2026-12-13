@@ -13,6 +13,7 @@ import {
   type SandboxBinding,
   type SandboxPlacement,
 } from './bind-sandbox'
+import type { SessionOwner } from './session-owner'
 import { placeSessionSkills } from './skills'
 
 /**
@@ -286,14 +287,18 @@ async function prepare(
   return name
 }
 
-/** The session's sandbox, with its repositories and worktree in place. */
+/**
+ * The session's sandbox, with its repositories and worktree in place. `owner` is what the
+ * session's own turn decided about where it works (`sessionOwner`); anything else reads that.
+ */
 export async function prepareSessionSandbox(
   env: EngineEnv,
   storage: DurableObjectStorage | undefined,
   runId: string,
   binding: SandboxBinding,
+  owner?: SessionOwner,
 ): Promise<SessionSandboxStub> {
-  const name = await sandboxNameForSession(env, storage, runId, binding.sandboxName)
+  const name = await sandboxNameForSession(env, storage, runId, binding.sandboxName, owner)
   const key = `${runId}\n${name}`
   let pending = inFlight.get(key)
 

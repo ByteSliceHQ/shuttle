@@ -17,7 +17,7 @@ import type { VendorHarnessId } from '../harness'
 import { getStepObserver, getThinkingObserver, type VendorStep } from '../llm'
 import { present } from '../present'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
-import { removeSignInFiles, storedSignInFiles, vendorHarnessInfo } from './harnesses'
+import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
 
 /**
@@ -33,7 +33,7 @@ type SandboxForTurn = Pick<
   | 'agentRunState'
   | 'stopAgentRun'
   | 'collectAgentFiles'
-  | 'exec'
+  | 'removeAgentHome'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -269,13 +269,15 @@ export async function runVendorTurn(
   const stored = await deps.credentials.get(harness)
   const ownSandbox = deps.signInStaysInSandbox === true
 
-  // A sandbox that is not the person's own is shared: every turn's sign-in passes through the
-  // same home directory. Only what this turn placed there is its own to read back.
+  // A sandbox that is not the person's own is shared, and several people's turns can run in it
+  // at once. Each turn of an agent that signs in with files runs in a home directory of its own:
+  // its sign-in is placed there, read back from there, and removed with it when the turn ends.
   const signsInWithFiles = info.credentialFiles.length > 0
-  const seeded = !ownSandbox && Object.keys(stored?.files ?? {}).length > 0
+  const ownHome = !ownSandbox && signsInWithFiles
+  const seeded = ownHome && Object.keys(stored?.files ?? {}).length > 0
 
-  // In a shared sandbox the files of whoever ran last may still be there. The work never runs
-  // on them: with no sign-in of its own the turn stops before the agent starts.
+  // With no sign-in of its own, a turn in a shared sandbox stops before the agent starts: the
+  // agent would only find an empty home and be refused by its vendor.
   if (!ownSandbox && conversation.pending === undefined && signsInWithFiles && stored === null) {
     return notConnected(info.label)
   }
@@ -304,347 +306,354 @@ export async function runVendorTurn(
   }
 
   let pending = conversation.pending
-
-  if (!pending) {
-    const runKey = `${deps.runId.replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}_${
-      deps.newRunKey?.() ?? crypto.randomUUID()
-    }`
-
-    // Recorded before the agent starts, so a restart mid-turn rejoins this run and never
-    // starts a second agent on the same prompt.
-    pending = { runKey, offset: 0, owner: present(owner) }
-    // Shuttle's notes go out with this prompt, once.
-    const prompt = withNotes(conversation.notes, unreadUserText(args))
-    const shared = present(deps.shareInstructions)
-    const placed = deps.skills ?? []
-    const loadsPlugins = harness === 'claude-code'
-    const skills = present(skillsInstructions(placed, { loaded: loadsPlugins }))
-    await save({ ...withoutNotes(conversation), pending })
-
-    const request: Writable<BridgeTurnRequest> = {
-      harness,
-      prompt,
-      cwd: deps.cwd,
-      instructions: [
-        SANDBOX_INSTRUCTIONS,
-        ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
-        ...(shared === undefined ? [] : [shared]),
-        ...(skills === undefined ? [] : [skills]),
-      ].join('\n'),
-    }
-
-    const model = present(deps.choice?.model)
-    const effort = present(deps.choice?.effort)
-    const vendorThreadId = present(conversation.vendorThreadId)
-
-    if (canPropose) {
-      request.shuttleTools = { proposePullRequest: true }
-    }
-
-    if (loadsPlugins && placed.length > 0) {
-      request.plugins = skillBundles(deps.runId, placed).map((bundle) => bundle.path)
-    }
-
-    if (model !== undefined) {
-      request.model = model
-    }
-
-    if (effort !== undefined) {
-      request.effort = effort
-    }
-
-    if (vendorThreadId !== undefined) {
-      request.vendorThreadId = vendorThreadId
-    }
-
-    const started = { runKey, mode: 'turn' as const, request }
-    const sessionValues = (await deps.environmentValues?.()) ?? {}
-    const processEnv = { ...sessionValues, ...stored?.env }
-
-    const withEnv = Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
-
-    // Whatever an earlier turn left in a shared sandbox's home goes first, so the agent runs on
-    // this turn's sign-in or on its keys, and never falls back on someone else's.
-    if (!ownSandbox && signsInWithFiles) {
-      await sandbox.exec(removeSignInFiles(storedSignInFiles(info)))
-    }
-
-    await sandbox.startAgentRun(
-      seeded && stored?.files !== undefined ? { ...withEnv, files: stored.files } : withEnv,
-    )
-  }
-
-  const { runKey } = pending
-  let offset = pending.offset
-  const signal = args.signal
-  const thinking = signal ? getThinkingObserver(signal) : undefined
-  const steps = signal ? getStepObserver(signal) : undefined
-  /**
-   * The agent's latest message, not yet shown as a step. A turn usually has several: each is
-   * recorded as its own step once something follows it, and the last becomes the turn's reply.
-   */
-  let heldMessage: string | undefined
-  let thinkingStartedAt: number | undefined
-  let usage = { input: 0, output: 0 }
+  /** The run whose home of its own goes when this call ends, however it ends. */
+  let homeOf = ownHome ? pending?.runKey : undefined
   let done: Extract<BridgeEvent, { type: 'turn_done' }> | undefined
-  let quietReads = 0
-  let stopRequestedAt: number | undefined
-  let announced = false
-  /** What the agent proposed with Shuttle's tool. The last one stands. */
-  let proposal: BridgePullProposal | undefined
 
-  thinking?.reset()
+  try {
+    if (!pending) {
+      const runKey = `${deps.runId.replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}_${
+        deps.newRunKey?.() ?? crypto.randomUUID()
+      }`
 
-  /** Says which agent is working before its first step, so the session can name it. */
-  const announce = async (model?: string) => {
-    if (!announced) {
-      announced = true
+      // Recorded before the agent starts, so a restart mid-turn rejoins this run and never
+      // starts a second agent on the same prompt.
+      pending = { runKey, offset: 0, owner: present(owner) }
+      // Shuttle's notes go out with this prompt, once.
+      const prompt = withNotes(conversation.notes, unreadUserText(args))
+      const shared = present(deps.shareInstructions)
+      const placed = deps.skills ?? []
+      const loadsPlugins = harness === 'claude-code'
+      const skills = present(skillsInstructions(placed, { loaded: loadsPlugins }))
+      await save({ ...withoutNotes(conversation), pending })
 
-      await steps?.onStep({
-        type: 'started',
+      const request: Writable<BridgeTurnRequest> = {
         harness,
-        label: info.label,
-        model: present(model),
-        billedTo,
-      })
-    }
-  }
+        prompt,
+        cwd: deps.cwd,
+        instructions: [
+          SANDBOX_INSTRUCTIONS,
+          ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
+          ...(shared === undefined ? [] : [shared]),
+          ...(skills === undefined ? [] : [skills]),
+        ].join('\n'),
+      }
 
-  const step = async (next: VendorStep) => {
+      const model = present(deps.choice?.model)
+      const effort = present(deps.choice?.effort)
+      const vendorThreadId = present(conversation.vendorThreadId)
+
+      if (canPropose) {
+        request.shuttleTools = { proposePullRequest: true }
+      }
+
+      if (loadsPlugins && placed.length > 0) {
+        request.plugins = skillBundles(deps.runId, placed).map((bundle) => bundle.path)
+      }
+
+      if (model !== undefined) {
+        request.model = model
+      }
+
+      if (effort !== undefined) {
+        request.effort = effort
+      }
+
+      if (vendorThreadId !== undefined) {
+        request.vendorThreadId = vendorThreadId
+      }
+
+      const started = { runKey, mode: 'turn' as const, request }
+      const sessionValues = (await deps.environmentValues?.()) ?? {}
+      const processEnv = { ...sessionValues, ...stored?.env }
+
+      const withEnv =
+        Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
+
+      const run = ownHome ? { ...withEnv, ownHome: true } : withEnv
+
+      homeOf = ownHome ? runKey : undefined
+
+      await sandbox.startAgentRun(
+        seeded && stored?.files !== undefined ? { ...run, files: stored.files } : run,
+      )
+    }
+
+    const { runKey } = pending
+    let offset = pending.offset
+    const signal = args.signal
+    const thinking = signal ? getThinkingObserver(signal) : undefined
+    const steps = signal ? getStepObserver(signal) : undefined
+    /**
+     * The agent's latest message, not yet shown as a step. A turn usually has several: each is
+     * recorded as its own step once something follows it, and the last becomes the turn's reply.
+     */
+    let heldMessage: string | undefined
+    let thinkingStartedAt: number | undefined
+    let usage = { input: 0, output: 0 }
+    let quietReads = 0
+    let stopRequestedAt: number | undefined
+    let announced = false
+    /** What the agent proposed with Shuttle's tool. The last one stands. */
+    let proposal: BridgePullProposal | undefined
+
+    thinking?.reset()
+
+    /** Says which agent is working before its first step, so the session can name it. */
+    const announce = async (model?: string) => {
+      if (!announced) {
+        announced = true
+
+        await steps?.onStep({
+          type: 'started',
+          harness,
+          label: info.label,
+          model: present(model),
+          billedTo,
+        })
+      }
+    }
+
+    const step = async (next: VendorStep) => {
+      await announce()
+      await steps?.onStep(next)
+    }
+
+    const releaseHeldMessage = async () => {
+      if (heldMessage !== undefined) {
+        const text = heldMessage
+
+        heldMessage = undefined
+        await step({ type: 'message', text })
+      }
+    }
+
+    const handle = async (event: BridgeEvent) => {
+      switch (event.type) {
+        case 'thread': {
+          await save({ ...conversation, vendorThreadId: event.vendorThreadId })
+          await announce(event.model)
+          break
+        }
+
+        case 'text_delta': {
+          await releaseHeldMessage()
+          await args.onTextDelta?.(event.delta)
+          break
+        }
+
+        case 'thought_delta': {
+          await releaseHeldMessage()
+          thinkingStartedAt ??= Date.now()
+          await thinking?.onDelta(event.delta)
+          break
+        }
+
+        case 'thought': {
+          await releaseHeldMessage()
+
+          await step({
+            type: 'thought',
+            text: event.text,
+            durationMs:
+              thinkingStartedAt === undefined
+                ? undefined
+                : Math.max(0, Date.now() - thinkingStartedAt),
+          })
+
+          thinkingStartedAt = undefined
+          break
+        }
+
+        case 'message': {
+          await releaseHeldMessage()
+          heldMessage = event.text
+          break
+        }
+
+        case 'tool_started': {
+          await releaseHeldMessage()
+          await step({ type: 'tool_started', toolCall: vendorToolCall(event, deps.cwd) })
+          break
+        }
+
+        case 'tool_finished': {
+          await step({
+            type: 'tool_finished',
+            toolCallId: event.id,
+            result: event.output ?? '',
+            // The output stays the result. The error only says how it ended.
+            error:
+              event.status === 'completed'
+                ? undefined
+                : event.exitCode === undefined
+                  ? event.status
+                  : `exit code ${event.exitCode}`,
+          })
+
+          break
+        }
+
+        case 'usage': {
+          usage = { input: event.input, output: event.output }
+          break
+        }
+
+        case 'pr_proposed': {
+          const { type: _type, seq: _seq, at: _at, ...proposed } = event
+
+          proposal = proposed
+          break
+        }
+
+        case 'turn_done': {
+          done = event
+          break
+        }
+
+        case 'login_prompt':
+        case 'login_done':
+          break
+      }
+    }
+
+    while (!done) {
+      if (signal?.aborted === true && stopRequestedAt === undefined) {
+        stopRequestedAt = Date.now()
+        await sandbox.stopAgentRun(runKey)
+      }
+
+      const page = await sandbox.readAgentEvents(runKey, offset)
+
+      for (const event of page.events) {
+        await handle(event)
+      }
+
+      if (page.offset !== offset) {
+        offset = page.offset
+        quietReads = 0
+        await save({ ...conversation, pending: { ...pending, offset } })
+        continue
+      }
+
+      if (stopRequestedAt !== undefined && Date.now() - stopRequestedAt > STOP_WAIT_MS) {
+        break
+      }
+
+      const { state } = await sandbox.agentRunState(runKey)
+
+      quietReads = state === 'exited' || state === 'missing' ? quietReads + 1 : 0
+
+      if (quietReads >= DEAD_READS) {
+        done = {
+          type: 'turn_done',
+          status: 'failed',
+          text: '',
+          error: `the ${info.label} agent stopped without finishing`,
+          seq: 0,
+          at: Date.now(),
+        }
+
+        break
+      }
+
+      await sleep(POLL_MS)
+    }
+
+    await save(resumable(conversation))
+
+    // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
+    // would start from a stale one. It is read from this run's own home, where only this turn's
+    // sign-in has ever been.
+    if (seeded && deps.credentials.keepsSignIn !== false) {
+      try {
+        const { files } = await sandbox.collectAgentFiles(storedSignInFiles(info), runKey)
+
+        if (Object.keys(files).length > 0 && !sameFiles(stored?.files, files)) {
+          await deps.credentials.put(harness, { ...stored, files })
+        }
+      } catch {
+        // Saving the refreshed sign-in is best effort; the turn's result still stands.
+      }
+    }
+
+    if (signal?.aborted === true) {
+      // What the agent had already said still belongs in the history of a stopped turn.
+      await releaseHeldMessage()
+      throw new Error('Aborted')
+    }
+
     await announce()
-    await steps?.onStep(next)
-  }
 
-  const releaseHeldMessage = async () => {
-    if (heldMessage !== undefined) {
-      const text = heldMessage
-
-      heldMessage = undefined
-      await step({ type: 'message', text })
-    }
-  }
-
-  const handle = async (event: BridgeEvent) => {
-    switch (event.type) {
-      case 'thread': {
-        await save({ ...conversation, vendorThreadId: event.vendorThreadId })
-        await announce(event.model)
-        break
-      }
-
-      case 'text_delta': {
-        await releaseHeldMessage()
-        await args.onTextDelta?.(event.delta)
-        break
-      }
-
-      case 'thought_delta': {
-        await releaseHeldMessage()
-        thinkingStartedAt ??= Date.now()
-        await thinking?.onDelta(event.delta)
-        break
-      }
-
-      case 'thought': {
-        await releaseHeldMessage()
+    // Shown as a share_file call, so the session renders a vendor agent's files like a worker's.
+    try {
+      for (const { path, result } of (await deps.collectShared?.()) ?? []) {
+        const id = `share_${crypto.randomUUID()}`
 
         await step({
-          type: 'thought',
-          text: event.text,
-          durationMs:
-            thinkingStartedAt === undefined
-              ? undefined
-              : Math.max(0, Date.now() - thinkingStartedAt),
+          type: 'tool_started',
+          toolCall: { id, name: SHARE_FILE_TOOL, arguments: { path } },
         })
 
-        thinkingStartedAt = undefined
-        break
-      }
-
-      case 'message': {
-        await releaseHeldMessage()
-        heldMessage = event.text
-        break
-      }
-
-      case 'tool_started': {
-        await releaseHeldMessage()
-        await step({ type: 'tool_started', toolCall: vendorToolCall(event, deps.cwd) })
-        break
-      }
-
-      case 'tool_finished': {
         await step({
           type: 'tool_finished',
-          toolCallId: event.id,
-          result: event.output ?? '',
-          // The output stays the result. The error only says how it ended.
-          error:
-            event.status === 'completed'
-              ? undefined
-              : event.exitCode === undefined
-                ? event.status
-                : `exit code ${event.exitCode}`,
+          toolCallId: id,
+          result: JSON.stringify(result.ok ? { ok: true, path, asset: result.asset } : result),
+          error: result.ok ? undefined : result.error,
         })
-
-        break
-      }
-
-      case 'usage': {
-        usage = { input: event.input, output: event.output }
-        break
-      }
-
-      case 'pr_proposed': {
-        const { type: _type, seq: _seq, at: _at, ...proposed } = event
-
-        proposal = proposed
-        break
-      }
-
-      case 'turn_done': {
-        done = event
-        break
-      }
-
-      case 'login_prompt':
-      case 'login_done':
-        break
-    }
-  }
-
-  while (!done) {
-    if (signal?.aborted === true && stopRequestedAt === undefined) {
-      stopRequestedAt = Date.now()
-      await sandbox.stopAgentRun(runKey)
-    }
-
-    const page = await sandbox.readAgentEvents(runKey, offset)
-
-    for (const event of page.events) {
-      await handle(event)
-    }
-
-    if (page.offset !== offset) {
-      offset = page.offset
-      quietReads = 0
-      await save({ ...conversation, pending: { ...pending, offset } })
-      continue
-    }
-
-    if (stopRequestedAt !== undefined && Date.now() - stopRequestedAt > STOP_WAIT_MS) {
-      break
-    }
-
-    const { state } = await sandbox.agentRunState(runKey)
-
-    quietReads = state === 'exited' || state === 'missing' ? quietReads + 1 : 0
-
-    if (quietReads >= DEAD_READS) {
-      done = {
-        type: 'turn_done',
-        status: 'failed',
-        text: '',
-        error: `the ${info.label} agent stopped without finishing`,
-        seq: 0,
-        at: Date.now(),
-      }
-
-      break
-    }
-
-    await sleep(POLL_MS)
-  }
-
-  await save(resumable(conversation))
-
-  // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
-  // would start from a stale one. Only a sign-in this turn placed is read back: anything else in
-  // a shared sandbox's home is someone else's.
-  if (seeded && deps.credentials.keepsSignIn !== false) {
-    try {
-      const { files } = await sandbox.collectAgentFiles(storedSignInFiles(info))
-
-      if (Object.keys(files).length > 0 && !sameFiles(stored?.files, files)) {
-        await deps.credentials.put(harness, { ...stored, files })
       }
     } catch {
-      // Saving the refreshed sign-in is best effort; the turn's result still stands.
+      // Showing files is best effort; the turn's result still stands.
+    }
+
+    const text = present(heldMessage?.trim()) ?? present(done?.text.trim()) ?? ''
+
+    if (done?.status === 'failed') {
+      const reason = done.error ?? 'unknown error'
+
+      const hint = /401|unauthorized|not logged in|login|authenticat/i.test(reason)
+        ? ` Connect ${info.label} under Connections, then send your message again.`
+        : ''
+
+      const failure = `${info.label} could not finish this turn: ${reason}.${hint}`
+
+      return {
+        message: { role: 'assistant', content: text === '' ? failure : `${text}\n\n${failure}` },
+        usage,
+      }
+    }
+
+    const content = text === '' ? `${info.label} finished without a message.` : text
+
+    // Handed to Looms as the conductor's own call, so the person gets the same publish card a
+    // Shuttle agent's proposal makes, and Shuttle publishes it the same way.
+    if (proposal !== undefined && canPropose) {
+      const base = { title: proposal.title, body: proposal.body, draft: proposal.draft }
+      const repo = present(proposal.repo)
+
+      const toolCalls = [
+        {
+          id: `vendor_pr_${proposal.id}`,
+          name: SHUTTLE_PROPOSE_PULL_REQUEST,
+          arguments: repo === undefined ? base : { ...base, repo },
+        },
+      ]
+
+      return { message: { role: 'assistant', content, toolCalls }, toolCalls, usage }
+    }
+
+    return { message: { role: 'assistant', content }, usage }
+  } finally {
+    // A shared sandbox keeps no one's sign-in once their turn is over, however it ended. An
+    // agent that may still be working is stopped first, so nothing runs on a removed home.
+    if (homeOf !== undefined) {
+      if (done === undefined) {
+        await sandbox.stopAgentRun(homeOf).catch(() => {})
+      }
+
+      await sandbox.removeAgentHome(homeOf).catch(() => {})
     }
   }
-
-  // A shared sandbox keeps no one's sign-in once their turn is over. A turn that never gets
-  // here leaves nothing for the next one either: that one clears the home before it starts.
-  if (!ownSandbox && signsInWithFiles) {
-    await sandbox.exec(removeSignInFiles(storedSignInFiles(info))).catch(() => {})
-  }
-
-  if (signal?.aborted === true) {
-    // What the agent had already said still belongs in the history of a stopped turn.
-    await releaseHeldMessage()
-    throw new Error('Aborted')
-  }
-
-  await announce()
-
-  // Shown as a share_file call, so the session renders a vendor agent's files like a worker's.
-  try {
-    for (const { path, result } of (await deps.collectShared?.()) ?? []) {
-      const id = `share_${crypto.randomUUID()}`
-
-      await step({
-        type: 'tool_started',
-        toolCall: { id, name: SHARE_FILE_TOOL, arguments: { path } },
-      })
-
-      await step({
-        type: 'tool_finished',
-        toolCallId: id,
-        result: JSON.stringify(result.ok ? { ok: true, path, asset: result.asset } : result),
-        error: result.ok ? undefined : result.error,
-      })
-    }
-  } catch {
-    // Showing files is best effort; the turn's result still stands.
-  }
-
-  const text = present(heldMessage?.trim()) ?? present(done?.text.trim()) ?? ''
-
-  if (done?.status === 'failed') {
-    const reason = done.error ?? 'unknown error'
-
-    const hint = /401|unauthorized|not logged in|login|authenticat/i.test(reason)
-      ? ` Connect ${info.label} under Connections, then send your message again.`
-      : ''
-
-    const failure = `${info.label} could not finish this turn: ${reason}.${hint}`
-
-    return {
-      message: { role: 'assistant', content: text === '' ? failure : `${text}\n\n${failure}` },
-      usage,
-    }
-  }
-
-  const content = text === '' ? `${info.label} finished without a message.` : text
-
-  // Handed to Looms as the conductor's own call, so the person gets the same publish card a
-  // Shuttle agent's proposal makes, and Shuttle publishes it the same way.
-  if (proposal !== undefined && canPropose) {
-    const base = { title: proposal.title, body: proposal.body, draft: proposal.draft }
-    const repo = present(proposal.repo)
-
-    const toolCalls = [
-      {
-        id: `vendor_pr_${proposal.id}`,
-        name: SHUTTLE_PROPOSE_PULL_REQUEST,
-        arguments: repo === undefined ? base : { ...base, repo },
-      },
-    ]
-
-    return { message: { role: 'assistant', content, toolCalls }, toolCalls, usage }
-  }
-
-  return { message: { role: 'assistant', content }, usage }
 }
 
 /** What a conversation keeps when its turn is over: the agent's thread, and nothing else. */

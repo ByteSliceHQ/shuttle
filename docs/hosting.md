@@ -205,32 +205,46 @@ shared with no one and has no preview.
 A person can run their sessions' vendor agents (Claude Code, Codex, Cursor, Antigravity) on their
 own subscription. They sign in to the agent itself, with the vendor CLI's own flow run in a
 sandbox, and Shuttle keeps the sign-in for their turns. A host turns this on by mounting
-`connectionsApi` from `@swirls/shuttle/engine` beside the other modules:
+`connectionsApi` from `@swirls/shuttle/engine` beside the other modules, and says which agents it
+offers on its `ShuttleHost`:
 
 ```ts
-import { connectionsApi, serveShuttle } from '@swirls/shuttle/engine'
+import { connectionsApi, serveShuttle, type ShuttleHost } from '@swirls/shuttle/engine'
 import { shuttleApiModules } from '@swirls/shuttle/engine/worker'
 
-const shuttle = serveShuttle(host(env), {
-  modules: [...shuttleApiModules, connectionsApi({ harnesses: ['claude-code', 'codex'] })],
-})
+const host = (env: Env): ShuttleHost => ({ env, harnesses: ['claude-code', 'codex'], ports })
+
+const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connectionsApi()] })
 ```
 
-- **Which agents.** `harnesses` lists the agents people may sign in to. The listing shows only
-  those, and signing in, listing models and disconnecting answer 404 for any other. Left out, every
-  agent Shuttle can sign in to is offered.
+- **Which agents.** `ShuttleHost.harnesses` lists the vendor agents people may use, in one place
+  for every route. One left out cannot be reached: the listing leaves it out; signing in, listing
+  models and disconnecting answer 404; setting it as a session's harness, the default harness, on a
+  team or choosing its model answer 400; a headless start naming it is refused; and a turn on it,
+  however it was set, answers that it is not offered and runs nothing. Shuttle's own loop is always
+  offered. Left out, every agent Shuttle can sign in to is offered. Give the same `ShuttleHost` to
+  the run object, so turns see the same list.
 - **The key.** A finished sign-in is stored encrypted on the organization's workspace run, with
   `SHUTTLE_CREDENTIALS_KEY`, a long random secret in the host's environment. Without it the listing
   says sign-ins cannot be stored and signing in is refused.
 - **A person.** Every sign-in belongs to one person, so the `identity` port has to resolve the
-  request to a person. An organization's service has no sign-ins of its own.
+  request to a person. Every connection route answers 403 to an organization's service, which has
+  no sign-ins of its own.
 - **Where sign-in happens.** Sign-in needs sandboxes that run in containers. Where each person has a
   sandbox of their own (Daytona, Archil), they always sign in in it (`user:<org>:<user>`), the
   sign-in stays on its disk, and Shuttle only records that they connected. Elsewhere the sign-in
-  runs in a sandbox kept for it (`connections:<user>`), and its files are stored and placed in each
-  of the person's turns. In a sandbox several people's sessions share, a turn's sign-in files are
-  removed when the turn ends, a turn never reads back files it did not place, and a turn for
-  someone who has not connected the agent stops before the agent starts.
+  runs in a sandbox kept for the person in that organization (`connections:<org>:<user>`), and its
+  files are stored and placed in each of the person's turns.
+- **A sandbox several people share.** Each turn of an agent that signs in with files gets a home
+  directory of its own in the sandbox (`~/.shuttle/homes/<run>`, with the vendors' config
+  variables such as `CLAUDE_CONFIG_DIR` and `CODEX_HOME` moved into it). Its sign-in is placed
+  there, the agent runs there, the refreshed sign-in is read back from there and stored for that
+  person only, and the directory is removed when the turn ends, whether it finished, failed or
+  could not start; an agent still running then is stopped first. Two people's turns at once never
+  see or overwrite each other's files through their homes. A turn for someone who has not
+  connected the agent stops before the agent starts. The agents still run as the same user in one
+  machine, so while two turns run at once an agent that goes looking can read the other's home:
+  give people whose sign-ins must stay apart sandboxes of their own.
 - **The page.** The parts read `GET /capabilities`. On a host that does not mount the module they
   show no agents to connect, the message box never waits for a sign-in, and the agent picker
   offers Shuttle's own loop alone. `ConnectionsPanel` is the page that signs in; a host with a page
@@ -597,10 +611,10 @@ use, so the organization it works for pays; without one the run uses the deploym
 `OPENROUTER_API_KEY`.
 
 `ownerOf` is asked once for each vendor turn and may answer with a promise, for a host that has to
-look something up to decide. Its request carries the turn's run, organization and agent, the person
-it works for (`sponsorId`, null when nobody has asked or when an organization's service sent the
-message), and the agents that person has connected with Shuttle (`sponsorConnected`). A host that
-pays for whoever has not connected the agent answers:
+look something up to decide. Its request carries the run, organization and agent (`harness`), the
+person the session works for (`sponsorId`, null when nobody has asked or when an organization's
+service sent the message), and the agents that person has connected with Shuttle
+(`sponsorConnected`). A host that pays for whoever has not connected the agent answers:
 
 ```ts
 const credentials: CredentialPort = {
@@ -614,12 +628,23 @@ const credentials: CredentialPort = {
 }
 ```
 
-The same answer places the turn. Where each person has a sandbox of their own, a turn that is the
-person's runs in their sandbox, beside their sign-in; a turn an organization pays for, or nobody,
-runs in the sandbox the session was bound to, as it would with personal sandboxes off. A session
-whose turns alternate between such people moves its work between the two sandboxes, as it does
-between two people's. Shuttle's own agent loop asks no port: until a vendor turn has asked
-`ownerOf` for a person, that person's turns are taken to be their own, and run in their sandbox.
+Where each person has a sandbox of their own, the same port decides where a session works, for the
+session as a whole: it works in the sponsor's own sandbox when `ownerOf`, asked about the session's
+own harness, names that person, and in the sandbox it was bound to otherwise (an organization,
+nobody, or no sponsor). The session's own harness can be `shuttle`, Shuttle's own loop: the port is
+asked about it too, and only an answer naming the person puts the session in their sandbox, so the
+host above keeps a session on Shuttle's own loop out of people's sandboxes. Shuttle's own port
+names the sponsor for every harness, so there every session works in its sponsor's sandbox.
+
+That decision is made once for each pair of sponsor and session harness, by whichever comes first:
+the session's own turn, which asks before it is placed (on a session's first turn too, once its
+harness is pinned), or anything else that needs the session's sandbox before then. It is kept until
+a different person asks for work or the session's harness changes, and it never changes while one of
+the session's vendor agents still has a turn under way. A turn of an agent the conductor delegated
+to never decides it: it runs where the session is. If that is a person's own sandbox and the port
+gives the delegated turn to anyone else, an organization included, the turn does not run and says
+the agent is not connected for this session's sandbox: a person's sandbox runs only that person's
+turns.
 
 Who paid for each turn is on the session's log. After every `agent.turn.usage`, the session records
 `shuttle.turn.billed` on the same thread, with the same usage (`turn`, `input`, `output`, and

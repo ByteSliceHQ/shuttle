@@ -28,7 +28,6 @@ import {
 function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, string> = {}) {
   const started: AgentRunInput[] = []
   const stopped: string[] = []
-  const commands: string[] = []
   let seq = 0
   let cursor = 0
   let stopAfterRead = false
@@ -63,13 +62,10 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
       return { ok: true }
     },
     collectAgentFiles: async () => ({ files: collected }),
-    exec: async (command) => {
-      commands.push(command)
-      return { stdout: '', stderr: '', exitCode: 0 }
-    },
+    removeAgentHome: async () => ({ ok: true }),
   }
 
-  return { sandbox, started, stopped, commands }
+  return { sandbox, started, stopped }
 }
 
 const SKILLS = resolveSkills('run 1', [
@@ -206,6 +202,7 @@ describe('runVendorTurn', () => {
       {
         runKey: 'run_1_key',
         mode: 'turn',
+        ownHome: true,
         request: {
           harness: 'codex',
           prompt: 'Add a README',
@@ -528,49 +525,71 @@ describe('runVendorTurn', () => {
 })
 
 /**
- * A sandbox shared by several people's sessions, as a container sandbox is: one home directory
- * that sign-in files are placed in, read back from and removed from, by its own commands.
+ * A sandbox shared by several people's sessions, as a container sandbox is: one home directory,
+ * plus a home of its own for each run that asks for one. Sign-in files are placed in, read back
+ * from and removed from whichever home a call names.
  */
 function sharedSandbox(left: Readonly<Record<string, string>> = {}) {
   const run = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'Done.' }]])
   const home = new Map(Object.entries(left))
+  const homes = new Map<string, Map<string, string>>()
+  const removed: string[] = []
+
+  const homeOf = (runKey: string | undefined) => {
+    if (runKey === undefined) {
+      return home
+    }
+
+    const own = homes.get(runKey) ?? new Map<string, string>()
+
+    homes.set(runKey, own)
+    return own
+  }
 
   const sandbox: VendorTurnDeps['sandbox'] = {
     ...run.sandbox,
     startAgentRun: async (input) => {
+      const into = homeOf(input.ownHome === true ? input.runKey : undefined)
+
       for (const [path, content] of Object.entries(input.files ?? {})) {
-        home.set(path, content)
+        into.set(path, content)
       }
 
       return run.sandbox.startAgentRun(input)
     },
-    collectAgentFiles: async (paths) => ({
-      files: Object.fromEntries(
-        paths.flatMap((path) => {
-          const content = home.get(path)
+    collectAgentFiles: async (paths, ownHomeOf) => {
+      const from =
+        ownHomeOf === undefined ? home : (homes.get(ownHomeOf) ?? new Map<string, string>())
 
-          return content === undefined ? [] : [[path, content]]
-        }),
-      ),
-    }),
-    exec: async (command) => {
-      if (command.startsWith('rm -f ')) {
-        for (const path of home.keys()) {
-          if (command.includes(`'${path}'`)) {
-            home.delete(path)
-          }
-        }
+      return {
+        files: Object.fromEntries(
+          paths.flatMap((path) => {
+            const content = from.get(path)
+
+            return content === undefined ? [] : [[path, content]]
+          }),
+        ),
       }
-
-      return run.sandbox.exec(command)
+    },
+    removeAgentHome: async (runKey) => {
+      removed.push(runKey)
+      homes.delete(runKey)
+      return { ok: true }
     },
   }
 
-  return { ...run, sandbox, home: () => Object.fromEntries(home) }
+  return {
+    ...run,
+    sandbox,
+    removed,
+    home: () => Object.fromEntries(home),
+    homeOf: (runKey: string) => Object.fromEntries(homes.get(runKey) ?? []),
+  }
 }
 
 describe('runVendorTurn in a shared sandbox', () => {
   const ALICE = { '.codex/auth.json': 'YWxpY2U=' }
+  const BOB = { '.codex/auth.json': 'Ym9i' }
 
   test("work for someone with no sign-in never runs on the last person's files", async () => {
     // Alice's turn ran here before, and her sign-in is still in the home directory.
@@ -584,7 +603,7 @@ describe('runVendorTurn in a shared sandbox', () => {
     expect(forBob.saved).toEqual([])
   })
 
-  test("a turn places its own sign-in, keeps what it refreshed, and leaves no one's behind", async () => {
+  test('a turn runs in a home of its own and removes it', async () => {
     const run = sharedSandbox({ '.codex/auth.json': 'c3RhbGU=' })
     const saved: CredentialPayload[] = []
 
@@ -601,23 +620,110 @@ describe('runVendorTurn in a shared sandbox', () => {
       args(),
     )
 
-    // The stale file went before hers was placed, and hers is gone once the turn is over.
-    expect(run.commands[0]).toBe(`rm -f "$HOME"/'.codex/auth.json'`)
+    expect(run.started[0]?.ownHome).toBe(true)
     expect(run.started[0]?.files).toEqual(ALICE)
+    // What was already in the sandbox's home is not touched, and never read.
+    expect(run.home()).toEqual({ '.codex/auth.json': 'c3RhbGU=' })
     expect(saved).toEqual([])
-    expect(run.home()).toEqual({})
+    expect(run.removed).toEqual(['run_1_key'])
+    expect(run.homeOf('run_1_key')).toEqual({})
   })
 
-  test("a turn on keys clears what was left and never reads the home's sign-in back", async () => {
+  test("two people's turns at once each keep only their own sign-in", async () => {
+    const run = sharedSandbox()
+    const finished = new Set<string>()
+    const sawAtEnd: Record<string, Record<string, string>> = {}
+    const saved = { alice: new Array<CredentialPayload>(), bob: new Array<CredentialPayload>() }
+    let seq = 0
+
+    const sandbox: VendorTurnDeps['sandbox'] = {
+      ...run.sandbox,
+      readAgentEvents: async (runKey, offset) => {
+        if (!finished.has(runKey) || offset > 0) {
+          return { events: [], offset, done: false }
+        }
+
+        // Each agent refreshed its sign-in where it runs.
+        const refreshed = runKey.endsWith('alice') ? 'YWxpY2Uy' : 'Ym9iMg=='
+        const turnSandbox = run.sandbox
+        const own = await turnSandbox.collectAgentFiles(['.codex/auth.json'], runKey)
+
+        sawAtEnd[runKey] = own.files
+
+        await turnSandbox.startAgentRun({
+          runKey,
+          mode: 'turn',
+          request: { harness: 'codex', prompt: '', cwd: '/' },
+          ownHome: true,
+          files: { '.codex/auth.json': refreshed },
+        })
+
+        seq += 1
+
+        return {
+          events: [{ type: 'turn_done', status: 'completed', text: 'ok', seq, at: seq }],
+          offset: 1,
+          done: true,
+        }
+      },
+      agentRunState: async () => ({ state: 'running' }),
+    }
+
+    const turnFor = (who: 'alice' | 'bob', files: Record<string, string>) =>
+      runVendorTurn(
+        deps(sandbox, {
+          billedTo: who,
+          runId: `run ${who}`,
+          newRunKey: () => who,
+          sleep: async () => {
+            await Bun.sleep(1)
+          },
+          credentials: {
+            get: async () => ({ files }),
+            put: async (_harness, payload) => {
+              saved[who].push(payload)
+            },
+          },
+        }),
+        args(),
+      )
+
+    const alice = turnFor('alice', ALICE)
+
+    await Bun.sleep(5)
+
+    const bob = turnFor('bob', BOB)
+
+    await Bun.sleep(5)
+    finished.add('run_alice_alice')
+    await alice
+
+    // Bob's agent is still working on his own sign-in after Alice's turn is over.
+    expect(run.homeOf('run_bob_bob')).toEqual(BOB)
+
+    finished.add('run_bob_bob')
+    await bob
+
+    expect(sawAtEnd).toEqual({ run_alice_alice: ALICE, run_bob_bob: BOB })
+
+    expect(saved).toEqual({
+      alice: [{ files: { '.codex/auth.json': 'YWxpY2Uy' } }],
+      bob: [{ files: { '.codex/auth.json': 'Ym9iMg==' } }],
+    })
+
+    expect(run.removed.toSorted()).toEqual(['run_alice_alice', 'run_bob_bob'])
+  })
+
+  test('a turn on keys runs in a home of its own and never reads a sign-in back', async () => {
     const run = sharedSandbox(ALICE)
     let collected = 0
 
     const forBob = deps(
       {
         ...run.sandbox,
-        collectAgentFiles: async (paths) => {
+        collectAgentFiles: async (paths, ownHomeOf) => {
           collected += 1
-          return run.sandbox.collectAgentFiles(paths)
+          return run.sandbox.collectAgentFiles(paths, ownHomeOf)
         },
       },
       { billedTo: 'bob', credentials: connected({ env: { OPENAI_API_KEY: 'bobs-key' } }) },
@@ -626,12 +732,50 @@ describe('runVendorTurn in a shared sandbox', () => {
     await runVendorTurn(forBob, args())
 
     expect(run.started).toHaveLength(1)
+    expect(run.started[0]?.ownHome).toBe(true)
     expect(run.started[0]?.files).toBeUndefined()
     expect(collected).toBe(0)
-    expect(run.home()).toEqual({})
+    expect(run.removed).toEqual(['run_1_key'])
   })
 
-  test('an agent that signs in with no files is not stopped for want of a sign-in', async () => {
+  test('the home goes even when the turn fails part way', async () => {
+    const run = sharedSandbox()
+
+    const broken: VendorTurnDeps['sandbox'] = {
+      ...run.sandbox,
+      readAgentEvents: async () => {
+        throw new Error('the sandbox went away')
+      },
+    }
+
+    const turn = runVendorTurn(deps(broken, { credentials: connected({ files: ALICE }) }), args())
+
+    expect(turn).rejects.toThrow('the sandbox went away')
+    await turn.catch(() => {})
+    expect(run.stopped).toEqual(['run_1_key'])
+    expect(run.removed).toEqual(['run_1_key'])
+  })
+
+  test('the home goes when the agent fails to start after its sign-in was placed', async () => {
+    const run = sharedSandbox()
+
+    const broken: VendorTurnDeps['sandbox'] = {
+      ...run.sandbox,
+      startAgentRun: async (input) => {
+        await run.sandbox.startAgentRun(input)
+        throw new Error('could not start the agent')
+      },
+    }
+
+    const turn = runVendorTurn(deps(broken, { credentials: connected({ files: ALICE }) }), args())
+
+    expect(turn).rejects.toThrow('could not start the agent')
+    await turn.catch(() => {})
+    expect(run.removed).toEqual(['run_1_key'])
+    expect(run.homeOf('run_1_key')).toEqual({})
+  })
+
+  test('an agent that signs in with no files runs in the sandbox as it is', async () => {
     const run = sharedSandbox()
 
     await runVendorTurn(
@@ -640,7 +784,8 @@ describe('runVendorTurn in a shared sandbox', () => {
     )
 
     expect(run.started).toHaveLength(1)
-    expect(run.commands).toEqual([])
+    expect(run.started[0]?.ownHome).toBeUndefined()
+    expect(run.removed).toEqual([])
   })
 })
 

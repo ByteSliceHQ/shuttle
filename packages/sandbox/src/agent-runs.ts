@@ -65,6 +65,13 @@ export type AgentRunInput = {
   readonly env?: Readonly<Record<string, string>>
   /** Sign-in files to place in the agent's home directory first, as base64 by relative path. */
   readonly files?: Readonly<Record<string, string>>
+  /**
+   * Gives the run a home directory of its own, for a sandbox whose runs are not all one
+   * person's. Its sign-in files are placed there and the agent runs there, so two runs at once
+   * never see or overwrite each other's. Read the files back with `collectAgentFiles` and remove
+   * the directory with `removeAgentHome`, both by the run's key.
+   */
+  readonly ownHome?: boolean
 } & (
   | { readonly mode: 'turn'; readonly request: BridgeTurnRequest }
   | { readonly mode: 'login'; readonly request: BridgeLoginRequest }
@@ -104,6 +111,50 @@ function bridgeArgv(options: AgentRunOptions, ...args: string[]): string[] {
   return [...(options.runtime ?? DEFAULTS.runtime), options.bridge ?? DEFAULTS.bridge, ...args]
 }
 
+/** Where a run with a home of its own keeps it, under the sandbox's home directory. */
+export const AGENT_HOMES_DIR = '.shuttle/homes'
+
+/**
+ * Variables the vendors read their sign-in and settings from. One that points into the
+ * sandbox's home is moved into the run's own, so the agent keeps its files beside the rest.
+ */
+const HOME_VARIABLES = [
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+] as const
+
+/**
+ * Runs `command` with `$HOME` set to the run's own home, made if it is missing. The tools
+ * installed under the sandbox's `~/.local` stay reachable from it; no sign-in is kept there.
+ */
+function inOwnHome(runKey: string, command: readonly string[]): string[] {
+  if (!RUN_KEY.test(runKey)) {
+    throw new Error('invalid agent run key')
+  }
+
+  const script = [
+    'set -e',
+    'old="$HOME"',
+    `new="$HOME/${AGENT_HOMES_DIR}/$1"`,
+    'shift',
+    'mkdir -p "$new"',
+    'chmod 700 "$new"',
+    '[ -e "$old/.local" ] && [ ! -e "$new/.local" ] && ln -s "$old/.local" "$new/.local"',
+    `for name in ${HOME_VARIABLES.join(' ')}; do`,
+    '  value="${!name:-}"',
+    '  case "$value" in "$old" | "$old"/*) export "$name=$new${value#"$old"}" ;; esac',
+    'done',
+    'export HOME="$new"',
+    'exec "$@"',
+  ].join('\n')
+
+  return ['bash', '-c', script, 'bash', runKey, ...command]
+}
+
 function textStream(text: string): ReadableStream {
   return new Blob([text]).stream()
 }
@@ -133,8 +184,11 @@ export async function startAgentRun(
 ): Promise<{ started: boolean }> {
   const dir = runDir(input.runKey, options)
 
+  const at = (command: string[]) =>
+    input.ownHome === true ? inOwnHome(input.runKey, command) : command
+
   if (input.files && Object.keys(input.files).length > 0) {
-    const seeded = await run(container, bridgeArgv(options, 'seed'), {
+    const seeded = await run(container, at(bridgeArgv(options, 'seed')), {
       stdin: textStream(JSON.stringify(input.files)),
     })
 
@@ -161,7 +215,7 @@ export async function startAgentRun(
 
   const launched = await run(
     container,
-    ['bash', '-c', script, 'bash', dir, ...bridgeArgv(options, input.mode, '--dir', dir)],
+    ['bash', '-c', script, 'bash', dir, ...at(bridgeArgv(options, input.mode, '--dir', dir))],
     {
       env: input.env === undefined ? undefined : { ...input.env },
       stdin: textStream(JSON.stringify(input.request)),
@@ -269,23 +323,50 @@ export async function sendAgentInput(
   }
 }
 
-/** Reads sign-in files back out of the agent's home directory, as base64 by relative path. */
+/**
+ * Reads sign-in files back out of the agent's home directory, as base64 by relative path. With
+ * `ownHomeOf`, out of the home of its own that run was given.
+ */
 export async function collectAgentFiles(
   container: AgentRunContainer,
   paths: readonly string[],
-  options: AgentRunOptions = {},
+  options: AgentRunOptions & { readonly ownHomeOf?: string } = {},
 ): Promise<Record<string, string>> {
   if (paths.length === 0) {
     return {}
   }
 
-  const collected = await run(container, bridgeArgv(options, 'collect', '--paths', paths.join(',')))
+  const collect = bridgeArgv(options, 'collect', '--paths', paths.join(','))
+
+  const collected = await run(
+    container,
+    options.ownHomeOf === undefined ? collect : inOwnHome(options.ownHomeOf, collect),
+  )
 
   if (collected.exitCode !== 0) {
     throw new Error(`could not read agent sign-in files: ${collected.stderr.trim()}`)
   }
 
   return signInFiles.parse(JSON.parse(new TextDecoder().decode(collected.stdout)))
+}
+
+/** Removes the home of its own a run was given, sign-in files and all. */
+export async function removeAgentHome(container: AgentRunContainer, runKey: string): Promise<void> {
+  if (!RUN_KEY.test(runKey)) {
+    throw new Error('invalid agent run key')
+  }
+
+  const removed = await run(container, [
+    'bash',
+    '-c',
+    `rm -rf -- "$HOME/${AGENT_HOMES_DIR}/$1"`,
+    'bash',
+    runKey,
+  ])
+
+  if (removed.exitCode !== 0) {
+    throw new Error(`could not remove the agent's home: ${removed.stderr.trim()}`)
+  }
 }
 
 /**
