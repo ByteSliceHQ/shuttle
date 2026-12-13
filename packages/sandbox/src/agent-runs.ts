@@ -147,10 +147,16 @@ const ALIVE = [
   '  local pid recorded started now',
   '  [ -e "$1" ] || return 1',
   '  pid="$(cat "$1")"',
+  // Not a process of its own: 0 and -1 would name a whole group or every process, 1 is init.
+  '  [ "$pid" -gt 1 ] 2>/dev/null || return 1',
   '  kill -0 "$pid" 2>/dev/null || return 1',
   `  [ ! -e "$2/${BOOT_FILE}" ] || [ "$(cat "$2/${BOOT_FILE}")" = "$(${BOOT_ID})" ] || return 1`,
   `  [ -e "$2/${LAUNCH_START_FILE}" ] || return 0`,
-  `  read -r recorded started < "$2/${LAUNCH_START_FILE}" || return 0`,
+  // Read whole, not with `read`: that fails on a last line with no newline, and the check would
+  // then be skipped.
+  `  recorded="$(cat "$2/${LAUNCH_START_FILE}")" || return 0`,
+  '  started="${recorded#* }"',
+  '  recorded="${recorded%% *}"',
   '  [ "$recorded" = "$pid" ] || return 0',
   '  now="$(start_time "$pid")" || return 0',
   '  [ "$now" = "$started" ]',
@@ -406,6 +412,7 @@ export async function stopAgentRun(
     `if [ -e "$1/${BRIDGE_PID_FILE}" ]; then file="$1/${BRIDGE_PID_FILE}"; else file="$1/${LAUNCH_PID_FILE}"; fi`,
     'alive "$file" "$1" || exit 0',
     'pid="$(cat "$file")"',
+    '[ "$pid" -gt 1 ] 2>/dev/null || exit 0',
     'kill -TERM "$pid" 2>/dev/null || true',
     `[ -e "$1/${GROUP_FILE}" ] && [ "$(cat "$1/${GROUP_FILE}")" = "$pid" ] || exit 0`,
     // The waiting is done in a group of its own, so it outlives this command on a sandbox that

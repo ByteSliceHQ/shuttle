@@ -44,7 +44,9 @@ does. Anything meant to outlive its command is therefore started in a process gr
 before the command moves on (bash's `set -m`; `setsid` alone races that end). Agent runs are
 started that way, and stopping one signals its bridge and, 10 seconds later, kills whatever is
 still in its group, the vendor's command line included. The agents are told to keep a server
-running with `(set -m; nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &)` for the same reason.
+running with `(set -m; nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &)` for the same reason. One
+started with a plain `nohup <command> &` stays in the bridge's group and is killed with it when
+the run is stopped.
 
 ## Archil
 
