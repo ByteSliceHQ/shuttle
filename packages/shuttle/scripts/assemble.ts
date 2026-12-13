@@ -15,6 +15,7 @@ const outputRoot = await assemble({
   parts: [
     { name: 'api', marker: 'index.js' },
     { name: 'core', marker: 'workspace.js' },
+    { name: 'quilt', marker: 'bridge.js' },
     { name: 'react', marker: 'index.js' },
     { name: 'engine', marker: 'index.js' },
     { name: 'sandbox', marker: 'src/workspace.js' },
@@ -25,6 +26,7 @@ const outputRoot = await assemble({
     api: '@swirls/shuttle/api',
     core: '@swirls/shuttle/core',
     react: '@swirls/shuttle/react',
+    quilt: '@swirls/shuttle/quilt',
     engine: '@swirls/shuttle/engine',
     sandbox: '@swirls/shuttle/sandbox',
     git: '@swirls/shuttle/git',

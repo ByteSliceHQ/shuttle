@@ -404,6 +404,19 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     kind: InterjectionKindSchema,
     targetThreadId: Schema.optional(Schema.String),
   }),
+  /**
+   * A vendor agent asked about the page a person has open in the Browser tab. Only ever sent live,
+   * to the browsers following the session: the first one showing the page answers through the
+   * sandbox API, into the agent's run. Nobody is left to answer it later, so it is never kept.
+   */
+  'browser.requested': Schema.Struct({
+    turn: Schema.Finite,
+    /** The agent run the answer goes to. */
+    runKey: Schema.String,
+    requestId: Schema.String,
+    /** The agent's question as JSON, unchecked: whoever answers decodes it. */
+    query: Schema.String,
+  }),
 })
 
 export const shuttleModule = createModuleScope({

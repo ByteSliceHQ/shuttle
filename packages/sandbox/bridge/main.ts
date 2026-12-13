@@ -8,7 +8,7 @@ import { listCodexModels, runCodexLogin, runCodexTurn } from './codex'
 import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor'
 import { collectHomeFiles, decodeHomeFiles, seedHomeFiles } from './home'
 import { parseJson } from './json'
-import { serveMcp, shuttleMcpCommand, takeProposals } from './mcp'
+import { serveMcp, shuttleMcpCommand, takeBrowserQueries, takeProposals } from './mcp'
 import {
   BRIDGE_EVENTS_FILE,
   BRIDGE_INPUT_FILE,
@@ -98,17 +98,23 @@ export interface ProposalReporter {
 }
 
 /**
- * Reports the pull requests the agent proposes with Shuttle's MCP server as events, while the
- * turn runs and once more just before it ends, so none is lost to the timing of the last poll.
+ * Reports what the agent asks of Shuttle's MCP server as events: pull requests it proposes and
+ * questions for the browser. Proposals are reported once more just before the turn ends, so none
+ * is lost to the timing of the last poll. A browser question is waiting on its answer, so it is
+ * reported as soon as it is seen.
  */
 export function withProposals(dir: string, emit: BridgeEmit): ProposalReporter {
   const flush = () => {
     for (const proposal of takeProposals(dir)) {
       emit({ type: 'pr_proposed', ...proposal })
     }
+
+    for (const question of takeBrowserQueries(dir)) {
+      emit({ type: 'browser_query', ...question })
+    }
   }
 
-  const timer = setInterval(flush, 500)
+  const timer = setInterval(flush, 200)
 
   return {
     emit: (event) => {
@@ -128,7 +134,13 @@ async function runTurn(
   emitEvent: BridgeEmit,
   signal: AbortSignal,
 ) {
-  const mcp = request.shuttleTools?.proposePullRequest ? shuttleMcpCommand(dir) : undefined
+  const tools = request.shuttleTools
+
+  const mcp =
+    tools?.proposePullRequest === true || tools?.browser === true
+      ? shuttleMcpCommand(dir)
+      : undefined
+
   const { emit, stop } = withProposals(dir, emitEvent)
 
   try {

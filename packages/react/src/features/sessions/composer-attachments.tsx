@@ -67,7 +67,7 @@ export function useComposerAttachments(runId: string) {
   const add = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) {
-        return
+        return false
       }
 
       const room = MAX_ATTACHMENTS - live.current.length
@@ -125,6 +125,8 @@ export function useComposerAttachments(runId: string) {
       if (accepted.length > 0) {
         setAttachments((current) => [...current, ...accepted])
       }
+
+      return accepted.length === files.length
     },
     [host, runId, patch],
   )

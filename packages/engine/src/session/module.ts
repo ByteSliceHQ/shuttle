@@ -3,6 +3,7 @@ import { defineModule, type DefinitionRef } from '@swirls/looms/core'
 import type { EngineEnv } from '../env'
 import { neverExpire, type ApprovalPolicy } from '../ports/approvals'
 import { createBindSandboxEffect } from './bind-sandbox'
+import { browserQueryMiddleware } from './browser-queries'
 import { createDecideReviewGateEffect } from './decide-review-gate'
 import { codingSession, reviewSession } from './definitions'
 import { createPlaceSkillsEffect } from './place-skills'
@@ -54,7 +55,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       runSetup: createRunSetupEffect(env, storage),
       submitReview: createSubmitReviewEffect(env, storage),
     },
-    middleware: [thinkingMiddleware],
+    middleware: [thinkingMiddleware, browserQueryMiddleware],
   }))
 }
 

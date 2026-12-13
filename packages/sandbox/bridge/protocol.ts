@@ -43,6 +43,8 @@ export interface BridgeTurnRequest {
   readonly shuttleTools?: {
     /** The agent may propose a pull request; Shuttle publishes it once a person approves. */
     readonly proposePullRequest?: boolean
+    /** The agent may ask the page a person has open in Shuttle's Browser tab about itself. */
+    readonly browser?: boolean
   }
 }
 
@@ -59,6 +61,33 @@ export const ANTIGRAVITY_COMPANION_FILES: readonly string[] = [
 
 /** The name of Shuttle's tool, for the agent and for the Looms conductor alike. */
 export const SHUTTLE_PROPOSE_PULL_REQUEST = 'propose_pull_request'
+
+/** The name of Shuttle's tool for asking the page a person has open. */
+export const SHUTTLE_INSPECT_BROWSER = 'inspect_browser'
+
+/**
+ * Where the agent's browser questions and their answers are left, in the run directory. A
+ * question is `<id>.query.json`; the Worker writes the answer, once, as `<id>.answer.json`.
+ */
+export const BRIDGE_BROWSER_DIR = 'browser'
+
+/** The id the MCP server gives a browser question: a UUID. Checked before it names a file. */
+export function isBrowserRequestId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+}
+
+/** The most an answer to a browser question may be, a screenshot included. */
+export const BROWSER_ANSWER_MAX_BYTES = 4 * 1024 * 1024
+
+/** A question the agent put to the page, as the MCP server left it for the bridge. */
+export interface BridgeBrowserQuery {
+  readonly id: string
+  /**
+   * The tool's arguments as the agent gave them, as JSON text: whoever answers checks them. Text,
+   * not an object, so the event stays a plain shape for the Worker's typed RPC.
+   */
+  readonly query: string
+}
 
 /** A pull request the agent proposed with Shuttle's tool. */
 export interface BridgePullProposal {
@@ -123,6 +152,8 @@ export type BridgeEventBody =
     }
   /** The agent proposed a pull request. The Worker opens the publish card when the turn ends. */
   | ({ readonly type: 'pr_proposed' } & BridgePullProposal)
+  /** The agent asked about the page a person has open. The Worker passes it to their browser. */
+  | ({ readonly type: 'browser_query' } & BridgeBrowserQuery)
   | {
       readonly type: 'usage'
       readonly input: number
@@ -278,6 +309,14 @@ function decodeEventBody(object: JsonObject): BridgeEventBody | undefined {
       return proposal === undefined ? undefined : { type, ...proposal }
     }
 
+    case 'browser_query': {
+      const query = stringField(object, 'query')
+
+      return id !== undefined && isBrowserRequestId(id) && query !== undefined
+        ? { type, id, query: query.slice(0, 4000) }
+        : undefined
+    }
+
     case 'usage': {
       const input = numberField(object, 'input')
       const output = numberField(object, 'output')
@@ -364,7 +403,10 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
     shuttleTools:
       tools === undefined
         ? undefined
-        : { proposePullRequest: booleanField(tools, 'proposePullRequest') },
+        : {
+            proposePullRequest: booleanField(tools, 'proposePullRequest'),
+            browser: booleanField(tools, 'browser'),
+          },
   }
 }
 

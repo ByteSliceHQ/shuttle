@@ -10,6 +10,7 @@ import {
   readAgentEvents,
   readAgentLog,
   sendAgentInput,
+  sendBrowserAnswer,
   startAgentRun,
   stopAgentRun,
   type AgentEventsPage,
@@ -518,6 +519,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   async sendAgentInput(runKey: string, text: string): Promise<{ ok: true }> {
     await sendAgentInput(await this.agentContainer(), runKey, text)
     return { ok: true }
+  }
+
+  /** Hands a run the first answer to its agent's browser question. */
+  async sendBrowserAnswer(
+    runKey: string,
+    requestId: string,
+    answer: string,
+  ): Promise<{ delivered: boolean }> {
+    return sendBrowserAnswer(await this.agentContainer(), runKey, requestId, answer)
   }
 
   /**

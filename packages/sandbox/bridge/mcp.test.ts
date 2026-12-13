@@ -21,12 +21,19 @@ import {
   type McpResponse,
   PROPOSAL_RECEIVED,
   PROPOSE_PULL_REQUEST,
+  takeBrowserQueries,
   takeProposals,
+  writeBrowserQuery,
   writeProposal,
 } from './mcp'
-import { BRIDGE_REQUEST_FILE, type BridgeEventBody } from './protocol'
+import {
+  BRIDGE_BROWSER_DIR,
+  BRIDGE_REQUEST_FILE,
+  SHUTTLE_INSPECT_BROWSER,
+  type BridgeEventBody,
+} from './protocol'
 
-function runDir(proposePullRequest: boolean): string {
+function runDir(proposePullRequest: boolean, browser = false): string {
   const dir = mkdtempSync(join(tmpdir(), 'shuttle-mcp-'))
 
   writeFileSync(
@@ -35,12 +42,14 @@ function runDir(proposePullRequest: boolean): string {
       harness: 'codex',
       prompt: 'p',
       cwd: '/w',
-      shuttleTools: proposePullRequest ? { proposePullRequest: true } : undefined,
+      shuttleTools: proposePullRequest || browser ? { proposePullRequest, browser } : undefined,
     }),
   )
 
   return dir
 }
+
+const quick = { timeoutMs: 400, intervalMs: 10 }
 
 /** The `result` of a reply that has one. */
 function resultOf(reply: McpResponse | null): JsonObject {
@@ -60,18 +69,19 @@ function firstText(result: JsonObject): JsonValue | undefined {
   return isJsonObject(first) ? first.text : undefined
 }
 
-const call = (dir: string, args: JsonObject) =>
+const call = async (dir: string, args: JsonObject, name: string = PROPOSE_PULL_REQUEST) =>
   resultOf(
-    handleMcpMessage(dir, {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: PROPOSE_PULL_REQUEST, arguments: args },
-    }),
+    await handleMcpMessage(
+      dir,
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } },
+      quick,
+    ),
   )
 
-function listTools(dir: string): string[] {
-  const { tools } = resultOf(handleMcpMessage(dir, { jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+async function listTools(dir: string): Promise<string[]> {
+  const { tools } = resultOf(
+    await handleMcpMessage(dir, { jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  )
 
   return isJsonArray(tools)
     ? tools.flatMap((tool) => (isJsonObject(tool) && isString(tool.name) ? [tool.name] : []))
@@ -79,9 +89,9 @@ function listTools(dir: string): string[] {
 }
 
 describe("Shuttle's MCP server", () => {
-  test('introduces itself in the protocol version the agent asks for', () => {
+  test('introduces itself in the protocol version the agent asks for', async () => {
     const result = resultOf(
-      handleMcpMessage(runDir(true), {
+      await handleMcpMessage(runDir(true), {
         jsonrpc: '2.0',
         id: 1,
         method: 'initialize',
@@ -93,15 +103,22 @@ describe("Shuttle's MCP server", () => {
     expect(isJsonObject(result.serverInfo) ? result.serverInfo.name : undefined).toBe('shuttle')
   })
 
-  test('offers propose_pull_request only to a turn the Worker allowed it', () => {
-    expect(listTools(runDir(true))).toEqual([PROPOSE_PULL_REQUEST])
-    expect(listTools(runDir(false))).toEqual([])
-    expect(listTools('')).toEqual([])
+  test('offers each tool only to a turn the Worker allowed it', async () => {
+    expect(await listTools(runDir(true))).toEqual([PROPOSE_PULL_REQUEST])
+    expect(await listTools(runDir(false, true))).toEqual([SHUTTLE_INSPECT_BROWSER])
+
+    expect(await listTools(runDir(true, true))).toEqual([
+      PROPOSE_PULL_REQUEST,
+      SHUTTLE_INSPECT_BROWSER,
+    ])
+
+    expect(await listTools(runDir(false))).toEqual([])
+    expect(await listTools('')).toEqual([])
   })
 
-  test('a proposal is left for the bridge, once, and the agent is told what happens next', () => {
+  test('a proposal is left for the bridge, once, and the agent is told what happens next', async () => {
     const dir = runDir(true)
-    const reply = call(dir, { title: 'Add attachments', body: 'Tested.', draft: false })
+    const reply = await call(dir, { title: 'Add attachments', body: 'Tested.', draft: false })
 
     expect(reply.isError).toBeUndefined()
     expect(firstText(reply)).toBe(PROPOSAL_RECEIVED)
@@ -113,19 +130,61 @@ describe("Shuttle's MCP server", () => {
     expect(takeProposals(dir)).toEqual([])
   })
 
-  test('refuses a proposal without a title, or from a turn that may not propose', () => {
-    expect(call(runDir(true), { body: 'no title' }).isError).toBe(true)
-    expect(call(runDir(false), { title: 'x', body: '' }).isError).toBe(true)
+  test('refuses a proposal without a title, or from a turn that may not propose', async () => {
+    expect((await call(runDir(true), { body: 'no title' })).isError).toBe(true)
+    expect((await call(runDir(false), { title: 'x', body: '' })).isError).toBe(true)
   })
 
-  test('answers notifications with nothing and unknown methods with an error', () => {
-    const dir = runDir(true)
+  test('a browser question waits for the first answer the Worker leaves', async () => {
+    const dir = runDir(false, true)
+    const pending = call(dir, { what: 'console', level: 'error' }, SHUTTLE_INSPECT_BROWSER)
 
-    expect(handleMcpMessage(dir, { jsonrpc: '2.0', method: 'notifications/initialized' })).toBe(
-      null,
+    await new Promise((done) => setTimeout(done, 30))
+    const [question] = takeBrowserQueries(dir)
+
+    expect(JSON.parse(question?.query ?? '')).toEqual({ what: 'console', level: 'error' })
+    expect(takeBrowserQueries(dir)).toEqual([])
+
+    writeFileSync(
+      join(dir, BRIDGE_BROWSER_DIR, `${question?.id ?? ''}.answer.json`),
+      JSON.stringify({ text: 'console: 1 error', image: btoa('png') }),
     )
 
-    expect(handleMcpMessage(dir, { jsonrpc: '2.0', id: 9, method: 'resources/list' })).toEqual({
+    const reply = await pending
+    const content = isJsonArray(reply.content) ? reply.content : []
+
+    expect(reply.isError).toBeUndefined()
+    expect(firstText(reply)).toContain('console: 1 error Saved at ')
+    expect(content[1]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+
+    expect(readFileSync(join(dir, BRIDGE_BROWSER_DIR, `${question?.id ?? ''}.png`), 'utf8')).toBe(
+      'png',
+    )
+  })
+
+  test('a browser question nobody answers says how to get one', async () => {
+    const reply = await call(runDir(false, true), { what: 'summary' }, SHUTTLE_INSPECT_BROWSER)
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('open the Browser tab')
+
+    const refused = await call(runDir(true), { what: 'summary' }, SHUTTLE_INSPECT_BROWSER)
+    expect(refused.isError).toBe(true)
+
+    const vague = await call(runDir(false, true), {}, SHUTTLE_INSPECT_BROWSER)
+    expect(firstText(vague)).toContain('Say what to inspect')
+  })
+
+  test('answers notifications with nothing and unknown methods with an error', async () => {
+    const dir = runDir(true)
+
+    expect(
+      await handleMcpMessage(dir, { jsonrpc: '2.0', method: 'notifications/initialized' }),
+    ).toBe(null)
+
+    expect(
+      await handleMcpMessage(dir, { jsonrpc: '2.0', id: 9, method: 'resources/list' }),
+    ).toEqual({
       jsonrpc: '2.0',
       id: 9,
       error: { code: -32601, message: 'Method not found: resources/list' },
@@ -196,6 +255,19 @@ describe('proposals during a turn', () => {
 
     expect(events.map((event) => event.type)).toEqual(['pr_proposed', 'turn_done'])
     expect(events[0]).toMatchObject({ type: 'pr_proposed', id: 'p1', title: 'Late' })
+  })
+
+  test('browser questions are reported as soon as they are seen', async () => {
+    const dir = runDir(false, true)
+    const events: BridgeEventBody[] = []
+    const { stop } = withProposals(dir, (event) => events.push(event))
+    const id = crypto.randomUUID()
+
+    writeBrowserQuery(dir, { id, query: '{"what":"summary"}' })
+    await new Promise((done) => setTimeout(done, 450))
+    stop()
+
+    expect(events).toEqual([{ type: 'browser_query', id, query: '{"what":"summary"}' }])
   })
 })
 

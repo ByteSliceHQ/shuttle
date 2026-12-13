@@ -99,6 +99,11 @@ export interface SessionSandboxStub {
   readAgentLog(runKey: string): Promise<{ log: string }>
   stopAgentRun(runKey: string): Promise<{ ok: true }>
   sendAgentInput(runKey: string, text: string): Promise<{ ok: true }>
+  sendBrowserAnswer(
+    runKey: string,
+    requestId: string,
+    answer: string,
+  ): Promise<{ delivered: boolean }>
   collectAgentFiles(
     paths: readonly string[],
     ownHomeOf?: string,

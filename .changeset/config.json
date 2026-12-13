@@ -10,6 +10,7 @@
   "ignore": [
     "@shuttle/api",
     "@shuttle/core",
+    "@shuttle/quilt",
     "@shuttle/react",
     "@shuttle/runner-protocol",
     "@shuttle/desktop",

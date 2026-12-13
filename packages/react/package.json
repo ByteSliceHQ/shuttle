@@ -25,6 +25,7 @@
     "@pierre/words": "0.2.2",
     "@shuttle/api": "workspace:*",
     "@shuttle/core": "workspace:*",
+    "@shuttle/quilt": "workspace:*",
     "@swirls/looms": "0.35.3",
     "@tanstack/react-virtual": "^3.14.26",
     "@xterm/addon-fit": "^0.11.0",

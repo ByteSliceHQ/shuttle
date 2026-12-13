@@ -130,7 +130,10 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
     label: 'Browser',
     icon: <Globe />,
     needs: ['previews'],
-    launcher: { keywords: 'preview web page', starter: true },
+    launcher: {
+      keywords: 'quilt preview web page inspect comment draw screenshot console network',
+      starter: true,
+    },
     render: ({ tab, runId, retarget }) => (
       <BrowserViewer runId={runId} target={tab.target} onRetarget={retarget} />
     ),

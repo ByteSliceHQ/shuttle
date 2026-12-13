@@ -30,7 +30,9 @@ function argValue(argv: readonly string[], flag: string): string | undefined {
 
 function isPackageSourcePath(path: string): boolean {
   // The packages that are put together into `@swirls/shuttle`, and the one that does it.
-  if (!/^packages\/(api|core|react|shuttle|engine|sandbox|git|runner-protocol)\//.test(path)) {
+  if (
+    !/^packages\/(api|core|quilt|react|shuttle|engine|sandbox|git|runner-protocol)\//.test(path)
+  ) {
     return false
   }
 

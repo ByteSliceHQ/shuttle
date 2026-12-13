@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { EmptyState } from '../../components/ui/panel'
-import { useApi, useShuttleHost } from '../../shuttle'
+import { capabilitiesQuery, useApi, useShuttleHost } from '../../shuttle'
+import { useSteadySession } from '../sessions/session'
 import { tabTitleForKind } from '../sessions/session-tabs'
-import { resolveBrowserTarget } from './sandbox'
+import { QuiltFrame } from './quilt-frame'
+import { loopbackPreviewPort, resolveBrowserTarget } from './sandbox'
 
 export function BrowserViewer({
   runId,
@@ -26,7 +28,9 @@ export function BrowserViewer({
     api.sandbox.preview.queryOptions({ input: { id: runId }, staleTime: Infinity }),
   )
 
-  const iframeRef = useRef<HTMLIFrameElement>(null)
+  const { draftRef, readOnly, panes } = useSteadySession()
+  const { data: capabilities } = useQuery(capabilitiesQuery(host))
+  const [reload, setReload] = useState(0)
   const [draft, setDraft] = useState(target)
   const [syncedTarget, setSyncedTarget] = useState(target)
   const [history, setHistory] = useState<string[]>(() => (target !== '' ? [target] : []))
@@ -43,6 +47,15 @@ export function BrowserViewer({
     () => resolveBrowserTarget(target, preview?.label, preview?.host, host),
     [target, preview, host],
   )
+
+  function append(note: string, image?: File) {
+    if (draftRef?.current?.(note, { image }) !== true) {
+      return false
+    }
+
+    panes.setArtifactsOverlay(false)
+    return true
+  }
 
   function navigate(next: string) {
     const resolved = next.trim()
@@ -101,11 +114,8 @@ export function BrowserViewer({
           variant="ghost"
           size="icon-sm"
           onClick={() => {
-            const frame = iframeRef.current
-
-            if (frame !== null && src !== '') {
-              frame.src = src
-            }
+            setBlocked(false)
+            setReload((current) => current + 1)
           }}
           aria-label="Reload"
         >
@@ -155,14 +165,13 @@ export function BrowserViewer({
           This site refuses to load in an iframe. Open it externally instead.
         </EmptyState>
       ) : (
-        <iframe
-          ref={iframeRef}
-          title="Browser preview"
+        <QuiltFrame
+          key={JSON.stringify([runId, src, reload])}
+          runId={runId}
           src={src}
-          className="bg-background min-h-0 flex-1 border-0"
-          // Scripts + same-origin are required for local Vite HMR previews.
-          // eslint-disable-next-line react/iframe-missing-sandbox -- intentional for sandbox previews
-          sandbox="allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-downloads"
+          port={loopbackPreviewPort(target)}
+          canUpload={capabilities?.modules.includes('assets') ?? true}
+          append={readOnly ? undefined : append}
           onError={() => setBlocked(true)}
         />
       )}

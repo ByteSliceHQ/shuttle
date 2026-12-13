@@ -20,6 +20,7 @@ import {
   readAgentEvents,
   readAgentLog,
   removeAgentHome,
+  sendBrowserAnswer,
   startAgentRun,
   stopAgentRun,
   sweepAgentHomes,
@@ -145,6 +146,44 @@ async function follow(
 
   throw new Error(`run ${runKey} did not finish; got ${JSON.stringify(events)}`)
 }
+
+describe('browser answers', () => {
+  test('keep the first answer and refuse runs that are gone', async () => {
+    const { container, options } = localContainer('turn')
+    const id = crypto.randomUUID()
+
+    expect(await sendBrowserAnswer(container, 'gone', id, '{}', options)).toEqual({
+      delivered: false,
+    })
+
+    mkdirSync(join(options.root ?? '', 'live'))
+
+    expect(await sendBrowserAnswer(container, 'live', id, '{"text":"first"}', options)).toEqual({
+      delivered: true,
+    })
+
+    expect(await sendBrowserAnswer(container, 'live', id, '{"text":"second"}', options)).toEqual({
+      delivered: false,
+    })
+
+    const folder = join(options.root ?? '', 'live', 'browser')
+
+    expect(readFileSync(join(folder, `${id}.answer.json`), 'utf8')).toBe('{"text":"first"}')
+    expect(readdirSync(folder)).toEqual([`${id}.answer.json`])
+
+    const refusal = async (runKey: string, requestId: string) => {
+      try {
+        await sendBrowserAnswer(container, runKey, requestId, '{}', options)
+        return 'sent'
+      } catch (error) {
+        return error instanceof Error ? error.message : 'not an error'
+      }
+    }
+
+    expect(await refusal('live', '../x')).toBe('invalid browser request id')
+    expect(await refusal('../live', id)).toBe('invalid agent run key')
+  })
+})
 
 describe('agent runs', () => {
   test('runs a detached turn and reads its events by offset', async () => {
