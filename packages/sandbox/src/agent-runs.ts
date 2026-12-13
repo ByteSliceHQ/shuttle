@@ -1,11 +1,14 @@
 import { z } from 'zod'
 
 import {
+  BRIDGE_BROWSER_DIR,
   BRIDGE_EVENTS_FILE,
   BRIDGE_INPUT_FILE,
   BRIDGE_LOG_FILE,
   BRIDGE_PID_FILE,
   BRIDGE_REQUEST_FILE,
+  BROWSER_ANSWER_MAX_BYTES,
+  isBrowserRequestId,
   isTerminalBridgeEvent,
   parseBridgeEvents,
   type BridgeEvent,
@@ -444,6 +447,57 @@ export async function sendAgentInput(
   if (sent.exitCode !== 0) {
     throw new Error(`could not pass the reply to the agent: ${sent.stderr.trim()}`)
   }
+}
+
+/**
+ * Hands a run the answer to the agent's browser question. Only the first answer is kept: several
+ * browsers may have the page open, and a later one never replaces what the agent was told. Says
+ * whether this was the answer kept; false also when the run has gone, as the question has then.
+ */
+export async function sendBrowserAnswer(
+  container: AgentRunContainer,
+  runKey: string,
+  requestId: string,
+  answer: string,
+  options: AgentRunOptions = {},
+): Promise<{ delivered: boolean }> {
+  if (!isBrowserRequestId(requestId)) {
+    throw new Error('invalid browser request id')
+  }
+
+  if (new TextEncoder().encode(answer).byteLength > BROWSER_ANSWER_MAX_BYTES) {
+    throw new Error('the browser answer is too large')
+  }
+
+  // A hard link fails when the answer is there already, which makes the first one win.
+  const script = [
+    '[ -d "$1" ] || exit 3',
+    `folder="$1/${BRIDGE_BROWSER_DIR}"`,
+    'mkdir -p "$folder"',
+    'tmp="$folder/$2.answer.$$.tmp"',
+    'cat > "$tmp"',
+    'if ln "$tmp" "$folder/$2.answer.json" 2>/dev/null; then rm -f "$tmp"; exit 0; fi',
+    'rm -f "$tmp"',
+    'exit 4',
+  ].join('\n')
+
+  const sent = await run(
+    container,
+    ['bash', '-c', script, 'bash', runDir(runKey, options), requestId],
+    {
+      stdin: textStream(answer),
+    },
+  )
+
+  if (sent.exitCode === 3 || sent.exitCode === 4) {
+    return { delivered: false }
+  }
+
+  if (sent.exitCode !== 0) {
+    throw new Error(`could not pass the browser answer to the agent: ${sent.stderr.trim()}`)
+  }
+
+  return { delivered: true }
 }
 
 /**

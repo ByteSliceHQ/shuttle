@@ -56,6 +56,23 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
 
     bindStepObserver(ctx.signal, {
       onStep: async (step) => {
+        // A question for the browser is live only: an answer can only come while the agent waits.
+        if (step.type === 'browser_query') {
+          await ctx.emit({
+            type: 'shuttle.browser.requested',
+            payload: {
+              turn,
+              runKey: step.runKey,
+              requestId: step.requestId,
+              query: step.query,
+            },
+            threadId: ctx.threadId,
+            ephemeral: true,
+          })
+
+          return
+        }
+
         const event = vendorStepEvent(step, turn, ctx.threadId)
 
         steps.push(event)
@@ -128,7 +145,11 @@ function insertBeforeMessage<T extends { readonly type: string }>(
   return [...events.slice(0, messageIndex), ...extra, ...events.slice(messageIndex)]
 }
 
-export function vendorStepEvent(step: VendorStep, turn: number, threadId: string): EventInput {
+export function vendorStepEvent(
+  step: Exclude<VendorStep, { type: 'browser_query' }>,
+  turn: number,
+  threadId: string,
+): EventInput {
   switch (step.type) {
     case 'started': {
       const started: JsonObjectBuilder = { turn, harness: step.harness, label: step.label }

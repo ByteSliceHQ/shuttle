@@ -20,12 +20,15 @@ import type { CredentialPayload } from '../credentials/store'
 import { bindStepObserver, bindThinkingObserver } from '../llm'
 import { memoryStorage } from '../testing/memory-storage'
 import {
+  BROWSER_INSTRUCTIONS,
   describeProposalOutcome,
   PULL_REQUEST_INSTRUCTIONS,
   runVendorTurn,
   SANDBOX_INSTRUCTIONS,
   type VendorTurnDeps,
 } from './turn'
+
+const QUESTION_ID = '1f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
 
 /** A sandbox whose agent run plays back `pages` of events, one page per read. */
 function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, string> = {}) {
@@ -197,6 +200,7 @@ describe('runVendorTurn', () => {
           title: 'tailwind docs',
           status: 'failed',
         },
+        { type: 'browser_query', id: QUESTION_ID, query: '{"what":"summary"}' },
         { type: 'text_delta', delta: 'Added the README.' },
         { type: 'message', text: 'Added the README.' },
         { type: 'usage', input: 100, output: 20 },
@@ -248,7 +252,8 @@ describe('runVendorTurn', () => {
           harness: 'codex',
           prompt: 'Add a README',
           cwd: '/workspace/.wt/run 1/demo',
-          instructions: SANDBOX_INSTRUCTIONS,
+          instructions: [SANDBOX_INSTRUCTIONS, BROWSER_INSTRUCTIONS].join('\n'),
+          shuttleTools: { proposePullRequest: false, browser: true },
         },
         files: { '.codex/auth.json': 'b2xk' },
       },
@@ -264,6 +269,7 @@ describe('runVendorTurn', () => {
       '{"type":"tool_finished","toolCallId":"t1","result":"a.ts"}',
       '{"type":"tool_started","toolCall":{"id":"t2","name":"web_search","arguments":{"query":"tailwind docs"}}}',
       '{"type":"tool_finished","toolCallId":"t2","result":"","error":"failed"}',
+      `{"type":"browser_query","runKey":"run_1_key","requestId":"${QUESTION_ID}","query":"{\\"what\\":\\"summary\\"}"}`,
       'text:Added the README.',
     ])
   })
@@ -1061,7 +1067,7 @@ describe('pull requests from a vendor agent', () => {
 
     const request = started[0]?.mode === 'turn' ? started[0].request : undefined
 
-    expect(request?.shuttleTools).toEqual({ proposePullRequest: true })
+    expect(request?.shuttleTools).toEqual({ proposePullRequest: true, browser: true })
     expect(request?.instructions).toContain(PULL_REQUEST_INSTRUCTIONS)
   })
 
@@ -1111,8 +1117,21 @@ describe('pull requests from a vendor agent', () => {
 
     const request = started[0]?.mode === 'turn' ? started[0].request : undefined
 
-    expect(request?.shuttleTools).toBeUndefined()
+    expect(request?.shuttleTools).toEqual({ proposePullRequest: false, browser: true })
     expect(request?.instructions).not.toContain('propose_pull_request')
+  })
+
+  test('a host without a Browser tab gives the agent no browser tool to call', async () => {
+    const { sandbox, started } = fakeSandbox([
+      [{ type: 'turn_done', status: 'completed', text: 'ok' }],
+    ])
+
+    await runVendorTurn({ ...deps(sandbox), browser: false }, args())
+
+    const request = started[0]?.mode === 'turn' ? started[0].request : undefined
+
+    expect(request?.shuttleTools).toBeUndefined()
+    expect(request?.instructions).not.toContain('inspect_browser')
   })
 
   test("a proposal becomes the conductor's own propose_pull_request call", async () => {

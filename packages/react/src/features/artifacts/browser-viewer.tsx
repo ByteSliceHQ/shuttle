@@ -167,6 +167,7 @@ export function BrowserViewer({
       ) : (
         <QuiltFrame
           key={JSON.stringify([runId, src, reload])}
+          runId={runId}
           src={src}
           port={loopbackPreviewPort(target)}
           canUpload={capabilities?.modules.includes('assets') ?? true}

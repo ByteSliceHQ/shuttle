@@ -1,95 +1,57 @@
 import { toCanvas } from 'html-to-image'
 
+import { describe, selectorOf } from './describe'
 import { diagnostics } from './diagnostics'
 import type { Mark, QuiltEvent } from './index'
-import { connect, markLimit, redact, type Mode } from './shared'
-
-const privateContent = 'input, textarea, [contenteditable], [data-quilt-private]'
-
-function selectorOf(element: Element) {
-  if (element.closest('[data-quilt-private]') !== null) {
-    return '[data-quilt-private]'
-  }
-
-  const parts: string[] = []
-  let node: Element | null = element
-
-  while (node !== null && parts.length < 6) {
-    if (node.id !== '') {
-      parts.unshift('#' + CSS.escape(redact(node.id)))
-      break
-    }
-
-    const testId = node.getAttribute('data-testid')
-
-    if (testId !== null && testId !== '') {
-      parts.unshift('[data-testid="' + CSS.escape(redact(testId)) + '"]')
-      break
-    }
-
-    const parent: Element | null = node.parentElement
-    const tag = node.localName
-    const siblings = Array.from(parent?.children ?? []).filter((child) => child.localName === tag)
-
-    parts.unshift(
-      siblings.length > 1 ? tag + ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')' : tag,
-    )
-
-    node = parent
-  }
-
-  return parts.join(' > ').slice(0, 400)
-}
+import { connect, elementLimit, markLimit, type Ask, type Mode } from './shared'
 
 type Point = [number, number]
+
+/** `[x, y, width, height]`. */
+type Box = [number, number, number, number]
+
 interface Pin {
   element: Element
   mark: Mark
+  client: Point
+  /** Relative to the element, so a mark follows it when the page scrolls or reflows. */
   points: Point[]
 }
 
+const maxImageBytes = 12 * 1024 * 1024
+/** The tallest area one capture renders, in CSS pixels. */
+const maxCaptureHeight = 4000
+
 function pinAt(element: Element, event: PointerEvent, tool: Mark['tool']): Pin {
   const rect = element.getBoundingClientRect()
-  const style = getComputedStyle(element)
-
-  const text =
-    element.closest(privateContent) !== null || element.querySelector(privateContent) !== null
-      ? ''
-      : (element.getAttribute('aria-label') ??
-        element.getAttribute('alt') ??
-        (element instanceof HTMLElement ? element.innerText : element.textContent))
 
   return {
     element,
     mark: {
       tool,
-      path: redact(location.pathname),
-      selector: selectorOf(element),
-      text: redact(text.slice(0, 300)),
-      role: redact(element.getAttribute('role') ?? element.localName),
-      x: Math.round(event.clientX),
-      y: Math.round(event.clientY),
-      bounds: [
-        Math.round(rect.x),
-        Math.round(rect.y),
-        Math.round(rect.width),
-        Math.round(rect.height),
-      ],
-      style: redact(
-        [
-          style.display,
-          style.fontSize,
-          style.fontWeight,
-          style.fontFamily,
-          style.color,
-          'background ' + style.backgroundColor,
-          'padding ' + style.padding,
-          'radius ' + style.borderRadius,
-        ].join(' · '),
-      ),
+      path: location.pathname,
+      element: describe(element),
+      point: [Math.round(event.clientX + scrollX), Math.round(event.clientY + scrollY)],
     },
     points: [[event.clientX - rect.x, event.clientY - rect.y]],
+    client: [Math.round(event.clientX), Math.round(event.clientY)],
   }
+}
+
+/** The drawn stroke's bounds in page pixels. */
+function extentOf(pin: Pin): Box {
+  const rect = pin.element.getBoundingClientRect()
+  const xs = pin.points.map(([x]) => x + rect.x + scrollX)
+  const ys = pin.points.map(([, y]) => y + rect.y + scrollY)
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+
+  return [
+    Math.round(left),
+    Math.round(top),
+    Math.round(Math.max(...xs) - left),
+    Math.round(Math.max(...ys) - top),
+  ]
 }
 
 function outline(ctx: CanvasRenderingContext2D, rect: DOMRect) {
@@ -100,7 +62,10 @@ function outline(ctx: CanvasRenderingContext2D, rect: DOMRect) {
   ctx.strokeRect(rect.x, rect.y, rect.width, rect.height)
 }
 
-function paint(ctx: CanvasRenderingContext2D, pins: Pin[]) {
+/** Draws the marks in viewport coordinates. Badges stay inside `area`, also in viewport terms. */
+function paint(ctx: CanvasRenderingContext2D, pins: Pin[], area: Box) {
+  const [areaX, areaY, areaWidth, areaHeight] = area
+
   pins.forEach(({ element, mark, points }, i) => {
     const rect = element.getBoundingClientRect()
     const first = points[0]
@@ -125,15 +90,21 @@ function paint(ctx: CanvasRenderingContext2D, pins: Pin[]) {
     }
 
     // Keep badges out of the label on small targets. Large containers keep the click point.
-    const corner = mark.tool !== 'draw' && rect.height < 100 && rect.width < innerWidth * 0.8
+    const corner = mark.tool !== 'draw' && rect.height < 100 && rect.width < areaWidth * 0.8
     const left = corner ? rect.right : rect.x + first[0]
     const top = corner ? rect.top : rect.y + first[1]
-    const x = Math.min(innerWidth - 12, Math.max(12, left))
-    const y = Math.min(innerHeight - 12, Math.max(12, top))
 
-    if (top < -12 || top > innerHeight + 12 || left < -12 || left > innerWidth + 12) {
+    if (
+      top < areaY - 12 ||
+      top > areaY + areaHeight + 12 ||
+      left < areaX - 12 ||
+      left > areaX + areaWidth + 12
+    ) {
       return
     }
+
+    const x = Math.min(areaX + areaWidth - 12, Math.max(areaX + 12, left))
+    const y = Math.min(areaY + areaHeight - 12, Math.max(areaY + 12, top))
 
     ctx.fillStyle = mark.tool === 'draw' ? '#e11d48' : '#6941dc'
     ctx.strokeStyle = 'white'
@@ -149,13 +120,50 @@ function paint(ctx: CanvasRenderingContext2D, pins: Pin[]) {
   })
 }
 
-async function capture(pins: Pin[], overlay: HTMLCanvasElement) {
+/** The page area to capture: the viewport, or one element's box with a margin. */
+function regionFor(selector: string | undefined): { box: Box } | { error: string } {
+  if (selector === undefined) {
+    return { box: [Math.round(scrollX), Math.round(scrollY), innerWidth, innerHeight] }
+  }
+
+  let element: Element | null
+
+  try {
+    element = document.querySelector(selector)
+  } catch {
+    return { error: 'Not a valid CSS selector: ' + selector.slice(0, 200) }
+  }
+
+  if (element === null) {
+    return { error: 'No element matches ' + selector.slice(0, 200) }
+  }
+
+  const rect = element.getBoundingClientRect()
+
+  if (rect.width === 0 || rect.height === 0) {
+    return { error: 'The element is not rendered: it has no size' }
+  }
+
+  const page = document.documentElement
+  const x = Math.max(0, Math.floor(rect.x + scrollX - 16))
+  const y = Math.max(0, Math.floor(rect.y + scrollY - 16))
+  const width = Math.min(Math.ceil(rect.width + 32), Math.max(page.scrollWidth, innerWidth) - x)
+  const height = Math.min(Math.ceil(rect.height + 32), maxCaptureHeight)
+
+  return { box: [x, y, Math.max(1, width), Math.max(1, height)] }
+}
+
+async function capture(pins: Pin[], overlay: HTMLCanvasElement, region: Box, maxScale: number) {
+  const [x, y, width, height] = region
+  const scale = Math.max(0.1, Math.min(maxScale, 3000 / Math.max(width, height)))
+
+  // The page is laid out from its top in the clone, so page coordinates place the region.
   const canvas = await toCanvas(document.documentElement, {
-    width: innerWidth,
-    height: innerHeight,
-    pixelRatio: Math.min(devicePixelRatio, 2, 3000 / Math.max(innerWidth, innerHeight)),
+    width,
+    height,
+    pixelRatio: scale,
     style: {
-      transform: `translate(${-scrollX}px, ${-scrollY}px)`,
+      transform: `translate(${-x}px, ${-y}px)`,
       transformOrigin: 'top left',
       overflow: 'visible',
     },
@@ -166,6 +174,9 @@ async function capture(pins: Pin[], overlay: HTMLCanvasElement) {
         node.matches('script, head, iframe, [data-quilt-private], input[type=password]')
       ),
     skipFonts: true,
+    // An image that does not load would otherwise fail the whole screenshot: it shows empty.
+    imagePlaceholder:
+      'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
   })
 
   const ctx = canvas.getContext('2d')
@@ -186,13 +197,79 @@ async function capture(pins: Pin[], overlay: HTMLCanvasElement) {
   ctx.fillStyle = 'white'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.globalCompositeOperation = 'source-over'
-  ctx.scale(canvas.width / innerWidth, canvas.height / innerHeight)
-  paint(ctx, pins)
-  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
+  ctx.scale(canvas.width / width, canvas.height / height)
+  // Marks are measured in the viewport. Move them to where the region starts.
+  ctx.translate(scrollX - x, scrollY - y)
+  paint(ctx, pins, [x - scrollX, y - scrollY, width, height])
+
+  const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve))
+
+  return { image, scale: Math.round((canvas.width / width) * 100) / 100 }
 }
 
-function isCapture(value: unknown): value is number {
+/** A message from the host, before its fields are checked one by one. */
+interface Message {
+  readonly id?: Field
+  readonly ask?: Field
+  readonly selector?: Field
+  readonly limit?: Field
+  readonly scale?: Field
+}
+
+/** What a field may hold once posted. Anything nested is never read, so it stays opaque. */
+interface Nested {
+  readonly nested?: never
+}
+
+type Field = string | number | boolean | Nested | null | undefined
+
+function isMessage(value: unknown): value is Message {
+  return typeof value === 'object' && value !== null
+}
+
+function isId(value: Field): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function isText(value: Field): value is string {
+  return typeof value === 'string' && value !== '' && value.length <= 400
+}
+
+function isScale(value: Field): value is number {
+  return typeof value === 'number' && value > 0 && value <= 3
+}
+
+/** A question from the host, checked by hand: the bridge carries no schema library. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: this is the decoder for the host's messages; every field is checked before it is used.
+function readAsk(value: unknown): (Ask & { id: number }) | undefined {
+  if (!isMessage(value) || !isId(value.id)) {
+    return undefined
+  }
+
+  const { id } = value
+
+  switch (isText(value.ask) ? value.ask : '') {
+    case 'report':
+      return { id, ask: 'report' }
+    case 'elements':
+      return isText(value.selector)
+        ? {
+            id,
+            ask: 'elements',
+            selector: value.selector,
+            limit: isId(value.limit) ? Math.min(value.limit, elementLimit) : 3,
+          }
+        : undefined
+    case 'capture':
+      return {
+        id,
+        ask: 'capture',
+        selector: isText(value.selector) ? value.selector : undefined,
+        scale: isScale(value.scale) ? value.scale : undefined,
+      }
+    default:
+      return undefined
+  }
 }
 
 function install(origins: string[]) {
@@ -275,7 +352,7 @@ function install(origins: string[]) {
         ctx.fillText(label, left + 8, top + 16)
       }
 
-      paint(ctx, stroke ? [...pins, stroke] : pins)
+      paint(ctx, stroke ? [...pins, stroke] : pins, [0, 0, innerWidth, innerHeight])
     })
   }
 
@@ -293,9 +370,10 @@ function install(origins: string[]) {
   }
 
   function finish(pin: Pin) {
-    pins.push(pin)
+    const mark = pin.mark.tool === 'draw' ? { ...pin.mark, extent: extentOf(pin) } : pin.mark
+    pins.push({ ...pin, mark })
     resize.observe(pin.element)
-    send({ kind: 'mark', mark: pin.mark })
+    send({ kind: 'mark', mark, client: pin.client })
     tool(mode === 'draw' && pins.length < markLimit ? 'draw' : 'browse')
   }
 
@@ -305,6 +383,72 @@ function install(origins: string[]) {
     resize.disconnect()
     pins.length = 0
     tool('browse')
+  }
+
+  /** Answers, or says why not: the reason reaches the agent, which can often work around it. */
+  async function answerOrFail(question: Ask & { id: number }) {
+    try {
+      await answer(question)
+    } catch (error) {
+      const reason =
+        error instanceof Error && error.message !== '' ? error.message : 'unknown error'
+
+      send({ kind: 'failure', id: question.id, reason: reason.slice(0, 300) })
+    }
+  }
+
+  async function answer(question: Ask & { id: number }) {
+    const { id } = question
+
+    switch (question.ask) {
+      case 'report':
+        send({ kind: 'report', id, report: activity.report() })
+        return
+
+      case 'elements': {
+        let found: NodeListOf<Element>
+
+        try {
+          found = document.querySelectorAll(question.selector)
+        } catch {
+          send({ kind: 'failure', id, reason: 'Not a valid CSS selector' })
+          return
+        }
+
+        send({
+          kind: 'elements',
+          id,
+          total: found.length,
+          elements: Array.from(found).slice(0, question.limit).map(describe),
+        })
+
+        return
+      }
+
+      case 'capture': {
+        const target = regionFor(question.selector)
+
+        if ('error' in target) {
+          send({ kind: 'failure', id, reason: target.error })
+          return
+        }
+
+        const region = target.box
+        const maxScale = question.scale ?? Math.min(devicePixelRatio, 2)
+
+        const { image, scale } = await activity.quietly(() =>
+          capture([...pins], overlay, region, maxScale),
+        )
+
+        if (image === null || image.size === 0 || image.size > maxImageBytes) {
+          send({ kind: 'failure', id, reason: 'The screenshot could not be made' })
+        } else {
+          send({ kind: 'image', id, image, region, scale })
+        }
+
+        return
+      }
+    }
   }
 
   window.addEventListener('message', (event: MessageEvent<unknown>) => {
@@ -349,26 +493,14 @@ function install(origins: string[]) {
           resetPins()
           activity.clear()
           break
-        case 'report':
-          send({ kind: 'report', report: activity.report() })
-          break
-        default:
-          // Captures carry a sequence number so a late PNG cannot replace a newer one.
-          if (!isCapture(command)) {
-            return
+
+        default: {
+          const question = readAsk(command)
+
+          if (question !== undefined) {
+            void answerOrFail(question)
           }
-
-          void capture([...pins], overlay)
-            .then((image) => {
-              if (image === null || image.size === 0 || image.size > 12 * 1024 * 1024) {
-                send({ kind: 'failure', id: command })
-              } else {
-                send({ kind: 'image', id: command, image })
-              }
-            })
-            .catch(() => send({ kind: 'failure', id: command }))
-
-          break
+        }
       }
     })
 

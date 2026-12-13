@@ -68,6 +68,13 @@ export type VendorStep =
       readonly result: string
       readonly error?: string
     }
+  /** The agent asked about the browser preview. Passed on live, never kept in the history. */
+  | {
+      readonly type: 'browser_query'
+      readonly runKey: string
+      readonly requestId: string
+      readonly query: string
+    }
 
 export interface TurnStepObserver {
   onStep(step: VendorStep): void | Promise<void>

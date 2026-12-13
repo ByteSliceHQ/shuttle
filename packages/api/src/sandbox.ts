@@ -470,6 +470,26 @@ export const sandboxContract = {
       .output(SandboxPlace),
   },
 
+  /**
+   * The answer to a coding agent's question about the page a person has open, from a browser
+   * that has it. The agent asked through `shuttle.browser.requested`; only the first answer
+   * reaches it, and `delivered` says whether this was that one.
+   */
+  browserAnswer: oc
+    .route({ method: 'POST', path: '/sessions/{id}/sandbox/browser-answers' })
+    .input(
+      SessionParams.extend({
+        runKey: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/),
+        requestId: z.uuid(),
+        text: z.string().max(20_000),
+        /** A PNG, base64. */
+        image: z.base64().max(3_000_000).optional(),
+        /** The page could not answer; `text` says why. */
+        failed: z.boolean().optional(),
+      }),
+    )
+    .output(z.object({ delivered: z.boolean() })),
+
   /** Only people who can open the session can ask for its preview address. */
   preview: oc
     .route({ method: 'GET', path: '/sessions/{id}/sandbox/preview' })

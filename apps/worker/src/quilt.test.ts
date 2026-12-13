@@ -26,7 +26,9 @@ test('installs the preview bridge once before page scripts and respects CSP', as
     const target = new URL(src ?? '', url)
     expect(quiltScript(new Request(target))).toBeNull()
     const js = quiltScript(new Request(target, { headers: { 'Sec-Fetch-Dest': 'script' } }))
-    expect(await js?.text()).toContain('quilt:connect:1')
+    expect(await js?.text()).toContain('quilt:connect:2')
+    expect(js?.headers.get('cache-control')).toContain('immutable')
+    expect(target.pathname).toMatch(/^\/\.well-known\/shuttle\/quilt\.[0-9a-f]{16}\.js$/)
     expect(response.headers.get('content-security-policy')).toBe("script-src 'self'")
     expect(response.headers.get('etag')).toBeNull()
   }

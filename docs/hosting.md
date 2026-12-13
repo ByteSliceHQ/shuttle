@@ -321,7 +321,11 @@ const host = createShuttleHost({
 - **Browser context.** Serve the [Quilt bridge](../packages/quilt/README.md) on sandbox
   preview origins to enable annotations, screenshots and diagnostics. The Browser artifact
   connects to it automatically. A mounted, editable `Shuttle.Composer` receives the draft,
-  including when the host supplies `send`. Screenshot uploads require `assetsApi`.
+  including when the host supplies `send`. Screenshot uploads require `assetsApi`. Vendor agents
+  get an `inspect_browser` tool: the question reaches the browsers that have the session open as
+  the live `shuttle.browser.requested` event, and the first one showing the page answers through
+  `POST /sessions/{id}/sandbox/browser-answers`. A host with no Browser tab of its own passes
+  `browser: false` to `runVendorTurn`, so its agents are not offered a tool nobody answers.
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered. The parts also leave out stopping an agent, interactive terminals, changing files in

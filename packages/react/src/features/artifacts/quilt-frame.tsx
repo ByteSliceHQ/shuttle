@@ -1,4 +1,6 @@
+import { useMutation } from '@tanstack/react-query'
 import {
+  Bot,
   Camera,
   Check,
   Download,
@@ -14,22 +16,33 @@ import {
 import { useEffect, useRef, useState } from 'react'
 
 import {
+  answerBrowserQuery,
+  browserQuerySchema,
+  browserTargetSchema,
   connectQuilt,
+  formatClick,
   formatContext,
+  formatLog,
+  formatRequest,
   markLimit,
-  type QuiltConnection,
   type Annotation,
-  type Command,
+  type BrowserAnswer,
   type Diagnostics,
   type Mode,
+  type QuiltConnection,
   type Report,
+  type Where,
 } from '@shuttle/quilt'
+import { useLiveFold, useRunStore } from '@swirls/looms/react'
 
 import { Button } from '../../components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
+import { useApi } from '../../shuttle'
+import { browserRequests, browserRequestTtlMs, type BrowserRequest } from './browser-requests'
 
 interface QuiltProps {
+  runId: string
   src: string
   port: number | null
   canUpload: boolean
@@ -43,6 +56,69 @@ const tools: [Mode, string, LucideIcon][] = [
   ['comment', 'Comment on element', MessageSquarePlus],
   ['draw', 'Draw on page', Pencil],
 ]
+
+const agentsKey = 'shuttle.quilt.agents'
+
+/** Whether agents may inspect previews. A person turns it off for every preview at once. */
+function readAgentsAllowed(): boolean {
+  try {
+    return localStorage.getItem(agentsKey) !== 'off'
+  } catch {
+    return true
+  }
+}
+
+function writeAgentsAllowed(allowed: boolean) {
+  try {
+    localStorage.setItem(agentsKey, allowed ? 'on' : 'off')
+  } catch {
+    // Private mode: the choice lasts as long as the tab.
+  }
+}
+
+/** The largest screenshot an answer carries, as base64. */
+const maxImageChars = 3_000_000
+
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+
+  for (let start = 0; start < bytes.length; start += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+  }
+
+  return btoa(binary)
+}
+
+/** What an agent asked, checked: the question came from the agent, through the run, unchecked. */
+function readRequest(request: BrowserRequest) {
+  let raw: unknown
+
+  try {
+    raw = JSON.parse(request.query)
+  } catch {
+    return { ok: false, error: 'The question was not JSON.' } as const
+  }
+
+  const query = browserQuerySchema.safeParse(raw)
+
+  if (!query.success) {
+    return {
+      ok: false,
+      error:
+        'The question was not understood: ' +
+        query.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`).join('; '),
+    } as const
+  }
+
+  const target = browserTargetSchema.safeParse(raw)
+
+  return {
+    ok: true,
+    query: query.data,
+    port: target.success ? target.data.port : undefined,
+  } as const
+}
 
 function Tool({
   label,
@@ -79,16 +155,27 @@ function Tool({
 
 type Shot = 'pending' | 'failed' | Blob | null
 
-export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps) {
+/** A mark as the host keeps it, with where the comment box goes while it is being written. */
+type Held = Annotation & { client: [number, number] }
+
+export function QuiltFrame({ runId, src, port, append, canUpload, onError }: QuiltProps) {
+  const api = useApi()
   const channel = useRef<QuiltConnection | null>(null)
   const [ready, setReady] = useState(false)
   const [mode, setMode] = useState<Mode>('browse')
-  const [marks, setMarks] = useState<Annotation[]>([])
+  const [marks, setMarks] = useState<Held[]>([])
   const [report, setReport] = useState<Report | null>(null)
   const [shot, setShot] = useState<Shot>(null)
   const [saved, setSaved] = useState(false)
+  const [agentsAllowed, setAgentsAllowed] = useState(readAgentsAllowed)
+  const [agentRead, setAgentRead] = useState<string | null>(null)
+  const shotRequest = useRef(0)
+  const answered = useRef(new Set<string>())
+  const requests = useLiveFold(useRunStore(runId), browserRequests)
+  const answer = useMutation(api.sandbox.browserAnswer.mutationOptions())
   const last = marks.at(-1)
   const pending = last?.tool === 'comment' && last.note === undefined ? last : null
+  const where: Where = { port: port ?? undefined, host: new URL(src).host }
 
   useEffect(() => () => channel.current?.close(), [])
 
@@ -100,6 +187,84 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
   }, [saved])
 
   useEffect(() => {
+    if (agentRead !== null) {
+      const timer = setTimeout(() => setAgentRead(null), 5000)
+      return () => clearTimeout(timer)
+    }
+  }, [agentRead])
+
+  // Only marks the person has finished: a comment still being written is not shared.
+  const finished = marks.filter((mark) => mark.tool !== 'comment' || mark.note !== undefined)
+
+  async function respond(connection: QuiltConnection, request: BrowserRequest) {
+    const asked = readRequest(request)
+    let reply: BrowserAnswer
+
+    if (!agentsAllowed) {
+      reply = {
+        text: 'The person has turned off agent access to their browser preview. Ask them what they see instead.',
+        failed: true,
+      }
+    } else if (!asked.ok) {
+      reply = { text: asked.error, failed: true }
+    } else {
+      // A page on the port the agent named answers first. This one answers a moment later.
+      if (asked.port !== undefined && asked.port !== port) {
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+
+      reply = await answerBrowserQuery(connection, asked.query, finished, where)
+
+      if (asked.port !== undefined && port !== null && asked.port !== port) {
+        reply = {
+          ...reply,
+          text: `This page is on port ${port}, not ${asked.port}.\n${reply.text}`,
+        }
+      }
+
+      if (reply.failed !== true) {
+        setAgentRead(asked.query.what === 'marks' ? 'your marks' : asked.query.what)
+      }
+    }
+
+    const image = reply.image === undefined ? undefined : await base64Of(reply.image)
+    const fits = image === undefined || image.length <= maxImageChars
+
+    answer.mutate({
+      id: runId,
+      runKey: request.runKey,
+      requestId: request.requestId,
+      text: fits
+        ? reply.text
+        : reply.text + ' The screenshot was too large to send: ask for an element.',
+      image: fits ? image : undefined,
+      failed: reply.failed,
+    })
+  }
+
+  // An agent's question arrives live from the run. This page answers it when it is connected,
+  // and the agent hears whichever browser answers first.
+  useEffect(() => {
+    const connection = channel.current
+
+    if (!ready || connection === null) {
+      return
+    }
+
+    for (const request of requests) {
+      if (
+        answered.current.has(request.requestId) ||
+        Date.now() - request.at > browserRequestTtlMs
+      ) {
+        continue
+      }
+
+      answered.current.add(request.requestId)
+      void respond(connection, request)
+    }
+  })
+
+  useEffect(() => {
     if (shot !== 'pending') {
       return
     }
@@ -108,35 +273,33 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
     return () => clearTimeout(timer)
   }, [shot])
 
-  function send(command: Command) {
-    channel.current?.send(command)
-  }
-
   function select(next: Mode) {
     setSaved(false)
     setMode(next)
-    send(next)
+    channel.current?.send(next)
   }
 
   function close() {
     setReport(null)
     setShot(null)
+    shotRequest.current += 1
   }
 
   function clear() {
     close()
     setMode('browse')
     setMarks([])
-    send('clear')
+    channel.current?.send('clear')
   }
 
   function undo() {
-    send('undo')
+    channel.current?.send('undo')
     setMarks((current) => current.slice(0, -1))
   }
 
   function attach(frame: HTMLIFrameElement) {
     channel.current?.close()
+    channel.current = null
     setReady(false)
     setSaved(false)
     clear()
@@ -157,7 +320,12 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
           break
         case 'mark':
           setSaved(false)
-          setMarks((current) => (current.length >= markLimit ? current : [...current, event.mark]))
+
+          setMarks((current) =>
+            current.length >= markLimit
+              ? current
+              : [...current, { ...event.mark, client: event.client }],
+          )
 
           if (event.mark.tool !== 'draw') {
             setMode('browse')
@@ -167,27 +335,48 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
         case 'escape':
           setMode('browse')
           break
+        // Answers to questions, which the connection hands to whoever asked.
         case 'report':
-          setReport(event.report)
-          break
+        case 'elements':
         case 'image':
-          setShot((current) => (current === 'pending' ? event.image : current))
-          break
         case 'failure':
-          setShot((current) => (current === 'pending' ? 'failed' : current))
           break
       }
     })
   }
 
   function review(screenshot: boolean) {
+    const connection = channel.current
+
+    if (connection === null) {
+      return
+    }
+
     select('browse')
-    send('report')
+    connection.report().then(setReport, close)
 
     if (screenshot) {
+      shotRequest.current += 1
+      const asked = shotRequest.current
       setShot('pending')
-      send('capture')
+
+      // Only the latest screenshot asked for is shown; an earlier one that arrives late is not.
+      const show = (next: Shot) => {
+        if (asked === shotRequest.current) {
+          setShot(next)
+        }
+      }
+
+      connection.capture().then(
+        ({ image }) => show(image),
+        () => show('failed'),
+      )
     }
+  }
+
+  function allowAgents() {
+    writeAgentsAllowed(!agentsAllowed)
+    setAgentsAllowed(!agentsAllowed)
   }
 
   const full = marks.length >= markLimit
@@ -211,6 +400,20 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
           <Tool label="Take screenshot" icon={Camera} disabled={busy} action={() => review(true)} />
           <Tool label="Undo last mark" icon={Undo2} disabled={busy || !last} action={undo} />
           <Tool label="Clear marks and diagnostics" icon={Trash2} disabled={busy} action={clear} />
+          <div className="bg-border mx-1 h-4 w-px" />
+          <Tool
+            label={
+              agentsAllowed
+                ? 'Agents can inspect this page. Turn off'
+                : 'Agents cannot inspect this page. Turn on'
+            }
+            icon={Bot}
+            active={agentsAllowed}
+            action={allowAgents}
+          />
+          <span role="status" className="text-muted-foreground ml-1 truncate text-[11px]">
+            {agentRead === null ? '' : `An agent read ${agentRead}`}
+          </span>
           <Button
             variant={last ? 'brand' : 'secondary'}
             size="sm"
@@ -250,8 +453,8 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
             <form
               className="bg-popover absolute grid w-72 max-w-full gap-2 rounded-xl border p-3 shadow-xl"
               style={{
-                left: `max(0px,min(${pending.x + 14}px,100% - 18rem))`,
-                top: `max(0px,min(${pending.y + 14}px,100% - 10rem))`,
+                left: `max(0px,min(${pending.client[0] + 14}px,100% - 18rem))`,
+                top: `max(0px,min(${pending.client[1] + 14}px,100% - 10rem))`,
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -268,7 +471,7 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
                 }
               }}
             >
-              <code className="truncate text-xs">{pending.selector}</code>
+              <code className="truncate text-xs">{pending.element.selector}</code>
               <textarea
                 name="note"
                 aria-label="Element comment"
@@ -299,7 +502,7 @@ export function QuiltFrame({ src, port, append, canUpload, onError }: QuiltProps
           <ContextReview
             report={report}
             marks={marks}
-            port={port}
+            where={where}
             shot={shot}
             close={close}
             canUpload={canUpload}
@@ -330,10 +533,21 @@ const groups: [keyof Diagnostics, string][] = [
   ['clicks', 'Clicks'],
 ]
 
+function linesOf(report: Report, key: keyof Diagnostics, where: Where): string[] {
+  switch (key) {
+    case 'console':
+      return report.console.map((entry) => formatLog(entry, where))
+    case 'network':
+      return report.network.map((entry) => formatRequest(entry, where))
+    case 'clicks':
+      return report.clicks.map((entry) => formatClick(entry, where))
+  }
+}
+
 function ContextReview({
   report,
   marks,
-  port,
+  where,
   shot,
   close,
   canUpload,
@@ -342,7 +556,7 @@ function ContextReview({
 }: {
   report: Report
   marks: Annotation[]
-  port: number
+  where: Where
   shot: Shot
   close: () => void
   done: () => void
@@ -354,7 +568,7 @@ function ContextReview({
   const [error, setError] = useState(false)
   const imageRef = useRef<HTMLImageElement>(null)
   const linkRef = useRef<HTMLAnchorElement>(null)
-  const text = formatContext(report, marks, include, port)
+  const text = formatContext(report, marks, include, where)
 
   useEffect(() => {
     if (!(shot instanceof Blob)) {
@@ -396,8 +610,8 @@ function ContextReview({
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <strong>Browser context</strong>
         <span className="text-muted-foreground truncate font-mono">
-          :{port}
-          {report.path}
+          :{where.port}
+          {report.page.path}
         </span>
         <Button
           autoFocus
@@ -412,9 +626,9 @@ function ContextReview({
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
         <div>
-          <p className="truncate font-medium">{report.title}</p>
+          <p className="truncate font-medium">{report.page.title}</p>
           <p className="text-muted-foreground mt-1">
-            {report.viewport} · {report.timing}
+            {report.page.width}×{report.page.height} @{report.page.dpr}x · {report.page.timing}
           </p>
         </div>
         {shot === 'pending' ? (
@@ -459,11 +673,14 @@ function ContextReview({
               {index + 1}
             </span>
             <div className="min-w-0">
-              <code className="block truncate leading-5">{mark.selector}</code>
+              <code className="block truncate leading-5">{mark.element.selector}</code>
               {mark.note !== undefined ? (
                 <p className="break-words whitespace-pre-wrap">{mark.note}</p>
               ) : null}
-              <p className="text-muted-foreground truncate">{mark.text}</p>
+              {mark.element.component !== undefined ? (
+                <p className="text-muted-foreground truncate font-mono">{mark.element.component}</p>
+              ) : null}
+              <p className="text-muted-foreground truncate">{mark.element.text}</p>
             </div>
           </div>
         ))}
@@ -484,7 +701,7 @@ function ContextReview({
               </label>
               {include[key] ? (
                 <div className="bg-muted mt-2 max-h-36 overflow-auto rounded p-2 font-mono text-[11px] break-all whitespace-pre-wrap">
-                  {report[key].join('\n')}
+                  {linesOf(report, key, where).join('\n')}
                 </div>
               ) : null}
             </div>

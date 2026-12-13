@@ -1,6 +1,7 @@
-import { bridge } from '@shuttle/quilt/bridge'
+import { bridge, bridgeHash } from '@shuttle/quilt/bridge'
 
-const bridgePath = '/.well-known/shuttle/quilt.js'
+/** Named by its content, so a browser keeps it across page loads and fetches a new build at once. */
+const bridgePath = `/.well-known/shuttle/quilt.${bridgeHash}.js`
 
 /** A same-origin script keeps a page's charset declaration near the start and works with script-src 'self'. */
 export function quiltScript(request: Request): Response | null {
@@ -16,7 +17,7 @@ export function quiltScript(request: Request): Response | null {
     headers: {
       'content-type': 'application/javascript; charset=utf-8',
       'cross-origin-resource-policy': 'same-origin',
-      'cache-control': 'no-store',
+      'cache-control': 'public, max-age=31536000, immutable',
     },
   })
 }

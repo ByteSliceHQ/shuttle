@@ -908,6 +908,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         case 'runtime.timer.fired':
         case 'runtime.timer.set':
         case 'runtime.wait.registered':
+        case 'shuttle.browser.requested':
         case 'shuttle.pr.discarded':
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':

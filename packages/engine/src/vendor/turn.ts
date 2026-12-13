@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import {
+  SHUTTLE_INSPECT_BROWSER,
   SHUTTLE_PROPOSE_PULL_REQUEST,
   type BridgeEvent,
   type BridgeTurnRequest,
@@ -19,6 +20,7 @@ import { present } from '../present'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
 import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
+import { runKeyPrefix } from './run-key'
 
 /**
  * Runs one agent turn on a vendor coding agent in the sandbox container, in place of a model
@@ -86,6 +88,12 @@ export interface VendorTurnDeps {
    * their bundles; every other agent is told of them in its standing instructions.
    */
   readonly skills?: readonly PlacedSkill[]
+  /**
+   * Whether the agent may ask about the page a person has open in the Browser tab. The browsers
+   * following the session answer, so a host without Shuttle's Browser tab turns it off. On by
+   * default.
+   */
+  readonly browser?: boolean
   /** Shares the files the agent left to be shown, once its turn has ended. */
   readonly collectShared?: () => Promise<readonly { path: string; result: ShareResult }[]>
   readonly sleep?: (ms: number) => Promise<void>
@@ -121,6 +129,11 @@ export const PULL_REQUEST_INSTRUCTIONS = [
   'Shuttle commits anything uncommitted, pushes, and opens or updates the pull request with its own GitHub access once the user approves it in Shuttle. You have no GitHub credentials here and need none: never push, run gh, or ask for a token.',
   'Commit on the branch you are on, or leave the changes uncommitted. Do not create or switch branches.',
   'If propose_pull_request is not available, tell the user to press Open pull request at the top of the session instead.',
+].join('\n')
+
+/** Added to the standing instructions when the agent may ask about the browser preview. */
+export const BROWSER_INSTRUCTIONS = [
+  `When working on a UI, or on something the user sees in the browser, call ${SHUTTLE_INSPECT_BROWSER} (from the shuttle MCP server) instead of guessing: it reads the page the user has open in Shuttle's Browser tab, with its console, network requests, elements and their source, screenshots, and the marks and notes the user pinned. Start with a summary and narrow down.`,
 ].join('\n')
 
 /**
@@ -269,6 +282,7 @@ export async function runVendorTurn(
   const canPropose =
     !deps.member && args.tools.some((tool) => tool.name === SHUTTLE_PROPOSE_PULL_REQUEST)
 
+  const inspects = deps.browser !== false
   const stored = await deps.credentials.get(harness)
   const ownSandbox = deps.signInStaysInSandbox === true
 
@@ -319,9 +333,7 @@ export async function runVendorTurn(
 
   try {
     if (!pending) {
-      const runKey = `${deps.runId.replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}_${
-        deps.newRunKey?.() ?? crypto.randomUUID()
-      }`
+      const runKey = runKeyPrefix(deps.runId) + (deps.newRunKey?.() ?? crypto.randomUUID())
 
       // Recorded before the agent starts, so a restart mid-turn rejoins this run and never
       // starts a second agent on the same prompt.
@@ -341,6 +353,7 @@ export async function runVendorTurn(
         instructions: [
           SANDBOX_INSTRUCTIONS,
           ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
+          ...(inspects ? [BROWSER_INSTRUCTIONS] : []),
           ...(shared === undefined ? [] : [shared]),
           ...(skills === undefined ? [] : [skills]),
         ].join('\n'),
@@ -350,8 +363,8 @@ export async function runVendorTurn(
       const effort = present(deps.choice?.effort)
       const vendorThreadId = present(conversation.vendorThreadId)
 
-      if (canPropose) {
-        request.shuttleTools = { proposePullRequest: true }
+      if (canPropose || inspects) {
+        request.shuttleTools = { proposePullRequest: canPropose, browser: inspects }
       }
 
       if (loadsPlugins && placed.length > 0) {
@@ -513,6 +526,18 @@ export async function runVendorTurn(
 
         case 'usage': {
           usage = { input: event.input, output: event.output }
+          break
+        }
+
+        // The agent is waiting on an answer from a browser that has the page open.
+        case 'browser_query': {
+          await steps?.onStep({
+            type: 'browser_query',
+            runKey,
+            requestId: event.id,
+            query: event.query,
+          })
+
           break
         }
 

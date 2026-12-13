@@ -60,6 +60,7 @@ import { sandboxStub } from '../env'
 import { loomsStub } from '../looms-stub'
 import type { SessionStacks } from '../session/stack-state'
 import type { Actor } from '../tenancy/access'
+import { isSessionRunKey } from '../vendor/run-key'
 import { api, badRequest, forbidden, notFound } from './base'
 
 const sandbox = api.sandbox
@@ -1133,6 +1134,28 @@ export const sandboxRouter = {
       return sessionPlace(env, actor, runId)
     }),
   },
+
+  /**
+   * Hands an agent the answer to its browser question. The run key must be one of this session's
+   * own, so an answer can only reach an agent working here. A sandbox that is asleep has no agent
+   * waiting, and is not woken for one.
+   */
+  browserAnswer: sandbox.browserAnswer.handler(async ({ input, context: { env } }) => {
+    if (!isSessionRunKey(input.id, input.runKey)) {
+      throw forbidden('That agent run is not part of this session')
+    }
+
+    const home = await sessionSandbox(env, input.id)
+
+    if (await isAsleep(home)) {
+      return { delivered: false }
+    }
+
+    // Undefined fields drop out of the JSON.
+    const answer = JSON.stringify({ text: input.text, image: input.image, failed: input.failed })
+
+    return reporting(() => home.stub.sendBrowserAnswer(input.runKey, input.requestId, answer))
+  }),
 
   preview: sandbox.preview.handler(async ({ input, context: { env, ports } }) => {
     const previews = ports?.previews ?? null
