@@ -23,9 +23,13 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
-import { capabilitiesQuery, Link, useShuttleHost } from '../../shuttle'
+import { capabilitiesQuery, Link, statusOf, useShuttleHost } from '../../shuttle'
 import { signedInAt, type SignInPlace } from '../connections/places'
-import { connectionsQuery, useServesConnections } from '../connections/queries'
+import {
+  connectionsQuery,
+  sessionDefaultsLocked,
+  useServesConnections,
+} from '../connections/queries'
 import { useSetSessionDefaults } from './session-queries'
 import { canRunAt, DEFAULT_TEAM, effectiveTeam, withTeamChange } from './team'
 import { sectionLabel } from './vendor-models'
@@ -299,7 +303,9 @@ interface DefaultHarness {
 
 /**
  * The agent and team new sessions start with, for forms that create a session. `save` must
- * finish before the session is launched: a session takes the defaults on its first turn.
+ * finish before the session is launched: a session takes the defaults on its first turn. It saves
+ * nothing where the host keeps the defaults as they are (`defaultsLocked`); such a host starts a
+ * session on the agent picked here by its own means.
  */
 export function useDefaultHarness(): DefaultHarness {
   const host = useShuttleHost()
@@ -321,8 +327,17 @@ export function useDefaultHarness(): DefaultHarness {
     team,
     setTeam: (next) => setChosen({ harness, team: next }),
     save: async () => {
-      if (chosen !== null && served !== false) {
+      if (chosen === null || served === false || sessionDefaultsLocked(state)) {
+        return
+      }
+
+      try {
         await saveDefaults(chosen)
+      } catch (cause) {
+        // Kept as they are by the host, though the listing had not said so yet.
+        if (statusOf(cause) !== 403) {
+          throw cause
+        }
       }
     },
   }

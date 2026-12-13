@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { z } from 'zod'
 
@@ -131,6 +134,39 @@ describe('SANDBOX_INSTRUCTIONS', () => {
     expect(SANDBOX_INSTRUCTIONS).toContain('A server on 127.0.0.1 cannot be previewed')
     expect(SANDBOX_INSTRUCTIONS).toContain('Open preview on port N')
     expect(SANDBOX_INSTRUCTIONS).toContain('never a hard-coded ws://')
+  })
+
+  test('the way they give to keep a server running survives the end of the command', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shuttle-detach-'))
+    const line = SANDBOX_INSTRUCTIONS.split('\n').find((text) => text.includes('<command>')) ?? ''
+
+    const command = line
+      .trim()
+      .replace('<command>', () => `sh -c 'echo $$ > ${dir}/pid; exec sleep 30'`)
+      .replaceAll('/tmp/<name>', `${dir}/server`)
+
+    // As a sandbox that ends a command's process group when the command returns (Archil).
+    const shell = Bun.spawn(['bash', '-c', command], { detached: true, stdout: 'ignore' })
+
+    await shell.exited
+
+    for (let i = 0; i < 100 && !existsSync(join(dir, 'pid')); i++) {
+      await Bun.sleep(20)
+    }
+
+    try {
+      process.kill(-shell.pid, 'SIGKILL')
+    } catch {
+      // Nothing was left in it.
+    }
+
+    await Bun.sleep(200)
+
+    const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
+
+    expect(() => process.kill(pid, 0)).not.toThrow()
+
+    process.kill(pid, 'SIGKILL')
   })
 })
 

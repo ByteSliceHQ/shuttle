@@ -14,11 +14,25 @@ import {
 
 /**
  * A stand-in for `codex app-server` that speaks just enough of the protocol for the bridge tests.
- * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `crash` or `login`. With
- * FAKE_CODEX_ENV_FILE set, it writes the home it ran in there when a turn starts.
+ * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `stubborn` (a `hang` that
+ * ignores SIGTERM and SIGINT and outlives its input), `crash` or `login`. With
+ * FAKE_CODEX_ENV_FILE set, it writes the home it ran in there when a turn starts; with
+ * FAKE_CODEX_PID_FILE, its pid when it starts.
  */
 
 const mode = process.env.FAKE_CODEX_MODE ?? 'turn'
+const pidFile = process.env.FAKE_CODEX_PID_FILE
+
+if (pidFile !== undefined && pidFile !== '') {
+  writeFileSync(pidFile, String(process.pid))
+}
+
+if (mode === 'stubborn') {
+  process.on('SIGTERM', () => {})
+  process.on('SIGINT', () => {})
+  setInterval(() => {}, 1000)
+}
+
 const send = (message: JsonValue) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const note = (method: string, params: JsonValue) => send({ method, params })
 

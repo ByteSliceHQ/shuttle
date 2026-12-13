@@ -96,6 +96,18 @@ const DEFAULTS = {
 /** Holds the pid the launcher saw for the bridge, before the bridge writes its own. */
 const LAUNCH_PID_FILE = 'launch.pid'
 
+/**
+ * Holds `<pid> <start time>` for the launched bridge: its start in clock ticks since boot (field
+ * 22 of `/proc/<pid>/stat`). Written only where `/proc` has it.
+ */
+const LAUNCH_START_FILE = 'launch.start'
+
+/**
+ * Holds the process group the bridge leads. Written when the launch gave it a group of its own,
+ * so stopping the run also stops what the bridge started (the vendor's command line).
+ */
+const GROUP_FILE = 'group'
+
 /** Which boot of the machine a run started in, so a pid from before a restart is not taken as it. */
 const BOOT_FILE = 'boot'
 
@@ -104,15 +116,57 @@ const BOOT_ID =
   '{ cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime 2>/dev/null || echo unknown; }'
 
 /**
- * Shell function `alive <pid file> <run dir>`: whether the process the file names is running, in
- * the boot the run started in. After a restart on a disk that persists, the same pid is someone
- * else's.
+ * Shell functions `start_time <pid>`, when the process started (clock ticks since boot, from
+ * `/proc`; fails where there is none, as on macOS), and `group_of <pid>`, its process group. The
+ * command name in `stat` may hold spaces and parentheses, so fields are counted from after its
+ * last `) `.
+ */
+const PROC_FIELDS = [
+  'proc_field() {',
+  '  local stat fields',
+  '  stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1',
+  '  read -r -a fields <<< "${stat##*) }"',
+  '  [ -n "${fields[$2]:-}" ] || return 1',
+  '  echo "${fields[$2]}"',
+  '}',
+  // Fields 22 and 5 of `stat`; the array starts at field 3.
+  'start_time() { proc_field "$1" 19; }',
+  'group_of() { proc_field "$1" 2 || ps -o pgid= -p "$1" 2>/dev/null | tr -d " "; }',
+].join('\n')
+
+/**
+ * Shell function `alive <pid file> <run dir>`: whether the process the file names is running, and
+ * is the one the run started. After a restart on a disk that persists, the same pid is someone
+ * else's: a machine's restart changes its boot id, and a container's (which keeps the host's
+ * boot id) changes the start time recorded beside the pid. A run without a recorded start time
+ * is checked by the boot id alone.
  */
 const ALIVE = [
+  PROC_FIELDS,
   'alive() {',
-  '  [ -e "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null || return 1',
-  `  [ ! -e "$2/${BOOT_FILE}" ] || [ "$(cat "$2/${BOOT_FILE}")" = "$(${BOOT_ID})" ]`,
+  '  local pid recorded started now',
+  '  [ -e "$1" ] || return 1',
+  '  pid="$(cat "$1")"',
+  '  kill -0 "$pid" 2>/dev/null || return 1',
+  `  [ ! -e "$2/${BOOT_FILE}" ] || [ "$(cat "$2/${BOOT_FILE}")" = "$(${BOOT_ID})" ] || return 1`,
+  `  [ -e "$2/${LAUNCH_START_FILE}" ] || return 0`,
+  `  read -r recorded started < "$2/${LAUNCH_START_FILE}" || return 0`,
+  '  [ "$recorded" = "$pid" ] || return 0',
+  '  now="$(start_time "$pid")" || return 0',
+  '  [ "$now" = "$started" ]',
   '}',
+].join('\n')
+
+/**
+ * Shell that makes the vendors' config directories, when the environment names one that is
+ * missing, readable only by the owner. A vendor refuses to start when its directory is not there
+ * (Codex: "CODEX_HOME points to ..., but that path does not exist").
+ */
+const CONFIG_DIRS = [
+  'for name in CLAUDE_CONFIG_DIR CODEX_HOME; do',
+  '  value="${!name:-}"',
+  '  if [ -n "$value" ] && [ ! -d "$value" ]; then mkdir -p -- "$value" && chmod 700 "$value"; fi',
+  'done',
 ].join('\n')
 
 const RUN_KEY = /^[A-Za-z0-9_-]{1,120}$/
@@ -168,6 +222,7 @@ function inOwnHome(runKey: string, command: readonly string[]): string[] {
     '  case "$value" in "$old" | "$old"/*) export "$name=$new${value#"$old"}" ;; esac',
     'done',
     'export HOME="$new"',
+    CONFIG_DIRS,
     'exec "$@"',
   ].join('\n')
 
@@ -218,18 +273,31 @@ export async function startAgentRun(
 
   // The request file marks the run as started. Looms may retry the effect that starts a turn,
   // and a second agent working the same prompt in the same worktree would corrupt it.
+  //
+  // `set -m` starts the bridge in a process group of its own, made before the shell moves on.
+  // Some sandboxes (Archil) end the process group of a command when the command returns, which
+  // left in it would kill the bridge before it wrote anything. `setsid` would race that end: it
+  // leaves the group only once it runs.
   const script = [
     'set -e',
+    'set -m',
+    PROC_FIELDS,
     'dir="$1"; shift',
     'mkdir -p "$dir"',
     `if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then echo existing; exit 0; fi`,
     `cat > "$dir/${BRIDGE_REQUEST_FILE}.tmp"`,
     `mv "$dir/${BRIDGE_REQUEST_FILE}.tmp" "$dir/${BRIDGE_REQUEST_FILE}"`,
     `${BOOT_ID} > "$dir/${BOOT_FILE}"`,
+    CONFIG_DIRS,
     `nohup "$@" >> "$dir/${BRIDGE_LOG_FILE}" 2>&1 < /dev/null &`,
+    'pid=$!',
+    // Its start time tells it from a later process given the same pid, after a restart that
+    // keeps the boot id (a container's).
+    `if started="$(start_time "$pid")"; then echo "$pid $started" > "$dir/${LAUNCH_START_FILE}"; fi`,
+    `if [ "$(group_of "$pid" || true)" = "$pid" ]; then echo "$pid" > "$dir/${GROUP_FILE}"; fi`,
     // The bridge records its own pid once it is up. Until then this is how a bridge that died
     // on the way up (a missing entry point, say) is told from one that is still starting.
-    `echo $! > "$dir/${LAUNCH_PID_FILE}"`,
+    `echo "$pid" > "$dir/${LAUNCH_PID_FILE}"`,
     'echo started',
   ].join('\n')
 
@@ -315,19 +383,42 @@ export async function readAgentLog(
   return new TextDecoder().decode(read.stdout)
 }
 
-/** Asks a run to stop. The bridge interrupts the agent and still writes its terminal event. */
+/** How long a stopped bridge has to end what it started before the rest of its group is killed. */
+const STOP_GRACE_SECONDS = 10
+
+/**
+ * Asks a run to stop. The bridge interrupts the agent and still writes its terminal event. A
+ * bridge that leads a process group of its own gets `graceSeconds` to finish, after which
+ * whatever is left in its group (the vendor's command line, and anything it started there) is
+ * killed, the bridge too if it is still up. Returns without waiting for that.
+ */
 export async function stopAgentRun(
   container: AgentRunContainer,
   runKey: string,
-  options: AgentRunOptions = {},
+  options: AgentRunOptions & { readonly graceSeconds?: number } = {},
 ): Promise<void> {
+  const grace = Math.max(0, Math.floor(options.graceSeconds ?? STOP_GRACE_SECONDS))
+
   // A pid from before a restart is someone else's process now, and is left alone.
   const script = [
     ALIVE,
-    `alive "$1/${BRIDGE_PID_FILE}" "$1" && kill -TERM "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; true`,
+    // A bridge still on its way up is known by the pid it was launched with.
+    `if [ -e "$1/${BRIDGE_PID_FILE}" ]; then file="$1/${BRIDGE_PID_FILE}"; else file="$1/${LAUNCH_PID_FILE}"; fi`,
+    'alive "$file" "$1" || exit 0',
+    'pid="$(cat "$file")"',
+    'kill -TERM "$pid" 2>/dev/null || true',
+    `[ -e "$1/${GROUP_FILE}" ] && [ "$(cat "$1/${GROUP_FILE}")" = "$pid" ] || exit 0`,
+    // The waiting is done in a group of its own, so it outlives this command on a sandbox that
+    // ends the command's group when it returns.
+    'set -m',
+    '(',
+    '  ticks=$(( $2 * 4 ))',
+    '  while [ "$ticks" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.25; ticks=$(( ticks - 1 )); done',
+    '  kill -KILL -- "-$pid" 2>/dev/null',
+    ') > /dev/null 2>&1 < /dev/null &',
   ].join('\n')
 
-  await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options)])
+  await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options), String(grace)])
 }
 
 /** Hands the run the user's reply to a prompt, such as a sign-in code. It travels on stdin. */

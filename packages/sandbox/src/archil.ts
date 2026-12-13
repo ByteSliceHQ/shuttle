@@ -8,6 +8,7 @@ import {
 } from './archil-client'
 import type { SandboxProcesses } from './archil-process'
 import type { SandboxEnv } from './env'
+import { shellQuote } from './exec-argv'
 import { terminalInput } from './terminal-input'
 import { nonEmpty } from './text'
 
@@ -38,6 +39,17 @@ export const PINNED_CONFIG_ENV = {
   CLAUDE_CONFIG_DIR: `${SANDBOX_HOME}/.claude`,
   CODEX_HOME: `${SANDBOX_HOME}/.codex`,
 } satisfies Record<string, string>
+
+/**
+ * Shell that makes each directory `PINNED_CONFIG_ENV` names, readable only by the owner, when it
+ * is missing. Pinning a directory does not make it, and a vendor whose directory is missing will
+ * not start (Codex: "CODEX_HOME points to ..., but that path does not exist").
+ */
+export function pinnedConfigDirsCommand(
+  dirs: readonly string[] = Object.values(PINNED_CONFIG_ENV),
+): string {
+  return `for dir in ${dirs.map(shellQuote).join(' ')}; do [ -d "$dir" ] || { mkdir -p -- "$dir" && chmod 700 "$dir"; }; done`
+}
 
 /** Paths in the home directory that hold the vendors' sign-ins and settings. */
 const SIGN_IN_PATHS = [

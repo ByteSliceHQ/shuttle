@@ -135,6 +135,13 @@ export interface ShuttleHost {
    * Standalone: every agent Shuttle can sign in to.
    */
   readonly harnesses?: readonly ConnectableHarness[]
+  /**
+   * True when no one may change the harness and team new sessions start with, the workspace's
+   * defaults: `connectionsApi`'s `setDefault` answers 403 to everyone, and the connections
+   * listing says so (`defaultsLocked`), so Shuttle's React parts do not try. A person can still
+   * change the harness or team of a session. Standalone: false, and anyone may change them.
+   */
+  readonly lockSessionDefaults?: boolean
 }
 
 /** The projectors a run gets: Shuttle's own first, then the host's, in the order it gave them. */
@@ -151,7 +158,8 @@ export interface ResolvedHost {
    * `host.env`, with the host's Git access, its people's GitHub tokens, git store, snapshot source,
    * environment and skills in place (`GIT_ACCESS`, `GITHUB_PEOPLE`, `STORE`, `SNAPSHOT_SOURCE`,
    * `ENVIRONMENT`, `SKILLS`) when it supplied them, the agents it offers (`HARNESSES`) when it
-   * said, and its credential port, or Shuttle's own (`CREDENTIALS`).
+   * said, whether people may change the defaults for new sessions (`SESSION_DEFAULTS_LOCKED`), and
+   * its credential port, or Shuttle's own (`CREDENTIALS`).
    */
   readonly env: EngineEnv
   readonly ports: HostPorts
@@ -199,6 +207,10 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
 
   if (host.harnesses !== undefined) {
     env = { ...env, HARNESSES: host.harnesses }
+  }
+
+  if (host.lockSessionDefaults === true) {
+    env = { ...env, SESSION_DEFAULTS_LOCKED: true }
   }
 
   const store = supplied.store ?? storeOf(host.env)

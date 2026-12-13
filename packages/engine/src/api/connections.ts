@@ -371,6 +371,7 @@ function connectionsRouter() {
         defaultTeam: (await credentials.getTeam()).team,
         mode: (await sandbox.getMode()).mode,
         canStore: Boolean(env.SHUTTLE_CREDENTIALS_KEY?.trim()),
+        defaultsLocked: env.SESSION_DEFAULTS_LOCKED === true,
         // Only the agents this host offers. The parts show what is listed and nothing else.
         connections: offered.map((harness) => {
           const cloud = inCloud.has(harness)
@@ -390,6 +391,11 @@ function connectionsRouter() {
     }),
 
     setDefault: connections.setDefault.handler(async ({ input, context }) => {
+      // The host keeps the defaults for new sessions as they are (`lockSessionDefaults`).
+      if (context.env.SESSION_DEFAULTS_LOCKED === true) {
+        throw forbidden('the defaults for new sessions cannot be changed here')
+      }
+
       const { credentials } = places(context)
 
       if (input.harness === undefined && input.team === undefined) {

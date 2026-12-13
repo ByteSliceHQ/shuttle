@@ -224,6 +224,12 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   however it was set, answers that it is not offered and runs nothing. Shuttle's own loop is always
   offered. Left out, every agent Shuttle can sign in to is offered. Give the same `ShuttleHost` to
   the run object, so turns see the same list.
+- **The defaults for new sessions.** Changing a session's agent or team in the composer also makes
+  it what new sessions start with, for the whole workspace. A host where people may not change
+  that sets `lockSessionDefaults: true` on its `ShuttleHost`: `PUT /workspace/connections/default`
+  then answers 403 to everyone, the listing says `defaultsLocked: true`, and the parts change only
+  the session (the new-session form's `useDefaultHarness().save` saves nothing, so a host with such
+  a form starts the session on the picked agent itself). Left out, anyone may change them.
 - **The key.** A finished sign-in is stored encrypted on the organization's workspace run, with
   `SHUTTLE_CREDENTIALS_KEY`, a long random secret in the host's environment. Without it the listing
   says sign-ins cannot be stored and signing in is refused.
@@ -253,8 +259,9 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   leaves the agent working in its home, and the retried turn rejoins both. Homes whose run has
   stopped and gone quiet for 30 minutes, such as those left by a Worker that went away mid-turn,
   are removed when the next turn in that sandbox starts. A run counts as alive only in the boot of
-  the machine it started in, so a pid reused after a restart is not taken for it, and nothing is
-  removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
+  the machine it started in and with the start time its process had at launch, so a pid reused
+  after a restart (a container's too, which keeps the host's boot id) is not taken for it, and
+  nothing is removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
   lose the sign-in the agent refreshed during the turn; the person then signs in again. Only variables that point into the home
   directory move: a session environment value such as `CODEX_HOME=/elsewhere` stays where it
   points and is shared by every run in the sandbox. Two people's turns at once never see or

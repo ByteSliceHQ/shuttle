@@ -42,6 +42,11 @@ export interface EngineEnv extends SandboxEnv, SandboxBindingEnv {
    */
   readonly HARNESSES?: readonly ConnectableHarness[]
   /**
+   * True when people cannot change the harness and team new sessions start with
+   * (`ShuttleHost.lockSessionDefaults`), put here by `resolveHost`.
+   */
+  readonly SESSION_DEFAULTS_LOCKED?: boolean
+  /**
    * The host's credential port (`HostPorts.credentials`), put here by `resolveHost`, so that
    * deciding where a session works outside a turn asks the same port a turn does.
    */

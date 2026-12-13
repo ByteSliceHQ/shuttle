@@ -255,6 +255,8 @@ export class FakeArchil {
   readonly apiKey = 'archil-test-key'
   readonly sandboxes = new Map<string, FakeSandbox>()
   readonly calls: FakeCall[] = []
+  /** Every command a sandbox was asked to run, in order. */
+  readonly commands: { readonly sandboxId: string; readonly command: string }[] = []
   readonly processes = new Map<string, FakeProcess>()
   /** Requests that reached a port through a token, by port. */
   readonly portRequests: { port: number; url: string }[] = []
@@ -838,6 +840,8 @@ export class FakeArchil {
 
       return
     }
+
+    this.commands.push({ sandboxId: sandbox.id, command })
 
     const id = `proc-${this.next++}`
 

@@ -130,8 +130,8 @@ export const PULL_REQUEST_INSTRUCTIONS = [
 export const SANDBOX_INSTRUCTIONS = [
   'You are working inside Shuttle, in a Linux sandbox container. Your working directory is the worktree for this session.',
   'Create and edit files only inside that directory. Work anywhere else in the sandbox is not shown to the people in the session, not saved, and not shared with teammates.',
-  'Any process you start is stopped when your turn ends, unless you detach it. To run a dev server or anything else that must keep running, start it detached and return immediately:',
-  '  setsid nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &',
+  'Any process you start is stopped when your turn ends, unless you detach it. To run a dev server or anything else that must keep running, start it in a process group of its own and return immediately:',
+  '  (set -m; nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &)',
   'Then confirm it is listening (for example with curl) and read its log if it is not. Never leave a server running in the foreground.',
   'Servers must listen on 0.0.0.0, not only localhost. The user opens them in the Browser tab of Shuttle by port number, so tell them the port. A localhost URL does not work for the user.',
   'A server on 127.0.0.1 cannot be previewed: say so to the user rather than offering it. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.',

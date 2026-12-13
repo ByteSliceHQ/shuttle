@@ -648,7 +648,7 @@ export class ContainerWorkspace implements Workspace {
           stdout: '',
           stderr:
             `Command timed out after ${timeoutSeconds}s (exit 124). ` +
-            'For long-running servers use: nohup <cmd> > log 2>&1 &\n',
+            'For long-running servers use: (set -m; nohup <cmd> > log 2>&1 < /dev/null &)\n',
           exitCode: 124,
         })
       }, timeoutMs + 5_000)

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient, type QueryKey } from '@t
 
 import type { VendorModelChoice } from '@shuttle/api'
 
-import { type ShuttleHost, useApi, useShuttleHost } from '../../shuttle'
+import { type ShuttleHost, statusOf, useApi, useShuttleHost } from '../../shuttle'
 
 /**
  * What the Worker keeps about one session, as queries. The session page's loader reads the ones
@@ -150,7 +150,9 @@ export function useSetSessionVendorModel(runId: string, onRefused?: (cause: Erro
 
 /**
  * Sets what new sessions start with: the agent, the team, or both. The connections listing
- * carries those defaults, so it is read again afterwards.
+ * carries those defaults, so it is read again afterwards. A host that keeps the defaults as they
+ * are answers 403, which is not reported: callers check `defaultsLocked` first, and a refusal
+ * that comes before the listing is in is no error of the person's.
  */
 export function useSetSessionDefaults(onRefused?: (cause: Error) => void) {
   const api = useApi()
@@ -159,7 +161,11 @@ export function useSetSessionDefaults(onRefused?: (cause: Error) => void) {
   return useMutation(
     api.connections.setDefault.mutationOptions({
       onSuccess: () => queryClient.invalidateQueries({ queryKey: api.connections.list.key() }),
-      onError: onRefused,
+      onError: (cause) => {
+        if (statusOf(cause) !== 403) {
+          onRefused?.(cause)
+        }
+      },
     }),
   )
 }
