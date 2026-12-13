@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -29,13 +30,16 @@ import {
 const bridgeDir = join(import.meta.dir, '../bridge')
 
 /** Runs container commands on this machine, with a throwaway home directory. */
-function localContainer(mode: string) {
+function localContainer(mode: string, { endsGroup = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'shuttle-agent-home-'))
   const root = mkdtempSync(join(tmpdir(), 'shuttle-agent-runs-'))
 
   const container: AgentRunContainer = {
     exec: async (argv, options) => {
       const child = Bun.spawn(argv, {
+        // As Archil runs a command: in a process group of its own, which is killed, whatever is
+        // still in it, when the command returns.
+        detached: endsGroup,
         env: {
           ...process.env,
           HOME: home,
@@ -48,13 +52,23 @@ function localContainer(mode: string) {
         stderr: 'pipe',
       })
 
-      return {
-        output: async () => ({
-          stdout: await new Response(child.stdout).arrayBuffer(),
-          stderr: await new Response(child.stderr).arrayBuffer(),
-          exitCode: await child.exited,
-        }),
+      const output = async () => {
+        const stdout = await new Response(child.stdout).arrayBuffer()
+        const stderr = await new Response(child.stderr).arrayBuffer()
+        const exitCode = await child.exited
+
+        if (endsGroup) {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch {
+            // Nothing was left in it.
+          }
+        }
+
+        return { stdout, stderr, exitCode }
       }
+
+      return { output }
     },
   }
 
@@ -66,6 +80,47 @@ function localContainer(mode: string) {
 }
 
 const request = { harness: 'codex', prompt: 'Run the tests', cwd: '/tmp' } as const
+
+/** Whether process `pid` is running. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Waits up to `ms` for `check` to hold. */
+async function eventually(check: () => boolean | Promise<boolean>, ms = 5000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    if (await check()) {
+      return true
+    }
+
+    await Bun.sleep(50)
+  }
+
+  return check()
+}
+
+/** Waits for a run's first event. */
+async function firstEvents(
+  container: AgentRunContainer,
+  runKey: string,
+  options: AgentRunOptions,
+): Promise<BridgeEvent[]> {
+  let events: BridgeEvent[] = []
+
+  await eventually(async () => {
+    events = (await readAgentEvents(container, runKey, 0, options)).events
+
+    return events.length > 0
+  })
+
+  return events
+}
 
 async function follow(
   container: AgentRunContainer,
@@ -411,5 +466,119 @@ describe('agent runs', () => {
     expect(state).toBe('exited')
     expect(await readAgentLog(container, 'turn_dead', broken)).toContain('shuttle-bridge')
     expect((await readAgentEvents(container, 'turn_dead', 0, broken)).events).toEqual([])
+  })
+
+  test('the bridge outlives a sandbox that ends the process group of the command that started it', async () => {
+    const { container, options } = localContainer('hang', { endsGroup: true })
+
+    await startAgentRun(container, { runKey: 'turn_group', mode: 'turn', request }, options)
+
+    // Before, the bridge was in that group and died before it wrote anything.
+    expect((await firstEvents(container, 'turn_group', options)).length).toBeGreaterThan(0)
+    expect(await agentRunState(container, 'turn_group', options)).toBe('running')
+
+    await stopAgentRun(container, 'turn_group', options)
+
+    const events = await follow(container, 'turn_group', options)
+
+    expect(events.at(-1)).toMatchObject({ type: 'turn_done', status: 'interrupted' })
+  })
+
+  test('stopping a run kills what the bridge started that would not stop', async () => {
+    const { container, options } = localContainer('stubborn', { endsGroup: true })
+    const pidFile = join(options.root, 'fake-codex.pid')
+
+    await startAgentRun(
+      container,
+      { runKey: 'turn_stubborn', mode: 'turn', request, env: { FAKE_CODEX_PID_FILE: pidFile } },
+      options,
+    )
+
+    await firstEvents(container, 'turn_stubborn', options)
+
+    const vendor = Number(readFileSync(pidFile, 'utf8'))
+    const bridge = Number(readFileSync(join(options.root, 'turn_stubborn/pid'), 'utf8'))
+
+    expect(running(vendor)).toBe(true)
+
+    // The bridge leads its own group, and the vendor's command line is in it.
+    expect(readFileSync(join(options.root, 'turn_stubborn/group'), 'utf8').trim()).toBe(
+      String(bridge),
+    )
+
+    await stopAgentRun(container, 'turn_stubborn', { ...options, graceSeconds: 1 })
+
+    expect(await eventually(() => !running(vendor) && !running(bridge))).toBe(true)
+    expect(await agentRunState(container, 'turn_stubborn', options)).toBe('exited')
+  })
+
+  test.if(existsSync('/proc/self/stat'))(
+    'a pid taken by another process after a container restart is not the run',
+    async () => {
+      const { container, options } = localContainer('hang')
+
+      await startAgentRun(container, { runKey: 'turn_restart', mode: 'turn', request }, options)
+      await firstEvents(container, 'turn_restart', options)
+
+      const dir = join(options.root, 'turn_restart')
+
+      const [pid = '', started = ''] = readFileSync(join(dir, 'launch.start'), 'utf8')
+        .trim()
+        .split(' ')
+
+      expect(readFileSync(join(dir, 'pid'), 'utf8')).toBe(pid)
+      expect(Number(started)).toBeGreaterThan(0)
+      expect(await agentRunState(container, 'turn_restart', options)).toBe('running')
+
+      // The container restarted and the same pid went to another process: the host's boot id
+      // is the same, the start time is not.
+      writeFileSync(join(dir, 'launch.start'), `${pid} ${Number(started) - 1}`)
+
+      expect(await agentRunState(container, 'turn_restart', options)).toBe('exited')
+
+      writeFileSync(join(dir, 'launch.start'), `${pid} ${started}`)
+      await stopAgentRun(container, 'turn_restart', options)
+      await follow(container, 'turn_restart', options)
+    },
+  )
+
+  test("a run with its own home gets the vendors' config directories it names, owner only", async () => {
+    const { container, options, home } = localContainer('turn')
+
+    await startAgentRun(
+      container,
+      {
+        runKey: 'turn_dirs',
+        mode: 'turn',
+        request,
+        ownHome: true,
+        env: { CODEX_HOME: join(home, '.codex'), CLAUDE_CONFIG_DIR: join(home, '.claude') },
+      },
+      options,
+    )
+
+    await follow(container, 'turn_dirs', options)
+
+    for (const name of ['.codex', '.claude']) {
+      const made = join(home, '.shuttle/homes/turn_dirs', name)
+
+      expect(statSync(made).isDirectory()).toBe(true)
+      expect(statSync(made).mode & 0o777).toBe(0o700)
+    }
+  })
+
+  test('a config directory the environment names is made before the agent starts', async () => {
+    const { container, options, home } = localContainer('turn')
+    const codexHome = join(home, 'pinned/.codex')
+
+    await startAgentRun(
+      container,
+      { runKey: 'turn_pinned', mode: 'turn', request, env: { CODEX_HOME: codexHome } },
+      options,
+    )
+
+    await follow(container, 'turn_pinned', options)
+
+    expect(statSync(codexHome).mode & 0o777).toBe(0o700)
   })
 })

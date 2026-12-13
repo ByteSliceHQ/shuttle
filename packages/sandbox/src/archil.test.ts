@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -15,6 +16,7 @@ import {
   personalEgress,
   personalSandboxRequest,
   PINNED_CONFIG_ENV,
+  pinnedConfigDirsCommand,
   type ArchilSandboxSpec,
 } from './archil'
 import { ArchilClient } from './archil-client'
@@ -562,6 +564,88 @@ describe('machine', () => {
     expect(sandbox?.status).toBe('deleted')
     expect(storage.at).toBeNull()
     expect(await fake.client().getSandbox(sandbox?.id ?? '')).toBeNull()
+  })
+
+  test("a person's sandbox makes its pinned config directories once, before anything runs", async () => {
+    const fake = new FakeArchil()
+    const sandboxMachine = machine(fake)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+    await (await (await sandboxMachine.host()).exec(['echo', 'again'])).output()
+
+    expect(fake.commands.map((entry) => entry.command)).toEqual([
+      pinnedConfigDirsCommand(),
+      "'true'",
+      "'echo' 'again'",
+    ])
+
+    // Started again after it stopped: made again before the first command.
+    for (const sandbox of fake.sandboxes.values()) {
+      await fake.client().stopSandbox(sandbox.id)
+    }
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    expect(fake.commands.map((entry) => entry.command).slice(3)).toEqual([
+      pinnedConfigDirsCommand(),
+      "'true'",
+    ])
+  })
+
+  test('the pinned config directories are made, owner only, and an existing one is left as it is', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archil-pinned-'))
+    const kept = join(root, '.claude')
+
+    mkdirSync(kept, { mode: 0o755 })
+
+    const dirs = [kept, join(root, '.codex'), join(root, "it's/.codex")]
+    const made = Bun.spawnSync(['sh', '-c', pinnedConfigDirsCommand(dirs)])
+
+    expect(made.exitCode).toBe(0)
+    expect(statSync(kept).mode & 0o777).toBe(0o755)
+    expect(statSync(join(root, '.codex')).mode & 0o777).toBe(0o700)
+    expect(statSync(join(root, "it's/.codex")).mode & 0o777).toBe(0o700)
+    expect(pinnedConfigDirsCommand()).toContain("'/root/.codex'")
+  })
+
+  test("a host's sandbox pins no directories, so makes none", async () => {
+    const fake = new FakeArchil()
+
+    const hosted = fakeEnv({
+      ...env,
+      ARCHIL_SANDBOXES: {
+        sandboxFor: () => ({
+          image: { kind: 'built', imageId: 'c'.repeat(64) },
+          vcpuCount: 2,
+          memoryMib: 2048,
+          egress: { default: 'deny' },
+          labels: {},
+          maxTtlSeconds: 600,
+          idleTtlSeconds: 300,
+          onTimeout: 'delete',
+        }),
+      },
+    })
+
+    await (await (await machine(fake, alarms(), 'run:abc', hosted).host()).exec(['true'])).output()
+
+    expect(fake.commands.map((entry) => entry.command)).toEqual(["'true'"])
+  })
+
+  test('waking the sandbox replaces a cached look that found it asleep', async () => {
+    const fake = new FakeArchil()
+    const sandboxMachine = machine(fake)
+
+    // Asked before it exists, or while it is stopped: asleep, and the answer is kept a while.
+    expect(await sandboxMachine.isAwake()).toBe(false)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    const looks = fake.calls.length
+
+    expect(await sandboxMachine.isAwake()).toBe(true)
+    // Known from the wake-up, without asking Archil again.
+    expect(fake.calls.length).toBe(looks)
   })
 
   test("a sandbox that is not a person's needs the host's choice of machine", async () => {

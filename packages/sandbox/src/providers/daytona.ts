@@ -49,6 +49,8 @@ class DaytonaMachine implements SandboxMachine {
     this.connecting ??= connectDaytonaSandbox(this.env, this.name)
       .then((sandbox) => {
         this.known = { sandbox, checkedAt: Date.now() }
+        // It is running now: an earlier look that found it asleep no longer holds.
+        this.peeked = { awake: true, at: Date.now() }
 
         return sandbox
       })

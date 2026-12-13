@@ -7,6 +7,7 @@ import {
   hostSandboxRequest,
   openArchilTerminal,
   personalSandboxRequest,
+  pinnedConfigDirsCommand,
   proxyArchilPreview,
   type PortAccess,
 } from '../archil'
@@ -63,6 +64,8 @@ export class ArchilMachine implements SandboxMachine {
   private connecting: Promise<ArchilSandbox> | null = null
   private running: { sandboxId: string; processes: SandboxProcesses } | null = null
   private peeked: { awake: boolean; at: number } | null = null
+  /** The pinned config directories made on the running sandbox, once per start. */
+  private pinned: Promise<void> | null = null
   private containerWs: ContainerWorkspace | null = null
   private readonly portAccess = new Map<number, PortAccess & { expiresAt: number }>()
   /** Commands and terminals in flight. While any is, the sandbox is not idle. */
@@ -152,6 +155,8 @@ export class ArchilMachine implements SandboxMachine {
     this.connecting ??= ensureArchilSandbox(this.archil(), this.request())
       .then((sandbox) => {
         this.known = { sandbox, checkedAt: Date.now() }
+        // It is running now: an earlier look that found it asleep no longer holds.
+        this.peeked = { awake: true, at: Date.now() }
 
         return sandbox
       })
@@ -178,6 +183,7 @@ export class ArchilMachine implements SandboxMachine {
   private forget(): void {
     this.known = null
     this.peeked = null
+    this.pinned = null
     this.running?.processes.close()
     this.running = null
     this.portAccess.clear()
@@ -191,8 +197,16 @@ export class ArchilMachine implements SandboxMachine {
   private async awake<T>(use: (processes: SandboxProcesses) => Promise<T>): Promise<T> {
     this.touch()
 
+    const ready = async () => {
+      const processes = await this.processes()
+
+      await this.pinDirs(processes)
+
+      return processes
+    }
+
     try {
-      return await use(await this.processes())
+      return await use(await ready())
     } catch (cause) {
       if (!(cause instanceof ArchilApiError && cause.status === 409)) {
         throw cause
@@ -200,8 +214,32 @@ export class ArchilMachine implements SandboxMachine {
 
       this.forget()
 
-      return use(await this.processes())
+      return use(await ready())
     }
+  }
+
+  /**
+   * Makes the config directories a person's sandbox pins (`PINNED_CONFIG_ENV`), once each time
+   * it is found running, before anything runs there. A host's sandbox pins none.
+   */
+  private async pinDirs(processes: SandboxProcesses): Promise<void> {
+    if (!this.personal) {
+      return
+    }
+
+    this.pinned ??= (async () => {
+      const made = await processes.run(pinnedConfigDirsCommand())
+
+      await made.closeStdin()
+      // A directory that cannot be made is reported by the vendor that needs it.
+      await made.wait()
+    })().catch((cause: unknown) => {
+      this.pinned = null
+
+      throw cause
+    })
+
+    await this.pinned
   }
 
   async host(): Promise<SandboxHost> {

@@ -253,8 +253,9 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   leaves the agent working in its home, and the retried turn rejoins both. Homes whose run has
   stopped and gone quiet for 30 minutes, such as those left by a Worker that went away mid-turn,
   are removed when the next turn in that sandbox starts. A run counts as alive only in the boot of
-  the machine it started in, so a pid reused after a restart is not taken for it, and nothing is
-  removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
+  the machine it started in and with the start time its process had at launch, so a pid reused
+  after a restart (a container's too, which keeps the host's boot id) is not taken for it, and
+  nothing is removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
   lose the sign-in the agent refreshed during the turn; the person then signs in again. Only variables that point into the home
   directory move: a session environment value such as `CODEX_HOME=/elsewhere` stays where it
   points and is shared by every run in the sandbox. Two people's turns at once never see or

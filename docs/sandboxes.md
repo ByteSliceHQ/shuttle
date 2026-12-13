@@ -39,6 +39,13 @@ session (LoomsRun DO)          decides which sandbox a turn runs in, and moves t
 `SandboxHost.exec` takes `onOutput`, which every provider calls: Archil with each piece of output
 as the command prints it, the others once per stream when the command ends.
 
+A provider may end whatever a command left in its process group once the command returns; Archil
+does. Anything meant to outlive its command is therefore started in a process group of its own
+before the command moves on (bash's `set -m`; `setsid` alone races that end). Agent runs are
+started that way, and stopping one signals its bridge and, 10 seconds later, kills whatever is
+still in its group, the vendor's command line included. The agents are told to keep a server
+running with `(set -m; nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &)` for the same reason.
+
 ## Archil
 
 `SHUTTLE_WORKSPACE_MODE=archil` runs the deployment's sandboxes on
@@ -73,7 +80,9 @@ does:
   and nothing else: its host refuses to read the vendors' sign-in directories, and the sandbox
   object refuses `collectAgentFiles`. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are set to
   `/root/.claude` and `/root/.codex` on the machine and on every command, so they stay on the
-  root disk.
+  root disk. Each time the sandbox is found running, before its first command, the sandbox object
+  makes whichever of them is missing, readable only by root: Codex will not start while
+  `CODEX_HOME` names a directory that is not there.
 - No disk is mounted at, over or inside `/root`, `/home` or a vendor's config directory; the
   client refuses such a mount for any sandbox.
 - Its egress policy is `{ default: "allow" }` with no rule at all: no transform, forward or drain
