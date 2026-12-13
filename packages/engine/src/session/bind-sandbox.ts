@@ -14,8 +14,8 @@ import { localSandboxName, sandboxesArePersonal, userSandboxName } from '@shuttl
 
 import type { EngineEnv } from '../env'
 import { shuttleModule } from './scope'
-import { sessionOwner, type SessionOwner } from './session-owner'
-import { askedByService } from './sponsor'
+import { sessionOwner, type DecisionSandbox, type SessionOwner } from './session-owner'
+import { askedByService, readSponsor } from './sponsor'
 
 const PullRefSchema = Schema.Struct({
   /** The `RepoRef` id of the pull request's repository. Absent in earlier releases. */
@@ -202,9 +202,43 @@ export async function sandboxNameForSession(
     return boundName
   }
 
+  const decided =
+    owner ??
+    (await sessionOwner(
+      env,
+      storage,
+      runId,
+      undefined,
+      decisionSandbox(env, storage, runId, boundName),
+    ))
+
+  return placedFor(env, storage, runId, boundName, decided, await readSponsor(storage))
+}
+
+/** The sandbox the runs of a decision work in, for asking whether any of them is still going. */
+export function decisionSandbox(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+  runId: string,
+  boundName: string,
+): DecisionSandbox {
+  return (decided) => placedFor(env, storage, runId, boundName, decided, decided.sponsorId)
+}
+
+/**
+ * Where work for `sponsorId` runs, given what was decided for the session. A person's own sandbox
+ * only ever takes that person's work: when the decision kept is for someone else (it is kept while
+ * their agent works), the work runs in the bound sandbox instead.
+ */
+async function placedFor(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+  runId: string,
+  boundName: string,
+  decided: SessionOwner,
+  sponsorId: string | null,
+): Promise<string> {
   const orgId = orgOfRun(runId)
-  const decided = owner ?? (await sessionOwner(env, storage, runId))
-  const { sponsorId } = decided
   const placement = await readSandboxPlacement(storage)
 
   if (
@@ -219,7 +253,8 @@ export async function sandboxNameForSession(
     !sandboxesArePersonal(env) ||
     !isPresent(orgId) ||
     !isPresent(sponsorId) ||
-    !decided.personal
+    !decided.personal ||
+    decided.sponsorId !== sponsorId
   ) {
     return boundName
   }

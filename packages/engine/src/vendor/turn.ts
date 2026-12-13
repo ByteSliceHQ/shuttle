@@ -34,6 +34,7 @@ type SandboxForTurn = Pick<
   | 'stopAgentRun'
   | 'collectAgentFiles'
   | 'removeAgentHome'
+  | 'sweepAgentHomes'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -306,9 +307,13 @@ export async function runVendorTurn(
   }
 
   let pending = conversation.pending
-  /** The run whose home of its own goes when this call ends, however it ends. */
+  /** The run whose home of its own goes when the turn is over. */
   let homeOf = ownHome ? pending?.runKey : undefined
   let done: Extract<BridgeEvent, { type: 'turn_done' }> | undefined
+  /** The agent's run was followed to its end, or stopped. */
+  let ended = false
+  /** The agent could not be started, after its sign-in may have been placed. */
+  let startFailed = false
 
   try {
     if (!pending) {
@@ -374,9 +379,19 @@ export async function runVendorTurn(
 
       homeOf = ownHome ? runKey : undefined
 
-      await sandbox.startAgentRun(
-        seeded && stored?.files !== undefined ? { ...run, files: stored.files } : run,
-      )
+      // Homes that runs which died without a word left behind, a restart included, go first.
+      if (ownHome) {
+        await sandbox.sweepAgentHomes().catch(() => {})
+      }
+
+      try {
+        await sandbox.startAgentRun(
+          seeded && stored?.files !== undefined ? { ...run, files: stored.files } : run,
+        )
+      } catch (cause) {
+        startFailed = true
+        throw cause
+      }
     }
 
     const { runKey } = pending
@@ -561,6 +576,7 @@ export async function runVendorTurn(
     }
 
     await save(resumable(conversation))
+    ended = true
 
     // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
     // would start from a stale one. It is read from this run's own home, where only this turn's
@@ -644,13 +660,22 @@ export async function runVendorTurn(
 
     return { message: { role: 'assistant', content }, usage }
   } finally {
-    // A shared sandbox keeps no one's sign-in once their turn is over, however it ended. An
-    // agent that may still be working is stopped first, so nothing runs on a removed home.
-    if (homeOf !== undefined) {
-      if (done === undefined) {
-        await sandbox.stopAgentRun(homeOf).catch(() => {})
+    // The turn is over when its run was followed to the end, could not start, or was asked to
+    // stop. A read that failed part way is not: the agent keeps working, and the call Looms
+    // retries rejoins it, its home included, through the conversation's pending run.
+    const over = ended || startFailed || args.signal?.aborted === true
+
+    if (over && !ended) {
+      if (pending !== undefined && done === undefined) {
+        await sandbox.stopAgentRun(pending.runKey).catch(() => {})
       }
 
+      // Nothing is left to rejoin, so no one waits on it.
+      await save(resumable(conversation)).catch(() => {})
+    }
+
+    // A shared sandbox keeps no one's sign-in once their turn is over.
+    if (over && homeOf !== undefined) {
       await sandbox.removeAgentHome(homeOf).catch(() => {})
     }
   }

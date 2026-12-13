@@ -3,7 +3,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
 import { environmentValues } from '@shuttle/sandbox/environment'
-import { isLocalSandbox, sandboxIsPersonal, userOfSandbox } from '@shuttle/sandbox/names'
+import { isLocalSandbox, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
 import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
 import { vercelEvaluator, type AttachmentResolver } from '@swirls/looms/ai-vercel'
@@ -43,7 +43,7 @@ import {
 import type { HostLlmPort } from './ports/host'
 import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
-import { readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
+import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
 import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
@@ -250,7 +250,14 @@ export function resolveLlm(
         memberHarness === null
           ? { sponsorId, harness, owner: isVendorHarness(harness) ? owner : undefined }
           : undefined,
+        decisionSandbox(env, storage, runId, binding.sandboxName),
       )
+
+      // The session is still working for someone else in their own sandbox, and stays there until
+      // that agent is done. This turn neither runs there nor moves the work out from under it.
+      if (memberHarness === null && session.personal && session.sponsorId !== sponsorId) {
+        return stillWorkingElsewhere()
+      }
 
       // Every agent can open an attached file by path, so the files are in the sandbox before
       // the turn that first mentions them.
@@ -333,15 +340,13 @@ export function resolveLlm(
       )
 
       const sandbox = sandboxStub(env, sandboxName)
-      const holder = sandboxIsPersonal(sandboxName, env) ? userOfSandbox(sandboxName) : null
+      // Judged by the name: where every sandbox counts as personal, a folder's still belongs to
+      // no one.
+      const holder = userOfSandbox(sandboxName)
 
-      // A person's own sandbox runs only their turns. A delegated agent whose turn the port gives
-      // to someone else, an organization included, does not run there.
-      if (
-        holder !== null &&
-        owner !== null &&
-        !(owner.kind === 'person' && owner.userId === holder)
-      ) {
+      // A person's own sandbox or machine runs only their turns. A turn the port gives to anyone
+      // else, an organization or nobody included, does not run there.
+      if (holder !== null && !(owner?.kind === 'person' && owner.userId === holder)) {
         return notInThisSandbox(label)
       }
 
@@ -385,7 +390,7 @@ export function resolveLlm(
           // The turn runs on the sign-in of the person it is working for, and on no one else's.
           // A session Shuttle started itself, which nobody has spoken in, has no one's.
           billedTo: turn.owner === null ? undefined : billedToLabel(turn.owner),
-          signInStaysInSandbox: sandboxIsPersonal(sandboxName, env),
+          signInStaysInSandbox: holder !== null,
           signInPresent: async () =>
             (await sandbox.exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles)))
               .exitCode === 0,
@@ -407,7 +412,19 @@ export function resolveLlm(
   }
 }
 
-/** A delegated agent's turn that the sandbox the session works in may not run. */
+/** A turn for someone else while the session works for one person in their own sandbox. */
+function stillWorkingElsewhere(): AgentTurnResult {
+  return {
+    message: {
+      role: 'assistant',
+      content:
+        'This session is still working for someone else in their own sandbox. Send your message again once that work has finished.',
+    },
+    usage: { input: 0, output: 0 },
+  }
+}
+
+/** A turn that the sandbox the session works in may not run. */
 function notInThisSandbox(label: string): AgentTurnResult {
   return {
     message: {

@@ -31,6 +31,7 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
   let seq = 0
   let cursor = 0
   let stopAfterRead = false
+  let swept = 0
 
   const sandbox: VendorTurnDeps['sandbox'] = {
     startAgentRun: async (input) => {
@@ -63,9 +64,13 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
     },
     collectAgentFiles: async () => ({ files: collected }),
     removeAgentHome: async () => ({ ok: true }),
+    sweepAgentHomes: async () => {
+      swept += 1
+      return { ok: true }
+    },
   }
 
-  return { sandbox, started, stopped }
+  return { sandbox, started, stopped, swept: () => swept }
 }
 
 const SKILLS = resolveSkills('run 1', [
@@ -738,8 +743,9 @@ describe('runVendorTurn in a shared sandbox', () => {
     expect(run.removed).toEqual(['run_1_key'])
   })
 
-  test('the home goes even when the turn fails part way', async () => {
+  test('a reading that fails part way leaves the agent working, in its home, for the retry', async () => {
     const run = sharedSandbox()
+    const storage = memoryStorage()
 
     const broken: VendorTurnDeps['sandbox'] = {
       ...run.sandbox,
@@ -748,12 +754,60 @@ describe('runVendorTurn in a shared sandbox', () => {
       },
     }
 
-    const turn = runVendorTurn(deps(broken, { credentials: connected({ files: ALICE }) }), args())
+    const turn = runVendorTurn(
+      deps(broken, { credentials: connected({ files: ALICE }), storage }),
+      args(),
+    )
 
     expect(turn).rejects.toThrow('the sandbox went away')
     await turn.catch(() => {})
+    expect(run.stopped).toEqual([])
+    expect(run.removed).toEqual([])
+    expect(run.homeOf('run_1_key')).toEqual(ALICE)
+
+    // The retry rejoins the same run, and the home goes once it is over.
+    await runVendorTurn(
+      deps(run.sandbox, { credentials: connected({ files: ALICE }), storage }),
+      args(),
+    )
+
+    expect(run.started).toHaveLength(1)
+    expect(run.removed).toEqual(['run_1_key'])
+  })
+
+  test('a stopped turn stops its agent, forgets the run, and removes its home', async () => {
+    const run = sharedSandbox()
+    const storage = memoryStorage()
+    const stop = new AbortController()
+
+    const broken: VendorTurnDeps['sandbox'] = {
+      ...run.sandbox,
+      readAgentEvents: async () => {
+        stop.abort()
+        throw new Error('the sandbox went away')
+      },
+    }
+
+    const turn = runVendorTurn(
+      deps(broken, { credentials: connected({ files: ALICE }), storage }),
+      { ...args(), signal: stop.signal },
+    )
+
+    await turn.catch(() => {})
     expect(run.stopped).toEqual(['run_1_key'])
     expect(run.removed).toEqual(['run_1_key'])
+
+    expect(
+      [...storage.values.values()].some((value) => JSON.stringify(value).includes('pending')),
+    ).toBe(false)
+  })
+
+  test('homes left behind are swept before an agent starts in its own home', async () => {
+    const run = sharedSandbox()
+
+    await runVendorTurn(deps(run.sandbox, { credentials: connected({ files: ALICE }) }), args())
+
+    expect(run.swept()).toBe(1)
   })
 
   test('the home goes when the agent fails to start after its sign-in was placed', async () => {

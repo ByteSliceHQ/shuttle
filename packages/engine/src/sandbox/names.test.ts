@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 
 import { scopedRunId } from '@shuttle/api'
 import { daytonaSandboxName } from '@shuttle/sandbox/daytona'
-import { orgOfSandbox, sandboxesArePersonal, userSandboxName } from '@shuttle/sandbox/names'
+import {
+  connectionsSandboxName,
+  orgOfSandbox,
+  sandboxesArePersonal,
+  userOfSandbox,
+  userSandboxName,
+} from '@shuttle/sandbox/names'
 
 import { HARNESS_STORAGE_KEY } from '../harness'
 import { sandboxNameForSession } from '../session/bind-sandbox'
@@ -60,6 +66,15 @@ describe('sandbox names', () => {
     expect(sandboxesArePersonal({ SHUTTLE_WORKSPACE_MODE: 'daytona' })).toBe(true)
     expect(sandboxesArePersonal({ SHUTTLE_WORKSPACE_MODE: 'container' })).toBe(false)
     expect(sandboxesArePersonal({})).toBe(false)
+  })
+
+  test("only a person's sandbox or machine has a holder whose sign-ins stay in it", () => {
+    // A folder's sandbox on Daytona is one the host runs, whoever asked, so sign-ins are carried
+    // in and out of it per turn, and no one's are kept there.
+    expect(userOfSandbox('folder:org1:f1')).toBeNull()
+    expect(userOfSandbox(connectionsSandboxName('org1', 'alice'))).toBeNull()
+    expect(userOfSandbox(userSandboxName('org1', 'alice'))).toBe('alice')
+    expect(userOfSandbox('local:org1:alice:dev_1')).toBe('alice')
   })
 })
 

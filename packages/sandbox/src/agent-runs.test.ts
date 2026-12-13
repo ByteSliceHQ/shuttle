@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,6 +20,7 @@ import {
   removeAgentHome,
   startAgentRun,
   stopAgentRun,
+  sweepAgentHomes,
   type AgentRunContainer,
   type AgentRunOptions,
 } from './agent-runs'
@@ -236,6 +245,54 @@ describe('agent runs', () => {
     expect(existsSync(join(home, '.shuttle/homes/turn_bob/.codex/auth.json'))).toBe(true)
 
     await follow(container, 'turn_bob', options)
+  })
+
+  test('sweeps the homes of runs that have stopped and gone quiet, and only those', async () => {
+    const { container, options, home } = localContainer('turn')
+    const { container: hanging } = localContainer('hang')
+    const homes = join(home, '.shuttle/homes')
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    const own = (runKey: string, via = container) =>
+      startAgentRun(
+        via,
+        { runKey, mode: 'turn', request, files: { '.codex/auth.json': 'eA==' }, ownHome: true },
+        options,
+      )
+
+    const backdate = (path: string) => {
+      for (const name of readdirSync(path)) {
+        utimesSync(join(path, name), hourAgo, hourAgo)
+      }
+
+      utimesSync(path, hourAgo, hourAgo)
+    }
+
+    // Ended an hour ago: its home goes.
+    await own('turn_old')
+    await follow(container, 'turn_old', options)
+    backdate(join(options.root, 'turn_old'))
+
+    // Ended just now: kept, for a turn whose reading failed to come back to.
+    await own('turn_new')
+    await follow(container, 'turn_new', options)
+
+    // Still working, however long ago it started.
+    await own('turn_live', {
+      exec: (argv, o) => hanging.exec(argv, { ...o, env: { ...o?.env, HOME: home } }),
+    })
+
+    backdate(join(options.root, 'turn_live'))
+
+    // Never started, an hour ago: its home goes.
+    mkdirSync(join(homes, 'turn_lost'), { recursive: true })
+    backdate(join(homes, 'turn_lost'))
+
+    await sweepAgentHomes(container, options)
+
+    expect(readdirSync(homes).toSorted()).toEqual(['turn_live', 'turn_new'])
+
+    await stopAgentRun(container, 'turn_live', options)
   })
 
   test('reads back sign-in files larger than a pipe buffer', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { scopedRunId } from '@shuttle/api'
+import type { AgentRunState } from '@shuttle/sandbox/agent-runs'
 import { userSandboxName } from '@shuttle/sandbox/names'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
 import type { JsonValue } from '@swirls/looms/core'
@@ -16,7 +17,7 @@ import {
 import { TEAM_STORAGE_KEY } from '../team'
 import { fakeEnv } from '../testing/fake-env'
 import { memoryStorage } from '../testing/memory-storage'
-import { SANDBOX_BINDING_KEY, sandboxNameForSession } from './bind-sandbox'
+import { SANDBOX_BINDING_KEY, SANDBOX_PLACEMENT_KEY, sandboxNameForSession } from './bind-sandbox'
 import { SESSION_OWNER_STORAGE_KEY, sessionOwner } from './session-owner'
 import { SPONSOR_STORAGE_KEY } from './sponsor'
 
@@ -47,6 +48,7 @@ function paysUnlessConnected(asked: TurnCredentialRequest[] = []): CredentialPor
 function daytona(
   port: CredentialPort | undefined,
   connected: Record<string, readonly string[]> = {},
+  runs: ReadonlyMap<string, AgentRunState> = new Map(),
 ): EngineEnv {
   const workspace = {
     listCredentials: async (userId: string) =>
@@ -60,8 +62,14 @@ function daytona(
     SHUTTLE_WORKSPACE_MODE: 'daytona',
     // SAFETY: the code under test calls only the methods this fake workspace run implements.
     LOOMS_RUN: { getByName: () => workspace } as never,
-    // SAFETY: the code under test only names sandboxes here; it never calls one.
-    SANDBOX: { getByName: () => ({}) } as never,
+    // SAFETY: the code under test asks a sandbox only for the state of a run, by key.
+    SANDBOX: {
+      getByName: (name: string) => ({
+        agentRunState: async (runKey: string) => ({
+          state: runs.get(`${name} ${runKey}`) ?? 'missing',
+        }),
+      }),
+    } as never,
   })
 
   return port === undefined ? env : { ...env, CREDENTIALS: port }
@@ -75,6 +83,20 @@ function session(values: Record<string, JsonValue>) {
 function asDurable(storage: ReturnType<typeof session>): DurableObjectStorage {
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: resolveLlm only gets, puts and lists keys in these tests, which the fake answers.
   return storage as unknown as DurableObjectStorage
+}
+
+/** Bob asks while Alice's last Codex turn, whose every attempt failed, is still marked pending. */
+function bobAfterAFailedTurn(runs: ReadonlyMap<string, AgentRunState>) {
+  return {
+    env: daytona(undefined, {}, runs),
+    storage: session({
+      [HARNESS_STORAGE_KEY]: 'codex',
+      [SPONSOR_STORAGE_KEY]: 'bob',
+      [SESSION_OWNER_STORAGE_KEY]: { sponsorId: 'alice', harness: 'codex', personal: true },
+      // Under a key no later turn uses, so nothing else would clear it.
+      'shuttle:vendor:codex:thread:t9': { pending: { runKey: 'run_9', offset: 0 } },
+    }),
+  }
 }
 
 describe('where a session works', () => {
@@ -111,7 +133,8 @@ describe('where a session works', () => {
   })
 
   test("the first turn decides before it is placed, from the session's own harness", async () => {
-    const storage = session({})
+    // The turn has just remembered who asked.
+    const storage = session({ [SPONSOR_STORAGE_KEY]: 'alice' })
     const env = daytona(paysUnlessConnected(), { alice: ['claude-code'] })
 
     const decided = await sessionOwner(env, storage, runId, {
@@ -150,22 +173,45 @@ describe('where a session works', () => {
     expect(asked).toEqual([])
   })
 
-  test('a different person asking moves the session, but never under a working agent', async () => {
-    const env = daytona(undefined)
+  test("someone else's work never runs in a person's sandbox, kept while their agent works", async () => {
+    // Alice's Codex turn is still running in her sandbox when Bob asks for something.
+    const env = daytona(undefined, {}, new Map([[`${ALICE} run_1`, 'running']]))
 
     const storage = session({
       [HARNESS_STORAGE_KEY]: 'codex',
       [SPONSOR_STORAGE_KEY]: 'bob',
       [SESSION_OWNER_STORAGE_KEY]: { sponsorId: 'alice', harness: 'codex', personal: true },
-      // Alice's Codex turn is still running.
       'shuttle:vendor:codex:member': { pending: { runKey: 'run_1', offset: 0 } },
     })
 
-    expect(await sandboxNameForSession(env, storage, runId, BOUND)).toBe(ALICE)
+    // The decision stays Alice's, so nothing moves under her agent...
+    expect((await sessionOwner(env, storage, runId, undefined, async () => ALICE)).sponsorId).toBe(
+      'alice',
+    )
 
-    await storage.put('shuttle:vendor:codex:member', {})
+    // ...and Bob's tools, setup and publishing run in the bound sandbox, not hers.
+    expect(await sandboxNameForSession(env, storage, runId, BOUND)).toBe(BOUND)
 
-    expect(await sandboxNameForSession(env, storage, runId, BOUND)).toBe(
+    // Nor does work a service asked for.
+    await storage.put(SPONSOR_STORAGE_KEY, 'service_engine')
+
+    expect(await sandboxNameForSession(env, storage, runId, BOUND)).toBe(BOUND)
+  })
+
+  test('a turn left pending by a run that is gone does not hold the session', async () => {
+    // The sandbox has never heard of the run: the pending turn is forgotten.
+    const missing = bobAfterAFailedTurn(new Map())
+
+    expect(await sandboxNameForSession(missing.env, missing.storage, runId, BOUND)).toBe(
+      userSandboxName(ORG, 'bob'),
+    )
+
+    expect(missing.storage.values.get('shuttle:vendor:codex:thread:t9')).toEqual({})
+
+    // The run stopped: it does not count, and stays for a retry to read.
+    const exited = bobAfterAFailedTurn(new Map([[`${ALICE} run_9`, 'exited']]))
+
+    expect(await sandboxNameForSession(exited.env, exited.storage, runId, BOUND)).toBe(
       userSandboxName(ORG, 'bob'),
     )
   })
@@ -206,6 +252,51 @@ const delegated: LlmCompleteArgs = {
   messages: [{ role: 'user', content: 'Write the tests' }],
   run: { runId, threadId: 'thr_1', attributes: {}, secrets: {} },
 }
+
+const asked: LlmCompleteArgs = {
+  ...delegated,
+  model: 'any',
+  agent: { name: 'conductor', version: '1' },
+  messages: [{ role: 'user', content: 'Fix the build', name: 'bob' }],
+}
+
+describe("a session's own turn", () => {
+  test("for someone else, while a person's agent works in their sandbox, waits", async () => {
+    const env = daytona(undefined, {}, new Map([[`${ALICE} run_1`, 'running']]))
+
+    const storage = session({
+      [SANDBOX_BINDING_KEY]: { sandboxName: BOUND, repos: [] },
+      [HARNESS_STORAGE_KEY]: 'codex',
+      [SPONSOR_STORAGE_KEY]: 'alice',
+      [SESSION_OWNER_STORAGE_KEY]: { sponsorId: 'alice', harness: 'codex', personal: true },
+      'shuttle:vendor:codex:member': { pending: { runKey: 'run_1', offset: 0 } },
+    })
+
+    const answered = await resolveLlm(env, sponsorCredentials, asDurable(storage), runId).complete(
+      asked,
+    )
+
+    expect(answered.message.content).toContain('still working for someone else')
+  })
+
+  test("on a person's machine, one that is nobody's does not run on their sign-in", async () => {
+    const env = daytona(undefined)
+
+    const storage = session({
+      [SANDBOX_BINDING_KEY]: { sandboxName: BOUND, repos: [] },
+      [HARNESS_STORAGE_KEY]: 'codex',
+      // Nobody has asked for anything, and the session is on Alice's machine.
+      [SANDBOX_PLACEMENT_KEY]: { kind: 'local', userId: 'alice', deviceId: 'dev_1' },
+    })
+
+    const answered = await resolveLlm(env, sponsorCredentials, asDurable(storage), runId).complete({
+      ...asked,
+      messages: [{ role: 'user', content: 'Fix the build' }],
+    })
+
+    expect(answered.message.content).toContain('Codex is not connected for this session')
+  })
+})
 
 describe('a turn of an agent the conductor delegated to', () => {
   const TEAM = {

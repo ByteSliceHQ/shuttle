@@ -5,6 +5,7 @@ import {
   agentRunState,
   collectAgentFiles,
   removeAgentHome,
+  sweepAgentHomes,
   listAgentModels,
   readAgentEvents,
   readAgentLog,
@@ -20,7 +21,7 @@ import type { SandboxEnv } from './env'
 import type { SetupRequest, SetupResult } from './environment'
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
-import { isDemoRepo, sandboxIsPersonal } from './names'
+import { isDemoRepo, userOfSandbox } from './names'
 import { placeFiles } from './place-files'
 import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
@@ -516,13 +517,21 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     paths: readonly string[],
     ownHomeOf?: string,
   ): Promise<{ files: Record<string, string> }> {
-    if (sandboxIsPersonal(this.ctx.id.name ?? '', this.hosted)) {
+    // Judged by the name: on a provider where every sandbox counts as personal, a folder's
+    // sandbox still belongs to no one.
+    if (userOfSandbox(this.ctx.id.name ?? '') !== null) {
       throw new Error('Sign-ins in a personal sandbox stay there; Shuttle does not read them')
     }
 
     return {
       files: await collectAgentFiles(await this.agentContainer(), paths, { ownHomeOf }),
     }
+  }
+
+  /** Removes the homes of their own that runs which have stopped left behind. */
+  async sweepAgentHomes(): Promise<{ ok: true }> {
+    await sweepAgentHomes(await this.agentContainer())
+    return { ok: true }
   }
 
   /** Removes the home of its own a run was given, with whatever sign-in it held. */

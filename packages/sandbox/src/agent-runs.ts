@@ -369,6 +369,44 @@ export async function removeAgentHome(container: AgentRunContainer, runKey: stri
   }
 }
 
+/** How long a run's home is kept once the run has stopped, for a retried turn to rejoin it. */
+const QUIET_MINUTES = 30
+
+/**
+ * Removes the homes of their own that runs left behind: a run that has stopped and gone quiet
+ * for `quietMinutes`, or a home with no run at all that old (one whose run never started).
+ * A home whose run is alive, or stopped only lately, is kept: a turn whose reading failed comes
+ * back to it. Covers a Worker or Durable Object that went away in the middle of a turn.
+ */
+export async function sweepAgentHomes(
+  container: AgentRunContainer,
+  options: AgentRunOptions & { readonly quietMinutes?: number } = {},
+): Promise<void> {
+  const script = [
+    'root="$1"; quiet="$2"; homes="$HOME/' + AGENT_HOMES_DIR + '"',
+    '[ -d "$homes" ] || exit 0',
+    'for home in "$homes"/*; do',
+    '  [ -d "$home" ] || continue',
+    '  dir="$root/$(basename "$home")"',
+    `  if [ -e "$dir/${BRIDGE_PID_FILE}" ]; then pid="$dir/${BRIDGE_PID_FILE}"; else pid="$dir/${LAUNCH_PID_FILE}"; fi`,
+    '  if [ -e "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then continue; fi',
+    `  if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then recent="$(find "$dir" -maxdepth 1 -mmin -"$quiet" | head -n 1)"`,
+    '  else recent="$(find "$home" -maxdepth 0 -mmin -"$quiet")"; fi',
+    '  [ -n "$recent" ] && continue',
+    '  rm -rf -- "$home"',
+    'done',
+  ].join('\n')
+
+  await run(container, [
+    'bash',
+    '-c',
+    script,
+    'bash',
+    options.root ?? DEFAULTS.root,
+    String(Math.max(0, Math.floor(options.quietMinutes ?? QUIET_MINUTES))),
+  ])
+}
+
 /**
  * Asks an agent which models it offers. Throws when it cannot say, which includes a sandbox image
  * built before the bridge could ask.

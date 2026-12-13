@@ -1,7 +1,8 @@
 import { orgOfRun, scopedRunId } from '@shuttle/api'
+import type { AgentRunState } from '@shuttle/sandbox/agent-runs'
 import { sandboxesArePersonal } from '@shuttle/sandbox/names'
 
-import type { EngineEnv } from '../env'
+import { sandboxStub, type EngineEnv, type SessionSandboxStub } from '../env'
 import { DEFAULT_HARNESS, readPinnedHarness, type HarnessId } from '../harness'
 import { loomsStub } from '../looms-stub'
 import {
@@ -53,13 +54,64 @@ export async function readSessionOwner(
   return (await storage.get<SessionOwner>(SESSION_OWNER_STORAGE_KEY)) ?? null
 }
 
-/** Whether a vendor agent of this session has a turn under way, its own or a delegated one. */
-async function vendorTurnRunning(storage: Pick<DurableObjectStorage, 'list'>): Promise<boolean> {
-  const conversations = await storage.list<{ readonly pending?: unknown }>({
-    prefix: 'shuttle:vendor:',
-  })
+/** Where the runs of a decision that was kept work: the sandbox it placed the session in. */
+export type DecisionSandbox = (decided: SessionOwner) => Promise<string>
 
-  return [...conversations.values()].some((conversation) => conversation.pending !== undefined)
+interface VendorConversationRecord {
+  readonly pending?: { readonly runKey: string }
+}
+
+/**
+ * Whether a vendor agent of this session has a turn under way, its own or a delegated one, as the
+ * sandbox the session works in says. A pending turn whose run the sandbox does not know is
+ * forgotten; one whose run has stopped does not count. Without a sandbox to ask, or when it cannot
+ * answer, a pending turn counts as running.
+ */
+async function vendorTurnRunning(
+  env: EngineEnv,
+  storage: OwnerStorage,
+  inSandbox: string | null,
+): Promise<boolean> {
+  const conversations = await storage.list<VendorConversationRecord>({ prefix: 'shuttle:vendor:' })
+  const sandbox = inSandbox === null ? null : sandboxStub(env, inSandbox)
+
+  for (const [key, conversation] of conversations) {
+    const runKey = conversation.pending?.runKey
+
+    if (runKey === undefined) {
+      continue
+    }
+
+    if (sandbox === null) {
+      return true
+    }
+
+    const state = await runState(sandbox, runKey)
+
+    if (state === 'running' || state === 'starting') {
+      return true
+    }
+
+    if (state === 'missing') {
+      const { pending: _pending, ...rest } = conversation
+
+      await storage.put(key, rest)
+    }
+  }
+
+  return false
+}
+
+/** What the sandbox says of a run. A sandbox that cannot answer counts it as running. */
+async function runState(
+  sandbox: Pick<SessionSandboxStub, 'agentRunState'>,
+  runKey: string,
+): Promise<AgentRunState> {
+  try {
+    return (await sandbox.agentRunState(runKey)).state
+  } catch {
+    return 'running'
+  }
 }
 
 /**
@@ -99,6 +151,7 @@ export async function sessionOwner(
   storage: OwnerStorage,
   runId: string,
   turn?: SessionTurn,
+  sandboxOf?: DecisionSandbox,
 ): Promise<SessionOwner> {
   const sponsorId = turn === undefined ? await readSponsor(storage) : turn.sponsorId
   const orgId = orgOfRun(runId)
@@ -118,8 +171,12 @@ export async function sessionOwner(
     return known
   }
 
-  // The session never moves under an agent that is working in it.
-  if (known !== null && (await vendorTurnRunning(storage))) {
+  // The session never moves under an agent that is working in it. What was kept puts only its
+  // own sponsor's work in their sandbox (`sandboxNameForSession`), so anyone else's goes elsewhere.
+  if (
+    known !== null &&
+    (await vendorTurnRunning(env, storage, sandboxOf === undefined ? null : await sandboxOf(known)))
+  ) {
     return known
   }
 

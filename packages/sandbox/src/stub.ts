@@ -103,6 +103,7 @@ export interface SessionSandboxStub {
     ownHomeOf?: string,
   ): Promise<{ files: Record<string, string> }>
   removeAgentHome(runKey: string): Promise<{ ok: true }>
+  sweepAgentHomes(): Promise<{ ok: true }>
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }
