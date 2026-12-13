@@ -16,6 +16,7 @@ export const NO_CONNECTIONS: ConnectionsState = {
   defaultTeam: DEFAULT_TEAM,
   mode: 'memory',
   canStore: false,
+  defaultsLocked: false,
   connections: [],
 }
 
@@ -39,6 +40,14 @@ export function useServesConnections(): boolean | null {
   }
 
   return data === null || data.modules.includes('connections')
+}
+
+/**
+ * Whether the host keeps the defaults for new sessions as they are, so nothing may save them.
+ * Unknown until the listing is in, when a save is tried and a refusal is not reported.
+ */
+export function sessionDefaultsLocked(state: ConnectionsState | undefined): boolean {
+  return state?.defaultsLocked === true
 }
 
 /**

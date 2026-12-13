@@ -50,7 +50,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/too
 import { cn, errorMessage } from '../../lib/cn'
 import { useApi, useShuttleHost, useTenant } from '../../shuttle'
 import { SignInGate, useAgentGate, useSessionRunsAt } from '../connections/agent-sign-in'
-import { connectionsQuery } from '../connections/queries'
+import { connectionsQuery, sessionDefaultsLocked } from '../connections/queries'
 import type { AgentIdentity } from './agents'
 import { AttachmentTray, releaseAttachments, useComposerAttachments } from './composer-attachments'
 import { readDraft, writeDraft } from './composer-drafts'
@@ -306,7 +306,10 @@ function ComposerBox({
   // message box offers to sign in there first.
   const gate = useAgentGate(harness, runsAt.place)
   // Until the connections are in, the team shows as saved.
-  const connections = useQuery(connectionsQuery(host)).data?.connections
+  const { data: connectionsState } = useQuery(connectionsQuery(host))
+  const connections = connectionsState?.connections
+  // The host keeps the defaults for new sessions as they are: a change here is this session's.
+  const defaultsLocked = sessionDefaultsLocked(connectionsState)
   const activeTeam = connections ? effectiveTeam(team, connections, runsAt.place) : team
   const mentions = harness === 'shuttle' ? teamMentions(activeTeam) : []
   const hybrid = mentions.some((member) => member !== 'worker')
@@ -563,17 +566,25 @@ function ComposerBox({
   function onHarnessChange(next: HarnessId) {
     setError(null)
 
-    // Applies from this session's next turn, and to sessions started after this.
+    // Applies from this session's next turn, and to sessions started after this unless the host
+    // keeps the defaults as they are.
     setHarness.mutate({ id: runId, harness: next })
-    setDefaults.mutate({ harness: next })
+
+    if (!defaultsLocked) {
+      setDefaults.mutate({ harness: next })
+    }
   }
 
   function onTeamChange(next: Team) {
     setError(null)
 
-    // Applies from the conductor's next turn, and to sessions started after this.
+    // Applies from the conductor's next turn, and to sessions started after this unless the host
+    // keeps the defaults as they are.
     setTeam.mutate({ id: runId, team: next })
-    setDefaults.mutate({ team: next })
+
+    if (!defaultsLocked) {
+      setDefaults.mutate({ team: next })
+    }
   }
 
   function onModelChange(next: OpenRouterModelId) {

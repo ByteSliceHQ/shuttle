@@ -24,6 +24,7 @@ export { ConnectionsPanel } from './features/connections/connections-panel'
 export {
   connectionsQuery,
   NO_CONNECTIONS,
+  sessionDefaultsLocked,
   useServesConnections,
 } from './features/connections/queries'
 export type { SignInPlace } from './features/connections/places'

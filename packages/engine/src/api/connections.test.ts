@@ -85,6 +85,8 @@ function fakeWorker(
     env?: Partial<EngineEnv>
     /** The agents the host offers for sign-in. Every one when left out. */
     harnesses?: readonly ConnectableHarness[]
+    /** The host keeps the defaults for new sessions as they are. */
+    lockSessionDefaults?: boolean
     events?: BridgeEvent[]
     files?: Record<string, string>
     /** Sign-in files that exist in the sandbox, as `exec` sees them. */
@@ -166,6 +168,7 @@ function fakeWorker(
     {
       env,
       harnesses: options.harnesses,
+      lockSessionDefaults: options.lockSessionDefaults,
       ports: { identity: { resolve: async () => options.acting ?? { kind: 'person', actor } } },
     },
     { modules: [connectionsApi()] },
@@ -218,6 +221,7 @@ describe('GET /workspace/connections', () => {
       defaultTeam: TEAM,
       mode: 'container',
       canStore: true,
+      defaultsLocked: false,
     })
 
     expect(body.connections).toEqual([
@@ -314,6 +318,26 @@ describe('PUT /workspace/connections/default', () => {
     expect(await call('PUT', '/default', { body: {} })).toMatchObject({
       status: 400,
       body: { error: 'unknown harness or invalid team' },
+    })
+  })
+})
+
+describe('a host that keeps the defaults for new sessions as they are', () => {
+  test('says so in the listing, and refuses to change them for anyone', async () => {
+    const { call } = fakeWorker({ lockSessionDefaults: true })
+
+    expect((await call('GET', '')).body).toMatchObject({ defaultsLocked: true })
+
+    expect((await call('PUT', '/default', { body: { harness: 'codex' } })).status).toBe(403)
+
+    expect(
+      (await call('PUT', '/default', { body: { team: { ...TEAM, codex: true } } })).status,
+    ).toBe(403)
+
+    // Nothing changed.
+    expect((await call('GET', '')).body).toMatchObject({
+      defaultHarness: 'shuttle',
+      defaultTeam: TEAM,
     })
   })
 })

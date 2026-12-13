@@ -224,6 +224,12 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   however it was set, answers that it is not offered and runs nothing. Shuttle's own loop is always
   offered. Left out, every agent Shuttle can sign in to is offered. Give the same `ShuttleHost` to
   the run object, so turns see the same list.
+- **The defaults for new sessions.** Changing a session's agent or team in the composer also makes
+  it what new sessions start with, for the whole workspace. A host where people may not change
+  that sets `lockSessionDefaults: true` on its `ShuttleHost`: `PUT /workspace/connections/default`
+  then answers 403 to everyone, the listing says `defaultsLocked: true`, and the parts change only
+  the session (the new-session form's `useDefaultHarness().save` saves nothing, so a host with such
+  a form starts the session on the picked agent itself). Left out, anyone may change them.
 - **The key.** A finished sign-in is stored encrypted on the organization's workspace run, with
   `SHUTTLE_CREDENTIALS_KEY`, a long random secret in the host's environment. Without it the listing
   says sign-ins cannot be stored and signing in is refused.

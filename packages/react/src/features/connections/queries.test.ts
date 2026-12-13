@@ -5,7 +5,7 @@ import { QueryClient } from '@tanstack/react-query'
 import type { ConnectionsState } from '@shuttle/api'
 
 import { createShuttleHost, type ShuttleFetch } from '../../shuttle'
-import { connectionsQuery, NO_CONNECTIONS } from './queries'
+import { connectionsQuery, NO_CONNECTIONS, sessionDefaultsLocked } from './queries'
 
 const LISTED: ConnectionsState = {
   machine: false,
@@ -13,6 +13,7 @@ const LISTED: ConnectionsState = {
   defaultTeam: NO_CONNECTIONS.defaultTeam,
   mode: 'container',
   canStore: true,
+  defaultsLocked: false,
   connections: [
     {
       harness: 'claude-code',
@@ -70,5 +71,15 @@ describe('connectionsQuery', () => {
     const { host } = backend(null, 404)
 
     expect(await read(host)).toEqual(NO_CONNECTIONS)
+  })
+})
+
+describe('sessionDefaultsLocked', () => {
+  test('only a listing that says so keeps the defaults from being saved', () => {
+    expect(sessionDefaultsLocked({ ...LISTED, defaultsLocked: true })).toBe(true)
+    expect(sessionDefaultsLocked(LISTED)).toBe(false)
+    expect(sessionDefaultsLocked(NO_CONNECTIONS)).toBe(false)
+    // Not known yet: a save is tried, and a refusal from such a host is not reported.
+    expect(sessionDefaultsLocked(undefined)).toBe(false)
   })
 })

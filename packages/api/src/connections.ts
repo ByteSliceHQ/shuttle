@@ -36,6 +36,11 @@ export const ConnectionsState = z.object({
   mode: z.enum(['memory', 'container']),
   /** False when the worker has no key to encrypt stored sign-ins with. */
   canStore: z.boolean(),
+  /**
+   * True when the host keeps the defaults for new sessions as they are: no one may change them,
+   * so nothing should try to save them.
+   */
+  defaultsLocked: z.boolean(),
   connections: z.array(Connection).readonly(),
 })
 export type ConnectionsState = z.infer<typeof ConnectionsState>
