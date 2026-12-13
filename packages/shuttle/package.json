@@ -80,6 +80,10 @@
     "./quilt/bridge": {
       "types": "./dist/quilt/bridge.d.ts",
       "import": "./dist/quilt/bridge.js"
+    },
+    "./quilt/worker": {
+      "types": "./dist/quilt/worker.d.ts",
+      "import": "./dist/quilt/worker.js"
     }
   },
   "publishConfig": {

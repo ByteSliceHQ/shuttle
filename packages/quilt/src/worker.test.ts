@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { quiltScript, withQuilt } from './quilt'
+import { bridge, bridgeHash } from '../dist/bridge.js'
+import { quiltPreviews } from './worker'
+
+const quilt = quiltPreviews({ bridge, bridgeHash })
+const quiltScript = (request: Request) => quilt.script(request)
+
+const withQuilt = (request: Request, response: Response, origins: readonly string[]) =>
+  quilt.instrument(request, response, origins)
 
 const url = 'https://p3000-abc.example.test/'
 const origins = ['https://shuttle.test']
