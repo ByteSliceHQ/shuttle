@@ -318,6 +318,10 @@ const host = createShuttleHost({
   not serve: no Terminal tab without `terminalApi`, no Media tab without `assetsApi`, no Browser
   tab without the `previews` port. An artifact type of the host's own says what it needs with
   `needs: ['<module name>']`, and is left out the same way until the host mounts that module.
+- **Browser context.** Serve the [Quilt bridge](../packages/quilt/README.md) on sandbox
+  preview origins to enable annotations, screenshots and diagnostics. The Browser artifact
+  connects to it automatically. A mounted, editable `Shuttle.Composer` receives the draft,
+  including when the host supplies `send`. Screenshot uploads require `assetsApi`.
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered. The parts also leave out stopping an agent, interactive terminals, changing files in

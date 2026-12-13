@@ -26,6 +26,12 @@ describe('resolveBrowserTarget', () => {
     )
   })
 
+  test('keeps deep links on the sandbox origin', () => {
+    expect(
+      resolveBrowserTarget('http://localhost:3000/cart?q=1#total', folderId, 'localhost'),
+    ).toBe(`http://p3000-${label}.localhost/cart?q=1#total`)
+  })
+
   test('gives a port no address until the preview key is known', () => {
     expect(resolveBrowserTarget('3000', undefined, 'shuttle.codes')).toBe('')
     expect(resolveBrowserTarget('localhost:3000', undefined)).toBe('')

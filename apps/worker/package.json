@@ -26,6 +26,7 @@
     "@shuttle/core": "workspace:*",
     "@shuttle/engine": "workspace:*",
     "@shuttle/git": "workspace:*",
+    "@shuttle/quilt": "workspace:*",
     "@shuttle/runner-protocol": "workspace:*",
     "@shuttle/sandbox": "workspace:*",
     "@swirls/looms": "0.35.3",

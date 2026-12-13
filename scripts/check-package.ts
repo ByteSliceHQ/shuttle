@@ -92,7 +92,7 @@ interface PublishedPackage {
 
 const shuttle: PublishedPackage = {
   folder: 'shuttle',
-  parts: ['api', 'core', 'react', 'engine', 'sandbox', 'git', 'runner-protocol'],
+  parts: ['api', 'core', 'quilt', 'react', 'engine', 'sandbox', 'git', 'runner-protocol'],
   required: [
     'dist/api/index.js',
     'dist/api/index.d.ts',
@@ -100,6 +100,8 @@ const shuttle: PublishedPackage = {
     'dist/core/pulls.d.ts',
     'dist/core/repo-ref.js',
     'dist/core/repo-ref.d.ts',
+    'dist/quilt/index.js',
+    'dist/quilt/bridge.js',
     'dist/react/index.js',
     'dist/react/index.d.ts',
     'dist/react/ui.js',

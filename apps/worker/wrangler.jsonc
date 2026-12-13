@@ -2,6 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "shuttle",
   "main": "src/index.ts",
+  "build": {
+    "command": "bun ../../packages/quilt/build-bridge.ts",
+    "watch_dir": "../../packages/quilt/src",
+  },
   "compatibility_date": "2026-11-09",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

@@ -21,6 +21,7 @@ import { refuseSignUp } from './auth/signup-code'
 import type { ShuttleEnv } from './env'
 import { sandboxStub } from './env'
 import { workerHost, workerPreviews } from './host'
+import { quiltScript, withQuilt } from './quilt'
 import { handleGithubPublicRoutes, handleGithubRoutes } from './routes/github'
 import { handleRunnerTokenRoutes } from './routes/runners'
 import { runTimingObserver } from './timing'
@@ -149,9 +150,19 @@ async function handlePreviewHost(request: Request, env: ShuttleEnv): Promise<Res
   const runId = (await workerPreviews(env)?.runOf(parsed.folderId)) ?? null
 
   if (runId !== null) {
+    const script = quiltScript(request)
+
+    if (script) {
+      return script
+    }
+
     const sandboxName = (await loomsStub(env.LOOMS_RUN, runId).getSandboxName()) ?? runId
 
-    return sandboxStub(env, sandboxName).fetch(request)
+    return withQuilt(
+      request,
+      await sandboxStub(env, sandboxName).fetch(request),
+      trustedWebOrigins(env),
+    )
   }
 
   // Where each person has their own sandbox there is no folder sandbox to fall back to.

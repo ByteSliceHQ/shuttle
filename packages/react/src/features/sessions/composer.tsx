@@ -136,9 +136,12 @@ export interface ComposerMessage {
   readonly references: readonly MessageReferenceInput[]
 }
 
+/** Browser captures stay separate from the user's instructions until the message is sent. */
+export type AppendDraft = (note: string, capture?: { image?: File }) => boolean
+
 export interface ComposerProps {
   /** Append a reference from a session artifact without submitting or overwriting existing text. */
-  draftRef?: Ref<(note: string) => boolean>
+  draftRef?: Ref<AppendDraft>
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
   /**
@@ -257,23 +260,33 @@ function ComposerBox({
   const [inputFocused, setInputFocused] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const files = useComposerAttachments(runId)
+  const add = files.add
+  // Captures live only with this box, like attachments. Keep page data out of localStorage
+  // and out of mention matching while the user writes their instructions.
+  const [browserContext, setBrowserContext] = useState('')
+
   useImperativeHandle(
     draftRef,
-    () => (note: string) => {
-      if (disabled) {
+    (): AppendDraft => (note, capture) => {
+      if (disabled || (capture?.image !== undefined && !add([capture.image]))) {
         return false
       }
 
+      if (capture === undefined) {
+        setText((current) => (current === '' ? note : current + '\n' + note))
+      } else {
+        setBrowserContext((current) => (current === '' ? note : current + '\n\n' + note))
+      }
+
       setRecalled(null)
-      setText((current) => (current === '' ? note : current + '\n' + note))
       requestAnimationFrame(() => inputRef.current?.focus())
       return true
     },
-    [disabled],
+    [disabled, add],
   )
 
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const files = useComposerAttachments(runId)
   const store = useRunStore(runId)
   const me = useTenant().user
   /** Counts drag enters and leaves, which fire for every element the pointer crosses. */
@@ -347,7 +360,8 @@ function ComposerBox({
     writeDraft(runId, { text, references: picksIn(text, picks).map((pick) => pick.shown) })
   }, [runId, text, picks])
 
-  const revealExamples = showExamples && inputFocused && text.length === 0 && !disabled
+  const revealExamples =
+    showExamples && inputFocused && text.length === 0 && browserContext === '' && !disabled
 
   // Agents never block the composer: a message can always be written and sent, even while the
   // one before it is still on its way. The one exception is an agent that is not signed in where
@@ -360,9 +374,10 @@ function ComposerBox({
     }
 
     const typed = text.trim()
+    const content = [typed, browserContext.trim()].filter((part) => part !== '').join('\n\n')
 
     // A message may be files alone.
-    if (typed === '' && files.attachments.length === 0) {
+    if (content === '' && files.attachments.length === 0) {
       inputRef.current?.focus()
       return
     }
@@ -374,13 +389,17 @@ function ComposerBox({
 
     const sending = files.take()
     const sendingReferences = mentionMenu.take(typed)
-    const message = activeMention !== null && typed !== '' ? `@${activeMention} ${typed}` : typed
+
+    const message =
+      activeMention !== null && content !== '' ? `@${activeMention} ${content}` : content
+
     // A message addressed to an agent is work for it, so it must not be answered as a question.
     const addressed = activeMention !== null || (hybrid && ADDRESSED.test(typed))
     const forceKind = addressed ? 'task' : kind === AUTO ? undefined : kind
     const targetThread = effectiveTarget === AUTO ? undefined : effectiveTarget
     setError(null)
     setText('')
+    setBrowserContext('')
     setRecalled(null)
     inputRef.current?.focus()
 
@@ -466,6 +485,11 @@ function ComposerBox({
         // Hand the message back unless something new has been written since.
         setText((current) => (current.trim() === '' ? typed : current))
         mentionMenu.restore(sendingReferences)
+
+        setBrowserContext((current) =>
+          [browserContext, current].filter((part) => part !== '').join('\n\n'),
+        )
+
         files.restore(sending)
         setError(errorMessage(cause))
       })
@@ -672,6 +696,30 @@ function ComposerBox({
             />
           ) : null}
           {mentionMenu.menu}
+          {browserContext !== '' ? (
+            <div className="bg-secondary mx-3 mt-3 flex items-start gap-2 rounded-lg px-2 py-1 text-xs">
+              <details className="min-w-0 flex-1">
+                <summary className="cursor-pointer truncate leading-6">
+                  {browserContext.split('\n', 1)[0]}
+                </summary>
+                <textarea
+                  aria-label="Browser context"
+                  className="bg-background mt-1 max-h-40 w-full rounded p-2 font-mono text-[11px]"
+                  rows={6}
+                  value={browserContext}
+                  onChange={(event) => setBrowserContext(event.target.value)}
+                />
+              </details>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Remove browser context"
+                onClick={() => setBrowserContext('')}
+              >
+                <X />
+              </Button>
+            </div>
+          ) : null}
           <AttachmentTray attachments={files.attachments} onRemove={files.remove} />
           <div className="relative">
             {mentionMenu.highlights}

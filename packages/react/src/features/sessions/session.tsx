@@ -41,6 +41,7 @@ import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
 import { agentIdentities, withVendorAgents, type AgentIdentity } from './agents'
+import type { AppendDraft } from './composer'
 import { rememberSession } from './recent-sessions'
 import {
   sessionActivity,
@@ -71,7 +72,7 @@ export interface SessionValue {
   /** The session's name: the one it was given, else what it was asked to do. */
   readonly title: string
   readonly workbench?: boolean
-  readonly draftRef?: RefObject<((note: string) => boolean) | null>
+  readonly draftRef?: RefObject<AppendDraft | null>
   /** What the session was first asked to do. */
   readonly goal: string | undefined
   /** How the run ended, or what it is doing now. */
@@ -519,7 +520,7 @@ function SessionRoot({
     setEventsOpen(true)
   }
 
-  const draftRef = useRef<((note: string) => boolean) | null>(null)
+  const draftRef = useRef<AppendDraft | null>(null)
 
   const value: SteadySession = {
     draftRef,

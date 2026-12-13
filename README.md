@@ -38,6 +38,9 @@ Default `SHUTTLE_WORKSPACE_MODE=memory` needs no Docker. Set
    and link repositories so every new session in that folder gets worktrees.
 4. **Bring your own Cloudflare** — Durable Objects, optional D1, optional
    Sandbox containers. See [apps/worker/README.md](apps/worker/README.md).
+5. **[Quilt](packages/quilt/README.md)** lets you comment on elements, draw on sandbox
+   previews and attach screenshots in the Browser tab. Choose which console messages,
+   network activity and click history to include with your request.
 
 ## Repo layout
 
@@ -46,6 +49,7 @@ apps/worker              Cloudflare Worker + Durable Objects + custom Looms modu
 apps/web                 Vite + React session UI
 apps/desktop             Electron app: the session UI plus a sandbox on this machine
 apps/runner              Keeps that local sandbox and connects it to Shuttle
+packages/quilt           Embedded preview bridge, diagnostics and host protocol
 packages/react           The UI as React parts (@shuttle/react), which apps/web assembles
 packages/core            The runs' event catalogues, shared by the Worker and the UI
 packages/api             The Worker's HTTP API as a zod contract

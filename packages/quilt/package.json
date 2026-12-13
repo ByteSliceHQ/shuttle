@@ -1,0 +1,26 @@
+{
+  "name": "@shuttle/quilt",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Quilt — element annotations, viewport captures and diagnostics for embedded previews",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bridge": "./dist/bridge.js"
+  },
+  "scripts": {
+    "prepare": "bun build-bridge.ts",
+    "build": "bun x tsc -p tsconfig.build.json && bun build-bridge.ts",
+    "check-types": "bun x tsc -p tsconfig.json --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "html-to-image": "^1.11.13",
+    "typescript": "7.0.2"
+  }
+}

@@ -107,6 +107,7 @@
         "@shuttle/core": "workspace:*",
         "@shuttle/engine": "workspace:*",
         "@shuttle/git": "workspace:*",
+        "@shuttle/quilt": "workspace:*",
         "@shuttle/runner-protocol": "workspace:*",
         "@shuttle/sandbox": "workspace:*",
         "@swirls/looms": "0.35.3",
@@ -208,6 +209,18 @@
         "typescript": "7.0.2",
       },
     },
+    "packages/quilt": {
+      "name": "@shuttle/quilt",
+      "version": "0.0.1",
+      "dependencies": {
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.0",
+        "html-to-image": "^1.11.13",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/react": {
       "name": "@shuttle/react",
       "version": "0.0.1",
@@ -221,6 +234,7 @@
         "@pierre/words": "0.2.2",
         "@shuttle/api": "workspace:*",
         "@shuttle/core": "workspace:*",
+        "@shuttle/quilt": "workspace:*",
         "@swirls/looms": "0.35.3",
         "@tanstack/react-virtual": "^3.14.26",
         "@xterm/addon-fit": "^0.11.0",
@@ -312,6 +326,7 @@
         "@shuttle/core": "workspace:*",
         "@shuttle/engine": "workspace:*",
         "@shuttle/git": "workspace:*",
+        "@shuttle/quilt": "workspace:*",
         "@shuttle/react": "workspace:*",
         "@shuttle/runner-protocol": "workspace:*",
         "@shuttle/sandbox": "workspace:*",
@@ -1182,6 +1197,8 @@
 
     "@shuttle/git": ["@shuttle/git@workspace:packages/git"],
 
+    "@shuttle/quilt": ["@shuttle/quilt@workspace:packages/quilt"],
+
     "@shuttle/react": ["@shuttle/react@workspace:packages/react"],
 
     "@shuttle/runner": ["@shuttle/runner@workspace:apps/runner"],
@@ -1831,6 +1848,8 @@
     "hookified": ["hookified@1.15.1", "", {}, "sha512-MvG/clsADq1GPM2KGo2nyfaWVyn9naPiXrqIe4jYjXNZQt238kWyOGrsyc/DmRAQ+Re6yeo6yX/yoNCG5KAEVg=="],
 
     "hosted-git-info": ["hosted-git-info@4.1.0", "", { "dependencies": { "lru-cache": "^6.0.0" } }, "sha512-kyCuEOWjJqZuDbRHzL8V93NzQhwIB71oFWSyzVo+KPZI+pnQPPxucdkrOZvkLRnrf5URsQM+IJ09Dw29cRALIA=="],
+
+    "html-to-image": ["html-to-image@1.11.13", "", {}, "sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg=="],
 
     "html-void-elements": ["html-void-elements@3.0.0", "", {}, "sha512-bEqo66MRXsUGxWHV5IP0PUiAWwoEjba4VCzg0LjFJBpchPaTfyfCKTG6bc5F8ucKec3q5y6qOdGyYTSBEvhCrg=="],
 

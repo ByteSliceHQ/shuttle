@@ -72,6 +72,14 @@
     "./sandbox/*": {
       "types": "./dist/sandbox/lib/*.d.ts",
       "import": "./dist/sandbox/lib/*.js"
+    },
+    "./quilt": {
+      "types": "./dist/quilt/index.d.ts",
+      "import": "./dist/quilt/index.js"
+    },
+    "./quilt/bridge": {
+      "types": "./dist/quilt/bridge.d.ts",
+      "import": "./dist/quilt/bridge.js"
     }
   },
   "publishConfig": {
@@ -112,6 +120,7 @@
     "@shuttle/core": "workspace:*",
     "@shuttle/engine": "workspace:*",
     "@shuttle/git": "workspace:*",
+    "@shuttle/quilt": "workspace:*",
     "@shuttle/react": "workspace:*",
     "@shuttle/runner-protocol": "workspace:*",
     "@shuttle/sandbox": "workspace:*"
