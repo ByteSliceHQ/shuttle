@@ -18,7 +18,7 @@ import { TEAM_STORAGE_KEY } from '../team'
 import { fakeEnv } from '../testing/fake-env'
 import { memoryStorage } from '../testing/memory-storage'
 import { SANDBOX_BINDING_KEY, SANDBOX_PLACEMENT_KEY, sandboxNameForSession } from './bind-sandbox'
-import { SESSION_OWNER_STORAGE_KEY, sessionOwner } from './session-owner'
+import { SESSION_OWNER_STORAGE_KEY, sessionOwner, UNCONFIRMED_RUN_HOLD_MS } from './session-owner'
 import { SPONSOR_STORAGE_KEY } from './sponsor'
 
 const ORG = 'orgA0000000000000000000000000000'
@@ -44,11 +44,14 @@ function paysUnlessConnected(asked: TurnCredentialRequest[] = []): CredentialPor
   }
 }
 
+/** What a sandbox answers about a run, or that it cannot be asked. */
+type SandboxSays = AgentRunState | 'asleep' | 'unreachable'
+
 /** A Daytona deployment whose workspace run says who has connected what. */
 function daytona(
   port: CredentialPort | undefined,
   connected: Record<string, readonly string[]> = {},
-  runs: ReadonlyMap<string, AgentRunState> = new Map(),
+  runs: ReadonlyMap<string, SandboxSays> = new Map(),
 ): EngineEnv {
   const workspace = {
     listCredentials: async (userId: string) =>
@@ -62,12 +65,21 @@ function daytona(
     SHUTTLE_WORKSPACE_MODE: 'daytona',
     // SAFETY: the code under test calls only the methods this fake workspace run implements.
     LOOMS_RUN: { getByName: () => workspace } as never,
-    // SAFETY: the code under test asks a sandbox only for the state of a run, by key.
+    // SAFETY: the code under test asks a sandbox only for the state of a run, by key, looking.
     SANDBOX: {
       getByName: (name: string) => ({
-        agentRunState: async (runKey: string) => ({
-          state: runs.get(`${name} ${runKey}`) ?? 'missing',
-        }),
+        agentRunState: async () => {
+          throw new Error('asking this way wakes the sandbox')
+        },
+        peekAgentRunState: async (runKey: string) => {
+          const state = runs.get(`${name} ${runKey}`) ?? 'missing'
+
+          if (state === 'unreachable') {
+            throw new Error('the provider is not answering')
+          }
+
+          return { state }
+        },
       }),
     } as never,
   })
@@ -86,7 +98,7 @@ function asDurable(storage: ReturnType<typeof session>): DurableObjectStorage {
 }
 
 /** Bob asks while Alice's last Codex turn, whose every attempt failed, is still marked pending. */
-function bobAfterAFailedTurn(runs: ReadonlyMap<string, AgentRunState>) {
+function bobAfterAFailedTurn(runs: ReadonlyMap<string, SandboxSays>, startedAt?: number) {
   return {
     env: daytona(undefined, {}, runs),
     storage: session({
@@ -94,7 +106,12 @@ function bobAfterAFailedTurn(runs: ReadonlyMap<string, AgentRunState>) {
       [SPONSOR_STORAGE_KEY]: 'bob',
       [SESSION_OWNER_STORAGE_KEY]: { sponsorId: 'alice', harness: 'codex', personal: true },
       // Under a key no later turn uses, so nothing else would clear it.
-      'shuttle:vendor:codex:thread:t9': { pending: { runKey: 'run_9', offset: 0 } },
+      'shuttle:vendor:codex:thread:t9': {
+        pending:
+          startedAt === undefined
+            ? { runKey: 'run_9', offset: 0 }
+            : { runKey: 'run_9', offset: 0, startedAt },
+      },
     }),
   }
 }
@@ -216,6 +233,32 @@ describe('where a session works', () => {
     )
   })
 
+  test('a sandbox that is not running has no agent running, and is not woken to say so', async () => {
+    const asleep = bobAfterAFailedTurn(new Map([[`${ALICE} run_9`, 'asleep']]))
+
+    expect(await sandboxNameForSession(asleep.env, asleep.storage, runId, BOUND)).toBe(
+      userSandboxName(ORG, 'bob'),
+    )
+
+    // The run is not forgotten: the sandbox may come back, and the retried turn with it.
+    expect(asleep.storage.values.get('shuttle:vendor:codex:thread:t9')).toEqual({
+      pending: { runKey: 'run_9', offset: 0 },
+    })
+  })
+
+  test('a sandbox that cannot be asked holds the session for a while, then no longer', async () => {
+    const unreachable = new Map<string, SandboxSays>([[`${ALICE} run_9`, 'unreachable']])
+    const lately = bobAfterAFailedTurn(unreachable, Date.now() - 60 * 1000)
+
+    expect(await sandboxNameForSession(lately.env, lately.storage, runId, BOUND)).toBe(BOUND)
+
+    const long = bobAfterAFailedTurn(unreachable, Date.now() - UNCONFIRMED_RUN_HOLD_MS - 60 * 1000)
+
+    expect(await sandboxNameForSession(long.env, long.storage, runId, BOUND)).toBe(
+      userSandboxName(ORG, 'bob'),
+    )
+  })
+
   test("changing the session's harness decides again", async () => {
     const env = daytona(paysUnlessConnected(), { alice: ['claude-code'] })
 
@@ -276,7 +319,19 @@ describe("a session's own turn", () => {
       asked,
     )
 
-    expect(answered.message.content).toContain('still working for someone else')
+    expect(answered.message.content).toContain('still working for alice')
+
+    // Bob's refused message changes nothing: the session still works for Alice, in her sandbox,
+    // so her work is not moved out from under her agent.
+    expect(storage.values.get(SPONSOR_STORAGE_KEY)).toBe('alice')
+
+    expect(storage.values.get(SESSION_OWNER_STORAGE_KEY)).toEqual({
+      sponsorId: 'alice',
+      harness: 'codex',
+      personal: true,
+    })
+
+    expect(await sandboxNameForSession(env, storage, runId, BOUND)).toBe(ALICE)
   })
 
   test("on a person's machine, one that is nobody's does not run on their sign-in", async () => {

@@ -96,6 +96,25 @@ const DEFAULTS = {
 /** Holds the pid the launcher saw for the bridge, before the bridge writes its own. */
 const LAUNCH_PID_FILE = 'launch.pid'
 
+/** Which boot of the machine a run started in, so a pid from before a restart is not taken as it. */
+const BOOT_FILE = 'boot'
+
+/** Shell that prints an id for this boot of the machine (Linux, else macOS). */
+const BOOT_ID =
+  '{ cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime 2>/dev/null || echo unknown; }'
+
+/**
+ * Shell function `alive <pid file> <run dir>`: whether the process the file names is running, in
+ * the boot the run started in. After a restart on a disk that persists, the same pid is someone
+ * else's.
+ */
+const ALIVE = [
+  'alive() {',
+  '  [ -e "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null || return 1',
+  `  [ ! -e "$2/${BOOT_FILE}" ] || [ "$(cat "$2/${BOOT_FILE}")" = "$(${BOOT_ID})" ]`,
+  '}',
+].join('\n')
+
 const RUN_KEY = /^[A-Za-z0-9_-]{1,120}$/
 const MAX_READ_BYTES = 1024 * 1024
 
@@ -206,6 +225,7 @@ export async function startAgentRun(
     `if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then echo existing; exit 0; fi`,
     `cat > "$dir/${BRIDGE_REQUEST_FILE}.tmp"`,
     `mv "$dir/${BRIDGE_REQUEST_FILE}.tmp" "$dir/${BRIDGE_REQUEST_FILE}"`,
+    `${BOOT_ID} > "$dir/${BOOT_FILE}"`,
     `nohup "$@" >> "$dir/${BRIDGE_LOG_FILE}" 2>&1 < /dev/null &`,
     // The bridge records its own pid once it is up. Until then this is how a bridge that died
     // on the way up (a missing entry point, say) is told from one that is still starting.
@@ -260,10 +280,11 @@ export async function agentRunState(
   options: AgentRunOptions = {},
 ): Promise<AgentRunState> {
   const script = [
+    ALIVE,
     `[ -e "$1/${BRIDGE_REQUEST_FILE}" ] || { echo missing; exit 0; }`,
     `if [ -e "$1/${BRIDGE_PID_FILE}" ]; then`,
-    `  if kill -0 "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; then echo running; else echo exited; fi`,
-    `elif [ -e "$1/${LAUNCH_PID_FILE}" ] && ! kill -0 "$(cat "$1/${LAUNCH_PID_FILE}")" 2>/dev/null; then`,
+    `  if alive "$1/${BRIDGE_PID_FILE}" "$1"; then echo running; else echo exited; fi`,
+    `elif [ -e "$1/${LAUNCH_PID_FILE}" ] && ! alive "$1/${LAUNCH_PID_FILE}" "$1"; then`,
     // It was launched and is gone without ever reporting in.
     '  echo exited',
     'else',
@@ -300,7 +321,11 @@ export async function stopAgentRun(
   runKey: string,
   options: AgentRunOptions = {},
 ): Promise<void> {
-  const script = `[ -e "$1/${BRIDGE_PID_FILE}" ] && kill -TERM "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; true`
+  // A pid from before a restart is someone else's process now, and is left alone.
+  const script = [
+    ALIVE,
+    `alive "$1/${BRIDGE_PID_FILE}" "$1" && kill -TERM "$(cat "$1/${BRIDGE_PID_FILE}")" 2>/dev/null; true`,
+  ].join('\n')
 
   await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options)])
 }
@@ -383,13 +408,16 @@ export async function sweepAgentHomes(
   options: AgentRunOptions & { readonly quietMinutes?: number } = {},
 ): Promise<void> {
   const script = [
+    ALIVE,
     'root="$1"; quiet="$2"; homes="$HOME/' + AGENT_HOMES_DIR + '"',
+    // Removing through a link would remove whatever it points at.
+    '[ -L "$homes" ] && exit 0',
     '[ -d "$homes" ] || exit 0',
     'for home in "$homes"/*; do',
-    '  [ -d "$home" ] || continue',
+    '  [ -d "$home" ] && [ ! -L "$home" ] || continue',
     '  dir="$root/$(basename "$home")"',
     `  if [ -e "$dir/${BRIDGE_PID_FILE}" ]; then pid="$dir/${BRIDGE_PID_FILE}"; else pid="$dir/${LAUNCH_PID_FILE}"; fi`,
-    '  if [ -e "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; then continue; fi',
+    '  if alive "$pid" "$dir"; then continue; fi',
     `  if [ -e "$dir/${BRIDGE_REQUEST_FILE}" ]; then recent="$(find "$dir" -maxdepth 1 -mmin -"$quiet" | head -n 1)"`,
     '  else recent="$(find "$home" -maxdepth 0 -mmin -"$quiet")"; fi',
     '  [ -n "$recent" ] && continue',

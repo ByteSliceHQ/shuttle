@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -293,6 +294,51 @@ describe('agent runs', () => {
     expect(readdirSync(homes).toSorted()).toEqual(['turn_live', 'turn_new'])
 
     await stopAgentRun(container, 'turn_live', options)
+  })
+
+  test('a pid from before the machine restarted is not the run, however alive it is', async () => {
+    const { container, options, home } = localContainer('turn')
+    const dir = join(options.root, 'turn_reused')
+
+    // The disk outlived the machine: the recorded pid now belongs to another process (this one).
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'request.json'), '{}')
+    writeFileSync(join(dir, 'pid'), String(process.pid))
+    writeFileSync(join(dir, 'boot'), 'a boot long gone')
+
+    expect(await agentRunState(container, 'turn_reused', options)).toBe('exited')
+
+    // Stopping it leaves that other process alone.
+    await stopAgentRun(container, 'turn_reused', options)
+
+    // And its home, once quiet, is swept.
+    mkdirSync(join(home, '.shuttle/homes/turn_reused'), { recursive: true })
+
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    for (const name of readdirSync(dir)) {
+      utimesSync(join(dir, name), hourAgo, hourAgo)
+    }
+
+    utimesSync(dir, hourAgo, hourAgo)
+    await sweepAgentHomes(container, options)
+
+    expect(existsSync(join(home, '.shuttle/homes/turn_reused'))).toBe(false)
+  })
+
+  test('never sweeps through a link where the homes should be', async () => {
+    const { container, options, home } = localContainer('turn')
+    const elsewhere = mkdtempSync(join(tmpdir(), 'shuttle-not-homes-'))
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+
+    mkdirSync(join(elsewhere, 'precious'))
+    utimesSync(join(elsewhere, 'precious'), hourAgo, hourAgo)
+    mkdirSync(join(home, '.shuttle'), { recursive: true })
+    symlinkSync(elsewhere, join(home, '.shuttle/homes'))
+
+    await sweepAgentHomes(container, options)
+
+    expect(existsSync(join(elsewhere, 'precious'))).toBe(true)
   })
 
   test('reads back sign-in files larger than a pipe buffer', async () => {

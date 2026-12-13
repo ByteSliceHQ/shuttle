@@ -53,24 +53,49 @@ export async function readSponsor(storage: SponsorStorage): Promise<string | nul
   return remembered ?? (await readSessionAccess(storage))?.ownerId ?? null
 }
 
+/** Who a turn is for, worked out without remembering it: see `rememberAsker`. */
+export interface TurnAsker {
+  /** The person the turn works for. Nobody when a service asked, or no one has. */
+  readonly sponsorId: string | null
+  /** The author of the message that asked, a service included; null when the turn names none. */
+  readonly asked: string | null
+}
+
+/** The sponsor of the turn that `messages` belongs to, without remembering it. */
+export async function askerOfTurn(
+  storage: SponsorStorage,
+  messages: LlmCompleteArgs['messages'],
+): Promise<TurnAsker> {
+  const asked = askerOfMessages(messages)
+
+  if (asked === null) {
+    return { sponsorId: await readSponsor(storage), asked }
+  }
+
+  return { sponsorId: isServiceActorId(asked) ? null : asked, asked }
+}
+
+/**
+ * Remembers who asked, for the turns this one delegates. Who asked is remembered as it is, a
+ * service included, so those turns work for the same party. Only a turn that goes ahead does this:
+ * one refused leaves the session working for whoever it was working for.
+ */
+export async function rememberAsker(storage: SponsorStorage, asker: TurnAsker): Promise<void> {
+  if (asker.asked !== null && (await storage.get<string>(SPONSOR_STORAGE_KEY)) !== asker.asked) {
+    await storage.put(SPONSOR_STORAGE_KEY, asker.asked)
+  }
+}
+
 /** The sponsor of the turn that `messages` belongs to, remembered for the turns it delegates. */
 export async function resolveSponsor(
   storage: SponsorStorage,
   messages: LlmCompleteArgs['messages'],
 ): Promise<string | null> {
-  const asked = askerOfMessages(messages)
+  const asker = await askerOfTurn(storage, messages)
 
-  if (asked === null) {
-    return readSponsor(storage)
-  }
+  await rememberAsker(storage, asker)
 
-  // Who asked is remembered as it is, a service included, so the turns this one delegates work
-  // for the same party.
-  if ((await storage.get<string>(SPONSOR_STORAGE_KEY)) !== asked) {
-    await storage.put(SPONSOR_STORAGE_KEY, asked)
-  }
-
-  return isServiceActorId(asked) ? null : asked
+  return asker.sponsorId
 }
 
 /** Whether the last to ask for work was an organization's service rather than a person. */

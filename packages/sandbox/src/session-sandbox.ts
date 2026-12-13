@@ -493,6 +493,18 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { state: await agentRunState(await this.agentContainer(), runKey) }
   }
 
+  /**
+   * A run's state, only looking: a sandbox that is not running is never woken or created to
+   * answer, and has no agent running (`asleep`).
+   */
+  async peekAgentRunState(runKey: string): Promise<{ state: AgentRunState | 'asleep' }> {
+    if (!(await this.machine.isAwake())) {
+      return { state: 'asleep' }
+    }
+
+    return this.agentRunState(runKey)
+  }
+
   /** The end of a run's bridge output, for explaining a run that died. */
   async readAgentLog(runKey: string): Promise<{ log: string }> {
     return { log: await readAgentLog(await this.agentContainer(), runKey) }

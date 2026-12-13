@@ -58,38 +58,59 @@ export async function readSessionOwner(
 export type DecisionSandbox = (decided: SessionOwner) => Promise<string>
 
 interface VendorConversationRecord {
-  readonly pending?: { readonly runKey: string }
+  readonly pending?: { readonly runKey: string; readonly startedAt?: number }
 }
 
 /**
+ * How long a pending turn whose run cannot be confirmed still holds the session: its sandbox could
+ * not be asked (a provider error, a removed account) for this long since the run was started or
+ * last seen running. After it, the turn no longer keeps anyone else waiting.
+ */
+export const UNCONFIRMED_RUN_HOLD_MS = 10 * 60 * 1000
+
+/** When each pending run was last seen running, or first asked about, by run key. */
+const RUNS_SEEN_STORAGE_KEY = 'shuttle:vendor-runs-seen'
+
+/**
  * Whether a vendor agent of this session has a turn under way, its own or a delegated one, as the
- * sandbox the session works in says. A pending turn whose run the sandbox does not know is
- * forgotten; one whose run has stopped does not count. Without a sandbox to ask, or when it cannot
- * answer, a pending turn counts as running.
+ * sandbox the session works in says. The sandbox is only looked at, never woken or created: one
+ * that is not running has no agent running. A pending turn whose run the sandbox does not know is
+ * forgotten; one whose run has stopped does not count. One the sandbox cannot answer about counts
+ * for `UNCONFIRMED_RUN_HOLD_MS` from when it was last seen, and then no longer.
  */
 async function vendorTurnRunning(
   env: EngineEnv,
   storage: OwnerStorage,
   inSandbox: string | null,
+  now: number = Date.now(),
 ): Promise<boolean> {
   const conversations = await storage.list<VendorConversationRecord>({ prefix: 'shuttle:vendor:' })
   const sandbox = inSandbox === null ? null : sandboxStub(env, inSandbox)
+  const seenBefore = (await storage.get<Record<string, number>>(RUNS_SEEN_STORAGE_KEY)) ?? {}
+  const seen = new Map<string, number>()
+  let running = false
 
   for (const [key, conversation] of conversations) {
-    const runKey = conversation.pending?.runKey
+    const pending = conversation.pending
 
-    if (runKey === undefined) {
+    if (pending === undefined) {
       continue
     }
 
-    if (sandbox === null) {
-      return true
-    }
-
-    const state = await runState(sandbox, runKey)
+    const state = sandbox === null ? 'unknown' : await peekRunState(sandbox, pending.runKey)
 
     if (state === 'running' || state === 'starting') {
-      return true
+      seen.set(pending.runKey, now)
+      running = true
+      continue
+    }
+
+    if (state === 'unknown') {
+      const since = seenBefore[pending.runKey] ?? pending.startedAt ?? now
+
+      seen.set(pending.runKey, since)
+      running ||= now - since <= UNCONFIRMED_RUN_HOLD_MS
+      continue
     }
 
     if (state === 'missing') {
@@ -99,18 +120,24 @@ async function vendorTurnRunning(
     }
   }
 
-  return false
+  const kept = Object.fromEntries(seen)
+
+  if (JSON.stringify(kept) !== JSON.stringify(seenBefore)) {
+    await storage.put(RUNS_SEEN_STORAGE_KEY, kept)
+  }
+
+  return running
 }
 
-/** What the sandbox says of a run. A sandbox that cannot answer counts it as running. */
-async function runState(
-  sandbox: Pick<SessionSandboxStub, 'agentRunState'>,
+/** What the sandbox says of a run, without waking it. `unknown` when it cannot be asked. */
+async function peekRunState(
+  sandbox: Pick<SessionSandboxStub, 'peekAgentRunState'>,
   runKey: string,
-): Promise<AgentRunState> {
+): Promise<AgentRunState | 'asleep' | 'unknown'> {
   try {
-    return (await sandbox.agentRunState(runKey)).state
+    return (await sandbox.peekAgentRunState(runKey)).state
   } catch {
-    return 'running'
+    return 'unknown'
   }
 }
 

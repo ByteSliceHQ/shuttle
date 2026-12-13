@@ -110,6 +110,8 @@ interface VendorConversation {
     readonly offset: number
     /** The Looms thread that started this turn, for a team member's shared conversation. */
     readonly owner?: string
+    /** When the run was started, so a run that can no longer be asked about stops holding. */
+    readonly startedAt?: number
   }
 }
 
@@ -323,7 +325,7 @@ export async function runVendorTurn(
 
       // Recorded before the agent starts, so a restart mid-turn rejoins this run and never
       // starts a second agent on the same prompt.
-      pending = { runKey, offset: 0, owner: present(owner) }
+      pending = { runKey, offset: 0, owner: present(owner), startedAt: Date.now() }
       // Shuttle's notes go out with this prompt, once.
       const prompt = withNotes(conversation.notes, unreadUserText(args))
       const shared = present(deps.shareInstructions)

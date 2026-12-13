@@ -237,9 +237,13 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   files are stored and placed in each of the person's turns. A person's own sandbox or machine
   (`user:` and `local:` names) runs only that person's turns and work: a turn the port gives to
   anyone else, an organization or nobody included, is refused there, and while one person's agent
-  is working in their sandbox anyone else's turns wait and their tools, setup and publishing run in
-  the sandbox the session was bound to. A turn left pending by a run the sandbox no longer has does
-  not hold the session. Moving a session's work leaves the old sandbox's worktree where it was.
+  is working in their sandbox anyone else's turns wait, are told whom the session is working for,
+  and change nothing: the session keeps its sponsor and its place. Tools, setup and publishing for
+  anyone else run in the sandbox the session was bound to. Whether that agent is still working is
+  only looked up, never by waking or creating the person's sandbox: one that is not running has no
+  agent running. A turn left pending by a run the sandbox no longer has does not hold the session,
+  and one whose sandbox cannot be asked (a provider error, a removed account) holds it for at most
+  10 minutes from when its run was started or last seen running. Moving a session's work leaves the old sandbox's worktree where it was.
 - **A sandbox several people share.** Each turn of an agent that signs in with files gets a home
   directory of its own in the sandbox (`~/.shuttle/homes/<run>`, with the vendors' config
   variables such as `CLAUDE_CONFIG_DIR` and `CODEX_HOME` moved into it). Its sign-in is placed
@@ -248,7 +252,10 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   agent is stopped first), or could not start. A turn whose reading of the agent failed part way
   leaves the agent working in its home, and the retried turn rejoins both. Homes whose run has
   stopped and gone quiet for 30 minutes, such as those left by a Worker that went away mid-turn,
-  are removed when the next turn in that sandbox starts. Only variables that point into the home
+  are removed when the next turn in that sandbox starts. A run counts as alive only in the boot of
+  the machine it started in, so a pid reused after a restart is not taken for it, and nothing is
+  removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
+  lose the sign-in the agent refreshed during the turn; the person then signs in again. Only variables that point into the home
   directory move: a session environment value such as `CODEX_HOME=/elsewhere` stays where it
   points and is shared by every run in the sandbox. Two people's turns at once never see or
   overwrite each other's files through their homes. A turn for someone who has not

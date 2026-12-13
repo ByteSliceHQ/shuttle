@@ -47,7 +47,7 @@ import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './se
 import { prepareSessionSandbox } from './session/handoff'
 import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
-import { resolveSponsor } from './session/sponsor'
+import { askerOfTurn, rememberAsker } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
 import { runNames } from './tenancy/run-names'
 import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
@@ -189,7 +189,10 @@ export function resolveLlm(
 
       // Worked out on every turn, including the ones OpenRouter runs: a conductor on OpenRouter
       // may hand its work to a vendor agent, which then runs on this person's sign-in.
-      const sponsorId = await resolveSponsor(storage, args.messages)
+      // Remembered only once the turn goes ahead, below: a turn that is refused must not change
+      // whom the session, its tools and its delegated agents work for.
+      const asker = await askerOfTurn(storage, args.messages)
+      const { sponsorId } = asker
 
       // A session with no harness of its own takes the workspace default on its first turn and
       // keeps it, so changing the default later does not switch a session that is under way.
@@ -256,8 +259,10 @@ export function resolveLlm(
       // The session is still working for someone else in their own sandbox, and stays there until
       // that agent is done. This turn neither runs there nor moves the work out from under it.
       if (memberHarness === null && session.personal && session.sponsorId !== sponsorId) {
-        return stillWorkingElsewhere()
+        return stillWorkingElsewhere(sponsorId === null ? null : session.sponsorId)
       }
+
+      await rememberAsker(storage, asker)
 
       // Every agent can open an attached file by path, so the files are in the sandbox before
       // the turn that first mentions them.
@@ -412,13 +417,15 @@ export function resolveLlm(
   }
 }
 
-/** A turn for someone else while the session works for one person in their own sandbox. */
-function stillWorkingElsewhere(): AgentTurnResult {
+/**
+ * A turn for someone else while the session works for one person in their own sandbox. `holder` is
+ * named to a person who asked, who is in the session's organization as the holder is.
+ */
+function stillWorkingElsewhere(holder: string | null): AgentTurnResult {
   return {
     message: {
       role: 'assistant',
-      content:
-        'This session is still working for someone else in their own sandbox. Send your message again once that work has finished.',
+      content: `This session is still working for ${holder ?? 'someone else'} in their own sandbox, and that clears by itself when their agent finishes: send your message again then.`,
     },
     usage: { input: 0, output: 0 },
   }

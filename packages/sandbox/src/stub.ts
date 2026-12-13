@@ -95,6 +95,7 @@ export interface SessionSandboxStub {
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
   agentRunState(runKey: string): Promise<{ state: AgentRunState }>
+  peekAgentRunState(runKey: string): Promise<{ state: AgentRunState | 'asleep' }>
   readAgentLog(runKey: string): Promise<{ log: string }>
   stopAgentRun(runKey: string): Promise<{ ok: true }>
   sendAgentInput(runKey: string, text: string): Promise<{ ok: true }>
