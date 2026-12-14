@@ -29,7 +29,6 @@ describe('artifact types', () => {
       'files',
       'terminal',
       'browser',
-      'shuttle:app',
       'review',
       'media',
       'acme:designs',
@@ -80,7 +79,7 @@ describe('what the backend serves', () => {
       grants: false,
     })
 
-    expect(kinds(served)).toEqual(['files', 'shuttle:app', 'review', 'changes', 'file', 'events'])
+    expect(kinds(served)).toEqual(['files', 'browser', 'review', 'changes', 'file', 'events'])
   })
 
   test("a host's own type names the module of its own that it needs", () => {
@@ -101,17 +100,17 @@ describe('what the backend serves', () => {
     expect(kinds(withIt)).toContain('acme:boards')
   })
 
-  test('where previews are not served, no preview is offered and a Browser tab says why', () => {
+  test('where previews are not served, Browser stays for files and no preview link is offered', () => {
     const served = servedArtifactTypes(defaultArtifactTypes, {
       modules: ['session', 'runs', 'terminal'],
       previews: false,
       grants: false,
     })
 
-    expect(servesPreviews(served)).toBe(false)
-    expect(servesPreviews(defaultArtifactTypes)).toBe(true)
+    expect(kinds(served)).toContain('browser')
+    expect(servesPreviews(served, false)).toBe(false)
+    expect(servesPreviews(defaultArtifactTypes, true)).toBe(true)
 
-    expect(unservedArtifact('browser')?.title).toBe('Previews are not available here')
     expect(unservedArtifact('terminal')?.title).toBe('Terminal is not available here')
     expect(unservedArtifact('acme:designs')).toBeNull()
   })

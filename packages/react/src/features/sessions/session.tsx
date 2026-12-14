@@ -30,7 +30,6 @@ import {
   useShuttleHost,
   useTenant,
 } from '../../shuttle'
-import { isStarterGoal } from '../artifacts/app-preview'
 import {
   defaultArtifactTypes,
   servedArtifactTypes,
@@ -110,6 +109,8 @@ export interface SessionValue {
 
   /** The kinds of tab the artifacts pane can show: the ones given, less what the backend cannot serve. */
   readonly artifactTypes: readonly ArtifactType[]
+  /** Whether the backend serves a server's pages from the sandbox, so a Browser tab can open ports. */
+  readonly previews: boolean
   /** Whether the session is only being watched: nothing in it sends, decides or answers. */
   readonly readOnly: boolean
   readonly tabs: SessionTabsController
@@ -424,35 +425,6 @@ function SessionRoot({
 
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
   const goal = firstMessage?.kind === 'user' ? firstMessage.text : undefined
-  const offered = useRef(false)
-
-  useEffect(() => {
-    if (
-      offered.current ||
-      readOnly ||
-      !isStarterGoal(goal) ||
-      !artifactTypes.some((type) => type.kind === 'shuttle:app')
-    ) {
-      return
-    }
-
-    offered.current = true
-    const key = 'shuttle:app-opened:' + runId
-
-    try {
-      if (localStorage.getItem(key) !== null) {
-        return
-      }
-
-      localStorage.setItem(key, '1')
-    } catch {
-      // Session-local behavior still works without persistent preferences.
-    }
-
-    if (tabSet.order.length === 0) {
-      void openTab({ kind: 'shuttle:app' }).catch(() => {})
-    }
-  }, [goal, runId, openTab, tabSet.order.length, artifactTypes, readOnly])
 
   const workspaceTree = useOptionalWorkspace()?.tree
   const listed = workspaceTree?.sessions[runId]
@@ -545,6 +517,7 @@ function SessionRoot({
     selectEvent: setSelectedSeq,
     inspect,
     artifactTypes,
+    previews: capabilities?.previews ?? true,
     readOnly,
     tabs,
     openArtifact,

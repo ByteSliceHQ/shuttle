@@ -153,6 +153,48 @@ function isLayoutShift(entry: PerformanceEntry): entry is LayoutShift {
   return 'value' in entry && 'hadRecentInput' in entry
 }
 
+function named(value: string | null | undefined): boolean {
+  return (value ?? '').trim() !== ''
+}
+
+/** Visible controls a screen reader has no name for. Page text never leaves the page. */
+function unlabeled() {
+  let count = 0
+
+  for (const element of document.querySelectorAll<HTMLElement>(
+    'button,input:not([type=hidden]),select,textarea,[role=button],a[href]',
+  )) {
+    if (
+      element.getClientRects().length === 0 ||
+      getComputedStyle(element).visibility === 'hidden' ||
+      element.closest('[inert]') !== null ||
+      named(element.getAttribute('aria-label')) ||
+      named(element.title) ||
+      (element.getAttribute('aria-labelledby') ?? '')
+        .split(/\s+/)
+        .some((id) => named(document.getElementById(id)?.textContent)) ||
+      ('labels' in element &&
+        element.labels instanceof NodeList &&
+        Array.from(element.labels).some((label) => named(label.textContent))) ||
+      element.matches('input[type=submit],input[type=reset]') ||
+      (element instanceof HTMLInputElement && element.type === 'button' && named(element.value)) ||
+      (!element.matches('select,textarea,input') && named(element.textContent)) ||
+      named(element.getAttribute('alt')) ||
+      Array.from(element.querySelectorAll('img[alt]')).some((img) => named(img.getAttribute('alt')))
+    ) {
+      continue
+    }
+
+    count += 1
+
+    if (count === 1000) {
+      break
+    }
+  }
+
+  return count
+}
+
 /** Keeps the page's recent console, network and click history, and counts what it drops. */
 export function diagnostics() {
   const script = document.currentScript?.getAttribute('src')
@@ -450,6 +492,8 @@ export function diagnostics() {
           scroll: [Math.round(scrollX), Math.round(scrollY)],
           colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
           timing: timing(),
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+          unlabeled: unlabeled(),
         },
         console: [...important.items, ...chatter.items]
           .map((entry) => ({ ...entry, text: scrub(entry.text) }))

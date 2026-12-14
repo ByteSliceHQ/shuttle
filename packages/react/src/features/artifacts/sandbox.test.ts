@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { loopbackPreviewPort, patchOf, previewUrl, resolveBrowserTarget } from './sandbox'
+import {
+  loopbackPreviewPort,
+  patchOf,
+  previewUrl,
+  resolveBrowserTarget,
+  workspaceFileOf,
+} from './sandbox'
 
 describe('resolveBrowserTarget', () => {
   const folderId = '9f0a7be4-4c4c-4bdc-8c3f-c9e93a7951db'
@@ -127,5 +133,28 @@ describe('patchOf', () => {
     ).toBe('one\ntwo')
 
     expect(patchOf({ source: 'asleep', diffs: [] })).toBe('')
+  })
+})
+
+describe('workspaceFileOf', () => {
+  test('an HTML file named from its repository is a workspace file, and has no address', () => {
+    expect(workspaceFileOf('site/index.html')).toBe('site/index.html')
+    expect(workspaceFileOf(' shuttle/docs/page.htm ')).toBe('shuttle/docs/page.htm')
+    expect(workspaceFileOf('file:my.site/index.html')).toBe('my.site/index.html')
+    expect(resolveBrowserTarget('site/index.html', 'folder', 'localhost')).toBe('')
+  })
+
+  test('ports, hosts and addresses are not files', () => {
+    for (const target of [
+      '3000',
+      'localhost/index.html',
+      'localhost:3000/index.html',
+      'example.com/index.html',
+      'https://example.com/a.html',
+      'index.html',
+      'site/readme.md',
+    ]) {
+      expect(workspaceFileOf(target)).toBeNull()
+    }
   })
 })

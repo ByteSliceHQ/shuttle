@@ -1,7 +1,6 @@
 import {
   FileCode2,
   Files,
-  PanelsTopLeft,
   GitCompareArrows,
   Globe,
   Images,
@@ -15,7 +14,6 @@ import type { ShuttleCapabilities } from '../../shuttle'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
-import { AppViewer } from './app-viewer'
 import { BrowserViewer } from './browser-viewer'
 import { MediaViewer } from './media-viewer'
 import { ReviewViewer } from './review-viewer'
@@ -129,22 +127,15 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
     kind: 'browser',
     label: 'Browser',
     icon: <Globe />,
-    needs: ['previews'],
+    // Without previews it still shows the workspace's HTML files.
     launcher: {
-      keywords: 'quilt preview web page inspect comment draw screenshot console network',
+      keywords:
+        'quilt preview web page html app inspect comment draw screenshot console network responsive phone tablet',
       starter: true,
     },
     render: ({ tab, runId, retarget }) => (
       <BrowserViewer runId={runId} target={tab.target} onRetarget={retarget} />
     ),
-  },
-  {
-    kind: 'shuttle:app',
-    label: 'App preview',
-    icon: <PanelsTopLeft />,
-    single: true,
-    launcher: { keywords: 'starter website inspect responsive', starter: true },
-    render: ({ runId }) => <AppViewer runId={runId} />,
   },
   {
     kind: 'review',
@@ -204,18 +195,9 @@ export function artifactTypeFor(
 
 /**
  * What to say about a tab of `kind` when it cannot be shown because the backend does not serve
- * it, though Shuttle knows the kind: a Browser tab where the session's sandbox has no previews,
- * or a Terminal where it has no terminal. Null for a kind Shuttle does not know.
+ * it, though Shuttle knows the kind: a Terminal where the session's sandbox has no terminal. Null for a kind Shuttle does not know.
  */
 export function unservedArtifact(kind: string): { title: string; detail: string } | null {
-  if (kind === 'browser') {
-    return {
-      title: 'Previews are not available here',
-      detail:
-        'This session runs where its servers cannot be opened in a browser, so this tab cannot show a preview. Ask the agent for the output or a screenshot instead.',
-    }
-  }
-
   const known = artifactTypeFor(defaultArtifactTypes, kind)
 
   return known === undefined
@@ -226,9 +208,12 @@ export function unservedArtifact(kind: string): { title: string; detail: string 
       }
 }
 
-/** Whether a session with these types can show a preview, so links to one are worth offering. */
-export function servesPreviews(types: readonly ArtifactType[]): boolean {
-  return artifactTypeFor(types, 'browser') !== undefined
+/**
+ * Whether a session with these types, on a backend that serves `previews`, can show a server's
+ * page, so links to one are worth offering.
+ */
+export function servesPreviews(types: readonly ArtifactType[], previews: boolean): boolean {
+  return previews && artifactTypeFor(types, 'browser') !== undefined
 }
 
 /** The types a person can open a tab of by hand, in the order they were registered. */

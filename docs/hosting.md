@@ -315,14 +315,15 @@ const host = createShuttleHost({
   gives grants when it is served with a `grantSecret`. `grants` on `createShuttleHost` turns
   this on or off by hand.
 - **What is mounted.** The parts read `GET /capabilities` once and leave out what the backend does
-  not serve: no Terminal tab without `terminalApi`, no Media tab without `assetsApi`, no Browser
-  tab without the `previews` port. An artifact type of the host's own says what it needs with
+  not serve: no Terminal tab without `terminalApi` and no Media tab without `assetsApi`. Without
+  the `previews` port the Browser tab shows only the workspace's HTML files. An artifact type of the host's own says what it needs with
   `needs: ['<module name>']`, and is left out the same way until the host mounts that module.
 - **Browser context.** Serve the [Quilt bridge](../packages/quilt/README.md) on sandbox
   preview origins to enable annotations, screenshots and diagnostics: on Workers,
   `quiltPreviews` from `@swirls/shuttle/quilt/worker` serves it and adds it to framed preview
   pages. The Browser artifact
-  connects to it automatically. A mounted, editable `Shuttle.Composer` receives the draft,
+  connects to it automatically. A workspace HTML file needs nothing from the host: the parts
+  inline the bridge into a sandboxed frame with `quiltDocument`. A mounted, editable `Shuttle.Composer` receives the draft,
   including when the host supplies `send`. Screenshot uploads require `assetsApi`. Vendor agents
   get an `inspect_browser` tool: the question reaches the browsers that have the session open as
   the live `shuttle.browser.requested` event, and the first one showing the page answers through

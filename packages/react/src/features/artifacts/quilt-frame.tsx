@@ -22,9 +22,12 @@ import {
   connectQuilt,
   formatClick,
   formatContext,
+  formatFindings,
   formatLog,
   formatRequest,
+  location,
   markLimit,
+  untrusted,
   type Annotation,
   type BrowserAnswer,
   type Diagnostics,
@@ -41,10 +44,16 @@ import { cn } from '../../lib/cn'
 import { useApi } from '../../shuttle'
 import { browserRequests, browserRequestTtlMs, type BrowserRequest } from './browser-requests'
 
+/** A server's page on a preview origin, or a workspace file in a sandboxed frame. */
+export type QuiltPage =
+  | { readonly kind: 'url'; readonly src: string; readonly port: number | null }
+  | { readonly kind: 'file'; readonly doc: string; readonly file: string }
+
 interface QuiltProps {
   runId: string
-  src: string
-  port: number | null
+  page: QuiltPage
+  /** The page's width in CSS pixels; 0 fills the pane. */
+  width: number
   canUpload: boolean
   append?: (text: string, image?: File) => boolean
   onError: () => void
@@ -158,7 +167,19 @@ type Shot = 'pending' | 'failed' | Blob | null
 /** A mark as the host keeps it, with where the comment box goes while it is being written. */
 type Held = Annotation & { client: [number, number] }
 
-export function QuiltFrame({ runId, src, port, append, canUpload, onError }: QuiltProps) {
+/** What the page's own checks, console and network say is worth a look, or nothing. */
+function findingsOf(report: Report): string[] {
+  const { errors, failedRequests, failedResources } = report.totals
+  const failed = failedRequests + failedResources
+
+  return [
+    ...(errors === 0 ? [] : [errors + (errors === 1 ? ' console error' : ' console errors')]),
+    ...(failed === 0 ? [] : [failed + (failed === 1 ? ' failed request' : ' failed requests')]),
+    ...formatFindings(report.page),
+  ]
+}
+
+export function QuiltFrame({ runId, page, width, append, canUpload, onError }: QuiltProps) {
   const api = useApi()
   const channel = useRef<QuiltConnection | null>(null)
   const [ready, setReady] = useState(false)
@@ -169,13 +190,46 @@ export function QuiltFrame({ runId, src, port, append, canUpload, onError }: Qui
   const [saved, setSaved] = useState(false)
   const [agentsAllowed, setAgentsAllowed] = useState(readAgentsAllowed)
   const [agentRead, setAgentRead] = useState<string | null>(null)
+  const [checked, setChecked] = useState<Report | null>(null)
+  const [dismissed, setDismissed] = useState(false)
+  const [strayed, setStrayed] = useState(false)
+  const loads = useRef(0)
   const shotRequest = useRef(0)
   const answered = useRef(new Set<string>())
   const requests = useLiveFold(useRunStore(runId), browserRequests)
   const answer = useMutation(api.sandbox.browserAnswer.mutationOptions())
   const last = marks.at(-1)
   const pending = last?.tool === 'comment' && last.note === undefined ? last : null
-  const where: Where = { port: port ?? undefined, host: new URL(src).host }
+  const port = page.kind === 'url' ? page.port : null
+
+  const where: Where =
+    page.kind === 'url'
+      ? { port: page.port ?? undefined, host: new URL(page.src).host }
+      : { file: page.file }
+
+  // The page checks itself once it is connected and whenever its width changes.
+  useEffect(() => {
+    const connection = channel.current
+
+    if (!ready || connection === null) {
+      return
+    }
+
+    const timer = setTimeout(() => {
+      connection.report().then(
+        (found) => {
+          // A page that has not yet taken the width chosen is asked again when it has.
+          if (width === 0 || found.page.width === width) {
+            setChecked(found)
+            setDismissed(false)
+          }
+        },
+        () => setChecked(null),
+      )
+    }, 400)
+
+    return () => clearTimeout(timer)
+  }, [ready, width])
 
   useEffect(() => () => channel.current?.close(), [])
 
@@ -300,15 +354,30 @@ export function QuiltFrame({ runId, src, port, append, canUpload, onError }: Qui
   function attach(frame: HTMLIFrameElement) {
     channel.current?.close()
     channel.current = null
+    loads.current += 1
     setReady(false)
     setSaved(false)
+    setChecked(null)
     clear()
 
-    if (port === null || frame.contentWindow === null) {
+    // A file's frame has an opaque origin: only its first load is the file, which Quilt may
+    // trust with a connection. Anything after is a page it navigated to.
+    if (page.kind === 'file' && loads.current > 1) {
+      setStrayed(true)
       return
     }
 
-    channel.current = connectQuilt(frame.contentWindow, src, (event) => {
+    if (port === null && page.kind === 'url') {
+      return
+    }
+
+    if (frame.contentWindow === null) {
+      return
+    }
+
+    const target = page.kind === 'url' ? page.src : null
+
+    channel.current = connectQuilt(frame.contentWindow, target, (event) => {
       switch (event.kind) {
         case 'ready':
           setReady(true)
@@ -381,6 +450,23 @@ export function QuiltFrame({ runId, src, port, append, canUpload, onError }: Qui
 
   const full = marks.length >= markLimit
   const busy = pending !== null || report !== null
+  const findings = checked === null || dismissed ? [] : findingsOf(checked)
+
+  function draftFindings(found: Report) {
+    const lastError = found.console.findLast((entry) => entry.level === 'error')
+    const at = location(found.page.path, where)
+
+    const note = [
+      `Check ${at === '' ? 'the page' : at} at ${found.page.width}px: ${findingsOf(found).join(', ')}. Verify each finding and fix confirmed problems.`,
+      ...(lastError === undefined
+        ? []
+        : ['', untrusted, `Latest console error: ${formatLog(lastError, where)}`]),
+    ].join('\n')
+
+    if (append?.(note) === true) {
+      setDismissed(true)
+    }
+  }
 
   return (
     <>
@@ -433,72 +519,114 @@ export function QuiltFrame({ runId, src, port, append, canUpload, onError }: Qui
         </div>
       ) : (
         <div className="text-muted-foreground border-b px-3 py-1.5 text-[11px]">
-          {port === null
-            ? 'Browse only · Open a sandbox port to annotate it.'
-            : 'Browse only · Quilt tools require a connected preview.'}
+          {strayed
+            ? 'Browse only · The page left the file. Reload to show the file again.'
+            : page.kind === 'file'
+              ? 'Starting the page…'
+              : port === null
+                ? 'Browse only · Open a sandbox port to annotate it.'
+                : 'Browse only · Quilt tools require a connected preview.'}
         </div>
       )}
+      {findings.length > 0 && checked !== null && report === null ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-1 border-b px-3 py-1 text-[11px]"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {checked.page.width}px · {findings.join(' · ')}
+          </span>
+          {append ? (
+            <Button size="xs" variant="outline" onClick={() => draftFindings(checked)}>
+              Add to draft
+            </Button>
+          ) : null}
+          <Button size="xs" variant="ghost" onClick={() => setDismissed(true)}>
+            Dismiss
+          </Button>
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
-        <iframe
-          title="Browser preview"
-          src={src}
-          className="bg-background h-full w-full border-0"
-          // oxlint-disable-next-line react/iframe-missing-sandbox -- SAFETY: sandbox previews run on separate origins and require scripts and same-origin for HMR.
-          sandbox="allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-downloads"
-          onError={onError}
-          onLoad={(event) => attach(event.currentTarget)}
-        />
-        {pending !== null ? (
-          <div className="absolute inset-0 overflow-auto">
-            <form
-              className="bg-popover absolute grid w-72 max-w-full gap-2 rounded-xl border p-3 shadow-xl"
-              style={{
-                left: `max(0px,min(${pending.client[0] + 14}px,100% - 18rem))`,
-                top: `max(0px,min(${pending.client[1] + 14}px,100% - 10rem))`,
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  undo()
-                }
-              }}
-              onSubmit={(event) => {
-                event.preventDefault()
-                const entry = new FormData(event.currentTarget).get('note')
-                const note = entry instanceof File ? '' : (entry ?? '').trim()
-
-                if (note !== '') {
-                  setMarks([...marks.slice(0, -1), { ...pending, note }])
-                }
-              }}
-            >
-              <code className="truncate text-xs">{pending.element.selector}</code>
-              <textarea
-                name="note"
-                aria-label="Element comment"
-                autoFocus
-                required
-                maxLength={1000}
-                rows={2}
-                className="bg-background w-full resize-none rounded-md border p-2 text-xs"
-                placeholder="What should change?"
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault()
-                    event.currentTarget.form?.requestSubmit()
-                  }
-                }}
+        <div className={cn('h-full overflow-auto', width > 0 && 'bg-muted/40')}>
+          <div className="relative mx-auto h-full" style={{ width: width > 0 ? width : '100%' }}>
+            {page.kind === 'url' ? (
+              <iframe
+                title="Browser preview"
+                src={page.src}
+                className="bg-background h-full w-full border-0"
+                // oxlint-disable-next-line react/iframe-missing-sandbox -- SAFETY: sandbox previews run on separate origins and require scripts and same-origin for HMR.
+                sandbox="allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-downloads"
+                onError={onError}
+                onLoad={(event) => attach(event.currentTarget)}
               />
-              <div className="flex justify-end gap-1">
-                <Button size="sm" variant="ghost" onClick={undo}>
-                  Cancel
-                </Button>
-                <Button size="sm" type="submit">
-                  Pin comment
-                </Button>
+            ) : (
+              <iframe
+                title="Browser preview"
+                srcDoc={page.doc}
+                className="h-full w-full border-0 bg-white"
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                onLoad={(event) => attach(event.currentTarget)}
+              />
+            )}
+            {pending !== null ? (
+              <div className="absolute inset-0 overflow-auto">
+                <form
+                  className="bg-popover absolute grid w-72 max-w-full gap-2 rounded-xl border p-3 shadow-xl"
+                  style={{
+                    left: `max(0px,min(${pending.client[0] + 14}px,100% - 18rem))`,
+                    top: `max(0px,min(${pending.client[1] + 14}px,100% - 10rem))`,
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      undo()
+                    }
+                  }}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const entry = new FormData(event.currentTarget).get('note')
+                    const note = entry instanceof File ? '' : (entry ?? '').trim()
+
+                    if (note !== '') {
+                      setMarks([...marks.slice(0, -1), { ...pending, note }])
+                    }
+                  }}
+                >
+                  <code className="truncate text-xs">{pending.element.selector}</code>
+                  <textarea
+                    name="note"
+                    aria-label="Element comment"
+                    autoFocus
+                    required
+                    maxLength={1000}
+                    rows={2}
+                    className="bg-background w-full resize-none rounded-md border p-2 text-xs"
+                    placeholder="What should change?"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        event.currentTarget.form?.requestSubmit()
+                      }
+                    }}
+                  />
+                  <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={undo}>
+                      Cancel
+                    </Button>
+                    <Button size="sm" type="submit">
+                      Pin comment
+                    </Button>
+                  </div>
+                </form>
               </div>
-            </form>
+            ) : null}
           </div>
-        ) : report && port !== null ? (
+        </div>
+        {pending !== null ? null : report ? (
           <ContextReview
             report={report}
             marks={marks}
@@ -610,8 +738,7 @@ function ContextReview({
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <strong>Browser context</strong>
         <span className="text-muted-foreground truncate font-mono">
-          :{where.port}
-          {report.page.path}
+          {location(report.page.path, where)}
         </span>
         <Button
           autoFocus

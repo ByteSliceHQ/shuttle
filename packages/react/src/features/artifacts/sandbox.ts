@@ -170,6 +170,27 @@ export function loopbackPreviewPort(target: string): number | null {
   return Number.isFinite(port) && port >= 1 && port <= 65535 ? port : null
 }
 
+/**
+ * The workspace file a Browser target names, or null for a port or an address. A file is an
+ * HTML file named from its repository (`site/index.html`), or anything after `file:`. A name
+ * whose first part looks like a host (`example.com/a.html`) is an address.
+ */
+export function workspaceFileOf(target: string): string | null {
+  const trimmed = target.trim()
+  const explicit = /^file:\/*(.+)$/i.exec(trimmed)
+
+  if (explicit) {
+    return explicit[1] ?? null
+  }
+
+  if (!/\.html?$/i.test(trimmed) || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    return null
+  }
+
+  const head = trimmed.split('/')[0] ?? ''
+  return trimmed.includes('/') && !head.includes('.') && head !== 'localhost' ? trimmed : null
+}
+
 export function resolveBrowserTarget(
   target: string,
   folderId: string | undefined,
@@ -178,7 +199,7 @@ export function resolveBrowserTarget(
 ): string {
   const trimmed = target.trim()
 
-  if (trimmed === '') {
+  if (trimmed === '' || workspaceFileOf(trimmed) !== null) {
     return ''
   }
 

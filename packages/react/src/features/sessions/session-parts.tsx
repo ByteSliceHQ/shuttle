@@ -87,7 +87,7 @@ export function SessionConversation() {
       identities={session.identities}
       onInspect={session.inspect}
       onOpenArtifact={session.openArtifact}
-      previews={servesPreviews(session.artifactTypes)}
+      previews={servesPreviews(session.artifactTypes, session.previews)}
       root={session.root}
       openThreadId={session.openThreadId}
       onOpenThread={session.openThread}
