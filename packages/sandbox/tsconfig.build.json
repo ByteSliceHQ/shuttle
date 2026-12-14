@@ -17,6 +17,7 @@
     "bridge/**/*.test.ts",
     "bridge/testing",
     "src/stack-git-fixture.ts",
-    "dist"
+    "dist",
+    "build-agent-bridge.ts"
   ]
 }

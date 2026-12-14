@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { AgentBridgeInstall } from './agent-bridge'
 import {
   archilImage,
   archilSandboxName,
@@ -98,8 +99,15 @@ async function hostFor(personal: boolean) {
   return { fake, disk, host: archilHost(client.processes(sandbox.id), { personal }) }
 }
 
-function machine(fake: FakeArchil, storage = alarms(), name = PERSON, settings = env) {
-  return new ArchilMachine(storage, settings, name, () => fake.client())
+/** Tests leave the image's bridge alone unless they say so: the fake runs commands on this machine. */
+function machine(
+  fake: FakeArchil,
+  storage = alarms(),
+  name = PERSON,
+  settings = env,
+  bridge: AgentBridgeInstall | null = null,
+) {
+  return new ArchilMachine(storage, settings, name, () => fake.client(), bridge)
 }
 
 describe('names and settings', () => {
@@ -593,6 +601,79 @@ describe('machine', () => {
     ])
   })
 
+  test('puts the bridge it was built with in a machine kept from an older image, once each time it runs', async () => {
+    const fake = new FakeArchil()
+    // Relative, so the fake writes inside its stand-in for the root disk.
+
+    const install = {
+      bridge: { digest: 'd1', files: { 'main.ts': '// new bridge', 'lsp/cli.ts': '// new cli' } },
+      dir: 'opt/shuttle-bridge',
+    }
+
+    const sandboxMachine = machine(fake, alarms(), PERSON, env, install)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+    const dir = join(sandbox?.disk ?? '', 'opt/shuttle-bridge')
+
+    expect(readFileSync(join(dir, 'main.ts'), 'utf8')).toBe('// new bridge')
+    expect(readFileSync(join(dir, 'lsp/cli.ts'), 'utf8')).toBe('// new cli')
+    // Before the command it came ahead of.
+    expect(fake.commands.at(-1)?.command).toBe("'true'")
+
+    // The image's older bridge comes back, as a machine made before the release would have it.
+    writeFileSync(join(dir, 'main.ts'), '// old bridge')
+    writeFileSync(join(dir, '.shuttle-bridge-digest'), 'd0')
+
+    // Not looked at again while it runs.
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+    expect(readFileSync(join(dir, 'main.ts'), 'utf8')).toBe('// old bridge')
+
+    // Found running again after a stop: put back before the first command.
+    for (const each of fake.sandboxes.values()) {
+      await fake.client().stopSandbox(each.id)
+    }
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+    expect(readFileSync(join(dir, 'main.ts'), 'utf8')).toBe('// new bridge')
+    expect(readFileSync(join(dir, '.shuttle-bridge-digest'), 'utf8')).toBe('d1')
+  })
+
+  test('a bridge that cannot be put in place is logged and the command still runs', async () => {
+    const fake = new FakeArchil()
+    const warnings: string[] = []
+    const realWarn = console.warn
+    // A file where the bridge's folder should be: mkdir fails.
+
+    const install = {
+      bridge: { digest: 'd1', files: { 'main.ts': '// new' } },
+      dir: 'blocked/bridge',
+    }
+
+    const sandboxMachine = machine(fake, alarms(), PERSON, env, install)
+
+    console.warn = (message: string) => warnings.push(message)
+
+    try {
+      // Made by `host()`; nothing has run in it yet.
+      const host = await sandboxMachine.host()
+      const [sandbox] = [...fake.sandboxes.values()]
+
+      writeFileSync(join(sandbox?.disk ?? '', 'blocked'), 'a file')
+
+      const ran = await (await host.exec(['echo', 'ran'])).output()
+
+      expect(decoder.decode(ran.stdout)).toBe('ran\n')
+
+      expect(warnings.some((warning) => warning.includes('could not put the agent bridge'))).toBe(
+        true,
+      )
+    } finally {
+      console.warn = realWarn
+    }
+  })
+
   test('a failure to make the pinned config directories is logged and the command still runs', async () => {
     const fake = new FakeArchil()
     const warnings: string[] = []
@@ -626,7 +707,7 @@ describe('machine', () => {
     console.warn = (message: string) => warnings.push(message)
 
     try {
-      const sandboxMachine = new ArchilMachine(alarms(), env, PERSON, failing)
+      const sandboxMachine = new ArchilMachine(alarms(), env, PERSON, failing, null)
       const first = await (await (await sandboxMachine.host()).exec(['echo', 'ran'])).output()
 
       expect(decoder.decode(first.stdout)).toBe('ran\n')
