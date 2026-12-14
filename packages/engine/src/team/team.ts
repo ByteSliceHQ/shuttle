@@ -63,13 +63,13 @@ export interface TeamDeclaration {
 
 /**
  * Every agent a team declares: its lead, its members, the one that answers questions when it has
- * one, and the helper of each of them that recruits.
+ * one, and the helper of a lead that recruits.
  */
 export function teamAgents(team: ShuttleTeam): ShuttleAgent[] {
   const answers = answersOf(team)
   const named = [team.lead, ...team.members, ...(answers === null ? [] : [answers])]
 
-  return [...named, ...named.flatMap((agent) => (agent.helper === null ? [] : [agent.helper]))]
+  return [...named, ...(team.lead.helper === null ? [] : [team.lead.helper])]
 }
 
 /** Declares a team a host can offer (`ShuttleHost.teams`). */
@@ -111,6 +111,16 @@ export function defineTeam(declaration: TeamDeclaration): ShuttleTeam {
   if (recruiting !== undefined) {
     throw new Error(
       `Team "${name}" lists "${recruiting.name}", which recruits, as a member: only a lead recruits`,
+    )
+  }
+
+  const answers = answersOf(team)
+
+  // Whoever answers a question ends with its answer, so nothing would be left to read what a
+  // helper of its own reported.
+  if (answers !== null && answers.helper !== null) {
+    throw new Error(
+      `Team "${name}" answers questions with "${answers.name}", which recruits: only a lead recruits`,
     )
   }
 

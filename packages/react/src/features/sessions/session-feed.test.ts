@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { JsonValue } from '@swirls/looms/core'
 
 import type { SessionEvent } from '../events/event-catalog'
-import { sessionFeed, streamingTurns } from './session-feed'
+import { callProgress, sessionFeed, streamingTurns } from './session-feed'
 
 let seq = 0
 
@@ -329,7 +329,55 @@ describe('session feed', () => {
     expect(feed.items).toHaveLength(0)
   })
 
-  test('shows a notice when the conductor restarts', () => {
+  test('shows a notice when the lead restarts, under the name its team gives it', () => {
+    const feed = fold([
+      event('shuttle.agent.spawned', {
+        childThreadId: 'thr_lead',
+        agent: 'engineer',
+        role: 'lead',
+        generation: 0,
+        reason: 'initial',
+      }),
+      // Anyone else the session starts is not the lead starting again.
+      event('shuttle.agent.spawned', {
+        childThreadId: 'thr_helper',
+        agent: 'engineer-helper',
+        role: 'helper',
+        generation: 1,
+      }),
+      event('shuttle.agent.spawned', {
+        childThreadId: 'thr_lead_1',
+        agent: 'engineer',
+        role: 'lead',
+        generation: 1,
+        reason: 'failed',
+      }),
+    ])
+
+    expect(feed.items).toHaveLength(1)
+
+    expect(feed.items[0]).toMatchObject({
+      kind: 'notice',
+      text: 'Engineer restarted (generation 1) after failed.',
+    })
+  })
+
+  test('ties whoever answers beside the work to the message it answers', () => {
+    const feed = fold([
+      event('shuttle.agent.spawned', {
+        childThreadId: 'thr_aside',
+        agent: 'aside',
+        role: 'aside',
+        messageId: 'm1',
+      }),
+    ])
+
+    expect(feed.narrators).toEqual({ thr_aside: 'm1' })
+    expect(feed.narratorFor).toEqual({ m1: 'thr_aside' })
+    expect(feed.items).toHaveLength(0)
+  })
+
+  test('still reads a log written before `agent.spawned`', () => {
     const feed = fold([
       event('shuttle.conductor.spawned', {
         childThreadId: 'thr_conductor',
@@ -341,6 +389,7 @@ describe('session feed', () => {
         generation: 1,
         reason: 'failed',
       }),
+      event('shuttle.narrator.spawned', { messageId: 'm1', childThreadId: 'thr_narrator' }),
     ])
 
     expect(feed.items).toHaveLength(1)
@@ -349,6 +398,8 @@ describe('session feed', () => {
       kind: 'notice',
       text: 'Conductor restarted (generation 1) after failed.',
     })
+
+    expect(feed.narratorFor).toEqual({ m1: 'thr_narrator' })
   })
 
   test('turns ask_user gates into answerable questions', () => {
@@ -986,5 +1037,220 @@ describe('tool calls of a turn that was stopped', () => {
     ])
 
     expect(statuses(feed, 'thr_lead')).toEqual([['recruit', 'running']])
+  })
+})
+
+/** The one call of a thread, as the feed holds it. */
+function onlyCall(feed: ReturnType<typeof fold>, threadId: string) {
+  const [call] = feed.items.flatMap((item) =>
+    item.kind === 'tools' && item.threadId === threadId ? item.calls : [],
+  )
+
+  if (call === undefined) {
+    throw new Error('expected a call')
+  }
+
+  return call
+}
+
+const STARTED = { status: 'started', thread: 'thr_helper', report: 'It reports later.' }
+
+/** A lead recruits a helper: the session starts it and the call is answered at once. */
+function recruited() {
+  return [
+    event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+    event('shuttle.helper.requested', {
+      toolCallId: 'rec_1',
+      recruiter: 'thr_lead',
+      agent: 'engineer-helper',
+      task: 'Map the routes',
+      input: { text: 'Map the routes' },
+    }),
+    event('shuttle.agent.spawned', {
+      childThreadId: 'thr_helper',
+      agent: 'engineer-helper',
+      role: 'helper',
+      toolCallId: 'rec_1',
+      recruiter: 'thr_lead',
+      output: STARTED,
+    }),
+    event(
+      'agent.tool.result',
+      { toolCallId: 'rec_1', name: 'recruit', result: STARTED },
+      'thr_lead',
+    ),
+  ]
+}
+
+function reported(status: string) {
+  return event('shuttle.helper.reported', {
+    childThreadId: 'thr_helper',
+    recruiter: 'thr_lead',
+    agent: 'engineer-helper',
+    toolCallId: 'rec_1',
+    status,
+    messageId: 'helper_report_thr_helper',
+    lead: true,
+  })
+}
+
+function reportSteer(content: string) {
+  return event(
+    'agent.steered',
+    {
+      turn: 0,
+      interrupt: false,
+      messageId: 'helper_report_thr_helper',
+      message: { role: 'user', content },
+    },
+    'thr_lead',
+  )
+}
+
+describe('a call that recruits', () => {
+  test('shows its helper at work once it is answered, not as done', () => {
+    const feed = fold(recruited())
+    const call = onlyCall(feed, 'thr_lead')
+
+    // The call itself was answered, and the helper it started has not finished.
+    expect(call.status).toBe('ok')
+
+    expect(call.helper).toEqual({
+      threadId: 'thr_helper',
+      agent: 'engineer-helper',
+      state: 'working',
+    })
+
+    expect(callProgress(call)).toBe('running')
+
+    expect(feed.recruiters).toEqual({ thr_helper: 'thr_lead' })
+  })
+
+  test('is still at work after its recruiter’s turn has ended', () => {
+    const feed = fold([
+      ...recruited(),
+      event('agent.turn.settled', { turn: 1 }, 'thr_lead'),
+      event('agent.reply', { status: 'answered' }, 'thr_lead'),
+    ])
+
+    expect(callProgress(onlyCall(feed, 'thr_lead'))).toBe('running')
+  })
+
+  test('goes by how its helper ended', () => {
+    const ends = [
+      ['runtime.thread.completed', 'finished', 'ok'],
+      ['runtime.thread.failed', 'failed', 'error'],
+      ['runtime.thread.cancelled', 'cancelled', 'stopped'],
+    ] as const
+
+    for (const [type, state, progress] of ends) {
+      const feed = fold([...recruited(), event(type, { threadId: 'thr_helper' }, 'thr_helper')])
+      const call = onlyCall(feed, 'thr_lead')
+
+      expect(call.helper).toMatchObject({ state })
+      expect(callProgress(call)).toBe(progress)
+      // What the call was answered with is kept.
+      expect(call.result).toEqual(STARTED)
+    }
+  })
+
+  test('shows as failed, with the reason, when the session refused it', () => {
+    const error =
+      '8 agents you started are still working, which is the most a session runs at once.'
+
+    const refused = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('shuttle.helper.refused', {
+        toolCallId: 'rec_1',
+        recruiter: 'thr_lead',
+        agent: 'engineer-helper',
+        error,
+      }),
+    ])
+
+    expect(onlyCall(refused, 'thr_lead')).toMatchObject({ status: 'error', error })
+    expect(onlyCall(refused, 'thr_lead').helper).toBeUndefined()
+    expect(callProgress(onlyCall(refused, 'thr_lead'))).toBe('error')
+
+    // The call's own result says the same.
+    const answered = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('agent.tool.result', { toolCallId: 'rec_1', name: 'recruit', error }, 'thr_lead'),
+    ])
+
+    expect(onlyCall(answered, 'thr_lead')).toMatchObject({ status: 'error', error })
+  })
+})
+
+describe('a report from a helper', () => {
+  test('is a row of its own, from the helper, with what it was asked and what it found', () => {
+    const feed = fold([
+      event('shuttle.user.said', { messageId: 'm1', text: 'Map the app' }),
+      ...recruited(),
+      event('runtime.thread.completed', { threadId: 'thr_helper' }, 'thr_helper'),
+      reportSteer(
+        '[Report from Engineer helper: finished]\nIts task: Map the routes\n\nThere are **seven** routes.\n\nAll under /app.',
+      ),
+      reported('completed'),
+    ])
+
+    const report = feed.items.at(-1)
+
+    expect(report).toMatchObject({
+      kind: 'report',
+      threadId: 'thr_lead',
+      helperThreadId: 'thr_helper',
+      agent: 'engineer-helper',
+      toolCallId: 'rec_1',
+      status: 'completed',
+      task: 'Map the routes',
+      text: 'There are **seven** routes.\n\nAll under /app.',
+    })
+
+    // It is not a message from a person, and is not shown as one sent to the lead.
+    expect(feed.items.filter((item) => item.kind === 'user')).toHaveLength(1)
+    expect(feed.deliveries.helper_report_thr_helper).toBeUndefined()
+    expect(feed.queued.helper_report_thr_helper).toBeUndefined()
+    expect(feed.unclaimedSteers).toEqual({})
+  })
+
+  test('says when the helper failed or was stopped', () => {
+    const failed = fold([
+      ...recruited(),
+      reportSteer('[Report from Engineer helper: failed]\n\nIt ran out of turns.'),
+      reported('failed'),
+    ])
+
+    expect(failed.items.at(-1)).toMatchObject({
+      kind: 'report',
+      status: 'failed',
+      text: 'It ran out of turns.',
+    })
+
+    expect(failed.items.at(-1)).not.toHaveProperty('task', expect.anything())
+
+    const stopped = fold([
+      ...recruited(),
+      reportSteer(
+        '[Report from Engineer helper: stopped by a person before it finished]\n\nDo not start it again unless someone asks.',
+      ),
+      reported('stopped'),
+    ])
+
+    expect(stopped.items.at(-1)).toMatchObject({ kind: 'report', status: 'stopped' })
+  })
+
+  test('leaves a message a person sent to an agent as it was', () => {
+    const feed = fold([
+      event('shuttle.user.said', { messageId: 'm1', text: 'only unit tests' }),
+      event(
+        'agent.steered',
+        { turn: 0, interrupt: false, messageId: 'm1', message: { role: 'user', content: 'x' } },
+        'thr_lead',
+      ),
+    ])
+
+    expect(feed.deliveries.m1).toEqual([{ threadId: 'thr_lead', interrupt: false }])
+    expect(feed.unclaimedSteers).toEqual({})
   })
 })

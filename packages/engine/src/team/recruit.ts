@@ -1,13 +1,14 @@
 import { z } from 'zod'
 
 import { AgentMode } from '@shuttle/api'
-import { asAgentTool, defineAgent, type AgentDefinition } from '@swirls/looms/agent'
-import { isJsonString, type JsonValue } from '@swirls/looms/core'
+import { asEffectsTool, defineAgent, type AgentDefinition } from '@swirls/looms/agent'
+import { emit, isJsonString, type JsonValue } from '@swirls/looms/core'
 
 import { sessionTeam } from '../agents/conductor'
 import { isVendorHarness, readPinnedHarness, type VendorHarnessId } from '../harness'
 import { readAgentPolicy, taskMode } from '../session/agent-policy'
 import type { JsonObjectBuilder } from '../session/json-object'
+import { shuttleModule } from '../session/scope'
 import { frameTask, onTeam } from '../team'
 import type { ShuttleAgent } from './agent'
 import {
@@ -226,25 +227,88 @@ export function recruitToolName(member: string): string {
   return `recruit_${member.replaceAll(/[^A-Za-z0-9_]/g, '_')}`
 }
 
+/** How every report from an agent someone recruited begins, so the one who asked knows it. */
+export const REPORT_OPENING = '[Report from'
+
+/** What the session answers a recruiting call with once the agent has started. */
+export function startedAnswer(childThreadId: string) {
+  return {
+    status: 'started' as const,
+    thread: childThreadId,
+    report: `It works beside you. Its report reaches you as a message that begins "${REPORT_OPENING}" when it ends, and wakes you if your turn is over.`,
+  }
+}
+
+const ANSWERS_AT_ONCE = `The call answers at once, as soon as it has started, and does not wait for it: it works beside you. Its report reaches you later as a message that begins "${REPORT_OPENING}", and wakes you if your turn has ended. Until then carry on with work that does not depend on it, or end your turn. Do not poll for it and do not redo its task.`
+
+/** The task of a call that hands one over, in the words of whoever made the call. */
+const Handed = z.object({ task: z.string() })
+
+function taskAsked(input: JsonValue): string {
+  const handed = Handed.safeParse(input)
+
+  return handed.success ? handed.data.task : ''
+}
+
+/**
+ * A tool that asks the session to start an agent. It answers as soon as the session has, with
+ * the thread the agent works in or with why it was refused: the agent's report comes later, as a
+ * message, so whoever asked reads what people say in the meantime.
+ */
+function askingTool(asked: {
+  readonly name: string
+  readonly description: string
+  readonly input: z.ZodType
+  /** The name the agent to start is declared under. */
+  readonly agent: string
+  readonly mapInput: (input: JsonValue) => JsonValue
+  readonly sessionThreadId: string
+}) {
+  return asEffectsTool({
+    name: asked.name,
+    description: asked.description,
+    input: asked.input,
+    // Addressed to the session's own thread, which takes it as it comes: a request is never
+    // left for a wait to catch.
+    effects: (input, ctx) => [
+      emit({
+        ...shuttleModule.input('helper.requested', {
+          toolCallId: ctx.toolCallId,
+          recruiter: ctx.threadId,
+          agent: asked.agent,
+          task: taskAsked(input),
+          input: asked.mapInput(input),
+        }),
+        threadId: asked.sessionThreadId,
+      }),
+    ],
+    waitOn: (ctx) => ({
+      type: ['shuttle.agent.spawned', 'shuttle.helper.refused'],
+      match: { toolCallId: ctx.toolCallId, recruiter: ctx.threadId },
+    }),
+  })
+}
+
 /**
  * The tools an agent recruits with: `recruit`, which starts a helper of its own, and one
- * `recruit_<member>` per member of the team it leads. Each counts as reading where the agent it
- * starts is held to the session's permissions itself; a vendor agent is not, so its tool writes.
+ * `recruit_<member>` per member of the team it leads. Each asks the session, on the thread
+ * `sessionThreadId`, to start the agent, and answers at once. Each counts as reading where the
+ * agent it starts is held to the session's permissions itself; a vendor agent is not, so its
+ * tool writes.
  */
 export function recruitTools(
-  recruiter: Pick<ShuttleAgent, 'label'>,
-  helper: AgentDefinition,
+  recruiter: Pick<ShuttleAgent, 'name'>,
   mates: readonly ShuttleAgent[],
-  run: TeamRun,
+  sessionThreadId: string,
 ): RecruitTool[] {
   const own: RecruitTool = {
-    tool: asAgentTool({
+    tool: askingTool({
       name: 'recruit',
-      description:
-        'Starts a helper with a fresh context for one task and answers with its report. The helper holds only tools of yours, cannot ask the person anything and cannot recruit. Use it for work that is independent of what you are doing or would flood your context, and for a second opinion from someone who has not seen your reasoning. Several calls in one turn run at once: only do that for tasks that touch different files.',
+      description: `Starts a helper with a fresh context for one task. ${ANSWERS_AT_ONCE} The helper holds only tools of yours, cannot ask the person anything and cannot recruit. Use it for work that is independent of what you are doing or would flood your context, and for a second opinion from someone who has not seen your reasoning. Start several at once only for tasks that touch different files.`,
       input: RecruitInput,
-      agent: helper,
+      agent: helperName(recruiter.name),
       mapInput: helperInput,
+      sessionThreadId,
     }),
     access: 'read',
     vendor: null,
@@ -254,10 +318,10 @@ export function recruitTools(
     const vendor = isVendorHarness(member.harness) ? member.harness : null
 
     return {
-      tool: asAgentTool({
+      tool: askingTool({
         name: recruitToolName(member.name),
         description: [
-          `Hands a task to ${member.label}, a member of your team, and answers with its report.`,
+          `Hands a task to ${member.label}, a member of your team. ${ANSWERS_AT_ONCE}`,
           member.description,
           vendor === null
             ? ''
@@ -266,8 +330,9 @@ export function recruitTools(
           .filter((line) => line !== '')
           .join(' '),
         input: MemberTaskInput,
-        agent: member.define(run),
+        agent: member.name,
         mapInput: memberInput,
+        sessionThreadId,
       }),
       access: vendor === null ? 'read' : 'write',
       vendor,

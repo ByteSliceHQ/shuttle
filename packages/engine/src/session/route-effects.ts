@@ -11,6 +11,8 @@ import type { PendingRoute, SessionState } from './thread'
 export interface RouteResult {
   readonly summary: string
   readonly queued: boolean
+  /** True when the message was handed to the live lead, which owes it a reply. */
+  readonly lead?: boolean
 }
 
 type SteerMessage = {
@@ -37,7 +39,7 @@ function isPresent(value: string | undefined | null): value is string {
  * on that person's sign-in (see `sponsor.ts`). Questions and brief changes carry none, so they
  * never change whose sign-in the work runs on.
  */
-function steerEvent(
+export function steerEvent(
   threadId: string,
   content: string,
   interrupt: boolean,
@@ -63,6 +65,25 @@ function steerEvent(
   }
 
   return { type: 'agent.steered' as const, payload, threadId }
+}
+
+/**
+ * Whether a stop reaches the session's lead: one that names nobody on a team whose lead takes
+ * every message, or one whose target is the lead. Such a stop stops the agents the session
+ * started for the lead too.
+ */
+export function stopReachesLead(
+  state: SessionState,
+  route: Pick<PendingRoute, 'targetThreadId'>,
+  team: ShuttleTeam,
+): boolean {
+  const lead = liveConductorThreadId(state.conductor)
+
+  if (team.router.kind === 'direct' && !isPresent(route.targetThreadId)) {
+    return true
+  }
+
+  return lead !== null && (route.targetThreadId ?? state.workerThreadIds[0] ?? lead) === lead
 }
 
 export function routeForEffects(
@@ -102,10 +123,9 @@ export function routeForEffects(
       ),
     )
 
-    return {
-      summary: threadId === conductorThreadId ? `steered ${team.lead.name}` : `steered ${threadId}`,
-      queued: false,
-    }
+    return threadId === conductorThreadId
+      ? { summary: `steered ${team.lead.name}`, queued: false, lead: true }
+      : { summary: `steered ${threadId}`, queued: false }
   }
 
   switch (route.kind) {
@@ -132,9 +152,11 @@ export function routeForEffects(
 
       effects.push(
         emit(
-          shuttleModule.input('narrator.spawned', {
-            messageId: route.messageId,
+          shuttleModule.input('agent.spawned', {
             childThreadId,
+            agent: answers.name,
+            role: 'aside',
+            messageId: route.messageId,
           }),
           `narrator_${route.messageId}`,
         ),
@@ -152,9 +174,11 @@ export function routeForEffects(
     case 'idea':
 
     case 'constraint': {
+      // An agent that keeps a conversation of its own is left out: a message it did not ask for
+      // would start another turn of it.
       const recipients = [
         ...(isPresent(conductorThreadId) ? [conductorThreadId] : []),
-        ...state.workerThreadIds,
+        ...state.workerThreadIds.filter((threadId) => state.helpers?.[threadId]?.steered !== false),
       ]
 
       if (direct) {
@@ -171,7 +195,11 @@ export function routeForEffects(
           )
         }
 
-        return { summary: `${route.kind} to ${recipients.length} agents`, queued: false }
+        return {
+          summary: `${route.kind} to ${recipients.length} agents`,
+          queued: false,
+          lead: isPresent(conductorThreadId),
+        }
       }
 
       const nextVersion = state.briefVersion + 1
@@ -208,7 +236,11 @@ export function routeForEffects(
         )
       }
 
-      return { summary: `brief v${nextVersion} to ${recipients.length} agents`, queued: false }
+      return {
+        summary: `brief v${nextVersion} to ${recipients.length} agents`,
+        queued: false,
+        lead: isPresent(conductorThreadId),
+      }
     }
 
     case 'correction': {
@@ -223,7 +255,7 @@ export function routeForEffects(
         ),
       )
 
-      return { summary: `interrupted ${target}`, queued: false }
+      return { summary: `interrupted ${target}`, queued: false, lead: target === conductorThreadId }
     }
 
     case 'task': {
@@ -272,6 +304,14 @@ export function routeForEffects(
       // Stopping the conductor abandons its turn but keeps the thread alive for follow-ups.
       if (target !== conductorThreadId) {
         effects.push(cancel(target, `stop_cancel_${route.messageId}`))
+      }
+
+      // The agents the session started for the lead are stopped with it: its own turn no longer
+      // holds them, so nothing else would.
+      if (target === conductorThreadId) {
+        for (const threadId of Object.keys(state.helpers ?? {})) {
+          effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
+        }
       }
 
       return { summary: `stopped ${target}`, queued: false }

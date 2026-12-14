@@ -9,9 +9,11 @@ import {
   agentIdentities,
   agentRole,
   isSystemAgent,
+  nestRecruits,
   withVendorAgents,
   type AgentIdentity,
 } from './agents'
+import { threadParents, threadSpeaks } from './timeline'
 
 function identity(threadId: string, definitionName: string): AgentIdentity {
   const role = agentRole(definitionName)
@@ -219,5 +221,40 @@ describe('withVendorAgents on a team', () => {
     )
 
     expect(labels(result)).toMatchObject({ lead: 'Claude Code', h1: 'Helper', answers: 'Aside' })
+  })
+})
+
+describe('nestRecruits', () => {
+  // The session starts a lead's helpers itself, so the run has them beside the lead.
+  const flat = node('session', 'coding', [
+    node('lead', 'engineer'),
+    node('h1', 'engineer-helper'),
+    node('answers', 'aside'),
+    node('h2', 'engineer-helper'),
+  ])
+
+  test('puts each helper under the agent that asked for it', () => {
+    const nested = nestRecruits(flat, { h1: 'lead', h2: 'lead' })
+
+    expect(nested?.children.map((child) => child.threadId)).toEqual(['lead', 'answers'])
+
+    const lead = nested?.children[0]
+
+    expect(lead?.children.map((child) => [child.threadId, child.parentThreadId])).toEqual([
+      ['h1', 'lead'],
+      ['h2', 'lead'],
+    ])
+
+    // So the tree names and numbers them as the lead's, and a timeline folds them under it.
+    expect(labels(agentIdentities(nested, solo))).toMatchObject({ h1: 'Helper', h2: 'Helper 2' })
+    expect(threadParents(nested).get('h1')).toBe('lead')
+    expect(threadSpeaks('h1', threadParents(nested))).toBe(false)
+    expect(threadSpeaks('h1', threadParents(flat))).toBe(true)
+  })
+
+  test('leaves the tree alone when nobody was recruited, or the recruiter is not in it', () => {
+    expect(nestRecruits(flat, {})).toBe(flat)
+    expect(nestRecruits(flat, { h1: 'gone', h2: 'h2' })).toBe(flat)
+    expect(nestRecruits(null, { h1: 'lead' })).toBeNull()
   })
 })

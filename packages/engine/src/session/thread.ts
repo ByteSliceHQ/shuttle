@@ -9,6 +9,7 @@ import {
 } from '@shuttle/core/repo-ref'
 import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import {
+  cancel,
   createWaitId,
   emit,
   invoke,
@@ -28,6 +29,7 @@ import { intake, isHardStop } from '../agents/intake'
 import { withAttachmentManifest } from '../assets/sandbox'
 import { SHUTTLE_TEAMS } from '../team/conducted'
 import { teamOfLaunch } from '../team/describe'
+import { startedAnswer } from '../team/recruit'
 import { workingMembers, type SessionTeams, type ShuttleTeam } from '../team/team'
 import {
   buildConductorInput,
@@ -44,6 +46,20 @@ import {
   queuedAttachments,
 } from './conductor'
 import { ChangeBranchesZ, SessionEnvironmentZ } from './definitions'
+import {
+  labelOf,
+  MAX_HELPERS,
+  outputText,
+  recruitedRole,
+  reportMessageId,
+  reportText,
+  taskLine,
+  type HelperRecord,
+  type HelperReport,
+  type PendingRecruit,
+  type RefusedRecruit,
+  type ReportStatus,
+} from './helpers'
 import { environmentJson, repoRefJson, type JsonObjectBuilder } from './json-object'
 import {
   actorOfEvent,
@@ -51,7 +67,7 @@ import {
   decidedByPolicy,
   withPrApprovalDecision,
 } from './publish-effects'
-import { routeForEffects } from './route-effects'
+import { routeForEffects, steerEvent, stopReachesLead } from './route-effects'
 import {
   shuttleModule,
   type AttachmentRef,
@@ -156,6 +172,33 @@ export interface SessionState {
   readonly workerThreadIds: readonly string[]
   readonly processedMessageIds: readonly string[]
   readonly reflectionLaunched: boolean
+  /**
+   * The latest message handed to the live lead that it has not replied to: its exchange is still
+   * open. Absent in sessions from before the session followed its lead's replies.
+   */
+  readonly leadReplyTo?: string | null
+  /** True once the lead has answered a message it was handed after the session's goal. */
+  readonly leadReplied?: boolean
+  /**
+   * True while what the lead owes a reply to is only a helper's report: answering one is not
+   * answering a person, so it does not count toward `leadReplied`.
+   */
+  readonly leadReplyReport?: boolean
+  /** Agents the session was asked to start and will, in the order they were asked for. */
+  readonly pendingRecruits?: readonly PendingRecruit[]
+  /** Requests the session will not start, until it has answered each. */
+  readonly refusedRecruits?: readonly RefusedRecruit[]
+  /** The agents the session started for another, by thread, while each works. */
+  readonly helpers?: Readonly<Record<string, HelperRecord>>
+  /** What ended agents reported, until each is passed to whoever asked for it. */
+  readonly pendingReports?: readonly HelperReport[]
+  /**
+   * True from a stop that reached the lead until the next message: a request that was already
+   * on its way when the lead was stopped is refused, so nothing starts behind the stop.
+   */
+  readonly recruitHold?: boolean
+  /** The thread of the lead of a session on a pull request, once it has started. */
+  readonly reviewerThreadId?: string
   readonly sandboxBound: boolean
   readonly parked: boolean
   /** Bumped whenever the mailbox wait settles so Looms will re-arm it. */
@@ -345,9 +388,96 @@ function applyChildTerminal(
     ...state,
     conductor,
     reflectionLaunched: demoted ? false : state.reflectionLaunched,
+    // A lead that is gone replies to nothing: what it was handed goes to the next one.
+    leadReplyTo: demoted ? null : (state.leadReplyTo ?? null),
     workerThreadIds: state.workerThreadIds.filter((id) => id !== threadId),
     activeNarrators: state.activeNarrators.filter((id) => id !== threadId),
   }
+}
+
+/** Why an agent's thread ended, from the event that says it did. */
+function endedAs(type: string | undefined): ReportStatus {
+  if (type === 'runtime.thread.completed') {
+    return 'completed'
+  }
+
+  return type === 'runtime.thread.cancelled' ? 'stopped' : 'failed'
+}
+
+/**
+ * The session after a person stopped its lead's turn from outside the conversation. Every agent
+ * the session started for the lead is cancelled and ends without a report, and nothing the lead
+ * asked for and has not got is started or passed on behind the stop, so nothing wakes it. The
+ * hold lasts until the lead is handed something new to work on.
+ */
+function withLeadStopped(state: SessionState): SessionState {
+  return {
+    ...state,
+    helpers: Object.fromEntries(
+      Object.entries(state.helpers ?? {}).map(([threadId, record]) => [
+        threadId,
+        { ...record, silent: true, stray: true },
+      ]),
+    ),
+    pendingRecruits: [],
+    refusedRecruits: [],
+    pendingReports: [],
+    recruitHold: true,
+  }
+}
+
+/**
+ * An agent the session started for another has ended: its record goes, and what it ended with
+ * is kept for whoever asked for it. One the session was stopped with says nothing, however it
+ * ended, so nothing wakes a lead a person just stopped. Its end can be seen twice, by its own
+ * wait and by the mailbox, and the second time finds no record.
+ */
+function settleHelper(
+  state: SessionState,
+  threadId: string,
+  ended: EventLike | null,
+): SessionState {
+  const record = state.helpers?.[threadId]
+
+  if (record === undefined) {
+    return state
+  }
+
+  const helpers = Object.fromEntries(
+    Object.entries(state.helpers ?? {}).filter(([id]) => id !== threadId),
+  )
+
+  if (record.silent === true) {
+    return { ...state, helpers }
+  }
+
+  const status = endedAs(ended?.type)
+
+  const payload = asObject(ended?.payload)
+
+  const report: HelperReport = {
+    childThreadId: threadId,
+    recruiter: record.recruiter,
+    toolCallId: record.toolCallId,
+    agent: record.agent,
+    task: record.task,
+    status,
+    text: status === 'completed' ? outputText(payload.output) : (asString(payload.error) ?? ''),
+  }
+
+  return { ...state, helpers, pendingReports: [...(state.pendingReports ?? []), report] }
+}
+
+/** The wait on the lead's answer to `messageId`, which ends the exchange that message opened. */
+function leadReplyWait(sessionThreadId: string, leadThreadId: string, messageId: string) {
+  return wait({
+    waitId: createWaitId(sessionThreadId, `lead_reply_${messageId}`),
+    on: {
+      type: 'shuttle.agent.replied',
+      match: { threadId: leadThreadId, replyTo: messageId, status: 'answered' },
+    },
+    tag: { kind: 'shuttle-lead-reply', messageId },
+  })
 }
 
 function readHostMetadata(
@@ -665,6 +795,165 @@ export function createSessionThread(
           }
         }
 
+        case 'shuttle.agent.spawned': {
+          const { childThreadId, role } = event.payload
+
+          switch (role) {
+            case 'reviewer': {
+              return { ...state, reviewerSpawned: true, reviewerThreadId: childThreadId }
+            }
+
+            case 'lead': {
+              return { ...state, conductor: markConductorLive(state.conductor, childThreadId) }
+            }
+
+            case 'aside': {
+              return { ...state, activeNarrators: [...state.activeNarrators, childThreadId] }
+            }
+
+            case 'helper':
+
+            case 'member': {
+              const { toolCallId, recruiter, agent } = event.payload
+
+              const followed: SessionState = state.workerThreadIds.includes(childThreadId)
+                ? state
+                : { ...state, workerThreadIds: [...state.workerThreadIds, childThreadId] }
+
+              // One the session started itself, for the agent that asked: it reports back.
+              if (toolCallId === undefined || recruiter === undefined) {
+                return followed
+              }
+
+              const asked = (state.pendingRecruits ?? []).find(
+                (recruit) => recruit.toolCallId === toolCallId && recruit.recruiter === recruiter,
+              )
+
+              // One nobody is waiting for any more started behind a stop that dropped the
+              // request for it: it is stopped too, and says nothing.
+              const stray = asked === undefined && state.recruitHold === true
+
+              const record: HelperRecord = {
+                recruiter,
+                toolCallId,
+                agent,
+                role,
+                task: asked === undefined ? '' : taskLine(asked.task),
+                steered: isWorkingMember(state, agent),
+                silent: stray,
+                stray,
+              }
+
+              return {
+                ...followed,
+                pendingRecruits: (state.pendingRecruits ?? []).filter(
+                  (recruit) => recruit !== asked,
+                ),
+                helpers: { ...state.helpers, [childThreadId]: record },
+              }
+            }
+
+            default: {
+              const exhaustive: never = role
+
+              return exhaustive
+            }
+          }
+        }
+
+        case 'shuttle.helper.requested': {
+          const { toolCallId, recruiter, agent, task, input } = event.payload
+          const pending = state.pendingRecruits ?? []
+          const refused = state.refusedRecruits ?? []
+          const atWork = Object.values(state.helpers ?? {})
+
+          const sameCall = (known: { readonly toolCallId: string; readonly recruiter: string }) =>
+            known.toolCallId === toolCallId && known.recruiter === recruiter
+
+          // A request delivered again is the one already taken up.
+          if (pending.some(sameCall) || refused.some(sameCall) || atWork.some(sameCall)) {
+            return state
+          }
+
+          // A session on a pull request is led by its review's lead.
+          const role = recruitedRole(
+            teamOfSession(teams, state),
+            liveConductorThreadId(state.conductor) ?? state.reviewerThreadId ?? null,
+            recruiter,
+            agent,
+          )
+
+          const refuse = (error: string): SessionState => ({
+            ...state,
+            refusedRecruits: [...refused, { toolCallId, recruiter, agent, error }],
+          })
+
+          if (state.recruitHold === true) {
+            return refuse('The session was stopped, so nothing new is started. Wait for a message.')
+          }
+
+          if (role === null) {
+            return refuse(`"${agent}" is not an agent you can start in this session.`)
+          }
+
+          if (atWork.length + pending.length >= MAX_HELPERS) {
+            return refuse(
+              `${MAX_HELPERS} agents you started are still working, which is the most a session runs at once. Wait for one to report before you start another.`,
+            )
+          }
+
+          return {
+            ...state,
+            pendingRecruits: [
+              ...pending,
+              { toolCallId, recruiter, agent, role, task, input: asJson(input) },
+            ],
+          }
+        }
+
+        case 'shuttle.turn.stop.requested': {
+          const lead = liveConductorThreadId(state.conductor) ?? state.reviewerThreadId ?? null
+
+          const { threadId } = event.payload
+
+          // Only a stop of the lead, or of the whole session, reaches what the session started
+          // for it.
+          return threadId === undefined || threadId === lead ? withLeadStopped(state) : state
+        }
+
+        case 'shuttle.helper.refused': {
+          const { toolCallId, recruiter } = event.payload
+
+          return {
+            ...state,
+            refusedRecruits: (state.refusedRecruits ?? []).filter(
+              (refused) => refused.toolCallId !== toolCallId || refused.recruiter !== recruiter,
+            ),
+          }
+        }
+
+        case 'shuttle.helper.reported': {
+          const { childThreadId, messageId } = event.payload
+
+          const pendingReports = (state.pendingReports ?? []).filter(
+            (report) => report.childThreadId !== childThreadId,
+          )
+
+          if (event.payload.lead !== true) {
+            return { ...state, pendingReports }
+          }
+
+          // The lead owes the report an answer, which holds reflection off until it has given
+          // one. A person's message it still owes an answer to keeps counting as one.
+          return {
+            ...state,
+            pendingReports,
+            leadReplyTo: messageId,
+            leadReplyReport: isPresent(state.leadReplyTo) ? state.leadReplyReport === true : true,
+          }
+        }
+
+        // What a session recorded before `agent.spawned`, for its lead or its review's lead.
         case 'shuttle.conductor.spawned': {
           if (state.pull && !state.reviewerSpawned) {
             return { ...state, reviewerSpawned: true }
@@ -791,12 +1080,32 @@ export function createSessionThread(
             }
           }
 
-          if (tag.kind === 'shuttle-narrator' || tag.kind === 'shuttle-worker') {
-            const childThreadId = asString(tag.childThreadId)
+          // The lead answered the latest message it was handed: its exchange is over.
+          if (tag.kind === 'shuttle-lead-reply') {
+            if (!isPresent(base.leadReplyTo) || tag.messageId !== base.leadReplyTo) {
+              return base
+            }
+
             return {
               ...base,
-              workerThreadIds: base.workerThreadIds.filter((id) => id !== childThreadId),
-              activeNarrators: base.activeNarrators.filter((id) => id !== childThreadId),
+              leadReplyTo: null,
+              leadReplyReport: false,
+              // Answering a helper's report is not answering a person.
+              leadReplied: base.leadReplyReport === true ? base.leadReplied === true : true,
+            }
+          }
+
+          if (tag.kind === 'shuttle-narrator' || tag.kind === 'shuttle-worker') {
+            const childThreadId = asString(tag.childThreadId)
+
+            const ended = isPresent(childThreadId)
+              ? settleHelper(base, childThreadId, embedded)
+              : base
+
+            return {
+              ...ended,
+              workerThreadIds: ended.workerThreadIds.filter((id) => id !== childThreadId),
+              activeNarrators: ended.activeNarrators.filter((id) => id !== childThreadId),
             }
           }
 
@@ -850,7 +1159,11 @@ export function createSessionThread(
               return base
             }
 
-            return applyChildTerminal(base, threadId, conductorEndReason(embedded.type))
+            return applyChildTerminal(
+              settleHelper(base, threadId, embedded),
+              threadId,
+              conductorEndReason(embedded.type),
+            )
           }
 
           return base
@@ -859,11 +1172,38 @@ export function createSessionThread(
         case 'shuttle.routed': {
           const route = state.pendingRoute
           const queued = event.payload.queued === true
+          // The lead owes this message a reply, so its exchange is open again.
+          const handed = event.payload.lead === true
+
+          // A stop that reached the lead stops what it started too: those agents end without a
+          // report, and nothing it asked for and has not got is started behind the stop.
+          const stopped =
+            event.payload.kind === 'stop' &&
+            route !== null &&
+            stopReachesLead(state, route, teamOfSession(teams, state))
+
+          const helpers = stopped
+            ? Object.fromEntries(
+                Object.entries(state.helpers ?? {}).map(([threadId, record]) => [
+                  threadId,
+                  { ...record, silent: true },
+                ]),
+              )
+            : (state.helpers ?? {})
 
           return {
             ...state,
             pendingRoute: null,
             mailboxEpoch: state.mailboxEpoch + 1,
+            helpers,
+            pendingRecruits: stopped ? [] : (state.pendingRecruits ?? []),
+            refusedRecruits: stopped ? [] : (state.refusedRecruits ?? []),
+            pendingReports: stopped ? [] : (state.pendingReports ?? []),
+            // The hold lasts until the lead is handed something new to work on.
+            recruitHold: stopped || (!handed && state.recruitHold === true),
+            leadReplyTo: handed ? event.payload.messageId : (state.leadReplyTo ?? null),
+            leadReplied: handed ? false : state.leadReplied === true,
+            leadReplyReport: handed ? false : state.leadReplyReport === true,
             conductor:
               queued && route !== null
                 ? queueForConductor(state.conductor, {
@@ -883,6 +1223,7 @@ export function createSessionThread(
           }
         }
 
+        // What a session recorded before `agent.spawned`, for whoever answered a question.
         case 'shuttle.narrator.spawned': {
           return {
             ...state,
@@ -950,6 +1291,7 @@ export function createSessionThread(
         case 'runtime.timer.fired':
         case 'runtime.timer.set':
         case 'runtime.wait.registered':
+        case 'shuttle.agent.replied':
         case 'shuttle.browser.requested':
         case 'shuttle.pr.discarded':
         case 'shuttle.review.comment.drafted':
@@ -1095,11 +1437,15 @@ export function createSessionThread(
                 number: state.pull.number,
                 headSha: state.pull.headSha,
               },
+              // Where the lead sends for the agents it recruits: the session starts them.
+              sessionThreadId: ctx.threadId,
             },
           }),
           emit(
-            shuttleModule.input('conductor.spawned', {
+            shuttleModule.input('agent.spawned', {
               childThreadId,
+              agent: team.lead.name,
+              role: 'reviewer',
               generation: 0,
               reason: 'initial',
             }),
@@ -1113,7 +1459,7 @@ export function createSessionThread(
       if (state.pendingRoute !== null) {
         const route = state.pendingRoute
 
-        const { summary, queued } = routeForEffects(
+        const { summary, queued, lead } = routeForEffects(
           state,
           route,
           effects,
@@ -1122,6 +1468,13 @@ export function createSessionThread(
           ctx.runId,
           team,
         )
+
+        const handed = lead === true && conductorThreadId !== null
+
+        // Registered with the message itself, so the wait is there before the lead can answer.
+        if (handed) {
+          effects.push(leadReplyWait(ctx.threadId, conductorThreadId, route.messageId))
+        }
 
         effects.push(
           emit(
@@ -1132,6 +1485,7 @@ export function createSessionThread(
               summary,
               briefVersion: state.briefVersion,
               queued,
+              lead: handed,
             }),
             `routed_${route.messageId}`,
           ),
@@ -1174,6 +1528,8 @@ export function createSessionThread(
             state.initialAttachments,
           ),
           repos: state.repos.map((repo) => repo.label),
+          // Where the lead sends for the agents it recruits: the session starts them.
+          sessionThreadId: ctx.threadId,
         }
 
         if (startingFiles.length > 0) {
@@ -1193,8 +1549,10 @@ export function createSessionThread(
             'playbook_loaded',
           ),
           emit(
-            shuttleModule.input('conductor.spawned', {
+            shuttleModule.input('agent.spawned', {
               childThreadId,
+              agent: team.lead.name,
+              role: 'lead',
               generation,
               reason: spawnReason(state.conductor),
             }),
@@ -1274,6 +1632,99 @@ export function createSessionThread(
         return effects
       }
 
+      // Nothing is waiting to be routed, so a stop has had its say: what agents asked the session
+      // to start is answered now, and what ended agents reported is passed on.
+      for (const refused of state.refusedRecruits ?? []) {
+        effects.push(
+          emit(
+            shuttleModule.input('helper.refused', {
+              toolCallId: refused.toolCallId,
+              recruiter: refused.recruiter,
+              agent: refused.agent,
+              error: refused.error,
+            }),
+            `helper_refused_${refused.recruiter}_${refused.toolCallId}`,
+          ),
+        )
+      }
+
+      for (const recruit of state.pendingRecruits ?? []) {
+        // Named after who asked and the call that asked, so a decision made again starts the
+        // same thread.
+        const childThreadId = ctx.ids.derive('thread', [
+          ctx.threadId,
+          'helper',
+          recruit.recruiter,
+          recruit.toolCallId,
+        ])
+
+        effects.push(
+          spawn({
+            childThreadId,
+            kind: 'agent',
+            definitionName: recruit.agent,
+            input: recruit.input,
+          }),
+          emit(
+            shuttleModule.input('agent.spawned', {
+              childThreadId,
+              agent: recruit.agent,
+              role: recruit.role,
+              toolCallId: recruit.toolCallId,
+              recruiter: recruit.recruiter,
+              output: startedAnswer(childThreadId),
+            }),
+            `helper_spawned_${childThreadId}`,
+          ),
+        )
+      }
+
+      for (const [threadId, record] of Object.entries(state.helpers ?? {})) {
+        if (record.stray === true) {
+          effects.push(cancel(threadId, `stray_cancel_${threadId}`))
+        }
+      }
+
+      for (const report of state.pendingReports ?? []) {
+        // To the session's lead: the one that asked, or the one now in its place. With no lead
+        // to read it, a report waits for the next one.
+        const reader = conductorThreadId ?? state.reviewerThreadId ?? null
+
+        if (reader === null) {
+          continue
+        }
+
+        const messageId = reportMessageId(report.childThreadId)
+        const toLead = reader === conductorThreadId
+
+        effects.push(
+          emit(
+            steerEvent(reader, reportText(labelOf(team, report.agent), report), false, messageId),
+            `helper_report_${report.childThreadId}`,
+          ),
+        )
+
+        // Registered with the report itself, so the wait is there before the lead can answer.
+        if (toLead) {
+          effects.push(leadReplyWait(ctx.threadId, reader, messageId))
+        }
+
+        effects.push(
+          emit(
+            shuttleModule.input('helper.reported', {
+              childThreadId: report.childThreadId,
+              recruiter: reader,
+              agent: report.agent,
+              toolCallId: report.toolCallId,
+              status: report.status,
+              messageId,
+              lead: toLead,
+            }),
+            `helper_reported_${report.childThreadId}`,
+          ),
+        )
+      }
+
       for (const narratorId of state.activeNarrators) {
         effects.push(
           wait({
@@ -1333,12 +1784,22 @@ export function createSessionThread(
         )
       }
 
+      if (conductorThreadId !== null && isPresent(state.leadReplyTo)) {
+        effects.push(leadReplyWait(ctx.threadId, conductorThreadId, state.leadReplyTo))
+      }
+
+      // Reflection runs once the session has gone quiet after a message beyond its goal: the lead
+      // has answered the latest one it was handed, nobody it handed work to is still working,
+      // and nothing is waiting to be routed (which returned above).
       if (
         !state.reflectionLaunched &&
         conductorThreadId !== null &&
+        state.leadReplied === true &&
+        !isPresent(state.leadReplyTo) &&
         state.workerThreadIds.length === 0 &&
-        state.pendingMessages.length === 0 &&
-        state.processedMessageIds.length > 0
+        (state.pendingRecruits ?? []).length === 0 &&
+        (state.pendingReports ?? []).length === 0 &&
+        state.pendingMessages.length === 0
       ) {
         const reflectionRun = reflectionRunId(ctx.runId)
 

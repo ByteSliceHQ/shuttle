@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import { z } from 'zod'
 
 import { callLlmEffect } from '@swirls/looms/agent'
 import { isJsonObject, onEffect, type EventInput } from '@swirls/looms/core'
@@ -14,6 +15,13 @@ import {
   type VendorStep,
 } from '../llm'
 import type { JsonObjectBuilder } from './json-object'
+
+/** What of an `agent.reply` the session records again, beside the thread it is on. */
+const Reply = z.object({
+  turn: z.number(),
+  status: z.enum(['answered', 'stopped', 'failed']),
+  replyTo: z.string().optional(),
+})
 
 /**
  * Wraps `agent.callLLM`: streams thinking deltas as ephemeral events while the model runs, then
@@ -81,7 +89,7 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
     })
 
     try {
-      const produced = withPayer(yield* next(), takeTurnPayer(ctx.signal))
+      const produced = withReplied(withPayer(yield* next(), takeTurnPayer(ctx.signal)))
       const events = insertBeforeMessage(produced, steps)
       const text = thinking.trim()
 
@@ -122,6 +130,33 @@ export function withPayer(
         type: 'shuttle.turn.billed',
         payload: { ...event.payload, payer },
         threadId: event.threadId,
+      },
+    ]
+  })
+}
+
+/**
+ * The turn's events with a `shuttle.agent.replied` after each `agent.reply`: the same exchange
+ * ending, with its thread in the payload, so the session can wait on one agent's reply.
+ */
+export function withReplied(events: ReadonlyArray<EventInput>): ReadonlyArray<EventInput> {
+  return events.flatMap((event): ReadonlyArray<EventInput> => {
+    const reply = event.type === 'agent.reply' ? Reply.safeParse(event.payload) : null
+    const threadId = event.threadId
+
+    if (reply === null || !reply.success || threadId === undefined || threadId === null) {
+      return [event]
+    }
+
+    const { turn, status, replyTo } = reply.data
+
+    return [
+      event,
+      {
+        type: 'shuttle.agent.replied',
+        payload:
+          replyTo === undefined ? { threadId, turn, status } : { threadId, turn, status, replyTo },
+        threadId,
       },
     ]
   })

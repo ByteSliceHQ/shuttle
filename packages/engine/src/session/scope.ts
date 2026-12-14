@@ -20,6 +20,27 @@ const InterjectionKindSchema = Schema.Union([
   Schema.Literal('stop'),
 ])
 
+/** Why a lead was started: for the first time, or after the one before it ended. */
+const SpawnReasonSchema = Schema.Union([
+  Schema.Literal('initial'),
+  Schema.Literal('failed'),
+  Schema.Literal('cancelled'),
+  Schema.Literal('completed'),
+])
+
+/**
+ * What an agent the session started is to it: its `lead`, the `reviewer` that leads a session on a
+ * pull request, the `aside` that answers a question beside the work, or a `helper` or `member` the
+ * lead handed work to.
+ */
+const SpawnedRoleSchema = Schema.Union([
+  Schema.Literal('lead'),
+  Schema.Literal('reviewer'),
+  Schema.Literal('aside'),
+  Schema.Literal('helper'),
+  Schema.Literal('member'),
+])
+
 /** The person a message came from. */
 export const MessageAuthorSchema = Schema.Struct({ id: Schema.String, name: Schema.String })
 
@@ -98,6 +119,8 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     briefVersion: Schema.optional(Schema.Finite),
     /** True when the route held this message for the next conductor spawn. */
     queued: Schema.optional(Schema.Boolean),
+    /** True when the message was handed to the live lead, which owes it a reply. */
+    lead: Schema.optional(Schema.Boolean),
   }),
   'brief.amended': Schema.Struct({
     version: Schema.Finite,
@@ -108,21 +131,117 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     version: Schema.Finite,
     lessons: Schema.Array(LessonSchema),
   }),
+  /**
+   * The session started an agent: which one, as its team declares it, and what it is to the
+   * session. A lead carries the generation it is and why it was started; whoever answers a
+   * question beside the work carries the message it answers; a helper or member carries the tool
+   * call that asked for it and the thread that asked.
+   */
+  'agent.spawned': Schema.Struct({
+    childThreadId: Schema.String,
+    /** The name the agent is declared under. */
+    agent: Schema.String,
+    role: SpawnedRoleSchema,
+    generation: Schema.optional(Schema.Finite),
+    reason: Schema.optional(SpawnReasonSchema),
+    messageId: Schema.optional(Schema.String),
+    toolCallId: Schema.optional(Schema.String),
+    /** The thread of the agent that asked for this one. */
+    recruiter: Schema.optional(Schema.String),
+    /**
+     * What the tool call that asked for a helper or member is answered with: that it started, and
+     * how its report arrives. The call's wait takes this as its result.
+     */
+    output: Schema.optional(
+      Schema.Struct({
+        status: Schema.Literal('started'),
+        /** The thread the helper works in. */
+        thread: Schema.String,
+        /** How its report reaches the agent that asked. */
+        report: Schema.String,
+      }),
+    ),
+  }),
+  /**
+   * An agent asked for a helper of its own, or handed a task to a member of its team. Sent to the
+   * session's own thread by the tool that asks, so the session starts the agent and the asking
+   * agent's turn goes on without waiting for it.
+   */
+  'helper.requested': Schema.Struct({
+    toolCallId: Schema.String,
+    /** The thread of the agent that asked. */
+    recruiter: Schema.String,
+    /** The name the agent to start is declared under. */
+    agent: Schema.String,
+    /** The task in the words of the agent that asked, which head the report on it. */
+    task: Schema.String,
+    /** What the agent is started with. */
+    input: Schema.Json,
+  }),
+  /**
+   * The session did not start what an agent asked for. `error` says why, in words the agent can
+   * act on, and is what its tool call is answered with.
+   */
+  'helper.refused': Schema.Struct({
+    toolCallId: Schema.String,
+    recruiter: Schema.String,
+    agent: Schema.String,
+    error: Schema.String,
+  }),
+  /**
+   * A person stopped an agent's turn from outside the conversation: the stop button, or a host's
+   * own call. It is sent to the session beside Looms' own `agent.turn.stopped`, which only that
+   * agent's thread sees, so the session can stop what it started for that agent too. With no
+   * thread it is the whole session that was stopped, which stops its lead.
+   */
+  'turn.stop.requested': Schema.Struct({ threadId: Schema.optional(Schema.String) }),
+  /**
+   * A helper or member ended and the session passed its report to the agent that asked for it, as
+   * the message `messageId` on `recruiter`'s thread. `stopped` is one a person stopped on its own.
+   */
+  'helper.reported': Schema.Struct({
+    childThreadId: Schema.String,
+    /** The thread the report went to: the agent that asked, or the lead now in its place. */
+    recruiter: Schema.String,
+    agent: Schema.String,
+    toolCallId: Schema.String,
+    status: Schema.Union([
+      Schema.Literal('completed'),
+      Schema.Literal('failed'),
+      Schema.Literal('stopped'),
+    ]),
+    messageId: Schema.String,
+    /** True when the report went to the session's lead, which owes it an answer. */
+    lead: Schema.optional(Schema.Boolean),
+  }),
+  /**
+   * An agent ended an exchange: it answered, or could not. Recorded right after Looms' own
+   * `agent.reply` on the same thread, with the thread in the payload, which is what lets the
+   * session wait on one agent's reply: a wait matches a payload, and `agent.reply` names no thread.
+   */
+  'agent.replied': Schema.Struct({
+    threadId: Schema.String,
+    turn: Schema.Finite,
+    status: Schema.Union([
+      Schema.Literal('answered'),
+      Schema.Literal('stopped'),
+      Schema.Literal('failed'),
+    ]),
+    /** The latest message the reply covers, when it answers one a caller named. */
+    replyTo: Schema.optional(Schema.String),
+  }),
+  // What a session recorded before `agent.spawned`, when a question was answered beside the work.
+  // Nothing emits it now; it is kept so a log that holds it still loads.
   'narrator.spawned': Schema.Struct({
     messageId: Schema.String,
     childThreadId: Schema.String,
   }),
+  // What a session recorded before `agent.spawned`, when its lead (or the lead of a session on a
+  // pull request) started. Nothing emits it now; it is kept so a log that holds it still loads.
   'conductor.spawned': Schema.Struct({
     childThreadId: Schema.String,
     generation: Schema.optional(Schema.Finite),
-    reason: Schema.optional(
-      Schema.Union([
-        Schema.Literal('initial'),
-        Schema.Literal('failed'),
-        Schema.Literal('cancelled'),
-        Schema.Literal('completed'),
-      ]),
-    ),
+    reason: Schema.optional(SpawnReasonSchema),
   }),
   'reflection.launched': Schema.Struct({
     runId: Schema.String,

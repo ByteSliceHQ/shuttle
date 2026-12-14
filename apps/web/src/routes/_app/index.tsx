@@ -174,57 +174,62 @@ function HomePage() {
               placeholder="Describe the change you want…"
               className="min-h-24 resize-none border-0 bg-transparent text-sm focus-visible:ring-0"
             />
-            <div className="flex flex-wrap items-center gap-2 px-1.5 pb-0.5">
-              {folders.length > 0 ? (
-                <Select
-                  value={selectedFolderId !== '' ? selectedFolderId : undefined}
-                  onValueChange={setFolderId}
-                >
-                  <SelectTrigger
-                    className="h-7 w-auto max-w-56 min-w-36 gap-1.5 text-xs [&>span]:truncate"
-                    aria-label="Folder"
+            {/* The pickers wrap among themselves; the button keeps its place beside them. */}
+            <div className="flex items-end gap-2 px-1.5 pb-0.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                {folders.length > 0 ? (
+                  <Select
+                    value={selectedFolderId !== '' ? selectedFolderId : undefined}
+                    onValueChange={setFolderId}
                   >
-                    <Folder className="text-muted-foreground size-3.5 shrink-0" />
-                    <SelectValue placeholder="Folder" />
-                  </SelectTrigger>
-                  <SelectContent className="max-w-80">
-                    {folders.map((folder) => (
-                      <SelectItem key={folder.folderId} value={folder.folderId}>
-                        <span className="truncate" dir="auto">
-                          {folder.name}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <span className="text-muted-foreground inline-flex items-center gap-1.5 text-[11px]">
-                  <Folder className="size-3.5" />
-                  Creates a General folder
+                    <SelectTrigger
+                      className="h-7 w-auto max-w-56 min-w-36 gap-1.5 text-xs [&>span]:truncate"
+                      aria-label="Folder"
+                    >
+                      <Folder className="text-muted-foreground size-3.5 shrink-0" />
+                      <SelectValue placeholder="Folder" />
+                    </SelectTrigger>
+                    <SelectContent className="max-w-80">
+                      {folders.map((folder) => (
+                        <SelectItem key={folder.folderId} value={folder.folderId}>
+                          <span className="truncate" dir="auto">
+                            {folder.name}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <span className="text-muted-foreground inline-flex items-center gap-1.5 text-[11px]">
+                    <Folder className="size-3.5" />
+                    Creates a General folder
+                  </span>
+                )}
+                <TeamPicker start={startTeam} disabled={busy} />
+                <HarnessSwitcher
+                  value={agent.harness}
+                  onChange={agent.setHarness}
+                  team={handsOn ? agent.team : undefined}
+                  onTeamChange={handsOn ? agent.setTeam : undefined}
+                  disabled={busy}
+                  side="bottom"
+                  place={startPlace}
+                />
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-muted-foreground hidden items-center gap-1 text-[11px] sm:inline-flex">
+                  <Kbd>⌘</Kbd>
+                  <Kbd>↵</Kbd>
                 </span>
-              )}
-              <TeamPicker start={startTeam} disabled={busy} />
-              <HarnessSwitcher
-                value={agent.harness}
-                onChange={agent.setHarness}
-                team={handsOn ? agent.team : undefined}
-                onTeamChange={handsOn ? agent.setTeam : undefined}
-                disabled={busy}
-                side="bottom"
-                place={startPlace}
-              />
-              <span className="text-muted-foreground ml-auto hidden items-center gap-1 text-[11px] sm:inline-flex">
-                <Kbd>⌘</Kbd>
-                <Kbd>↵</Kbd>
-              </span>
-              <Button
-                variant="brand"
-                onClick={start}
-                disabled={busy || goal.trim() === '' || gate.blocked || incompatible}
-              >
-                {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
-                {busy ? 'Starting' : plan ? 'Start planning' : 'Start session'}
-              </Button>
+                <Button
+                  variant="brand"
+                  onClick={start}
+                  disabled={busy || goal.trim() === '' || gate.blocked || incompatible}
+                >
+                  {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
+                  {busy ? 'Starting' : plan ? 'Start planning' : 'Start session'}
+                </Button>
+              </div>
             </div>
           </div>
           {attachments.error !== null ? (

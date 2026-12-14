@@ -101,7 +101,7 @@ describe('PR publish thread links', () => {
       const approvalId = ApprovalPayload.parse(proposal?.payload).approvalId
 
       const conductorThreadId = (await looms.getEvents(runId))
-        .filter((event) => event.type === 'shuttle.conductor.spawned')
+        .filter((event) => event.type === 'shuttle.agent.spawned')
         .map((event) => ChildThreadPayload.parse(event.payload).childThreadId)[0]
 
       expect(conductorThreadId).toBeDefined()

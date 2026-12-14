@@ -101,6 +101,8 @@ async function startCodingSession(
 
 const ConductorSpawnedPayload = z.object({
   childThreadId: z.string(),
+  agent: z.string(),
+  role: z.string(),
   generation: z.number().optional(),
   reason: z.string().optional(),
 })
@@ -109,8 +111,9 @@ const ApprovalRequestedPayload = z.object({ approvalId: z.string(), description:
 
 function conductorSpawnedPayloads(events: readonly { type: string; payload: JsonValue }[]) {
   return events
-    .filter((event) => event.type === 'shuttle.conductor.spawned')
+    .filter((event) => event.type === 'shuttle.agent.spawned')
     .map((event) => ConductorSpawnedPayload.parse(event.payload))
+    .filter((spawned) => spawned.role === 'lead')
 }
 
 describe('shuttle session routing', () => {

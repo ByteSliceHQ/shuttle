@@ -190,6 +190,34 @@ function summarizeShuttle(event: SessionEvent): EventSummary | undefined {
       }
     case 'shuttle.intake.started':
       return { title: 'intake started', detail: jsonText(payload.messageId) }
+    case 'shuttle.agent.spawned':
+      return {
+        title: `${jsonText(payload.agent) ?? 'agent'} spawned`,
+        detail: jsonText(payload.childThreadId),
+      }
+    case 'shuttle.agent.replied':
+      return {
+        title: `replied (${jsonText(payload.status) ?? '?'})`,
+        detail: jsonText(payload.replyTo),
+      }
+    case 'shuttle.helper.requested':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} requested`,
+        detail: jsonText(payload.task),
+      }
+    case 'shuttle.helper.refused':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} refused`,
+        detail: jsonText(payload.error),
+      }
+    case 'shuttle.turn.stop.requested':
+      return { title: 'stop requested', detail: jsonText(payload.threadId) }
+    case 'shuttle.helper.reported':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} reported (${jsonText(payload.status) ?? '?'})`,
+        detail: jsonText(payload.childThreadId),
+      }
+    // What a session recorded before `agent.spawned`.
     case 'shuttle.conductor.spawned':
       return { title: 'conductor spawned', detail: jsonText(payload.childThreadId) }
     case 'shuttle.narrator.spawned':

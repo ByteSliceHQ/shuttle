@@ -12,7 +12,7 @@ import { loomsStub } from '../looms-stub'
 import { noPeople } from '../ports/people'
 import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
-import { requestPullRequest, say } from '../session/signals'
+import { requestPullRequest, say, stopRequested } from '../session/signals'
 import { parseTeam, teamOffered } from '../team'
 import { SHUTTLE_TEAMS } from '../team/conducted'
 import { describeOffered } from '../team/describe'
@@ -246,12 +246,17 @@ export const sessionsRouter = {
   }),
 
   stop: sessions.stop.handler(async ({ input, context: { env } }) => {
+    const at = Date.now()
+
+    // The agent's own thread ends its turn, and the session hears of it too: a stopped lead's
+    // helpers are the session's to stop.
     await loomsStub(env.LOOMS_RUN, input.id).signal([
+      stopRequested({ threadId: input.threadId, key: `ui:${at}` }),
       {
         type: 'agent.turn.stopped',
         threadId: input.threadId,
         payload: {},
-        idempotencyKey: `ui-stop:${input.threadId}:${Date.now()}`,
+        idempotencyKey: `ui-stop:${input.threadId}:${at}`,
       },
     ])
 

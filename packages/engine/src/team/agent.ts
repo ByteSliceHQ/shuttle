@@ -90,12 +90,14 @@ export interface DeclaredAgent extends Declared {
   /** Most model turns for one reply. Left out: 1000 for a conversational agent, 300 otherwise. */
   readonly maxTurns?: number
   /**
-   * True for an agent that recruits its own help. It holds `recruit`, which starts a helper
-   * with a fresh context for one task and answers with its report; as a team's lead it also
-   * holds one `recruit_<member>` tool per member. A helper is told what the recruiter says it is
-   * for, holds only tools its recruiter was declared with (never `ask_user` or the pull request
-   * tools), is held to the session's permissions and cannot recruit. On Shuttle's own loop
-   * only. Left out: false.
+   * True for an agent that recruits its own help. It holds `recruit`, which has the session
+   * start a helper with a fresh context for one task; as a team's lead it also holds one
+   * `recruit_<member>` tool per member. The call answers at once and the helper works beside
+   * the agent, which goes on reading what people say; the helper's report reaches it as a
+   * message when the helper ends. A helper is told what the recruiter says it is for, holds
+   * only tools its recruiter was declared with (never `ask_user` or the pull request tools), is
+   * held to the session's permissions and cannot recruit. On Shuttle's own loop only. Left out:
+   * false.
    */
   readonly recruit?: boolean
   /** Its instructions, as one text or as lines joined with a space. Empty lines are dropped. */
@@ -128,6 +130,11 @@ const TaskInput = z.object({
   mode: AgentMode.optional(),
   repos: z.array(z.string()).optional().describe('Full names of linked repositories'),
   attachments: z.array(AttachmentInputSchema).optional(),
+  /**
+   * The session's own thread, which starts the agents this one recruits. Only an agent the
+   * session started itself is handed it.
+   */
+  sessionThreadId: z.string().optional(),
 })
 
 const COMPACT_AT = { inputTokens: 90_000 }
@@ -173,7 +180,6 @@ function declaredHelper(declared: DeclaredAgent, label: string, run: TeamRun): A
 
 function declaredDefinition(
   declared: DeclaredAgent,
-  label: string,
   run: TeamRun,
   mates: readonly ShuttleAgent[],
 ): AgentDefinition {
@@ -199,11 +205,6 @@ function declaredDefinition(
   const readOnly = declared.readOnly === true
   const publishes = new Set(shuttle.pulls.map((entry) => entry.tool.name))
 
-  const recruits =
-    declared.recruit === true
-      ? recruitTools({ label }, declaredHelper(declared, label, run), mates, run)
-      : []
-
   return defineAgent({
     name: declared.name,
     description: declared.description,
@@ -221,6 +222,13 @@ function declaredDefinition(
       const held = hasRepos(input)
         ? entries
         : entries.filter((entry) => !publishes.has(teamTool(entry).tool.name))
+
+      // An agent recruits through the session that started it: its helpers are the session's to
+      // start, so an agent nothing handed the session's thread holds no tool that recruits.
+      const recruits =
+        declared.recruit === true && input.sessionThreadId !== undefined
+          ? recruitTools({ name: declared.name }, mates, input.sessionThreadId)
+          : []
 
       return toolsOf(
         narrowToMode(
@@ -300,7 +308,7 @@ export function defineShuttleAgent(input: DeclaredAgent | WrappedAgent): Shuttle
     define: (run, mates = []) => {
       const definition = isWrapped(input)
         ? input.definition(run)
-        : declaredDefinition(input, label, run, mates)
+        : declaredDefinition(input, run, mates)
 
       if (definition.name !== name) {
         throw new Error(`Agent "${name}" was given a definition named "${definition.name}"`)

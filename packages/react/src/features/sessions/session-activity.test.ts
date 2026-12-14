@@ -9,6 +9,16 @@ import {
   resolveThreadActivityTone,
 } from './session-activity'
 
+/** The thread the reducer takes for the lead after one spawn event on a new session. */
+function spawned(type: string, payload: { childThreadId: string; role?: string }) {
+  return reduceSessionActivity(initialSessionActivityState, {
+    seq: 1,
+    type,
+    threadId: 'thr_root',
+    payload,
+  }).conductorThreadId
+}
+
 describe('sessionActivity reducer and thread tones', () => {
   test('distinguishes working, delegating, needs_input, error, and idle across threads', () => {
     let state = initialSessionActivityState
@@ -28,9 +38,9 @@ describe('sessionActivity reducer and thread tones', () => {
 
     state = reduceSessionActivity(state, {
       seq: 3,
-      type: 'shuttle.conductor.spawned',
+      type: 'shuttle.agent.spawned',
       threadId: 'thr_root',
-      payload: { childThreadId: 'thr_cond' },
+      payload: { childThreadId: 'thr_cond', agent: 'conductor', role: 'lead' },
     })
 
     state = reduceSessionActivity(state, {
@@ -257,6 +267,29 @@ describe('session and folder indicator resolution', () => {
     })
   })
 
+  test('follows the lead a session started, in a log written before or after `agent.spawned`', () => {
+    expect(spawned('shuttle.agent.spawned', { childThreadId: 'thr_lead', role: 'lead' })).toBe(
+      'thr_lead',
+    )
+
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_reviewer', role: 'reviewer' }),
+    ).toBe('thr_reviewer')
+
+    // Nobody else the session starts takes the lead's place.
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_aside', role: 'aside' }),
+    ).toBeNull()
+
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_helper', role: 'helper' }),
+    ).toBeNull()
+
+    expect(spawned('shuttle.conductor.spawned', { childThreadId: 'thr_conductor' })).toBe(
+      'thr_conductor',
+    )
+  })
+
   test('computes unread completion against baseline and active route', () => {
     const snapshot = { baselineAt: 1000, seen: { s_seen: 2500 } }
 
@@ -276,5 +309,126 @@ describe('session and folder indicator resolution', () => {
 
     // Already seen after completion is not unread.
     expect(isSessionUnread({ runId: 's_seen', lastCompletedAt: 2000 }, { snapshot })).toBe(false)
+  })
+})
+
+/** A session whose lead has gone quiet while a helper the session started for it works. */
+function helping() {
+  const events: readonly {
+    readonly type: string
+    readonly threadId?: string
+    readonly payload: { readonly [key: string]: string | number | { readonly kind: string } }
+  }[] = [
+    { type: 'runtime.run.started', payload: { rootThreadId: 'thr_root' } },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_root',
+      payload: { threadId: 'thr_root', kind: 'shuttle-session', definitionName: 'coding' },
+    },
+    {
+      type: 'runtime.wait.registered',
+      threadId: 'thr_root',
+      payload: { waitId: 'wait_mailbox', tag: { kind: 'shuttle-mailbox' } },
+    },
+    {
+      type: 'shuttle.agent.spawned',
+      threadId: 'thr_root',
+      payload: { childThreadId: 'thr_lead', agent: 'engineer', role: 'lead' },
+    },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_lead',
+      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
+    },
+    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1 } },
+    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
+    {
+      type: 'shuttle.agent.spawned',
+      threadId: 'thr_root',
+      payload: {
+        childThreadId: 'thr_helper',
+        agent: 'engineer-helper',
+        role: 'helper',
+        toolCallId: 'call_1',
+        recruiter: 'thr_lead',
+      },
+    },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_helper',
+      payload: { threadId: 'thr_helper', kind: 'agent', definitionName: 'engineer-helper' },
+    },
+  ]
+
+  return events.reduce(
+    (state, event, index) => reduceSessionActivity(state, { seq: index + 1, ...event }),
+    initialSessionActivityState,
+  )
+}
+
+function helperEnded(type: string) {
+  return { seq: 20, type, threadId: 'thr_helper', payload: { threadId: 'thr_helper' } }
+}
+
+const REPORTED = {
+  seq: 21,
+  type: 'shuttle.helper.reported',
+  threadId: 'thr_root',
+  payload: { childThreadId: 'thr_helper', recruiter: 'thr_lead', messageId: 'helper_report_1' },
+}
+
+describe('a session whose lead recruited a helper', () => {
+  test('is working while the helper works, though its lead has gone quiet', () => {
+    expect(helping().activity).toBe('working')
+  })
+
+  test('is still working from the helper’s end until its report has been passed on', () => {
+    for (const type of ['runtime.thread.completed', 'runtime.thread.failed']) {
+      const ended = reduceSessionActivity(helping(), helperEnded(type))
+
+      expect(ended.activity).toBe('working')
+      expect(reduceSessionActivity(ended, REPORTED).activity).toBe('idle')
+    }
+  })
+
+  test('has nothing left to do once a helper that was stopped has ended', () => {
+    const cancelled = reduceSessionActivity(helping(), helperEnded('runtime.thread.cancelled'))
+
+    expect(cancelled.activity).toBe('idle')
+  })
+
+  test('does not wait on a report a stop dropped, or one no lead is there to read', () => {
+    const ended = reduceSessionActivity(helping(), helperEnded('runtime.thread.completed'))
+
+    const stopped = reduceSessionActivity(ended, {
+      seq: 21,
+      type: 'shuttle.routed',
+      threadId: 'thr_root',
+      payload: { messageId: 'm1', kind: 'stop', queued: false },
+    })
+
+    expect(stopped.activity).toBe('idle')
+
+    const leaderless = reduceSessionActivity(ended, {
+      seq: 21,
+      type: 'runtime.thread.completed',
+      threadId: 'thr_lead',
+      payload: { threadId: 'thr_lead' },
+    })
+
+    expect(leaderless.activity).toBe('idle')
+
+    // A helper that outlives its lead ends with a report that waits for the next lead.
+    const outlived = reduceSessionActivity(
+      reduceSessionActivity(helping(), {
+        seq: 20,
+        type: 'runtime.thread.completed',
+        threadId: 'thr_lead',
+        payload: { threadId: 'thr_lead' },
+      }),
+      { ...helperEnded('runtime.thread.completed'), seq: 21 },
+    )
+
+    expect(outlived.activity).toBe('idle')
   })
 })

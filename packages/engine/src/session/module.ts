@@ -14,7 +14,7 @@ import { brief, routing, transcript, work } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
-import { reportSkills, requestPullRequest, reroute, say } from './signals'
+import { reportSkills, requestPullRequest, reroute, say, stopRequested } from './signals'
 import { createSubmitReviewEffect } from './submit-review'
 import { thinkingMiddleware } from './thinking-middleware'
 import { createSessionThread } from './thread'
@@ -53,6 +53,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       reroute,
       requestPullRequest,
       reportSkills,
+      stopRequested,
     },
     effects: {
       bindSandbox: createBindSandboxEffect(storage),

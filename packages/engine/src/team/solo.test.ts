@@ -64,7 +64,12 @@ type Asked = {
   readonly mode?: 'build' | 'plan' | 'review'
   readonly repos?: readonly string[]
   readonly tools?: readonly string[]
+  /** The session's own thread, which an agent the session started is handed. */
+  readonly sessionThreadId?: string
 }
+
+/** What the session hands the agents it starts: its own thread, which starts their helpers. */
+const SESSION = { sessionThreadId: 'thr_session' }
 
 /** The names of the tools a definition holds for one input. */
 async function toolsFor(definition: AgentDefinition, input: Asked) {
@@ -123,8 +128,8 @@ describe('the solo team', () => {
       throw new Error('expected the engineer')
     }
 
-    const linked = await toolsFor(engineer, { text: 'go', repos: ['acme/app'] })
-    const unlinked = await toolsFor(engineer, { text: 'go', repos: [] })
+    const linked = await toolsFor(engineer, { text: 'go', repos: ['acme/app'], ...SESSION })
+    const unlinked = await toolsFor(engineer, { text: 'go', repos: [], ...SESSION })
 
     expect(linked).toEqual([
       'read_file',
@@ -145,6 +150,9 @@ describe('the solo team', () => {
     ])
 
     expect(unlinked).toEqual(linked.filter((name) => !PUBLISHING.includes(name)))
+
+    // It recruits through the session that started it: started by nothing, it has nobody to ask.
+    expect(await toolsFor(engineer, { text: 'go', repos: [] })).not.toContain('recruit')
   })
 
   test('gives its engineer no tool that recruits where a vendor agent runs its turns', async () => {
@@ -155,7 +163,7 @@ describe('the solo team', () => {
 
     const engineer = engineerAgent.define({ ...run, storage })
 
-    const held = await toolsFor(engineer, { text: 'go', repos: [] })
+    const held = await toolsFor(engineer, { text: 'go', repos: [], ...SESSION })
 
     expect(held).not.toContain('recruit')
     expect(held).toContain('bash')
@@ -190,7 +198,7 @@ describe('a helper', () => {
   const helper = helperOf(engineerAgent).define(run)
 
   test('holds what its recruiter holds, less asking a person, publishing and recruiting', async () => {
-    const engineer = await toolsFor(engineerAgent.define(run), { text: 'go' })
+    const engineer = await toolsFor(engineerAgent.define(run), { text: 'go', ...SESSION })
     const held = await toolsFor(helper, { text: 'Count the tests' })
 
     expect(held).toEqual(
@@ -316,7 +324,7 @@ describe('an agent that recruits', () => {
     }
 
     // A vendor agent is offered only while it is on the session's team and connected.
-    expect(await toolsFor(definition, { text: 'go' })).toEqual([
+    expect(await toolsFor(definition, { text: 'go', ...SESSION })).toEqual([
       'read_file',
       'write_file',
       'edit_file',
@@ -327,7 +335,7 @@ describe('an agent that recruits', () => {
     ])
 
     // In a plan it can still recruit: whoever it starts is held to the plan too.
-    expect(await toolsFor(definition, { text: 'go', mode: 'plan' })).toEqual([
+    expect(await toolsFor(definition, { text: 'go', mode: 'plan', ...SESSION })).toEqual([
       ...READING,
       'recruit',
       'recruit_worker',
@@ -336,13 +344,18 @@ describe('an agent that recruits', () => {
     expect(workingMembers(crew)).toEqual(['worker', 'chief-helper'])
   })
 
-  test('cannot be a member, run on a vendor agent, or lead two different crews', () => {
+  test('cannot be a member, answer questions, run on a vendor agent, or lead two different crews', () => {
     const chief = defineShuttleAgent({ name: 'chief', recruit: true, instructions: () => 'Lead.' })
     const other = defineShuttleAgent({ name: 'other', instructions: () => 'Lead.' })
 
     expect(() =>
       defineTeam({ name: 'crew', lead: other, members: [chief], messages: { kind: 'direct' } }),
     ).toThrow('Team "crew" lists "chief", which recruits, as a member: only a lead recruits')
+
+    // Whoever answers a question ends with its answer, and would never read a helper's report.
+    expect(() =>
+      defineTeam({ name: 'crew', lead: other, messages: { kind: 'direct', aside: chief } }),
+    ).toThrow('Team "crew" answers questions with "chief", which recruits: only a lead recruits')
 
     expect(() =>
       defineShuttleAgent({
@@ -370,7 +383,7 @@ describe('an agent that recruits', () => {
 
 const Started = z.object({ kind: z.string(), definitionName: z.string(), threadId: z.string() })
 
-const LeadSpawned = z.object({ childThreadId: z.string() })
+const AgentSpawned = z.object({ childThreadId: z.string(), agent: z.string(), role: z.string() })
 
 /** Every thread a run has started, by what it runs. */
 async function startedIn(looms: ReturnType<typeof createLooms>, runId: string) {
@@ -439,10 +452,12 @@ describe('a session on the solo team', () => {
       await waitFor(() => heardBy('engineer', 'Build a todo app'))
 
       const lead = (await looms.getEvents(runId))
-        .filter((event) => event.type === 'shuttle.conductor.spawned')
-        .map((event) => LeadSpawned.parse(event.payload))
+        .filter((event) => event.type === 'shuttle.agent.spawned')
+        .map((event) => AgentSpawned.parse(event.payload))
+        .filter((spawned) => spawned.role === 'lead')
 
       expect(lead).toHaveLength(1)
+      expect(lead[0]?.agent).toBe('engineer')
 
       expect(await startedIn(looms, runId)).toMatchObject([
         { kind: 'shuttle-session' },
@@ -488,6 +503,20 @@ describe('a session on the solo team', () => {
       ])
 
       const events = await looms.getEvents(runId)
+
+      // The session records each agent it started by name and by what it is to the session.
+      expect(
+        events
+          .filter((event) => event.type === 'shuttle.agent.spawned')
+          .map((event) => AgentSpawned.parse(event.payload))
+          .map((spawned) => [spawned.agent, spawned.role]),
+      ).toEqual([
+        ['engineer', 'lead'],
+        ['aside', 'aside'],
+      ])
+
+      expect(events.some((event) => event.type === 'shuttle.conductor.spawned')).toBe(false)
+      expect(events.some((event) => event.type === 'shuttle.narrator.spawned')).toBe(false)
 
       // Nothing rewrote the brief: the engineer keeps it.
       expect(events.some((event) => event.type === 'shuttle.brief.amended')).toBe(false)
@@ -572,7 +601,7 @@ describe('a session on the solo team', () => {
       expect(callsOf('engineer')[0]?.tools).toContain('recruit')
       expect(callsOf('engineer')[0]?.tools).not.toContain('propose_pull_request')
 
-      // A message marked as an idea reaches the engineer and the helper it is waiting on. Not
+      // A message marked as an idea reaches the engineer and the helper at work for it. Not
       // awaited: the signal joins the wake that is waiting on the helper's turn.
       void looms
         .signal(runId, [say({ messageId: 'm1', text: 'only unit tests', forceKind: 'idea' })])
@@ -584,7 +613,10 @@ describe('a session on the solo team', () => {
 
       release?.()
 
+      // What the helper ended with reaches the engineer as a report, in a message of its own.
       await waitFor(() => callsOf('engineer').some((call) => call.heard.includes('Seven tests')))
+
+      expect(callsOf('engineer').at(-1)?.heard).toContain('[Report from Engineer helper: finished]')
 
       expect((await startedIn(looms, runId)).map((thread) => thread.definitionName)).toEqual([
         'coding',
@@ -599,7 +631,7 @@ describe('a session on the solo team', () => {
 })
 
 describe('a stop on the solo team', () => {
-  test("abandons the engineer's turn and cancels the helper it is waiting on", async () => {
+  test("abandons the engineer's turn and cancels the helper at work for it", async () => {
     let release: (() => void) | undefined
     const helperTurns: number[] = []
 
@@ -670,6 +702,79 @@ describe('a stop on the solo team', () => {
             event.type === 'runtime.thread.cancelled' && event.threadId === helper?.threadId,
         ),
       )
+    } finally {
+      release?.()
+      await looms.stop()
+    }
+  })
+})
+
+describe('reflection on the solo team', () => {
+  test('waits for the engineer to answer the message, not for the message to be routed', async () => {
+    let release: (() => void) | undefined
+    const heard: string[] = []
+
+    const model: LlmAdapter = {
+      complete: async (args) => {
+        const said = args.messages.map((message) => message.content).join('\n')
+
+        heard.push(`${args.agent.name}: ${said}`)
+
+        // The engineer's turn on the follow-up message stays open until the test lets it end.
+        if (args.agent.name === 'engineer' && said.includes('add dark mode')) {
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+        }
+
+        return reply('Done')
+      },
+    }
+
+    const host = {
+      env: fakeEnv(),
+      teams: [teams.solo()],
+      ports: { llm: { resolve: () => model } },
+    }
+
+    const looms = createLooms({ modules: shuttleModules(host, 'run_1') })
+
+    const typesOf = async (runId: string) =>
+      (await looms.getEvents(runId)).map((event) => event.type)
+
+    try {
+      const { runId } = await looms.launch(codingSession, {
+        goal: 'Build a todo app',
+        lessons: [],
+        playbookVersion: 0,
+      })
+
+      // The engineer answers the goal: no message beyond it yet, so nothing to reflect on.
+      await waitFor(async () => (await typesOf(runId)).includes('shuttle.agent.replied'))
+
+      // Not awaited: the signal joins the wake that is waiting on the engineer's turn.
+      void looms
+        .signal(runId, [say({ messageId: 'm1', text: 'add dark mode' })])
+        .catch(() => undefined)
+
+      await waitFor(() => heard.some((line) => line.includes('add dark mode')))
+      await waitFor(async () => (await looms.project(runId, routing)).chips.length === 1)
+
+      // Routed, and the engineer is working on it: the session has not gone quiet.
+      await sleep(100)
+      expect(await typesOf(runId)).not.toContain('shuttle.reflection.launched')
+
+      release?.()
+
+      await waitFor(async () => (await typesOf(runId)).includes('shuttle.reflection.launched'))
+
+      const events = await looms.getEvents(runId)
+      const at = (type: string) => events.findLastIndex((event) => event.type === type)
+
+      // It launched after the reply to that message, and only once.
+      expect(at('shuttle.reflection.launched')).toBeGreaterThan(at('shuttle.agent.replied'))
+
+      expect(events.filter((event) => event.type === 'shuttle.reflection.launched')).toHaveLength(1)
     } finally {
       release?.()
       await looms.stop()

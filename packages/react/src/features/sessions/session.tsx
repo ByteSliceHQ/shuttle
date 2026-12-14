@@ -40,7 +40,7 @@ import type { SessionEvent } from '../events/event-catalog'
 import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls'
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
-import { agentIdentities, withVendorAgents, type AgentIdentity } from './agents'
+import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
 import type { AppendDraft } from './composer'
 import { rememberSession } from './recent-sessions'
 import {
@@ -288,6 +288,9 @@ function SessionRoot({
     [durableFeed, liveVendorSteps],
   )
 
+  // An agent the session started for its lead belongs under the lead, wherever the run has it.
+  const root = useMemo(() => nestRecruits(tree.root, feed.recruiters), [tree.root, feed.recruiters])
+
   const activity = useProjection(store, sessionActivity)
   const reportLiveSession = useReportLiveSession()
 
@@ -373,11 +376,11 @@ function SessionRoot({
   // The conversation shows one timeline at a time: the session's top level, or one agent's.
   // The session's own thread is the top level.
   const openThreadId =
-    wantedThread !== undefined && wantedThread !== tree.root?.threadId ? wantedThread : undefined
+    wantedThread !== undefined && wantedThread !== root?.threadId ? wantedThread : undefined
 
   const path = useMemo(
-    () => (openThreadId !== undefined ? threadPath(openThreadId, threadParents(tree.root)) : []),
-    [openThreadId, tree.root],
+    () => (openThreadId !== undefined ? threadPath(openThreadId, threadParents(root)) : []),
+    [openThreadId, root],
   )
 
   const leaveThread = useCallback(() => {
@@ -430,13 +433,13 @@ function SessionRoot({
   const identities = useMemo(
     () =>
       withVendorAgents(
-        agentIdentities(tree.root, team, host.agents),
+        agentIdentities(root, team, host.agents),
         feed.vendorAgents,
         harness,
         (userId) => possessive(userId, me, people),
         team,
       ),
-    [tree.root, team, host.agents, feed.vendorAgents, harness, me, people],
+    [root, team, host.agents, feed.vendorAgents, harness, me, people],
   )
 
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
@@ -521,7 +524,7 @@ function SessionRoot({
     folder,
     feed,
     activity,
-    root: tree.root,
+    root,
     identities,
     team,
     labelFor,

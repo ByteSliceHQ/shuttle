@@ -194,6 +194,49 @@ export function agentRole(
   }
 }
 
+/**
+ * The session's threads with each agent the session started for another put under the agent
+ * that asked for it. The session starts such an agent itself, so the run's own tree has it
+ * beside its recruiter; `recruiters` says, by the agent's thread, whose it is.
+ */
+export function nestRecruits(
+  root: ThreadNode | null,
+  recruiters: Readonly<Record<string, string>>,
+): ThreadNode | null {
+  if (root === null) {
+    return null
+  }
+
+  const beside = new Set(root.children.map((child) => child.threadId))
+
+  // Only one whose recruiter is there to be put under, and never one under itself.
+  const recruiterOf = (node: ThreadNode): string | undefined => {
+    const recruiter = recruiters[node.threadId]
+
+    return recruiter !== undefined && recruiter !== node.threadId && beside.has(recruiter)
+      ? recruiter
+      : undefined
+  }
+
+  if (!root.children.some((child) => recruiterOf(child) !== undefined)) {
+    return root
+  }
+
+  const children = root.children
+    .filter((child) => recruiterOf(child) === undefined)
+    .map((child) => {
+      const recruited = root.children
+        .filter((other) => recruiterOf(other) === child.threadId)
+        .map((other) => ({ ...other, parentThreadId: child.threadId }))
+
+      return recruited.length === 0
+        ? child
+        : { ...child, children: [...child.children, ...recruited] }
+    })
+
+  return { ...root, children }
+}
+
 export interface AgentIdentity {
   readonly threadId: string
   readonly definitionName: string

@@ -23,7 +23,7 @@ import {
   type SessionSkills,
   type SkillsRefresh,
 } from '../session/place-skills'
-import { say } from '../session/signals'
+import { say, stopRequested } from '../session/signals'
 import type { InterjectionKind } from '../session/thread'
 import { canOpenSession, type Actor, type SessionAccess } from '../tenancy/access'
 import { harnessOffered } from '../vendor/harnesses'
@@ -669,15 +669,20 @@ export async function stopHeadlessSession(
   if (stopped.length > 0) {
     const at = Date.now()
 
-    await session.signal(
-      stopped.map((id) => ({
-        type: 'agent.turn.stopped',
+    const origin = { type: 'external' as const, actorId: actor.userId }
+
+    // The session is told first, so what it started for a stopped lead ends without a report
+    // and nothing wakes the lead behind the stop.
+    await session.signal([
+      { ...stopRequested({ threadId, key: `headless:${at}` }), origin },
+      ...stopped.map((id) => ({
+        type: 'agent.turn.stopped' as const,
         threadId: id,
         payload: {},
         idempotencyKey: `headless-stop:${id}:${at}`,
-        origin: { type: 'external' as const, actorId: actor.userId },
+        origin,
       })),
-    )
+    ])
   }
 
   return { stopped }

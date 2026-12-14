@@ -44,7 +44,7 @@ const AgentStarted = z.object({
   threadId: z.string(),
 })
 
-const LeadSpawned = z.object({ childThreadId: z.string() })
+const AgentSpawned = z.object({ childThreadId: z.string(), agent: z.string(), role: z.string() })
 
 /** A host's own agent, scripted so the test needs no model. `heard` is what reached it. */
 function pilotOf(heard: string[]) {
@@ -156,10 +156,13 @@ describe('a host that declares a team of one agent', () => {
         .flatMap((parsed) => (parsed.success ? [parsed.data] : []))
 
       const lead = events
-        .filter((event) => event.type === 'shuttle.conductor.spawned')
-        .map((event) => LeadSpawned.parse(event.payload))
+        .filter((event) => event.type === 'shuttle.agent.spawned')
+        .map((event) => AgentSpawned.parse(event.payload))
+        .filter((spawned) => spawned.role === 'lead')
 
       expect(lead).toHaveLength(1)
+      // The session records who it started under the name the host declared.
+      expect(lead[0]?.agent).toBe('pilot')
       expect(started.map((agent) => agent.definitionName)).toEqual(['pilot'])
       expect(started[0]?.threadId).toBe(lead[0]?.childThreadId)
 

@@ -167,6 +167,12 @@ function estimateFromFeed(feed: SessionFeed): Record<ContextCategoryId, number> 
         break
       }
 
+      // A report is a message its recruiter reads in full.
+      case 'report': {
+        conversationTokens += estimateTokens(item.text)
+        break
+      }
+
       case 'media':
 
       case 'notice': {
