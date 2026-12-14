@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { EvalRefused, planRuns, runPlan, type EvalLimits } from './harness'
 import { passRate, report, tally } from './report'
-import { HOLD, runTask } from './run'
+import { HOLD, NUDGE, runTask } from './run'
 import type { Task } from './task'
 import {
   fakeDeployment,
@@ -450,6 +450,55 @@ describe('a session', () => {
     expect(record.measured?.models).toEqual(['cheap/model'])
   })
 
+  test('that answers ready without its worktree is asked once more before its files go in', async () => {
+    const clock = virtualClock()
+
+    const deployment = fakeDeployment({
+      clock,
+      exec: testsRun,
+      // The worktree is there once the session has been asked a second time.
+      worktree: (session) => session.heard.includes(NUDGE),
+      teams: {
+        solo: (said, session) =>
+          said === HOLD || said === NUDGE ? { reply: 'ready' } : fixes(said, session),
+      },
+    })
+
+    const record = await runTask(
+      deployment,
+      { task: task({ id: 'fix-answer' }), team: 'solo', attempt: 1 },
+      testSettings(clock),
+    )
+
+    expect(deployment.sessions[0]?.heard).toEqual([HOLD, NUDGE, 'Make the answer 42.'])
+    expect(record.verdict).toBe('pass')
+    // Neither turn that got the sandbox ready is the team's work.
+    expect(record.measured?.turns).toBe(1)
+  })
+
+  test('that never brings its worktree up is invalid, and gets no files', async () => {
+    const clock = virtualClock()
+
+    const deployment = fakeDeployment({
+      clock,
+      worktree: () => false,
+      teams: { solo: () => ({ reply: 'ready' }) },
+    })
+
+    const record = await runTask(
+      deployment,
+      { task: task({ id: 'fix-answer' }), team: 'solo', attempt: 1 },
+      testSettings(clock),
+    )
+
+    const session = deployment.sessions[0]
+
+    expect(record.verdict).toBe('invalid')
+    expect(record.reason).toBe("the session did not bring its worktree up for the task's files")
+    expect(session?.heard).toEqual([HOLD, NUDGE])
+    expect(session?.files.has('src/answer.js')).toBe(false)
+  })
+
   test('with no files starts on its goal, as a person’s would', async () => {
     const clock = virtualClock()
 
@@ -547,8 +596,10 @@ describe('a session', () => {
     const deployment = fakeDeployment({
       clock,
       teams: { solo: fixes },
+      // The check fails until its hidden file is there; the harness's own commands succeed.
       exec: (command, session) => ({
-        exitCode: command === 'true' || session.files.has('checks/hidden.test.js') ? 0 : 1,
+        exitCode:
+          !command.startsWith('node --test') || session.files.has('checks/hidden.test.js') ? 0 : 1,
         output: '',
       }),
     })

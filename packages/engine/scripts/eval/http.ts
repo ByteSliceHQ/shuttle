@@ -70,6 +70,8 @@ const Workspace = z.object({
       name: z.string(),
       files: z.array(z.string()),
       changes: z.array(z.object({ path: z.string() })).default([]),
+      /** The commit the worktree is on. Null while the session has no worktree. */
+      head: z.object({ sha: z.string() }).nullable().default(null),
     }),
   ),
 })
@@ -393,6 +395,7 @@ export function httpDeployment(options: HttpDeploymentOptions): Deployment {
           dir: repo.name,
           files: repo.files,
           changed: repo.changes.map((change) => change.path),
+          worktree: repo.head !== null,
         }),
       ),
 

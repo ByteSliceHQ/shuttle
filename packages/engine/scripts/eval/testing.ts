@@ -85,6 +85,8 @@ export interface FakeOptions {
   readonly teams: Readonly<Record<string, Script>>
   /** What a command answers. Left out, every command exits 0. */
   readonly exec?: (command: string, session: FakeSession) => CommandResult
+  /** Whether a session's worktree is in place. Left out, it always is. */
+  readonly worktree?: (session: FakeSession) => boolean
   /** Makes the sandbox fail: every command throws. */
   readonly sandboxDown?: boolean
   /** The team the deployment starts whatever is asked for, as one that ignores the field would. */
@@ -345,6 +347,7 @@ export function fakeDeployment(options: FakeOptions): FakeDeployment {
           dir: DIR,
           files: [...find(sessionId).files.keys()],
           changed: [...find(sessionId).changed],
+          worktree: options.worktree?.(find(sessionId)) ?? true,
         },
       ]),
 

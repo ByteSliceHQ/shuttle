@@ -55,6 +55,11 @@ export interface Repository {
   readonly files: readonly string[]
   /** The files that differ from where the session started: edited, added or removed. */
   readonly changed: readonly string[]
+  /**
+   * Whether the session's worktree of it is in place. Before an agent first works in the session
+   * there is none, and a file written then would stand where the worktree was to go.
+   */
+  readonly worktree: boolean
 }
 
 export interface CommandResult {

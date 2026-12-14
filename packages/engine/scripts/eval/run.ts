@@ -55,6 +55,13 @@ export const DEFAULT_SETTINGS: RunSettings = {
 export const HOLD =
   'Before anything else: run `pwd` once in the session worktree, so the sandbox is up, then reply with the single word ready. Do nothing else, and wait for my next message: it has the task.'
 
+/**
+ * Said once when the session answered the first message without bringing its worktree up, as a
+ * lead does that hands the command to an agent with no shell.
+ */
+export const NUDGE =
+  'The session worktree is not there yet. Run `pwd` in it with the shell now, yourself or through an agent that has the shell, then reply with the single word ready.'
+
 /** The most questions a session is answered before it is taken as it stands. */
 const MAX_ANSWERS = 5
 
@@ -229,6 +236,42 @@ async function firstRepository(watched: Watched): Promise<Repository> {
 }
 
 /**
+ * Waits for a session started on `HOLD` to be quiet with its worktree up, asking once more if
+ * its first answer left the worktree out.
+ */
+async function hold(watched: Watched): Promise<void> {
+  const { deployment, sessionId, log, settings } = watched
+  const { clock } = settings
+
+  for (const again of [false, true]) {
+    if (again) {
+      await log.refresh()
+      await deployment.say(sessionId, NUDGE)
+    }
+
+    const ready = await settle(
+      watched,
+      again ? log.lastSeq() : 0,
+      clock.now() + settings.readyLimitMs,
+    )
+
+    if (ready.state !== 'quiet') {
+      await deployment.stop(sessionId).catch(() => undefined)
+
+      throw new Invalid(`the session did not get ready for the task's files: ${describe(ready)}`)
+    }
+
+    // A file written before the worktree is there makes a plain directory where it was to go,
+    // and the session then never gets one: no git, no diff, no list of files.
+    if ((await firstRepository(watched)).worktree) {
+      return
+    }
+  }
+
+  throw new Invalid("the session did not bring its worktree up for the task's files")
+}
+
+/**
  * Puts the task's files in the session's repository and commits them, so the agents start from a
  * clean tree as they would in a cloned repository. The commit is the sandbox's to make: where it
  * cannot run a command the files are left uncommitted, and the checks that need a shell will say
@@ -391,7 +434,7 @@ async function judgeState(judged: Judged, check: Check): Promise<CheckResult | n
   }
 
   if ('exists' in check) {
-    return { name, passed: repository.files.includes(check.exists), detail: null }
+    return { name, passed: (await read(check.exists)) !== null, detail: null }
   }
 
   if ('changed' in check) {
@@ -578,13 +621,7 @@ async function attemptTask(
   await confirmTeam(watched, team)
 
   if (seeded) {
-    const ready = await settle(watched, 0, clock.now() + settings.readyLimitMs)
-
-    if (ready.state !== 'quiet') {
-      await deployment.stop(sessionId).catch(() => undefined)
-
-      throw new Invalid(`the session did not get ready for the task's files: ${describe(ready)}`)
-    }
+    await hold(watched)
 
     baseline = await seed(watched, task)
     await log.refresh()

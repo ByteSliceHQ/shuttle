@@ -68,8 +68,11 @@ One run goes like this:
    run invalid if the deployment started another.
 2. A task that brings files cannot have them in place before the first turn (see below), so its
    session is started on a fixed message asking it to run `pwd` and wait. Once it is quiet the
-   model is set, the files are written and committed, and the task's goal is the second message.
-   Every team gets the same first message, and nothing before the goal is measured. A task with
+   harness checks that the session's worktree is there, and asks once more if it is not: a lead
+   may hand the command to an agent with no shell. A session that still has no worktree is an
+   invalid run. Then the model is set, the files are written and committed, and the task's goal
+   is the next message. Every team gets the same messages, and nothing before the goal is
+   measured. A task with
    no files, or one that names a `folder`, starts on its goal.
 3. Later messages are sent when their delay is up, or as soon as the session goes quiet if that
    is sooner. A question the session asks is answered with the task's `whenAsked`, or left to the

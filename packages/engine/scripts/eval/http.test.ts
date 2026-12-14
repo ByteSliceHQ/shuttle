@@ -271,7 +271,10 @@ describe('a deployment driven over its API', () => {
             name: 'demo',
             files: ['README.md', 'src/a.js'],
             changes: [{ path: 'src/a.js', status: 'added' }],
+            head: { branch: 'shuttle/run_1/demo', sha: 'abc123', tree: 'def456' },
           },
+          // A repository the session has no worktree of yet.
+          { name: 'docs', files: [], changes: [], head: null },
         ],
         strays: [],
       }),
@@ -287,7 +290,8 @@ describe('a deployment driven over its API', () => {
     const api = deployment()
 
     expect(await api.repositories('run_1')).toEqual([
-      { dir: 'demo', files: ['README.md', 'src/a.js'], changed: ['src/a.js'] },
+      { dir: 'demo', files: ['README.md', 'src/a.js'], changed: ['src/a.js'], worktree: true },
+      { dir: 'docs', files: [], changed: [], worktree: false },
     ])
 
     expect(await api.readFile('run_1', 'demo/src/a.js')).toBe('export {}\n')
