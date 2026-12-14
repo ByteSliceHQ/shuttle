@@ -17,6 +17,7 @@
     "**/.tanstack/**",
     "**/.wrangler/**",
     "**/routeTree.gen.ts",
+    "packages/sandbox/src/agent-bridge.gen.ts",
     "**/worker-configuration.d.ts",
     "bun.lock",
     ".claude/**",

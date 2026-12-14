@@ -8,5 +8,5 @@
     "declaration": false,
     "declarationMap": false
   },
-  "include": ["src/**/*", "bridge/**/*"]
+  "include": ["src/**/*", "bridge/**/*", "build-agent-bridge.ts"]
 }

@@ -73,6 +73,15 @@ refuses to make a person's sandbox at all.
 The image is built from `packages/sandbox/Dockerfile`, pushed to a registry Archil can pull from,
 and named by its digest (Archil images are amd64 only).
 
+A sandbox keeps the image it was made from for as long as it exists, so a person's sandbox, or one
+stopped and started again, would keep an older release's agent bridge and miss its tools. Each
+time the sandbox object finds its machine running, before the first command, it compares the
+digest in `/opt/shuttle-bridge/.shuttle-bridge-digest` with the bridge `@swirls/shuttle` was built
+with and, when they differ, writes that bridge's entrypoints (`main.ts`, `lsp/cli.ts`,
+`lsp/daemon.ts`, each one self-contained) over the image's. The bridge follows the Shuttle
+release; the vendors' tools follow the image. A failure is logged and tried again before the next
+command.
+
 **A person's sandbox** (`user:<org>:<user>`) is one per person per organization, named
 deterministically (`shuttle-user-<org>-<user>`, shortened with a hash past Archil's 63
 characters) and found by that name before anything is created. What it keeps and what it never

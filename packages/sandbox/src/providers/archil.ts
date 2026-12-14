@@ -1,3 +1,5 @@
+import { AGENT_BRIDGE_DIR, syncAgentBridge, type AgentBridgeInstall } from '../agent-bridge'
+import { agentBridge } from '../agent-bridge.gen'
 import {
   archilClientFor,
   archilSandboxName,
@@ -66,6 +68,7 @@ export class ArchilMachine implements SandboxMachine {
   private peeked: { awake: boolean; at: number } | null = null
   /** The pinned config directories made on the running sandbox, once per start. */
   private pinned: Promise<void> | null = null
+  private bridged: Promise<void> | null = null
   private containerWs: ContainerWorkspace | null = null
   private readonly portAccess = new Map<number, PortAccess & { expiresAt: number }>()
   /** Commands and terminals in flight. While any is, the sandbox is not idle. */
@@ -78,6 +81,11 @@ export class ArchilMachine implements SandboxMachine {
     private readonly env: SandboxEnv,
     private readonly name: string,
     clientFor: (env: SandboxEnv) => ArchilClient = archilClientFor,
+    /** The bridge put in the sandbox before anything runs there; null leaves the image's. */
+    private readonly bridge: AgentBridgeInstall | null = {
+      bridge: agentBridge,
+      dir: AGENT_BRIDGE_DIR,
+    },
   ) {
     this.personal = sandboxIsPersonal(name, env)
     this.clientFor = clientFor
@@ -184,6 +192,7 @@ export class ArchilMachine implements SandboxMachine {
     this.known = null
     this.peeked = null
     this.pinned = null
+    this.bridged = null
     this.running?.processes.close()
     this.running = null
     this.portAccess.clear()
@@ -201,6 +210,7 @@ export class ArchilMachine implements SandboxMachine {
       const processes = await this.processes()
 
       await this.pinDirs(processes)
+      await this.syncBridge(processes)
 
       return processes
     }
@@ -252,6 +262,42 @@ export class ArchilMachine implements SandboxMachine {
     })()
 
     await this.pinned
+  }
+
+  /**
+   * Puts the agent bridge this package was built with in the sandbox, once each time it is found
+   * running, before anything runs there. A sandbox kept across releases (a person's own, or one
+   * stopped and started again) otherwise keeps the bridge of the image it was made from, and its
+   * agents never get a newer bridge's tools. Like `pinDirs`, a failure is logged, never fails the
+   * command it came before, and is tried again before the next one.
+   */
+  private async syncBridge(processes: SandboxProcesses): Promise<void> {
+    const install = this.bridge
+
+    if (install === null) {
+      return
+    }
+
+    this.bridged ??= (async () => {
+      try {
+        // The machine's own processes, not `host()`: that would come back here.
+        const host = archilHost(processes, { personal: false })
+
+        if ((await syncAgentBridge(host, install)) === 'written') {
+          console.info(
+            `Archil sandbox ${this.name}: put agent bridge ${install.bridge.digest} in place`,
+          )
+        }
+      } catch (cause) {
+        this.bridged = null
+
+        console.warn(
+          `Archil sandbox ${this.name}: could not put the agent bridge in place: ${cause instanceof Error ? cause.message : String(cause)}`,
+        )
+      }
+    })()
+
+    await this.bridged
   }
 
   async host(): Promise<SandboxHost> {
