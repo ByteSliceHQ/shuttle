@@ -5,6 +5,8 @@ import {
   browserQuerySchema,
   connectQuilt,
   formatContext,
+  formatPage,
+  quiltDocument,
   quiltEvent,
   redact,
   type Annotation,
@@ -26,6 +28,8 @@ const report: Report = {
     scroll: [0, 340],
     colorScheme: 'light',
     timing: 'load 200ms',
+    overflow: false,
+    unlabeled: 0,
   },
   console: [
     ...Array.from({ length: 40 }, (_, at) => ({
@@ -331,4 +335,45 @@ test('refuses queries outside the agreed shape', () => {
   expect(browserQuerySchema.safeParse({ what: 'cookies' }).success).toBe(false)
   expect(browserQuerySchema.safeParse({ what: 'console', limit: 500 }).success).toBe(false)
   expect(browserQuerySchema.safeParse({ what: 'element' }).success).toBe(false)
+})
+
+test("reports a page's own checks, and names a file page by its file", () => {
+  const page = { ...report.page, width: 390, overflow: true, unlabeled: 2 }
+  const line = formatPage(page, { file: 'site/index.html' })
+
+  expect(line).toStartWith('page site/index.html "Cart"')
+  expect(line).toContain('scrolls sideways at 390px')
+  expect(line).toContain('2 controls without a clear label')
+  expect(formatPage(report.page, { port: 3000 })).not.toContain('scrolls sideways')
+})
+
+test('a file page runs Quilt first, connects only to its host and loads nothing from outside', () => {
+  const doc = quiltDocument('<!DOCTYPE html><h1>Hi</h1>', {
+    bridge: '/* quilt */',
+    origins: ['https://app.example.com/sessions/1'],
+  })
+
+  expect(doc).toStartWith('<!doctype html><meta charset="utf-8">')
+  expect(doc).toContain("default-src 'none'")
+  expect(doc).toContain('<script data-origins="https://app.example.com">/* quilt */</script>')
+  expect(doc.indexOf('/* quilt */')).toBeLessThan(doc.indexOf('<h1>'))
+  expect(doc).not.toContain('<!DOCTYPE html>')
+})
+
+test('a sandboxed document, whose origin is opaque, is connected to without naming one', () => {
+  let target: unknown
+
+  const connection = connectQuilt(
+    {
+      postMessage(message: string, origin?: string | WindowPostMessageOptions) {
+        expect(message).toBe('quilt:connect:2')
+        target = origin
+      },
+    },
+    null,
+    () => {},
+  )
+
+  expect(target).toBe('*')
+  connection.close()
 })

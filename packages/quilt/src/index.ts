@@ -5,6 +5,7 @@ import { connect, elementLimit, lineLimit, type Ask, type Command } from './shar
 export * from './shared'
 export * from './query'
 export * from './format'
+export * from './document'
 
 const line = z.string().max(lineLimit)
 const coordinate = z.int().min(-10_000_000).max(10_000_000)
@@ -76,6 +77,10 @@ const page = z.object({
   scroll: z.tuple([coordinate, coordinate]),
   colorScheme: z.enum(['light', 'dark']),
   timing: line,
+  /** Whether the page is wider than the viewport, so it scrolls sideways. */
+  overflow: z.boolean(),
+  /** Visible controls with no name a screen reader could read, up to 1000. */
+  unlabeled: z.int().min(0).max(1000),
 })
 
 const totals = z.object({
@@ -170,13 +175,16 @@ const unexpectedAnswer = () => new Error('The page gave an unexpected answer')
  * Connects once per frame load. The port belongs to this document, even if the iframe navigates.
  * `receive` gets what the page says unasked: ready, marks, escape and leave. Requests are matched
  * to their answers by id; each rejects when the page fails, does not answer in time or goes away.
+ *
+ * `previewUrl` is null for a sandboxed document from `quiltDocument`, whose origin is opaque. Call
+ * it on that frame's first load only: a later load may be a page it navigated to.
  */
 export function connectQuilt(
   frame: Pick<Window, 'postMessage'>,
-  previewUrl: string,
+  previewUrl: string | null,
   receive: (event: QuiltEvent) => void,
 ): QuiltConnection {
-  const origin = new URL(previewUrl).origin
+  const origin = previewUrl === null ? '*' : new URL(previewUrl).origin
   const { port1, port2 } = new MessageChannel()
   const waiting = new Map<number, Waiting>()
   let closed = false

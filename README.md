@@ -62,7 +62,7 @@ Sandboxes are pluggable (memory, Cloudflare, Daytona, a person's own machine) an
 moves between them with its work. See [docs/sandboxes.md](docs/sandboxes.md).
 
 What a person can do with a session (the worktree inspector, checkpoints, agent permissions, the
-app preview) is in [docs/sessions.md](docs/sessions.md).
+Browser tab) is in [docs/sessions.md](docs/sessions.md).
 
 ## Local Looms development
 

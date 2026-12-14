@@ -124,21 +124,27 @@ A session has a policy for its agents: `{ mode, workerTurns }`, read and set at
 A headless session takes the same policy when it starts. See "Headless sessions" in
 [hosting.md](./hosting.md).
 
-## App preview
+## Browser
 
-A session started from **Web app** asks its agents for one self-contained file, `app/index.html`,
-with its styles, scripts and assets inline. The **App preview** tab shows that file in an
-isolated frame. Any session can open the tab from the artifact menu. A project with a dev server
-of its own is shown in the **Browser** tab instead.
+The **Browser** tab shows a page and lets a person point at it. The address bar takes:
 
-- **Sizes.** Fit, tablet and phone widths, with refresh, a link to the source and an HTML
-  download.
-- **Pointing at something.** Inspecting an element, or choosing an error the page reported, adds
-  it to the message being written. Nothing is sent until the person sends it.
-- **Checks.** When the page loads, is resized, changes its hash or is clicked, the frame looks
-  for horizontal scrolling and for visible controls that seem to have no label. A finding can be
-  dismissed or added to the message. These are prompts to look, to be confirmed before anything
-  is changed, and they are not an accessibility audit.
-- **What the frame may tell the page around it.** A selected element as a selector, a route and
-  a width, and for the checks a width, an overflow flag and a bounded count. Anything else it
-  sends is dropped.
+- **A port** (`3000`, `localhost:3000/cart`): a server running in the session's sandbox, on the
+  backend's preview hosts. See "Previews" in [hosting.md](./hosting.md).
+- **An address** (`https://example.com`).
+- **An HTML file in the workspace** (`site/index.html`, or `file:` before any path). It needs no
+  server and no preview hosting: it is shown in a sandboxed frame with an opaque origin, which may
+  run its own scripts but load nothing that is not inline. It is shown again when it changes.
+  Where a backend has no previews, this is what the tab shows, and with nothing open it lists the
+  workspace's HTML files.
+
+Quilt runs inside the page either way:
+
+- **Pointing at something.** Inspect an element, comment on one or draw on the page, then review
+  the marks with the page's console, network and clicks and add them to the message being
+  written, with a screenshot. Nothing is sent until the person sends it.
+- **Screen sizes.** Fit, tablet (768px) and phone (390px).
+- **Checks.** When the page connects and whenever its width changes, it reports console errors,
+  failed requests, sideways scrolling and visible controls with no label. A finding can be
+  dismissed or added to the message. They are prompts to look, not an accessibility audit.
+- **Agents.** Agents ask the page for the same context with `inspect_browser`, and the checks
+  are in its summary. See [packages/quilt/README.md](../packages/quilt/README.md).

@@ -1,5 +1,6 @@
 import { SessionTabSet as StoredTabSet } from '@shuttle/api'
 
+import { workspaceFileOf } from '../artifacts/sandbox'
 import type { ArtifactTab, ArtifactTabKind, SessionTabSet } from '../workspace/workspace'
 import { reduceTabMutation, type TabMutation } from './tab-set'
 
@@ -272,6 +273,12 @@ export function tabTitleForKind(kind: ArtifactTabKind, target?: string): string 
 }
 
 function browserTitle(target: string): string {
+  const file = workspaceFileOf(target)
+
+  if (file !== null) {
+    return fileTitle(file)
+  }
+
   if (/^\d+$/.test(target)) {
     return `:${target}`
   }

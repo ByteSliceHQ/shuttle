@@ -4,7 +4,7 @@ Quilt gives an embedded preview an element picker, pinned comments, freehand dra
 
 ## Try it in Shuttle
 
-Open **Browser** from the artifacts menu and enter a sandbox port or a localhost URL including a route. Browse normally to reproduce the issue. Choose **Inspect** or **Comment** and click a target. Enter pins a comment, Shift+Enter adds a line and Escape cancels. **Draw** stays active across strokes. Undo removes the last mark. The camera opens a screenshot for download or attachment.
+Open **Browser** from the artifacts menu and enter a sandbox port, a localhost URL including a route, or an HTML file in the workspace. A file is shown in a sandboxed frame with Quilt inlined by `quiltDocument`, so it needs no preview hosting. The screen size buttons show the page at tablet and phone widths. Browse normally to reproduce the issue. Choose **Inspect** or **Comment** and click a target. Enter pins a comment, Shift+Enter adds a line and Escape cancels. **Draw** stays active across strokes. Undo removes the last mark. The camera opens a screenshot for download or attachment.
 
 Choose **Context** to review the numbered marks and page metrics. Drawings include a screenshot by default. Console, network and clicks are opt-in for each capture. **Add to draft** stages the selected details in an editable section beside the message and starts the normal session upload for any attached image. Inspect the screenshot before adding it. Only **Send** posts the message to the conversation and the selected agent.
 
