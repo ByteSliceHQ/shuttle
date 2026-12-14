@@ -48,6 +48,53 @@ export const PullRequestOpeners = z.object({
 })
 export type PullRequestOpeners = z.infer<typeof PullRequestOpeners>
 
+/** What an agent is on its team. */
+export const TeamAgentRole = z.enum(['lead', 'member', 'helper', 'aside', 'reviewer'])
+export type TeamAgentRole = z.infer<typeof TeamAgentRole>
+
+/** One agent of a team, as the host declared it. */
+export const TeamAgent = z.object({
+  /** What its threads run as, and how a message is addressed to it. */
+  name: z.string(),
+  /** What people see it called. */
+  label: z.string(),
+  description: z.string(),
+  /**
+   * `lead` takes the session's messages, or `reviewer` on a team that reviews a pull request. A
+   * `member` is handed work by the lead, a `helper` is recruited by it for one task, and the
+   * `aside` answers a question beside the work.
+   */
+  role: TeamAgentRole,
+  /** What runs its turns: `shuttle` for Shuttle's own loop, else the vendor agent. */
+  harness: z.string(),
+})
+export type TeamAgent = z.infer<typeof TeamAgent>
+
+/**
+ * How a person's message reaches a team. `intake` labels each message first; `direct` hands
+ * every message to the lead as it was written.
+ */
+export const TeamRouterKind = z.enum(['intake', 'direct'])
+export type TeamRouterKind = z.infer<typeof TeamRouterKind>
+
+/** A team of agents a session runs on, as the host declared it. */
+export const AgentTeam = z.object({
+  name: z.string(),
+  label: z.string(),
+  router: TeamRouterKind,
+  /** Whether a message marked as a question is answered beside the work by an agent of its own. */
+  aside: z.boolean(),
+  agents: z.array(TeamAgent).readonly(),
+})
+export type AgentTeam = z.infer<typeof AgentTeam>
+
+/** The teams a new session can be started on, and the one it is on when it names none. */
+export const OfferedTeams = z.object({
+  teams: z.array(AgentTeam).readonly(),
+  defaultTeam: z.string(),
+})
+export type OfferedTeams = z.infer<typeof OfferedTeams>
+
 export const INTERJECTION_KINDS = [
   'question',
   'idea',
@@ -322,6 +369,17 @@ export const sessionsContract = {
       .output(AgentPolicy),
   },
 
+  /**
+   * The team of agents this session runs on: who leads it, who the lead can hand work to, and
+   * how a message reaches them. A session keeps the team it started on.
+   */
+  agents: {
+    get: oc
+      .route({ method: 'GET', path: '/sessions/{id}/agents' })
+      .input(SessionParams)
+      .output(AgentTeam),
+  },
+
   team: {
     get: oc
       .route({ method: 'GET', path: '/sessions/{id}/team' })
@@ -344,6 +402,11 @@ export const sessionsContract = {
       .input(SessionParams.extend({ harness: HarnessId }).extend(VendorModelChoice.shape))
       .output(SessionVendorModels),
   },
+}
+
+export const teamsContract = {
+  /** The teams of agents a new session can be started on, and the host's default. */
+  list: oc.route({ method: 'GET', path: '/workspace/teams' }).output(OfferedTeams),
 }
 
 export const playbookContract = {

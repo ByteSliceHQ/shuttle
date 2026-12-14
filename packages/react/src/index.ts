@@ -56,6 +56,18 @@ export {
   sessionIndicatorLabel,
 } from './features/sessions/session-activity'
 export { sessionQueries } from './features/sessions/session-queries'
+export {
+  offeredTeamsQuery,
+  TeamPicker,
+  useStartTeam,
+  type StartTeam,
+} from './features/sessions/start-team'
+export {
+  composerAffordances,
+  teamSummary,
+  type ComposerAffordances,
+  type TeamSummary,
+} from './features/sessions/team-routing'
 export { ActivityDot } from './features/workspace/activity-dot'
 export { AppSidebarShell, useSidebarCollapsed } from './features/workspace/app-sidebar'
 export { LinkRepoDialog } from './features/workspace/link-repo-dialog'

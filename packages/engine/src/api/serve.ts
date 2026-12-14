@@ -4,6 +4,7 @@ import { issueRunGrant, runGrantToken } from '@swirls/looms/runtime'
 
 import { resolveHost, type ResolvedHost, type ShuttleHost } from '../ports/host'
 import { actorOfActing } from '../ports/identity'
+import { offeredTeams } from '../team/conducted'
 import type { Actor } from '../tenancy/access'
 import { handleAssetRoutes } from './assets'
 import type { ApiContext } from './base'
@@ -36,10 +37,21 @@ const under = (...roots: readonly string[]) => {
   return (pathname: string) => pattern.test(pathname)
 }
 
-/** A session, its playbook and its sandbox's files: the routes of the API contract. */
+const underSession = under('sessions', 'playbook')
+
+/**
+ * Where the teams a session can run on are listed. It sits under `/workspace`, which every host
+ * already forwards to Shuttle, so a host has no new path to route.
+ */
+const OFFERED_TEAMS_PATH = '/workspace/teams'
+
+/**
+ * A session, its playbook, its sandbox's files and the teams a session can run on: the routes of
+ * the API contract.
+ */
 export const sessionApi: ApiModule = {
   name: 'session',
-  claims: under('sessions', 'playbook'),
+  claims: (pathname) => underSession(pathname) || pathname === OFFERED_TEAMS_PATH,
   handle: (context) => handleApi(context),
 }
 
@@ -189,6 +201,7 @@ function withinBase(request: Request, basePath: string): Request | null {
 export function serveShuttle(host: ShuttleHost, options: ServeOptions) {
   const resolved = resolveHost(host)
   const { env, ports } = resolved
+  const teams = offeredTeams(resolved.teams, resolved.defaultTeam)
   const { modules } = options
   const origins = options.origins ?? []
   const grantSecret = options.grantSecret
@@ -264,6 +277,7 @@ export function serveShuttle(host: ShuttleHost, options: ServeOptions) {
       request,
       ctx,
       ports,
+      teams,
       trustedOrigins: origins.length > 0 ? origins : undefined,
     }
 

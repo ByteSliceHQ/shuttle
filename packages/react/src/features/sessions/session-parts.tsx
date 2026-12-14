@@ -85,6 +85,7 @@ export function SessionConversation() {
       activity={session.activity}
       streaming={streaming}
       identities={session.identities}
+      team={session.team}
       onInspect={session.inspect}
       onOpenArtifact={session.openArtifact}
       previews={servesPreviews(session.artifactTypes, session.previews)}
@@ -165,6 +166,7 @@ export function SessionComposer({
       draftRef={session.draftRef}
       runId={session.runId}
       identities={session.identities}
+      team={session.team}
       disabled={disabled ?? session.summary.finished}
       send={send}
       showExamples={!session.feed.items.some((item) => item.kind === 'user' && !item.goal)}

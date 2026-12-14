@@ -1,0 +1,16 @@
+{
+  "goal": "Write src/roman.mjs, an ES module exporting toRoman(n): it turns a whole number from 1 to 3999 into a Roman numeral (1994 is MCMXCIV) and throws a RangeError for anything else.",
+  "timeLimitMinutes": 10,
+  "checks": [
+    {
+      "exists": "src/roman.mjs"
+    },
+    {
+      "run": "node --test checks/*.test.mjs",
+      "name": "the hidden tests pass"
+    }
+  ],
+  "hidden": {
+    "checks/roman.test.mjs": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { toRoman } from '../src/roman.mjs'\n\ntest('small numbers', () => {\n  assert.equal(toRoman(1), 'I')\n  assert.equal(toRoman(4), 'IV')\n  assert.equal(toRoman(9), 'IX')\n  assert.equal(toRoman(14), 'XIV')\n})\n\ntest('large numbers', () => {\n  assert.equal(toRoman(1994), 'MCMXCIV')\n  assert.equal(toRoman(2024), 'MMXXIV')\n  assert.equal(toRoman(3999), 'MMMCMXCIX')\n})\n\ntest('refuses what has no numeral', () => {\n  assert.throws(() => toRoman(0), RangeError)\n  assert.throws(() => toRoman(4000), RangeError)\n  assert.throws(() => toRoman(2.5), RangeError)\n})\n"
+  }
+}

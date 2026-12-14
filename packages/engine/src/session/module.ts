@@ -2,6 +2,8 @@ import { defineModule, type DefinitionRef } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
 import { neverExpire, type ApprovalPolicy } from '../ports/approvals'
+import { SHUTTLE_TEAMS } from '../team/conducted'
+import type { SessionTeams } from '../team/team'
 import { createBindSandboxEffect } from './bind-sandbox'
 import { browserQueryMiddleware } from './browser-queries'
 import { createDecideReviewGateEffect } from './decide-review-gate'
@@ -16,6 +18,7 @@ import { reportSkills, requestPullRequest, reroute, say } from './signals'
 import { createSubmitReviewEffect } from './submit-review'
 import { thinkingMiddleware } from './thinking-middleware'
 import { createSessionThread } from './thread'
+import { createWork } from './work-projection'
 
 export interface ShuttleSessionOptions {
   readonly definitions?: readonly DefinitionRef[]
@@ -23,22 +26,27 @@ export interface ShuttleSessionOptions {
   readonly env: EngineEnv
   /** How long an approval waits, and whether the host decides it. Defaults to a person, forever. */
   readonly approvals?: ApprovalPolicy
+  /** The teams a session can run on. Defaults to Shuttle's own conducted and review teams. */
+  readonly teams?: SessionTeams
 }
 
 export function shuttleSession(options: ShuttleSessionOptions) {
   const { env, storage } = options
   const approvals = options.approvals ?? neverExpire
 
+  const teams = options.teams ?? SHUTTLE_TEAMS
+
   return defineModule(shuttleModule, () => ({
     definitions: options.definitions ?? [codingSession, reviewSession],
     threads: {
-      'shuttle-session': createSessionThread(),
+      'shuttle-session': createSessionThread(teams),
     },
     projections: {
       brief,
       routing,
       transcript,
-      work,
+      // Labels each agent by what it is on the session's team, so it needs the host's teams.
+      work: options.teams === undefined ? work : createWork(() => teams),
     },
     signals: {
       say,

@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ChevronDown,
   LoaderCircle,
+  MessageCircleQuestion,
   Paperclip,
   SlidersHorizontal,
   Sparkles,
@@ -25,6 +26,7 @@ import {
 } from 'react'
 
 import type {
+  AgentTeam,
   HarnessId,
   HostLlmProvider,
   MessageReferenceInput,
@@ -72,11 +74,27 @@ import {
   useSetSessionVendorModel,
 } from './session-queries'
 import { effectiveTeam } from './team'
+import {
+  composerAffordances,
+  forcedKindOf,
+  isAddressed,
+  isSteerable,
+  leadOf,
+  memberNames,
+} from './team-routing'
 
 const AUTO = 'auto'
-const STEERABLE = new Set(['conductor', 'worker'])
-/** Team members a message can be addressed to, as `@<mention>` for the conductor to route. */
+/** Team members a message can be addressed to, as `@<mention>` for the lead to route. */
 type Mention = 'worker' | 'codex' | 'claude' | 'cursor' | 'antigravity'
+
+/** The agent each mention addresses, by the name it has on a team. */
+const MENTION_MEMBERS: Record<Mention, string> = {
+  worker: 'worker',
+  codex: 'codex',
+  claude: 'claude-code',
+  cursor: 'cursor',
+  antigravity: 'antigravity',
+}
 
 const MENTION_LABELS: Record<Mention, string> = {
   worker: 'Shuttle worker',
@@ -86,9 +104,11 @@ const MENTION_LABELS: Record<Mention, string> = {
   antigravity: 'Antigravity',
 }
 
-const ADDRESSED = /^@(worker|codex|claude|cursor|antigravity)\b/i
-
-function teamMentions(team: Team): Mention[] {
+/**
+ * The members a message can be addressed to: the ones switched on for the session that the
+ * session's team has. A team with none of them, such as one engineer by itself, offers none.
+ */
+function teamMentions(team: Team, members: readonly string[]): Mention[] {
   const mentions: Mention[] = []
 
   if (team.workers) {
@@ -111,7 +131,7 @@ function teamMentions(team: Team): Mention[] {
     mentions.push('antigravity')
   }
 
-  return mentions
+  return mentions.filter((mention) => members.includes(MENTION_MEMBERS[mention]))
 }
 
 /** Whether a drag is of files, and not of text or a tab being reordered. */
@@ -144,6 +164,12 @@ export interface ComposerProps {
   draftRef?: Ref<AppendDraft>
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
+  /**
+   * The team of agents the session runs on, which decides what the box offers: kinds to pick
+   * where intake labels each message, asking beside the work where the lead takes every one.
+   * Left out or null, the box is the one of a session from before teams.
+   */
+  team?: AgentTeam | null
   /**
    * Sends the message in place of the session's own `say`, for a host whose messages reach the
    * session through something of its own. The box is the same: files are still uploaded to the
@@ -189,6 +215,7 @@ function ComposerBox({
   draftRef,
   runId,
   identities,
+  team: sessionTeam = null,
   disabled = false,
   showExamples = true,
   context,
@@ -207,6 +234,8 @@ function ComposerBox({
   const [recalled, setRecalled] = useState<number | null>(null)
   const [stopping, setStopping] = useState(false)
   const [kind, setKind] = useState<InterjectionKind | typeof AUTO>(AUTO)
+  /** Whether the next message is asked beside the work, which goes on without it. */
+  const [asking, setAsking] = useState(false)
   const [target, setTarget] = useState<string>(targetThreadId ?? AUTO)
   const [followedThreadId, setFollowedThreadId] = useState(targetThreadId)
 
@@ -324,13 +353,18 @@ function ComposerBox({
   // The host keeps the defaults for new sessions as they are: a change here is this session's.
   const defaultsLocked = sessionDefaultsLocked(connectionsState)
   const activeTeam = connections ? effectiveTeam(team, connections, runsAt.place) : team
-  const mentions = harness === 'shuttle' ? teamMentions(activeTeam) : []
+  const mentions = harness === 'shuttle' ? teamMentions(activeTeam, memberNames(sessionTeam)) : []
+
+  const offers = composerAffordances(sessionTeam, asking)
+  // The picker's team section says who the lead may hand work to, which a lead with nobody to
+  // hand it to has no use for.
+  const handsOn = memberNames(sessionTeam).length > 0
   const hybrid = mentions.some((member) => member !== 'worker')
 
   const activeMention = mention !== null && hybrid && mentions.includes(mention) ? mention : null
 
   const targets = [...identities.values()].filter((identity) =>
-    STEERABLE.has(identity.definitionName),
+    isSteerable(identity.definitionName, sessionTeam),
   )
 
   const selectedTarget =
@@ -361,7 +395,12 @@ function ComposerBox({
   }, [runId, text, picks])
 
   const revealExamples =
-    showExamples && inputFocused && text.length === 0 && browserContext === '' && !disabled
+    showExamples &&
+    offers.kinds &&
+    inputFocused &&
+    text.length === 0 &&
+    browserContext === '' &&
+    !disabled
 
   // Agents never block the composer: a message can always be written and sent, even while the
   // one before it is still on its way. The one exception is an agent that is not signed in where
@@ -394,10 +433,19 @@ function ComposerBox({
       activeMention !== null && content !== '' ? `@${activeMention} ${content}` : content
 
     // A message addressed to an agent is work for it, so it must not be answered as a question.
-    const addressed = activeMention !== null || (hybrid && ADDRESSED.test(typed))
-    const forceKind = addressed ? 'task' : kind === AUTO ? undefined : kind
-    const targetThread = effectiveTarget === AUTO ? undefined : effectiveTarget
+    const addressed = activeMention !== null || (hybrid && isAddressed(typed, sessionTeam))
+
+    const forceKind = forcedKindOf(sessionTeam, {
+      asking,
+      addressed,
+      kind: kind === AUTO ? undefined : kind,
+    })
+
+    // A question asked beside the work goes to whoever answers those, not to an agent picked.
+    const targetThread = asking || effectiveTarget === AUTO ? undefined : effectiveTarget
     setError(null)
+    // Asking beside the work is for the one message.
+    setAsking(false)
     setText('')
     setBrowserContext('')
     setRecalled(null)
@@ -638,7 +686,7 @@ function ComposerBox({
         className="from-background via-background/85 pointer-events-none absolute inset-x-0 top-0 bottom-0 -z-10 bg-linear-to-t via-65% to-transparent"
       />
       <div className="@container mx-auto w-full max-w-3xl">
-        {showExamples ? (
+        {showExamples && offers.kinds ? (
           <StarterSuggestions
             visible={revealExamples}
             onPick={(example) => {
@@ -739,7 +787,7 @@ function ComposerBox({
               onBlur={() => setInputFocused(false)}
               rows={1}
               disabled={disabled}
-              placeholder="Ask anything, or type @ to add files and sessions. Questions don't interrupt the agents."
+              placeholder={offers.placeholder}
               aria-label="Message the session"
               className={cn(
                 MESSAGE_TEXT_METRICS,
@@ -766,6 +814,8 @@ function ComposerBox({
                 </TooltipContent>
               </Tooltip>
               <SteerMenu
+                kinds={offers.kinds}
+                lead={leadOf(sessionTeam)?.label ?? 'Conductor'}
                 kind={kind}
                 onKindChange={setKind}
                 target={effectiveTarget}
@@ -784,7 +834,38 @@ function ComposerBox({
                   onClear={() => setMention(null)}
                 />
               ) : null}
-              {kind !== AUTO ? (
+              {offers.askAside ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={asking}
+                      aria-label="Ask without interrupting"
+                      onClick={() => {
+                        setAsking((current) => !current)
+                        inputRef.current?.focus()
+                      }}
+                      className={cn(
+                        'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 ease-snappy inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50',
+                        asking
+                          ? 'text-route-question bg-current/10 ring-1 ring-current/15 ring-inset'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      <MessageCircleQuestion className="size-3.5 shrink-0" />
+                      {/* Icon only where the composer is narrow, so the row stays on one line. */}
+                      <span className="hidden @md:inline">Ask without interrupting</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="start">
+                    {asking
+                      ? 'This message is answered beside the work, which goes on'
+                      : 'Have the next message answered beside the work, which goes on'}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
+              {offers.kinds && kind !== AUTO ? (
                 <OverridePill
                   label={routeStyles[kind].label}
                   icon={
@@ -863,8 +944,8 @@ function ComposerBox({
                   <HarnessSwitcher
                     value={harness}
                     onChange={onHarnessChange}
-                    team={team}
-                    onTeamChange={onTeamChange}
+                    team={handsOn ? team : undefined}
+                    onTeamChange={handsOn ? onTeamChange : undefined}
                     disabled={disabled}
                     place={runsAt.place}
                     provider={hostProvider}
@@ -889,8 +970,8 @@ function ComposerBox({
                 <HarnessSwitcher
                   value={harness}
                   onChange={onHarnessChange}
-                  team={team}
-                  onTeamChange={onTeamChange}
+                  team={handsOn ? team : undefined}
+                  onTeamChange={handsOn ? onTeamChange : undefined}
                   disabled={disabled}
                   place={runsAt.place}
                 />
@@ -997,6 +1078,8 @@ function StarterSuggestions({
 }
 
 function SteerMenu({
+  kinds,
+  lead,
   kind,
   onKindChange,
   target,
@@ -1007,6 +1090,10 @@ function SteerMenu({
   onMentionChange,
   disabled,
 }: {
+  /** Whether a message has a kind to pick: only where intake labels each one. */
+  kinds: boolean
+  /** What the team's lead is called, which hands an addressed message on. */
+  lead: string
   kind: InterjectionKind | typeof AUTO
   onKindChange: (next: InterjectionKind | typeof AUTO) => void
   target: string
@@ -1019,7 +1106,12 @@ function SteerMenu({
   disabled: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const hasOverride = kind !== AUTO || target !== AUTO || mention !== null
+  const hasOverride = (kinds && kind !== AUTO) || target !== AUTO || mention !== null
+
+  // A team whose lead takes every message, with nobody else to aim one at, has nothing to steer.
+  if (!kinds && mentions.length === 0 && targets.length === 0) {
+    return null
+  }
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -1047,30 +1139,34 @@ function SteerMenu({
         className="w-60"
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        <DropdownMenuLabel>Route as</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={kind}
-          onValueChange={(value) => onKindChange(isInterjectionKind(value) ? value : AUTO)}
-        >
-          <DropdownMenuRadioItem value={AUTO} description="Intake classifies the message">
-            <Sparkles className="text-muted-foreground size-3 shrink-0" />
-            <span>Auto route</span>
-          </DropdownMenuRadioItem>
-          {interjectionKinds.map((option) => (
-            <DropdownMenuRadioItem
-              key={option}
-              value={option}
-              description={routeStyles[option].description}
+        {kinds ? (
+          <>
+            <DropdownMenuLabel>Route as</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={kind}
+              onValueChange={(value) => onKindChange(isInterjectionKind(value) ? value : AUTO)}
             >
-              <span className={cn('size-1.5 shrink-0 rounded-full', routeStyles[option].dot)} />
-              <span>{routeStyles[option].label}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+              <DropdownMenuRadioItem value={AUTO} description="Intake classifies the message">
+                <Sparkles className="text-muted-foreground size-3 shrink-0" />
+                <span>Auto route</span>
+              </DropdownMenuRadioItem>
+              {interjectionKinds.map((option) => (
+                <DropdownMenuRadioItem
+                  key={option}
+                  value={option}
+                  description={routeStyles[option].description}
+                >
+                  <span className={cn('size-1.5 shrink-0 rounded-full', routeStyles[option].dot)} />
+                  <span>{routeStyles[option].label}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </>
+        ) : null}
 
         {mentions.length > 0 ? (
           <>
-            <DropdownMenuSeparator />
+            {kinds ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel>Hand to</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={mention ?? AUTO}
@@ -1079,14 +1175,17 @@ function SteerMenu({
                 onMentionChange(mentions.find((member) => member === next) ?? null)
               }
             >
-              <DropdownMenuRadioItem value={AUTO} description="The conductor picks who does it">
-                <span>Conductor decides</span>
+              <DropdownMenuRadioItem
+                value={AUTO}
+                description={`The ${lead.toLowerCase()} picks who does it`}
+              >
+                <span>{lead} decides</span>
               </DropdownMenuRadioItem>
               {mentions.map((member) => (
                 <DropdownMenuRadioItem
                   key={member}
                   value={member}
-                  description={`Sent as @${member} for the conductor to pass on`}
+                  description={`Sent as @${member} for the ${lead.toLowerCase()} to pass on`}
                 >
                   <span>{MENTION_LABELS[member]}</span>
                 </DropdownMenuRadioItem>
@@ -1097,7 +1196,7 @@ function SteerMenu({
 
         {targets.length > 0 ? (
           <>
-            <DropdownMenuSeparator />
+            {kinds || mentions.length > 0 ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel>Target agent</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={target} onValueChange={onTargetChange}>
               <DropdownMenuRadioItem value={AUTO} description="Session picks the recipient">

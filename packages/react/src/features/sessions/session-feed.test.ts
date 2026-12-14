@@ -916,3 +916,75 @@ describe('review in the session feed', () => {
     })
   })
 })
+
+function recruit(id: string) {
+  return { turn: 1, toolCall: { id, name: 'recruit', arguments: { text: 'Map the routes' } } }
+}
+
+/** Each tool call of a thread with how it stands, in the order they were made. */
+function statuses(feed: ReturnType<typeof fold>, threadId: string) {
+  return feed.items.flatMap((item) =>
+    item.kind === 'tools' && item.threadId === threadId
+      ? item.calls.map((call) => [call.name, call.status])
+      : [],
+  )
+}
+
+describe('tool calls of a turn that was stopped', () => {
+  test('a call still out when its turn is stopped no longer shows as running', () => {
+    const feed = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('agent.turn.stopped', {}, 'thr_lead'),
+    ])
+
+    expect(statuses(feed, 'thr_lead')).toEqual([['recruit', 'stopped']])
+
+    const stopped = feed.items.find((item) => item.kind === 'tools')
+
+    expect(stopped?.kind === 'tools' ? stopped.steps : []).toMatchObject([
+      { kind: 'call', call: { status: 'stopped' } },
+    ])
+  })
+
+  test('a call still out when its thread is cancelled is closed, and other threads are left alone', () => {
+    const feed = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('agent.tool_call.requested', shareCall('share_1'), 'thr_helper'),
+      event('runtime.thread.cancelled', {}, 'thr_helper'),
+    ])
+
+    expect(statuses(feed, 'thr_helper')).toEqual([['share_file', 'stopped']])
+    expect(statuses(feed, 'thr_lead')).toEqual([['recruit', 'running']])
+  })
+
+  test('a call that finished before the stop keeps its result, and a late result still lands', () => {
+    const feed = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('agent.tool.result', { toolCallId: 'rec_1', result: 'mapped' }, 'thr_lead'),
+      event('agent.tool_call.requested', recruit('rec_2'), 'thr_lead'),
+      event('agent.turn.stopped', {}, 'thr_lead'),
+    ])
+
+    expect(statuses(feed, 'thr_lead')).toEqual([
+      ['recruit', 'ok'],
+      ['recruit', 'stopped'],
+    ])
+
+    const late = fold([
+      event('agent.tool_call.requested', recruit('rec_3'), 'thr_lead'),
+      event('agent.turn.stopped', {}, 'thr_lead'),
+      event('agent.tool.result', { toolCallId: 'rec_3', error: 'cancelled' }, 'thr_lead'),
+    ])
+
+    expect(statuses(late, 'thr_lead')).toEqual([['recruit', 'error']])
+  })
+
+  test('a turn that settles by itself leaves a call that is still out as it is', () => {
+    const feed = fold([
+      event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
+      event('agent.turn.settled', {}, 'thr_lead'),
+    ])
+
+    expect(statuses(feed, 'thr_lead')).toEqual([['recruit', 'running']])
+  })
+})

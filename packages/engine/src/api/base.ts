@@ -4,6 +4,7 @@ import { contract } from '@shuttle/api'
 
 import type { EngineEnv } from '../env'
 import type { HostPorts } from '../ports/host'
+import type { SessionTeams } from '../team/team'
 import type { Actor } from '../tenancy/access'
 
 /**
@@ -17,6 +18,8 @@ export interface ApiContext<Env extends EngineEnv = EngineEnv> {
   readonly ctx?: ExecutionContext
   /** The host's ports. What it left out is what a standalone Shuttle does. */
   readonly ports?: Partial<HostPorts>
+  /** The teams of agents the host offers. Left out: Shuttle's own. */
+  readonly teams?: SessionTeams
   /**
    * The origins a form post may come from: the pages that embed Shuttle. Left out, it is the
    * origin of `env.SHUTTLE_WEB_URL`.

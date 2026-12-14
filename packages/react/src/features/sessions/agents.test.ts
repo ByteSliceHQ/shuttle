@@ -1,6 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 
-import { agentRole, withVendorAgents, type AgentIdentity } from './agents'
+import { Compass, Hammer, MessageCircleQuestion, Telescope, Workflow } from 'lucide-react'
+
+import type { AgentTeam } from '@shuttle/api'
+import type { ThreadNode } from '@swirls/looms/core'
+
+import {
+  agentIdentities,
+  agentRole,
+  isSystemAgent,
+  withVendorAgents,
+  type AgentIdentity,
+} from './agents'
 
 function identity(threadId: string, definitionName: string): AgentIdentity {
   const role = agentRole(definitionName)
@@ -58,5 +69,155 @@ describe('withVendorAgents', () => {
     expect(blurb('alice')).toBe("Claude Code on Alice's subscription.")
     // A turn from before sign-ins were recorded per person.
     expect(blurb()).toBe('Claude Code on your subscription.')
+  })
+})
+
+const solo: AgentTeam = {
+  name: 'solo',
+  label: 'One engineer',
+  router: 'direct',
+  aside: true,
+  agents: [
+    {
+      name: 'engineer',
+      label: 'Engineer',
+      description: 'Does the work itself',
+      role: 'lead',
+      harness: 'shuttle',
+    },
+    {
+      name: 'aside',
+      label: 'Aside',
+      description: 'Answers beside the work',
+      role: 'aside',
+      harness: 'shuttle',
+    },
+    {
+      name: 'engineer-helper',
+      label: 'Helper',
+      description: 'Takes one task from the engineer',
+      role: 'helper',
+      harness: 'shuttle',
+    },
+  ],
+}
+
+function node(threadId: string, definitionName: string, children: ThreadNode[] = []): ThreadNode {
+  return {
+    threadId,
+    kind: definitionName === 'coding' ? 'shuttle-session' : 'agent',
+    definitionName,
+    definitionVersion: '1',
+    status: 'running',
+    parentThreadId: null,
+    children,
+  }
+}
+
+const soloTree = node('session', 'coding', [
+  node('lead', 'engineer', [node('h1', 'engineer-helper'), node('h2', 'engineer-helper')]),
+  node('answers', 'aside'),
+  node('intake', 'intake'),
+  node('odd', 'surveyor'),
+])
+
+describe('agentRole', () => {
+  test("is what the session's team declares for the agent", () => {
+    expect(agentRole('engineer', solo)).toEqual({
+      label: 'Engineer',
+      icon: Compass,
+      tone: 'text-route-task',
+      blurb: 'Does the work itself',
+    })
+
+    expect(agentRole('engineer-helper', solo)).toMatchObject({ label: 'Helper', icon: Hammer })
+    expect(agentRole('aside', solo)).toMatchObject({ label: 'Aside', icon: MessageCircleQuestion })
+  })
+
+  test('is drawn the way the host says, for the agents it names', () => {
+    const looks = {
+      engineer: { icon: Telescope, tone: 'text-brand' },
+      aside: { tone: 'text-brand' },
+    }
+
+    expect(agentRole('engineer', solo, looks)).toMatchObject({
+      icon: Telescope,
+      tone: 'text-brand',
+    })
+
+    // What the host leaves out stays as Shuttle draws that kind of agent.
+    expect(agentRole('aside', solo, looks)).toMatchObject({
+      icon: MessageCircleQuestion,
+      tone: 'text-brand',
+    })
+
+    expect(agentRole('engineer-helper', solo, looks)).toMatchObject({ icon: Hammer })
+  })
+
+  test("falls back to Shuttle's own table without a team, and to a plain thread for a stranger", () => {
+    expect(agentRole('conductor')).toMatchObject({ label: 'Conductor' })
+    expect(agentRole('conductor', null)).toMatchObject({ label: 'Conductor' })
+    // The session thread and intake are Shuttle's own in every team.
+    expect(agentRole('coding', solo)).toMatchObject({ label: 'Session' })
+    expect(agentRole('intake', solo)).toMatchObject({ label: 'Intake' })
+    expect(agentRole('surveyor', solo)).toMatchObject({ label: 'Thread', icon: Workflow })
+    expect(agentRole(undefined, solo)).toMatchObject({ label: 'Thread' })
+  })
+})
+
+describe('agentIdentities', () => {
+  test('names each thread as its team declares it, numbering the ones that repeat', () => {
+    expect(labels(agentIdentities(soloTree, solo))).toEqual({
+      session: 'Session',
+      lead: 'Engineer',
+      h1: 'Helper',
+      h2: 'Helper 2',
+      answers: 'Aside',
+      intake: 'Intake',
+      odd: 'surveyor',
+    })
+  })
+
+  test('shows the definition name for an agent nobody declared, as it did before teams', () => {
+    expect(labels(agentIdentities(soloTree))).toMatchObject({
+      lead: 'engineer',
+      h1: 'engineer-helper',
+      h2: 'engineer-helper 2',
+      answers: 'aside',
+    })
+  })
+
+  test("marks the team's aside as housekeeping, with intake and the reflector", () => {
+    const named = agentIdentities(soloTree, solo)
+
+    expect(named.get('answers')?.system).toBe(true)
+    expect(named.get('intake')?.system).toBe(true)
+    expect(named.get('lead')?.system).toBe(false)
+    expect(named.get('h1')?.system).toBe(false)
+  })
+})
+
+describe('isSystemAgent', () => {
+  test("is Shuttle's narrator without a team, and the team's aside with one", () => {
+    expect(isSystemAgent('narrator')).toBe(true)
+    expect(isSystemAgent('aside')).toBe(false)
+    expect(isSystemAgent('aside', solo)).toBe(true)
+    expect(isSystemAgent('engineer', solo)).toBe(false)
+    expect(isSystemAgent('reflector', solo)).toBe(true)
+    expect(isSystemAgent(undefined, solo)).toBe(false)
+  })
+})
+
+describe('withVendorAgents on a team', () => {
+  test("names the team's lead after the session's vendor agent", () => {
+    const result = withVendorAgents(
+      agentIdentities(soloTree, solo),
+      {},
+      'claude-code',
+      undefined,
+      solo,
+    )
+
+    expect(labels(result)).toMatchObject({ lead: 'Claude Code', h1: 'Helper', answers: 'Aside' })
   })
 })

@@ -53,6 +53,11 @@ export const ShuttleSessionInputSchema = z.object({
   workspaceRunId: z.string().nullable().optional(),
   /** The person who started the session. */
   ownerId: z.string().nullable().optional(),
+  /**
+   * The name of the team of agents the session runs on, one the host offers. Absent: the host's
+   * default team, or its review team for a session on a pull request.
+   */
+  team: z.string().nullable().optional(),
   sandboxName: z.string().nullable().optional(),
   repos: z.array(LaunchRepoSchema).optional(),
   /** Per repository id, the commit the session starts from. */

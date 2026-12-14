@@ -18,4 +18,9 @@ export interface ShuttleEnv extends EngineEnv {
   /** GitHub OAuth client for "Sign in with GitHub". Optional; email and password always work. */
   readonly GITHUB_CLIENT_ID?: string
   readonly GITHUB_CLIENT_SECRET?: string
+  /**
+   * The team new sessions start on: `conducted` (a conductor and workers) or `solo` (one engineer
+   * that recruits its own help). Unset: `conducted`.
+   */
+  readonly SHUTTLE_DEFAULT_TEAM?: string
 }

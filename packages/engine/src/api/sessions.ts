@@ -14,6 +14,8 @@ import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
 import { requestPullRequest, say } from '../session/signals'
 import { parseTeam, teamOffered } from '../team'
+import { SHUTTLE_TEAMS } from '../team/conducted'
+import { describeOffered } from '../team/describe'
 import { canShareSession, isPublicSession, type Actor, type SessionAccess } from '../tenancy/access'
 import { harnessOffered, vendorHarnessInfo } from '../vendor/harnesses'
 import { parseVendorModelChoice } from '../vendor/models'
@@ -368,6 +370,12 @@ export const sessionsRouter = {
     }),
   },
 
+  agents: {
+    get: sessions.agents.get.handler(({ input, context: { env } }) =>
+      loomsStub(env.LOOMS_RUN, input.id).getAgentTeam(),
+    ),
+  },
+
   team: {
     get: sessions.team.get.handler(({ input, context: { env } }) =>
       loomsStub(env.LOOMS_RUN, input.id).getTeam(),
@@ -433,6 +441,10 @@ export const sessionsRouter = {
 }
 
 const emptyPlaybook: PlaybookState = { version: 0, lessons: [], proposed: {} }
+
+export const teamsRouter = {
+  list: api.teams.list.handler(({ context }) => describeOffered(context.teams ?? SHUTTLE_TEAMS)),
+}
 
 export const playbookRouter = {
   get: api.playbook.get.handler(async ({ context: { env, actor } }) => {

@@ -1,7 +1,9 @@
 import { z } from 'zod'
 
 import type {
+  AgentTeam,
   LlmModel,
+  OfferedTeams,
   SandboxPlace,
   SessionAccess,
   SessionHarness,
@@ -25,6 +27,39 @@ const team: SessionTeam = {
     preset: 'none',
   },
 }
+
+/** A recording is of Shuttle's conducted team unless the page showing it says otherwise. */
+const agents: AgentTeam = {
+  name: 'conducted',
+  label: 'Conductor and workers',
+  router: 'intake',
+  aside: true,
+  agents: [
+    {
+      name: 'conductor',
+      label: 'Conductor',
+      description: 'Plans, delegates, verifies',
+      role: 'lead',
+      harness: 'shuttle',
+    },
+    {
+      name: 'worker',
+      label: 'Worker',
+      description: 'Implements in the sandbox',
+      role: 'member',
+      harness: 'shuttle',
+    },
+    {
+      name: 'narrator',
+      label: 'Narrator',
+      description: 'Answers questions about the session',
+      role: 'aside',
+      harness: 'shuttle',
+    },
+  ],
+}
+
+const offered: OfferedTeams = { teams: [agents], defaultTeam: agents.name }
 
 const vendorModels: z.infer<typeof SessionVendorModels> = { choices: {} }
 const llmModel: LlmModel = { model: 'anthropic/claude-sonnet-4.5', provider: null }
@@ -53,6 +88,8 @@ const answers: ReadonlyArray<readonly [RegExp, object]> = [
   [/^\/capabilities$/, capabilities],
   [/^\/sessions\/[^/]+\/harness$/, harness],
   [/^\/sessions\/[^/]+\/team$/, team],
+  [/^\/sessions\/[^/]+\/agents$/, agents],
+  [/^\/workspace\/teams$/, offered],
   [/^\/sessions\/[^/]+\/vendor-models$/, vendorModels],
   [/^\/sessions\/[^/]+\/llm-model$/, llmModel],
   [/^\/sessions\/[^/]+\/access$/, access],

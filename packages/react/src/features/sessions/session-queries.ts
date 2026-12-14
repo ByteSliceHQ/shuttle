@@ -16,6 +16,11 @@ export function sessionQueries({ api }: ShuttleHost, id: string) {
     harness: api.sessions.harness.get.queryOptions({ input }),
     /** Who Shuttle's conductor may hand work to. */
     team: api.sessions.team.get.queryOptions({ input }),
+    /**
+     * The team of agents the session runs on. It never changes once the session has started, and
+     * a backend from before teams does not serve it, so it is asked once and not again.
+     */
+    agents: api.sessions.agents.get.queryOptions({ input, staleTime: Infinity, retry: false }),
     /** The model and effort each vendor agent runs on. */
     vendorModels: api.sessions.vendorModels.get.queryOptions({ input }),
     /** The active LLM model and optional host-supplied inference provider for this session. */

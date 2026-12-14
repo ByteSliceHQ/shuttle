@@ -1,8 +1,7 @@
 import { z } from 'zod'
 
 import { AgentMode, orgOfRun } from '@shuttle/api'
-import { asAgentTool, asEffectsTool, defineAgent } from '@swirls/looms/agent'
-import { gate } from '@swirls/looms/approval'
+import { asAgentTool, defineAgent } from '@swirls/looms/agent'
 import { isJsonObject, isJsonString, type JsonValue } from '@swirls/looms/core'
 
 import { resolveTeam, workspaceRunId } from '../config'
@@ -11,10 +10,12 @@ import { loomsStub } from '../looms-stub'
 import { readAgentPolicy } from '../session/agent-policy'
 import { readSponsor } from '../session/sponsor'
 import { DEFAULT_TEAM, frameTask, presetRoles, type Team } from '../team'
+import { STANDING } from '../team/instructions'
 import { createInspectBrowserTool, INSPECT_BROWSER_INSTRUCTIONS } from '../tools/browser'
 import { createSandboxTools } from '../tools/sandbox'
 import { harnessOffered } from '../vendor/harnesses'
 import { AttachmentInputSchema } from './attachment-input'
+import { createAskUserTool } from './tools/ask'
 import { createProposePullRequestTool } from './tools/pulls'
 import { createStackLayerTool } from './tools/stack'
 import { createVendorMemberAgent } from './vendor-member'
@@ -31,30 +32,7 @@ export function createConductorAgent(
   const { shareFile, readFile, grep, gitDiff } = createSandboxTools(env, runId, storage)
   const inspectBrowser = createInspectBrowserTool()
 
-  const askUser = asEffectsTool({
-    name: 'ask_user',
-    description:
-      'Pause the entire session to ask the human user a genuinely blocking clarifying question. NEVER call this for status updates, progress notes, or routine work — only call it when you cannot proceed without a human decision.',
-    input: z.object({
-      title: z
-        .string()
-        .describe('The specific question requiring the user to decide before work can continue'),
-    }),
-    effects: (input) => {
-      const title =
-        isJsonObject(input) && isJsonString(input.title) ? input.title : 'Need your decision'
-
-      return gate({
-        title,
-        actions: [
-          { id: 'answer', label: 'Answer', outcome: 'approve' },
-          { id: 'defer', label: 'Use your judgment', outcome: 'reject' },
-        ],
-        schema: { type: 'object', properties: { answer: { type: 'string' } } },
-      })
-    },
-    waitOn: { type: 'approval.decided' },
-  })
+  const askUser = createAskUserTool()
 
   return defineAgent({
     name: 'conductor',
@@ -90,18 +68,9 @@ export function createConductorAgent(
       'Use ask_user when a decision is ambiguous. The user replies in payload.answer; if they choose "defer", proceed with your best judgment.',
       'When the session has no linked repositories, there is nothing to publish: stack_layer and propose_pull_request are unavailable, so finish by summarizing what was built and where it lives in the sandbox.',
       'When workers finish and the Changes tab shows a meaningful diff, call propose_pull_request with a clear title and a body covering summary, testing, and risks. Prefer draft PRs when targeting GitHub.',
-      'Publishing is fully handled by Shuttle: it commits the worktree changes (committed or not, tracked or untracked), pushes a change branch, and either opens a PR on GitHub or publishes the reviewable change branch directly on a hosted Git store.',
-      'Each repo can hold several independent PR stacks. Every propose_pull_request publishes the current layer of the current stack.',
-      'A session starts on stack 1 layer 1, based on the default branch. For the first PR of a session call propose_pull_request directly, with no stack_layer call before it.',
-      'stack_layer new and new_stack are only for a further PR, after the current layer has been proposed. Call them before the work for that PR is written, never after: both move the worktree to a new branch, and new_stack resets it to the default branch.',
-      'Stacked PR (depends on an earlier PR): call stack_layer with action new, edit the new layer, then propose_pull_request.',
-      'Another standalone PR (separate, independent, or "not stacked"; based on the default branch): call stack_layer with action new_stack, edit, then propose_pull_request. Its diff excludes every other stack. A session can mix stacks and standalone PRs.',
-      'If files are missing from the worktree after a stack_layer call, they were not deleted: they are committed on the layer you left. Call stack_layer status to find it and stack_layer checkout to return to it instead of rebuilding.',
-      'If the user does not say whether a new PR depends on earlier ones, pick stacked only when the new change builds on code from the current stack; otherwise use a standalone PR.',
-      'To fix an earlier PR, call stack_layer checkout with its stack and layer (stack_layer status lists them with PR numbers), edit, then propose again — Shuttle restacks the layers above it.',
-      'Never assume a second propose_pull_request alone opens a new PR; without stack_layer new or new_stack it updates the current layer.',
+      ...STANDING.stacks,
       'The sandbox has no remote push credentials by design, so never ask workers to git push, git commit for publishing, or use gh.',
-      'propose_pull_request returns once publishing finishes with a shuttle.pr.published event, a discard by the user, or an error. On GitHub repositories, published PRs appear in pulls (with number, url, and outcome opened/updated/unchanged). On store-hosted repositories (such as Swirls-hosted repos), publishing commits a reviewable change branch directly: pulls is empty by design, and each published layer appears in layers with review.kind === "branch", branch, remoteSha, and outcome (opened/updated/unchanged). Treat a layer with review.kind === "branch" and remoteSha as a successful publish — report the branch name and outcome (opened/updated/already up to date) so the user can review and merge it, and never claim it failed or blame GitHub because pulls is empty. On an actual error, fix the cause and propose again.',
+      STANDING.published,
       'People can attach images, video, audio, PDFs and other files to their messages. You are shown images and PDFs directly; every attachment is also saved in the sandbox at the path listed under the message. Workers and other agents only see what you tell them, so when a task depends on an attached file, describe what matters in it and give its sandbox path.',
       'To show people a file from the sandbox (a screenshot, chart, recording, PDF), call share_file with its path, or ask the agent that made it to share it. Shared files appear in the conversation.',
       INSPECT_BROWSER_INSTRUCTIONS,
@@ -133,7 +102,7 @@ export function createConductorAgent(
  * The session's team, limited to vendor agents that are actually connected. Without storage
  * (unit tests and definition listings) a session has only Shuttle's own workers.
  */
-async function sessionTeam(
+export async function sessionTeam(
   env: EngineEnv,
   runId: string,
   storage: DurableObjectStorage | undefined,

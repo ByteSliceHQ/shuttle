@@ -7,6 +7,51 @@
  * anywhere. See `docs/hosting.md`.
  */
 export { shuttleModules, type ShuttleModulesOptions } from './modules'
+export {
+  defineShuttleAgent,
+  type AgentHarness,
+  type AgentInstructionsSource,
+  type AgentToolsSource,
+  type DeclaredAgent,
+  type ShuttleAgent,
+  type WrappedAgent,
+} from './team/agent'
+export {
+  defineTeam,
+  type DirectRouter,
+  type IntakeRouter,
+  type SessionTeams,
+  type ShuttleTeam,
+  type TeamDeclaration,
+  type TeamRouter,
+} from './team/team'
+export { REVIEW_TEAM, teams } from './team/conducted'
+export {
+  describeOffered,
+  describeSessionTeam,
+  describeTeam,
+  startableTeams,
+  type SessionLaunch,
+} from './team/describe'
+export { asideAgent, engineerAgent, SOLO_TEAM } from './team/solo'
+export {
+  conductorAgent,
+  narratorAgent,
+  reviewerAgent,
+  vendorAgents,
+  workerAgent,
+} from './team/agents'
+export {
+  accessOf,
+  narrowToMode,
+  narrowToRecruiter,
+  type TeamTool,
+  type TeamToolEntry,
+  type ToolAccess,
+} from './team/grant'
+export { type ShuttleToolbox, type TeamRun } from './team/toolbox'
+export { shuttleInstructions, type ShuttleInstructions } from './team/instructions'
+export type { AgentTraits } from './team/traits'
 export type { EngineEnv } from './env'
 export type { LoomsRunStub } from './looms-stub'
 export type { Actor, SessionAccess } from './tenancy/access'

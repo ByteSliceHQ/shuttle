@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from 'react'
 
+import type { AgentTeam } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 
 import { FollowList } from '../../components/follow-list'
@@ -75,6 +76,7 @@ import {
   type ToolCallItem,
 } from './session-feed'
 import { answerQuestion, decideStructuredApproval, reroute } from './signals'
+import { directRecipient, routerOf } from './team-routing'
 import {
   projectTimeline,
   repeatedMessages,
@@ -130,6 +132,8 @@ interface ConversationContext {
   readonly readOnly: boolean
   readonly feed: RowFeed
   readonly identities: ReadonlyMap<string, AgentIdentity>
+  /** The team of agents the session runs on. Null for a session from before teams. */
+  readonly team: AgentTeam | null
   readonly onInspect: (threadId: string, seq?: number) => void
   readonly onOpenArtifact?: OpenArtifact
   /** Whether a preview can be opened, so a message naming a port links to it. */
@@ -253,6 +257,7 @@ export function Conversation({
   activity,
   streaming,
   identities,
+  team = null,
   onInspect,
   onOpenArtifact,
   previews = true,
@@ -266,6 +271,11 @@ export function Conversation({
   activity: SessionActivityState
   streaming: Readonly<Record<string, StreamingTurn>>
   identities: ReadonlyMap<string, AgentIdentity>
+  /**
+   * The team of agents the session runs on. It decides what a sent message shows: its kind where
+   * intake labels each one, and only who it went to where the lead takes every message.
+   */
+  team?: AgentTeam | null
   onInspect: (threadId: string, seq?: number) => void
   /** Left out, messages carry no links into the artifacts pane. */
   onOpenArtifact?: OpenArtifact
@@ -478,6 +488,7 @@ export function Conversation({
       readOnly,
       feed: rowFeed,
       identities,
+      team,
       onInspect,
       onOpenArtifact,
       previews,
@@ -493,6 +504,7 @@ export function Conversation({
       readOnly,
       rowFeed,
       identities,
+      team,
       onInspect,
       onOpenArtifact,
       previews,
@@ -809,7 +821,7 @@ function RouteWaitFallbackRow({
   const api = useApi()
   const stop = useMutation(api.sessions.stop.mutationOptions())
   const pending = stop.isPending
-  const label = identities.get(wait.threadId)?.label ?? 'worker'
+  const label = identities.get(wait.threadId)?.label ?? 'agent'
 
   return (
     <span className="text-muted-foreground inline-flex max-w-full flex-wrap items-center justify-end gap-2 pr-1 text-[11px]">
@@ -863,6 +875,7 @@ function PendingRouteChip({
   const { activity, feed } = useLiveState()
   const waitFallback = deriveRouteWaitFallback({ messageTs, hasRoute: false, now, activity, feed })
 
+  // Only intake gives a message a kind, so only then is one guessed while intake reads it.
   const provisionalKind = forcedKind ?? classifyHeuristic(text)
   const style = routeStyles[provisionalKind]
   const Icon = style.icon
@@ -894,6 +907,91 @@ function PendingRouteChip({
           onInspect={onInspect}
         />
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A sent message on a team whose lead takes every message: who it went to, and nothing about
+ * what kind of message it was, which nobody decided.
+ */
+function DirectRouteChip({
+  messageId,
+  route,
+  deliveries,
+  forcedKind,
+  context,
+  onInspect,
+}: {
+  messageId: string
+  route: RouteInfo | undefined
+  deliveries: readonly RouteDelivery[]
+  forcedKind?: InterjectionKind
+  context: ConversationContext
+  onInspect: (threadId: string, seq?: number) => void
+}) {
+  const targets = [...new Map(deliveries.map((entry) => [entry.threadId, entry])).values()]
+  const recipient = directRecipient(context.team, forcedKind ?? route?.kind)
+  const asked = recipient?.role === 'aside'
+
+  if (targets.length === 0) {
+    return (
+      <span
+        className={cn(
+          'inline-flex h-6 max-w-[85%] items-center gap-1 rounded-full border px-2 text-[11px]',
+          asked ? 'text-route-question' : 'text-muted-foreground',
+        )}
+        title={
+          asked
+            ? 'Answered beside the work, which goes on'
+            : route === undefined
+              ? undefined
+              : humanize(route.summary, context.identities)
+        }
+      >
+        {route === undefined ? (
+          <LoaderCircle className="size-3 animate-spin" />
+        ) : (
+          <ArrowRight className="size-3" />
+        )}
+        {recipient?.label ?? 'agent'}
+        {asked ? <span className="opacity-70">· not interrupting</span> : null}
+      </span>
+    )
+  }
+
+  return (
+    <div className="flex max-w-[85%] flex-wrap items-center justify-end gap-1.5 text-[11px]">
+      {targets.map((delivery) => {
+        const label =
+          context.identities.get(delivery.threadId)?.label ?? recipient?.label ?? 'agent'
+
+        const waiting = context.feed.queued[messageId] === delivery.threadId
+
+        return (
+          <button
+            key={delivery.threadId}
+            type="button"
+            onClick={() => onInspect(delivery.threadId)}
+            className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center gap-1 rounded-full border px-2 transition-colors duration-100"
+            title={
+              delivery.interrupt
+                ? 'Interrupted the current turn'
+                : waiting
+                  ? `${label} reads this when it finishes its current turn`
+                  : `${label} reads this before its next step`
+            }
+          >
+            <ArrowRight className="size-3" />
+            {label}
+            {delivery.interrupt ? (
+              <span className="text-route-correction font-medium">interrupt</span>
+            ) : waiting ? (
+              <span className="opacity-70">· after this turn</span>
+            ) : null}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -939,6 +1037,20 @@ function RouteChip({
   const sendReroute = useMutation({
     mutationFn: (kind: InterjectionKind) => reroute(host, runId, messageId, kind),
   })
+
+  // Where the lead takes every message itself, a message has no kind: it shows who it went to.
+  if (routerOf(context.team) === 'direct') {
+    return (
+      <DirectRouteChip
+        messageId={messageId}
+        route={route}
+        deliveries={deliveries}
+        forcedKind={forcedKind}
+        context={context}
+        onInspect={onInspect}
+      />
+    )
+  }
 
   if (!route) {
     return (
@@ -1426,6 +1538,8 @@ function ToolStatusIcon({ status }: { status: ToolCallItem['status'] }) {
       return <Check className="text-status-completed size-3 shrink-0" />
     case 'error':
       return <X className="text-status-failed size-3 shrink-0" />
+    case 'stopped':
+      return <CircleStop className="text-muted-foreground size-3 shrink-0" />
 
     default: {
       const exhaustive: never = status

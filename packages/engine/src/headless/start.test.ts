@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { z } from 'zod'
+
 import type { AgentPolicy } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput } from '@swirls/looms/core'
@@ -8,10 +10,13 @@ import type { EngineEnv } from '../env'
 import type { ShuttleHost } from '../ports/host'
 import type { ActingFor } from '../ports/identity'
 import type { SessionStartRequest } from '../ports/session-start'
+import { teams } from '../team/conducted'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { NO_FOLDER } from '../workspace/scope'
 import { HeadlessRequestError, startHeadlessSession, type HeadlessSessionRequest } from './start'
+
+const RequestedTeam = z.object({ team: z.string().optional() })
 
 /** What a call rejects with; fails the test when the call succeeds. */
 async function rejection(call: Promise<unknown>): Promise<Error> {
@@ -472,5 +477,35 @@ describe('startHeadlessSession', () => {
       environment,
       changeBranches: { prefix: 'changes/t1-s1' },
     })
+  })
+})
+
+describe('a start that names a team', () => {
+  test('is refused a team the host does not offer, and starts nothing', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+
+    // A host that declares no teams offers the conducted team, and not the solo one.
+    const refused = await rejection(startHeadlessSession({ env }, request({ team: 'solo' })))
+
+    expect(refused).toBeInstanceOf(HeadlessRequestError)
+    expect(refused.message).toBe('"solo" is not a team this host offers')
+    expect([...runs.values()].flatMap((run) => run.signals)).toEqual([])
+  })
+
+  test('carries a team the host offers to the session it requests', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const host = { env, teams: [teams.conducted(), teams.solo()] }
+
+    await startHeadlessSession(host, request({ team: 'solo' }))
+    await startHeadlessSession(host, request())
+
+    const asked = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .filter((event) => event.type === 'workspace.session.requested')
+      .map((event) => RequestedTeam.parse(event.payload).team)
+
+    expect(asked).toEqual(['solo', undefined])
   })
 })

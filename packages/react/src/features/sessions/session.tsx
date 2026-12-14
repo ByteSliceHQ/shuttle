@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react'
 
+import type { AgentTeam } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 import {
   useEventCounts,
@@ -90,6 +91,11 @@ export interface SessionValue {
   /** The session's agents, as a tree of threads. */
   readonly root: ThreadNode | null
   readonly identities: ReadonlyMap<string, AgentIdentity>
+  /**
+   * The team of agents the session runs on, as the backend declares it. Null until it is read,
+   * and for a backend from before teams, where the parts go by Shuttle's own agent names.
+   */
+  readonly team: AgentTeam | null
   readonly labelFor: (threadId: string | null) => string | undefined
 
   /** The agent whose own timeline is open. Undefined at the session's top level. */
@@ -415,12 +421,22 @@ function SessionRoot({
   const me = useTenant().user.id
   const people = useOrgPeople()
 
+  // A session's team is settled when it starts, so it is read once its first thread has.
+  const { data: team = null } = useQuery({
+    ...sessionQueries(host, runId).agents,
+    enabled: tree.root !== null,
+  })
+
   const identities = useMemo(
     () =>
-      withVendorAgents(agentIdentities(tree.root), feed.vendorAgents, harness, (userId) =>
-        possessive(userId, me, people),
+      withVendorAgents(
+        agentIdentities(tree.root, team, host.agents),
+        feed.vendorAgents,
+        harness,
+        (userId) => possessive(userId, me, people),
+        team,
       ),
-    [tree.root, feed.vendorAgents, harness, me, people],
+    [tree.root, team, host.agents, feed.vendorAgents, harness, me, people],
   )
 
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
@@ -507,6 +523,7 @@ function SessionRoot({
     activity,
     root: tree.root,
     identities,
+    team,
     labelFor,
     openThreadId,
     threadPath: path,

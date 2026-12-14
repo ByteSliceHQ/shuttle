@@ -51,14 +51,19 @@ export function shouldSpawnConductor(conductor: ConductorState): boolean {
   }
 }
 
+/**
+ * The thread of a session's lead: `lead` is the name of the agent that leads the session's team,
+ * so a session on Shuttle's conducted team keeps the ids it always had.
+ */
 export function conductorChildThreadId(
   ids: LoomsIds,
   sessionThreadId: string,
   generation: number,
+  lead = 'conductor',
 ): string {
   return generation === 0
-    ? ids.derive('thread', [sessionThreadId, 'conductor'])
-    : ids.derive('thread', [sessionThreadId, 'conductor', String(generation)])
+    ? ids.derive('thread', [sessionThreadId, lead])
+    : ids.derive('thread', [sessionThreadId, lead, String(generation)])
 }
 
 export function markConductorLive(conductor: ConductorState, threadId: string): ConductorState {
@@ -135,10 +140,13 @@ export interface ConductorPromptInput {
   readonly conductor: ConductorState
   /** Everyone who has spoken in the session; see `SessionState.speakerIds`. */
   readonly speakerIds?: readonly string[]
+  /** The name of the agent that leads the session's team. Left out: `conductor`. */
+  readonly lead?: string
 }
 
 export function buildConductorInput(input: ConductorPromptInput): string {
   const { conductor } = input
+  const lead = input.lead ?? 'conductor'
   const queued = conductor.status === 'live' ? [] : conductor.queued
 
   const lessonBlock =
@@ -155,9 +163,9 @@ export function buildConductorInput(input: ConductorPromptInput): string {
 
   const restartBlock =
     conductor.status === 'down'
-      ? `\n\nPrevious conductor ended (${conductor.reason}). Continue from the current brief.`
+      ? `\n\nPrevious ${lead} ended (${conductor.reason}). Continue from the current brief.`
       : conductor.generation > 0
-        ? `\n\nPrevious conductor ended. Continue from the current brief.`
+        ? `\n\nPrevious ${lead} ended. Continue from the current brief.`
         : ''
 
   const briefBlock =

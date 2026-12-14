@@ -52,9 +52,13 @@ export interface ToolCallItem {
   readonly name: string
   readonly args: JsonValue
   readonly seq: number
-  readonly status: 'running' | 'ok' | 'error'
+  /**
+   * `stopped` is a call whose result never came because its turn was stopped or its thread
+   * ended first.
+   */
+  readonly status: 'running' | 'ok' | 'error' | 'stopped'
   readonly startedAt?: number
-  /** When its result came back. */
+  /** When its result came back, or when it was stopped. */
   readonly finishedAt?: number
   readonly result?: JsonValue
   readonly error?: string
@@ -573,6 +577,50 @@ function endTurn(feed: SessionFeed, threadId: string | null | undefined): Sessio
     toolIndex: mapValues(feed.toolIndex, moved),
     questionIndex: mapValues(feed.questionIndex, moved),
   }
+}
+
+/**
+ * Closes the calls a thread still has out when its turn is stopped or the thread ends: no result
+ * is coming for them, so they are not left looking as if they ran on. A result that does arrive
+ * afterwards still replaces what is written here.
+ */
+function stopOpenCalls(
+  feed: SessionFeed,
+  threadId: string | null | undefined,
+  ts: number,
+): SessionFeed {
+  if (!hasText(threadId)) {
+    return feed
+  }
+
+  const hasOpenCall = (item: FeedItem) =>
+    item.kind === 'tools' &&
+    item.threadId === threadId &&
+    item.calls.some((call) => call.status === 'running')
+
+  // Most turns end with every call answered, and the feed is then left as it is.
+  if (!feed.items.some(hasOpenCall)) {
+    return feed
+  }
+
+  const stopCall = (call: ToolCallItem): ToolCallItem =>
+    call.status === 'running' ? { ...call, status: 'stopped', finishedAt: ts } : call
+
+  const items = feed.items.map((item): FeedItem => {
+    if (item.kind !== 'tools' || !hasOpenCall(item)) {
+      return item
+    }
+
+    return {
+      ...item,
+      calls: item.calls.map(stopCall),
+      steps: item.steps.map((step) =>
+        step.kind === 'call' ? { kind: 'call', call: stopCall(step.call) } : step,
+      ),
+    }
+  })
+
+  return { ...feed, items }
 }
 
 function onToolCall(feed: SessionFeed, event: SessionEvent): SessionFeed {
@@ -1356,21 +1404,29 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
       return onToolResult(feed, event)
 
     case 'agent.turn.settled':
+      return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
+
     case 'runtime.thread.completed':
     case 'runtime.thread.cancelled':
-      return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
+      return endTurn(
+        stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts),
+        event.threadId,
+      )
 
     case 'runtime.thread.failed':
       return endTurn(
-        appendItem(flushPendingThought(feed, event.threadId), {
-          kind: 'notice',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          tone: 'error',
-          text: jsonText(payload.error) ?? 'Thread failed',
-          threadId: event.threadId ?? undefined,
-        }),
+        appendItem(
+          stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts),
+          {
+            kind: 'notice',
+            id: event.id,
+            seq: event.seq,
+            ts: event.ts,
+            tone: 'error',
+            text: jsonText(payload.error) ?? 'Thread failed',
+            threadId: event.threadId ?? undefined,
+          },
+        ),
         event.threadId,
       )
 
@@ -1379,15 +1435,18 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'agent.turn.stopped':
       return endTurn(
-        appendItem(flushPendingThought(feed, event.threadId), {
-          kind: 'notice',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          tone: 'info',
-          text: STOPPED,
-          threadId: event.threadId ?? undefined,
-        }),
+        appendItem(
+          stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts),
+          {
+            kind: 'notice',
+            id: event.id,
+            seq: event.seq,
+            ts: event.ts,
+            tone: 'info',
+            text: STOPPED,
+            threadId: event.threadId ?? undefined,
+          },
+        ),
         event.threadId,
       )
 

@@ -1121,6 +1121,27 @@ describe('pull requests from a vendor agent', () => {
     expect(request?.instructions).not.toContain('propose_pull_request')
   })
 
+  test('an agent a team declared by its instructions is given them, ahead of the standing ones', async () => {
+    const declared = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const wrapped = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const own = 'You are the engineer of this session.'
+
+    await runVendorTurn(
+      { ...deps(declared.sandbox), agentInstructions: own },
+      args({ instructions: own }),
+    )
+
+    await runVendorTurn(deps(wrapped.sandbox), args({ instructions: own }))
+
+    const told = declared.started[0]?.mode === 'turn' ? declared.started[0].request : undefined
+    const untold = wrapped.started[0]?.mode === 'turn' ? wrapped.started[0].request : undefined
+
+    expect(told?.instructions).toStartWith(`${own}\n${SANDBOX_INSTRUCTIONS}`)
+    // An agent built from a ready definition is sent what it always was.
+    expect(untold?.instructions).toStartWith(SANDBOX_INSTRUCTIONS)
+    expect(untold?.instructions).not.toContain(own)
+  })
+
   test('a host without a Browser tab gives the agent no browser tool to call', async () => {
     const { sandbox, started } = fakeSandbox([
       [{ type: 'turn_done', status: 'completed', text: 'ok' }],

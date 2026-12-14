@@ -1,5 +1,7 @@
 import { cancel, emit, spawn, type LoomsIds, type RuntimeEffect } from '@swirls/looms/core'
 
+import { SHUTTLE_TEAMS } from '../team/conducted'
+import { answersOf, teamNamed, type ShuttleTeam } from '../team/team'
 import { attributedWithFiles } from './attribution'
 import { liveConductorThreadId } from './conductor'
 import type { JsonObjectBuilder } from './json-object'
@@ -70,6 +72,7 @@ export function routeForEffects(
   ids: LoomsIds,
   sessionThreadId: string,
   runId: string,
+  team: ShuttleTeam = teamNamed(SHUTTLE_TEAMS, null),
 ): RouteResult {
   const conductorThreadId = liveConductorThreadId(state.conductor)
   const text = attributedWithFiles(route, state.speakerIds, runId)
@@ -81,9 +84,39 @@ export function routeForEffects(
       ? (state.workerThreadIds[0] ?? conductorThreadId)
       : conductorThreadId)
 
+  // A team whose lead takes every message itself: nothing labels one, and the brief is the
+  // lead's to keep, so a message is passed on in the person's words.
+  const direct = team.router.kind === 'direct'
+  const answers = answersOf(team)
+
+  /** Passes the message to an agent for its next turn, or keeps it for a lead that is down. */
+  const steer = (threadId: string | null): RouteResult => {
+    if (!isPresent(threadId)) {
+      return { summary: `queued for ${team.lead.name}`, queued: true }
+    }
+
+    effects.push(
+      emit(
+        steerEvent(threadId, text, false, route.messageId, route.author?.id, attachments),
+        `steer_task_${route.messageId}`,
+      ),
+    )
+
+    return {
+      summary: threadId === conductorThreadId ? `steered ${team.lead.name}` : `steered ${threadId}`,
+      queued: false,
+    }
+  }
+
   switch (route.kind) {
     case 'question': {
-      const childThreadId = ids.derive('thread', [sessionThreadId, 'narrator', route.messageId])
+      // A team with nobody to answer beside the work has its lead answer.
+      if (answers === null) {
+        return steer(conductorThreadId)
+      }
+
+      // Whoever the team has answer questions: it replies beside the work.
+      const childThreadId = ids.derive('thread', [sessionThreadId, answers.name, route.messageId])
 
       const narratorInput: JsonObjectBuilder = {
         text,
@@ -108,17 +141,39 @@ export function routeForEffects(
         spawn({
           childThreadId,
           kind: 'agent',
-          definitionName: 'narrator',
+          definitionName: answers.name,
           input: narratorInput,
         }),
       )
 
-      return { summary: 'answered by narrator', queued: false }
+      return { summary: `answered by ${answers.name}`, queued: false }
     }
 
     case 'idea':
 
     case 'constraint': {
+      const recipients = [
+        ...(isPresent(conductorThreadId) ? [conductorThreadId] : []),
+        ...state.workerThreadIds,
+      ]
+
+      if (direct) {
+        if (recipients.length === 0) {
+          return { summary: `queued for ${team.lead.name}`, queued: true }
+        }
+
+        for (const threadId of recipients) {
+          effects.push(
+            emit(
+              steerEvent(threadId, text, false, route.messageId, undefined, attachments),
+              `steer_${route.kind}_${route.messageId}_${threadId}`,
+            ),
+          )
+        }
+
+        return { summary: `${route.kind} to ${recipients.length} agents`, queued: false }
+      }
+
       const nextVersion = state.briefVersion + 1
       const nextBrief = `${state.briefText}\n\n[${route.kind} v${nextVersion}] ${text}`
 
@@ -133,13 +188,8 @@ export function routeForEffects(
         ),
       )
 
-      const recipients = [
-        ...(isPresent(conductorThreadId) ? [conductorThreadId] : []),
-        ...state.workerThreadIds,
-      ]
-
       if (recipients.length === 0) {
-        return { summary: `brief v${nextVersion}; queued for conductor`, queued: true }
+        return { summary: `brief v${nextVersion}; queued for ${team.lead.name}`, queued: true }
       }
 
       for (const threadId of recipients) {
@@ -177,28 +227,33 @@ export function routeForEffects(
     }
 
     case 'task': {
-      if (!isPresent(conductorThreadId)) {
-        return { summary: 'queued for conductor', queued: true }
-      }
-
-      effects.push(
-        emit(
-          steerEvent(
-            conductorThreadId,
-            text,
-            false,
-            route.messageId,
-            route.author?.id,
-            attachments,
-          ),
-          `steer_task_${route.messageId}`,
-        ),
-      )
-
-      return { summary: 'steered conductor', queued: false }
+      // Only a team with no intake has a message go to the agent it was addressed to as it is.
+      return steer(direct ? (route.targetThreadId ?? conductorThreadId) : conductorThreadId)
     }
 
     case 'stop': {
+      // A stop that names nobody, on a team whose lead takes every message: the person means the
+      // session. The lead's turn is abandoned and every helper it started is cancelled, so the
+      // lead is not left to carry on with whatever a cancelled helper reported.
+      if (direct && !isPresent(route.targetThreadId)) {
+        if (isPresent(conductorThreadId)) {
+          effects.push(
+            emit(
+              { type: 'agent.turn.stopped', payload: {}, threadId: conductorThreadId },
+              `stop_${route.messageId}`,
+            ),
+          )
+        }
+
+        for (const threadId of state.workerThreadIds) {
+          effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
+        }
+
+        return isPresent(conductorThreadId) || state.workerThreadIds.length > 0
+          ? { summary: `stopped ${team.lead.name} and its helpers`, queued: false }
+          : { summary: 'stop ignored (no target)', queued: false }
+      }
+
       if (!isPresent(target)) {
         return { summary: 'stop ignored (no target)', queued: false }
       }

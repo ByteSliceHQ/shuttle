@@ -81,6 +81,12 @@ export interface VendorTurnDeps {
   readonly signInPresent?: () => Promise<boolean>
   /** Whether the sandbox is on the person's own machine, for saying where to sign in. */
   readonly onMachine?: boolean
+  /**
+   * The instructions of the agent whose turn this is, when it was declared by them: they go to
+   * the vendor agent ahead of Shuttle's standing instructions. Absent for an agent built from a
+   * ready definition, which is given only the standing ones.
+   */
+  readonly agentInstructions?: string
   /** Added to the agent's standing instructions: how to show a file to the people in the session. */
   readonly shareInstructions?: string
   /**
@@ -341,6 +347,7 @@ export async function runVendorTurn(
       // Shuttle's notes go out with this prompt, once.
       const prompt = withNotes(conversation.notes, unreadUserText(args))
       const shared = present(deps.shareInstructions)
+      const declared = present(deps.agentInstructions)
       const placed = deps.skills ?? []
       const loadsPlugins = harness === 'claude-code'
       const skills = present(skillsInstructions(placed, { loaded: loadsPlugins }))
@@ -351,6 +358,7 @@ export async function runVendorTurn(
         prompt,
         cwd: deps.cwd,
         instructions: [
+          ...(declared === undefined ? [] : [declared]),
           SANDBOX_INSTRUCTIONS,
           ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
           ...(inspects ? [BROWSER_INSTRUCTIONS] : []),

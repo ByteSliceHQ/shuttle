@@ -33,6 +33,8 @@ import {
   upsertComment,
 } from '@shuttle/engine/pulls/signals'
 import { syncPullThreads } from '@shuttle/engine/pulls/thread-sync'
+import { SHUTTLE_TEAMS } from '@shuttle/engine/team/conducted'
+import { startableTeams } from '@shuttle/engine/team/describe'
 import { isOrgAdmin, type Actor, type SessionAccess } from '@shuttle/engine/tenancy/access'
 import {
   linkRepo,
@@ -517,9 +519,18 @@ export const workspaceRouter = {
     return { ...shared, personal }
   }),
 
-  createSession: workspace.createSession.handler(async ({ input, context: { env, actor } }) => {
+  createSession: workspace.createSession.handler(async ({ input, context }) => {
+    const { env, actor } = context
     const { orgId } = actor
-    const { folderId, goal } = input
+    const { folderId, goal, team } = input
+
+    // A session keeps the team it starts on, so one the host does not offer is refused here.
+    if (
+      team !== undefined &&
+      !startableTeams(context.teams ?? SHUTTLE_TEAMS).some((offered) => offered.name === team)
+    ) {
+      throw badRequest(`"${team}" is not a team offered here`)
+    }
 
     // One of the caller's own machines to start on, as the desktop app asks for.
     const deviceId = input.deviceId ?? null
@@ -608,6 +619,7 @@ export const workspaceRouter = {
           ownerId: actor.userId,
           // The folder lives in the organization's workspace, which this one cannot read.
           repos,
+          team,
         }),
       ])
     } catch (cause) {

@@ -49,6 +49,7 @@ import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { askerOfTurn, rememberAsker } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
+import { shuttleTraits, type AgentTraitsOf } from './team/traits'
 import { runNames } from './tenancy/run-names'
 import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
 import { readVendorModelChoice } from './vendor/models'
@@ -169,6 +170,7 @@ export function resolveLlm(
   storage?: DurableObjectStorage,
   runId?: string,
   hostLlm?: HostLlmPort | null,
+  traitsOf: AgentTraitsOf = shuttleTraits,
 ): LlmAdapter {
   const openRouter = resolveOpenRouterLlm(env, credentialPort, storage, runId, hostLlm)
 
@@ -283,6 +285,7 @@ export function resolveLlm(
         args.input,
         args.turn,
         isVendorHarness(harness),
+        traitsOf,
       )
 
       if (restricted !== null) {
@@ -298,7 +301,9 @@ export function resolveLlm(
         if (
           mode !== 'build' &&
           (args.toolSpecs?.length ?? args.tools.length) > 0 &&
-          (args.agent.name === 'conductor' || args.agent.name === 'worker')
+          // An agent declared to build is told to build: outside a build it gets a brief that
+          // matches the tools it has left. One that only ever reads keeps its own.
+          traitsOf(args.agent.name)?.readOnly === false
         ) {
           const task =
             mode === 'plan'
@@ -400,6 +405,9 @@ export function resolveLlm(
             (await sandbox.exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles)))
               .exitCode === 0,
           onMachine: isLocalSandbox(sandboxName),
+          // An agent a team declared by its instructions is that on a vendor agent too.
+          agentInstructions:
+            traitsOf(args.agent.name)?.instructsVendor === true ? args.instructions : undefined,
           shareInstructions: shareInstructions(runId),
           skills: await sessionSkills(storage, runId, sandboxName),
           collectShared: () =>

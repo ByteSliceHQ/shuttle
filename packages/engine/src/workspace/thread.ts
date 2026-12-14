@@ -65,6 +65,8 @@ export interface WorkspaceSession {
   readonly pull: SessionPullRef | null
   /** What the host that started the session attached to it. Absent for a session Shuttle started. */
   readonly hostMetadata?: Readonly<Record<string, string>>
+  /** The team the request asked for. Absent: the host's default team when it is launched. */
+  readonly team?: string
   /** The person who started the session. Null when Shuttle started it. */
   readonly ownerId: string | null
   /** People the owner shared the session with. */
@@ -195,7 +197,17 @@ const STEPPED_EVENTS = [
   'runtime.wait.satisfied',
 ] as const
 
-export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
+export interface WorkspaceThreadOptions {
+  /**
+   * The team a session is started on: the host's default when it starts. Written into the
+   * session's input, so a session keeps its team when the host's default later changes.
+   */
+  readonly defaultTeam?: string
+}
+
+export function createWorkspaceThread(
+  options: WorkspaceThreadOptions = {},
+): ThreadDefinition<WorkspaceState> {
   return workspaceModule.thread<WorkspaceState>({
     kind: 'shuttle-workspace',
     initialState: (ctx) => {
@@ -396,6 +408,7 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
                 definitionName: event.payload.definitionName ?? 'coding',
                 pull: event.payload.pull ?? null,
                 hostMetadata: event.payload.hostMetadata,
+                team: event.payload.team,
                 ownerId: event.payload.ownerId ?? null,
                 memberIds: [],
                 repos:
@@ -655,6 +668,7 @@ export function createWorkspaceThread(): ThreadDefinition<WorkspaceState> {
                   : undefined,
               folderId: session.folderId === NO_FOLDER ? undefined : session.folderId,
               workspaceRunId: ctx.runId,
+              team: session.team ?? options.defaultTeam,
               hostMetadata: session.hostMetadata,
               ownerId:
                 session.ownerId === null || session.ownerId === '' ? undefined : session.ownerId,

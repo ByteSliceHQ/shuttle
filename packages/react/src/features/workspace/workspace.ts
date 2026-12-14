@@ -546,7 +546,14 @@ async function startsOnThisMachine(host: ShuttleHost): Promise<{ deviceId?: stri
  */
 export async function startWorkspaceSession(
   host: ShuttleHost,
-  input: { folderId: string; goal: string; files?: readonly File[]; initialPolicy?: AgentPolicy },
+  input: {
+    folderId: string
+    goal: string
+    files?: readonly File[]
+    initialPolicy?: AgentPolicy
+    /** One of the teams the host offers. Left out, the session starts on the host's default. */
+    team?: string
+  },
 ): Promise<{ runId: string }> {
   if (input.initialPolicy !== undefined && (await host.capabilities())?.workbench !== true) {
     throw new Error(

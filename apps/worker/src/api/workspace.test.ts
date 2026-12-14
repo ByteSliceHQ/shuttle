@@ -10,6 +10,7 @@ import {
   type SessionTabsState,
 } from '@shuttle/api'
 import type { FolderSyncReport as SyncReport } from '@shuttle/engine/pulls/folder-sync'
+import { offeredTeams, teams } from '@shuttle/engine/team/conducted'
 import type { Actor, SessionAccess } from '@shuttle/engine/tenancy/access'
 import { sessionTabs, workspaceTree } from '@shuttle/engine/workspace/module'
 import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
@@ -497,5 +498,85 @@ describe('workspace routes', () => {
     expect(signals[1]?.events[0]).toMatchObject({
       payload: { fullName: 'acme/glue', number: 8, runId },
     })
+  })
+})
+
+describe('the team a session starts on', () => {
+  const offered = offeredTeams([teams.solo(), teams.conducted()], 'solo')
+
+  /** Starts a session on a host that offers the solo and the conducted team. */
+  function start(env: ShuttleEnv, body: JsonValue) {
+    return handleApi({
+      env,
+      actor,
+      teams: offered,
+      request: new Request('https://worker.example.com/workspace/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    })
+  }
+
+  test('POST /workspace/sessions carries a team the host offers to the session', async () => {
+    const { env, signals } = fakeRuns({ workspaceTree: tree })
+    const response = await start(env, { folderId: 'f1', goal: 'Fix the build', team: 'conducted' })
+
+    expect(response?.status).toBe(200)
+
+    const { runId } = await started(response)
+
+    expect(signals).toHaveLength(1)
+    expect(signals[0]?.events[0]).toMatchObject({ payload: { runId, team: 'conducted' } })
+  })
+
+  test('POST /workspace/sessions names no team when none is asked for, so the default stands', async () => {
+    const { env, signals } = fakeRuns({ workspaceTree: tree })
+    const response = await start(env, { folderId: 'f1', goal: 'Fix the build' })
+
+    expect(response?.status).toBe(200)
+    expect(signals).toHaveLength(1)
+
+    const requested = z
+      .object({ payload: z.object({ team: z.string().optional() }) })
+      .parse(signals[0]?.events[0])
+
+    expect(requested.payload.team).toBeUndefined()
+  })
+
+  test('POST /workspace/sessions refuses a team the host does not offer, and starts nothing', async () => {
+    const { env, signals, access } = fakeRuns({ workspaceTree: tree })
+    const response = await start(env, { folderId: 'f1', goal: 'Fix the build', team: 'orchestra' })
+
+    expect(response?.status).toBe(400)
+
+    expect(await response?.json()).toMatchObject({
+      error: '"orchestra" is not a team offered here',
+    })
+
+    expect(signals).toHaveLength(0)
+    expect(access).toEqual({})
+  })
+
+  test('POST /workspace/sessions refuses the team that reviews, which only a pull request starts', async () => {
+    const { env, signals } = fakeRuns({ workspaceTree: tree })
+    const response = await start(env, { folderId: 'f1', goal: 'Fix the build', team: 'review' })
+
+    expect(response?.status).toBe(400)
+    expect(signals).toHaveLength(0)
+  })
+
+  test('a host that declares no team offers the conducted one, and refuses solo', async () => {
+    const { env, signals } = fakeRuns({ workspaceTree: tree })
+    const ask = { folderId: 'f1', goal: 'Fix the build' }
+    const solo = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'solo' })
+
+    expect(solo?.status).toBe(400)
+    expect(signals).toHaveLength(0)
+
+    const conducted = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'conducted' })
+
+    expect(conducted?.status).toBe(200)
+    expect(signals).toHaveLength(1)
   })
 })

@@ -24,8 +24,11 @@ import {
 } from '@swirls/looms/core'
 
 import { AttachmentInputSchema } from '../agents/attachment-input'
-import { isHardStop } from '../agents/intake'
+import { intake, isHardStop } from '../agents/intake'
 import { withAttachmentManifest } from '../assets/sandbox'
+import { SHUTTLE_TEAMS } from '../team/conducted'
+import { teamOfLaunch } from '../team/describe'
+import { workingMembers, type SessionTeams, type ShuttleTeam } from '../team/team'
 import {
   buildConductorInput,
   conductorChildThreadId,
@@ -107,6 +110,9 @@ export interface SessionPullRef {
   readonly baseSha: string
 }
 
+/** The evaluator an intake router labels each message with. */
+const INTAKE = intake.name
+
 export interface SessionState {
   /**
    * Everyone who has spoken in the session, starting with the person who began it. Once there
@@ -133,6 +139,12 @@ export interface SessionState {
   readonly lessons: readonly { id: string; text: string; scope?: string }[]
   readonly playbookVersion: number
   readonly playbookRunId: string | null
+  /**
+   * The name of the team of agents the session was started on. Absent or null: the host's
+   * default team. A session on a pull request is on the review team whatever this says.
+   */
+  readonly team?: string | null
+  /** The team's lead: its thread, and what it starts with when it is started again. */
   readonly conductor: ConductorState
   readonly briefVersion: number
   readonly briefText: string
@@ -140,6 +152,7 @@ export interface SessionState {
   readonly activeIntake: ActiveIntake | null
   readonly pendingRoute: PendingRoute | null
   readonly activeNarrators: readonly string[]
+  /** The threads of the team's working members: every agent the lead handed work to. */
   readonly workerThreadIds: readonly string[]
   readonly processedMessageIds: readonly string[]
   readonly reflectionLaunched: boolean
@@ -302,12 +315,21 @@ function kindFromEvaluator(event: EventEnvelope, fallback?: InterjectionKind): I
   return fallback ?? 'task'
 }
 
-function bypassIntakeKind(message: PendingMessage): InterjectionKind | null {
+/**
+ * What a message is without asking intake: the kind the person gave it, or a stop. Where the
+ * team's lead takes every message itself (`direct`), any other is passed on as it is, for the
+ * lead to decide what it is.
+ */
+function bypassIntakeKind(message: PendingMessage, team: ShuttleTeam): InterjectionKind | null {
   if (message.forceKind !== undefined) {
     return message.forceKind
   }
 
-  return isHardStop(message.text) ? 'stop' : null
+  if (isHardStop(message.text)) {
+    return 'stop'
+  }
+
+  return team.router.kind === 'direct' ? 'task' : null
 }
 
 /** Drop a finished child from workers/narrators, and demote the conductor if it matches. */
@@ -384,7 +406,26 @@ export function readLaunchRepos(value: JsonValue | undefined): readonly RepoRef[
   )
 }
 
-export function createSessionThread(): ThreadDefinition<SessionState> {
+/**
+ * The team a session runs on, from its own state: see `teamOfLaunch`.
+ */
+export function teamOfSession(
+  teams: SessionTeams,
+  state: Pick<SessionState, 'pull' | 'team'>,
+): ShuttleTeam {
+  return teamOfLaunch(teams, { team: state.team ?? null, review: state.pull !== null })
+}
+
+export function createSessionThread(
+  teams: SessionTeams = SHUTTLE_TEAMS,
+): ThreadDefinition<SessionState> {
+  // Working members by team: the agents whose threads a session follows beside its lead's.
+  const working = new Map(teams.offered.map((team) => [team.name, new Set(workingMembers(team))]))
+
+  const isWorkingMember = (state: SessionState, definitionName: string | null): boolean =>
+    definitionName !== null &&
+    working.get(teamOfSession(teams, state).name)?.has(definitionName) === true
+
   return shuttleModule.thread<SessionState>({
     kind: 'shuttle-session',
     initialState: (ctx) => {
@@ -448,6 +489,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
         lessons,
         playbookVersion: Predicate.isNumber(input.playbookVersion) ? input.playbookVersion : 0,
         playbookRunId: asString(input.playbookRunId),
+        team: asString(input.team),
         conductor: initialConductor(),
         briefVersion: 1,
         briefText: asString(input.goal) ?? 'Improve the repository',
@@ -786,7 +828,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
             const childThreadId = asString(embeddedPayload.childThreadId)
 
             if (
-              definitionName === 'worker' &&
+              isWorkingMember(base, definitionName) &&
               isPresent(childThreadId) &&
               !base.workerThreadIds.includes(childThreadId)
             ) {
@@ -925,6 +967,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
     },
     effects(state, ctx) {
       const effects: RuntimeEffect[] = []
+      const team = teamOfSession(teams, state)
       const conductorThreadId = liveConductorThreadId(state.conductor)
 
       if (!state.sandboxBound && isPresent(state.sandboxName)) {
@@ -1023,7 +1066,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
             'shuttle.submitReview',
             {
               approvalId: pending.approvalId,
-              threadId: ctx.ids.derive('thread', [ctx.threadId, 'reviewer', 'main']),
+              threadId: ctx.ids.derive('thread', [ctx.threadId, team.lead.name, 'main']),
               fullName: pending.fullName,
               number: pending.number,
               commitId: pending.commitId,
@@ -1037,13 +1080,14 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
       }
 
       if (state.pull !== null && state.sandboxBound && !state.reviewerSpawned) {
-        const childThreadId = ctx.ids.derive('thread', [ctx.threadId, 'reviewer', 'main'])
+        // A session on a pull request is led by its review team's lead, started once.
+        const childThreadId = ctx.ids.derive('thread', [ctx.threadId, team.lead.name, 'main'])
 
         effects.push(
           spawn({
             childThreadId,
             kind: 'agent',
-            definitionName: 'reviewer',
+            definitionName: team.lead.name,
             input: {
               text: state.goal,
               pull: {
@@ -1076,6 +1120,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
           ctx.ids,
           ctx.threadId,
           ctx.runId,
+          team,
         )
 
         effects.push(
@@ -1097,7 +1142,13 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
 
       if (!state.pull && shouldSpawnConductor(state.conductor)) {
         const { generation } = state.conductor
-        const childThreadId = conductorChildThreadId(ctx.ids, ctx.threadId, generation)
+
+        const childThreadId = conductorChildThreadId(
+          ctx.ids,
+          ctx.threadId,
+          generation,
+          team.lead.name,
+        )
 
         const startingFiles = [
           ...(state.initialAttachments ?? []),
@@ -1117,6 +1168,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
               playbookVersion: state.playbookVersion,
               conductor: state.conductor,
               speakerIds: state.speakerIds,
+              lead: team.lead.name,
             }),
             ctx.runId,
             state.initialAttachments,
@@ -1151,7 +1203,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
           spawn({
             childThreadId,
             kind: 'agent',
-            definitionName: 'conductor',
+            definitionName: team.lead.name,
             input: conductorInput,
           }),
         )
@@ -1162,7 +1214,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
           spawn({
             childThreadId: state.activeIntake.childThreadId,
             kind: 'evaluator',
-            definitionName: 'intake',
+            definitionName: INTAKE,
             input: {
               text: state.activeIntake.text,
               activeWorkers: state.workerThreadIds,
@@ -1189,7 +1241,7 @@ export function createSessionThread(): ThreadDefinition<SessionState> {
       const next = state.pendingMessages[0]
 
       if (next !== undefined) {
-        const bypassKind = bypassIntakeKind(next)
+        const bypassKind = bypassIntakeKind(next, team)
 
         if (bypassKind !== null) {
           effects.push(

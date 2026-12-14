@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { orgOfRun, type AgentPolicy } from '@shuttle/api'
+import { orgOfRun, type AgentPolicy, type AgentTeam } from '@shuttle/api'
 import {
   durableObjectLauncher,
   LoomsDurableObject,
@@ -57,9 +57,12 @@ import {
   type SessionSkills,
   type SkillsRefresh,
 } from './session/place-skills'
+import { readSessionLaunch } from './session/session-launch'
 import { readSessionStacks } from './session/session-stacks'
 import type { SessionStacks } from './session/stack-state'
 import { DEFAULT_TEAM, readPinnedTeam, writeStoredTeam, type Team, type TeamInput } from './team'
+import { offeredTeams } from './team/conducted'
+import { describeSessionTeam } from './team/describe'
 import { readSessionAccess, writeSessionAccess, type SessionAccess } from './tenancy/access'
 import { CONNECTABLE_HARNESSES } from './vendor/harnesses'
 import {
@@ -292,6 +295,21 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
     }
 
     return loomsStub(this.env.LOOMS_RUN, workspace).getTeam()
+  }
+
+  /**
+   * The team of agents this session runs on, as the host declared it: the one it was started
+   * on, or the host's review team for a session on a pull request.
+   */
+  async getAgentTeam(): Promise<AgentTeam> {
+    const runId = this.ctx.id.name ?? ''
+    const host = resolveHost(this.host(this.env))
+
+    const launch = await readSessionLaunch(() =>
+      this.fetch(new Request(`https://shuttle.internal/runs/${runId}/projections/work`)),
+    )
+
+    return describeSessionTeam(offeredTeams(host.teams, host.defaultTeam), launch)
   }
 
   /** Trusted launchers only, before the workspace receives the request. */

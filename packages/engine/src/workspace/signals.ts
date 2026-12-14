@@ -134,6 +134,8 @@ export const requestSession = workspaceModule.signal({
       }),
     ),
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** The name of the team the session runs on. Left out: the host's default team. */
+    team: Schema.optional(Schema.String),
     baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     environment: Schema.optional(SessionEnvironmentSchema),
     changeBranches: Schema.optional(ChangeBranchesSchema),

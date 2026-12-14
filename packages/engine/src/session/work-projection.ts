@@ -3,6 +3,9 @@ import { Schema } from 'effect'
 import { isJsonObject, isJsonString } from '@swirls/looms/core'
 import type { EventEnvelope, JsonObject, JsonValue } from '@swirls/looms/core'
 
+import { SHUTTLE_TEAMS } from '../team/conducted'
+import { teamOfLaunch } from '../team/describe'
+import { answersOf, workingMembers, type SessionTeams } from '../team/team'
 import { shuttleModule } from './scope'
 
 const WorkStatusSchema = Schema.Union([
@@ -66,6 +69,13 @@ export const workShape = Schema.Struct({
   entries: Schema.Array(WorkEntrySchema),
   nextWorkerIndex: Schema.Finite,
   openToolCalls: Schema.Record(Schema.String, ToolCallMetaSchema),
+  /**
+   * The name of the team the session was started on. Absent before the session starts and for
+   * one started before sessions recorded a team.
+   */
+  team: Schema.optional(Schema.String),
+  /** True for a session on a pull request, which runs on the host's review team. */
+  review: Schema.optional(Schema.Boolean),
 })
 
 export type WorkProjectionState = typeof workShape.Type
@@ -285,31 +295,54 @@ type DefinitionLabel = {
   readonly nextWorkerIndex: number
 }
 
+/**
+ * What a thread is in the session's team, by the definition it runs. The role keeps the names
+ * it has always had: `conductor` is the team's lead, whatever the team calls it, `narrator` the
+ * agent that answers beside the work, and `worker` everyone the lead hands work to. Only an
+ * agent that can run more than once at a time is numbered: a member on Shuttle's own loop and
+ * the helper a lead recruits.
+ */
 function labelForDefinition(
   definitionName: string | undefined,
   state: WorkProjectionState,
+  teams: SessionTeams,
 ): DefinitionLabel {
-  if (definitionName === 'conductor') {
-    return { label: 'conductor', role: 'conductor', nextWorkerIndex: state.nextWorkerIndex }
+  const team = teamOfLaunch(teams, { team: state.team ?? null, review: state.review === true })
+  const { nextWorkerIndex } = state
+
+  if (definitionName === undefined) {
+    return { label: 'agent', role: 'worker', nextWorkerIndex }
   }
 
-  if (definitionName === 'narrator') {
-    return { label: 'narrator', role: 'narrator', nextWorkerIndex: state.nextWorkerIndex }
+  if (definitionName === team.lead.name) {
+    return { label: definitionName, role: 'conductor', nextWorkerIndex }
   }
 
-  if (definitionName === 'worker') {
-    const index = state.nextWorkerIndex
-    return { label: `worker ${index}`, role: 'worker', nextWorkerIndex: index + 1 }
+  if (definitionName === answersOf(team)?.name) {
+    return { label: definitionName, role: 'narrator', nextWorkerIndex }
   }
 
-  return {
-    label: definitionName ?? 'agent',
-    role: 'worker',
-    nextWorkerIndex: state.nextWorkerIndex,
+  if (workingMembers(team).includes(definitionName)) {
+    return {
+      label: `${definitionName} ${nextWorkerIndex}`,
+      role: 'worker',
+      nextWorkerIndex: nextWorkerIndex + 1,
+    }
   }
+
+  return { label: definitionName, role: 'worker', nextWorkerIndex }
 }
 
-function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProjectionState {
+/** The tools that hand a task to another agent: a conductor's `delegate*`, a lead's `recruit*`. */
+function handsOverTask(tool: string): boolean {
+  return tool.startsWith('delegate') || tool.startsWith('recruit')
+}
+
+function reduceWork(
+  state: WorkProjectionState,
+  event: EventEnvelope,
+  teams: SessionTeams,
+): WorkProjectionState {
   const threadId = asString(event.threadId)
   const payload = asRecord(event.payload)
 
@@ -324,11 +357,25 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
       const kind = asString(payload.kind)
       const definitionName = asString(payload.definitionName)
 
+      // The session itself: what it was started with says which team its agents are.
+      if (kind === 'shuttle-session') {
+        const launched = asRecord(payload.input)
+        const team = asString(launched.team)
+        const review = isJsonObject(launched.pull)
+
+        const launchedOn = isPresent(team) ? { ...state, team } : state
+
+        return review ? { ...launchedOn, review } : launchedOn
+      }
+
       if (kind !== 'agent') {
         return state
       }
 
-      if (definitionName === 'narrator') {
+      const labelled = labelForDefinition(definitionName, state, teams)
+
+      // Whoever answers beside the work is started with the question it answers.
+      if (labelled.role === 'narrator') {
         return upsertEntry(
           state,
           startedThreadId,
@@ -336,7 +383,7 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
             existing ??
             defaultEntry(
               startedThreadId,
-              'narrator',
+              labelled.label,
               'narrator',
               asString(asRecord(payload.input).text),
             ),
@@ -357,13 +404,13 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
         })
       }
 
-      const { label, role, nextWorkerIndex } = labelForDefinition(definitionName, state)
+      const { label, role, nextWorkerIndex } = labelled
 
       return {
         ...upsertEntry(state, startedThreadId, () =>
           defaultEntry(startedThreadId, label, role, task),
         ),
-        nextWorkerIndex: definitionName === 'worker' ? nextWorkerIndex : state.nextWorkerIndex,
+        nextWorkerIndex,
       }
     }
 
@@ -437,8 +484,9 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
       const argsRecord = asRecord(args)
       const summary = shortArgs(args)
       const startedAt = event.ts
-      // delegate, delegate_codex and delegate_claude all hand a task to a team member.
-      const taskText = name.startsWith('delegate') ? taskFromDelegateArgs(argsRecord) : undefined
+      // delegate, delegate_codex and delegate_claude all hand a task to a team member, as
+      // recruit and recruit_<member> do.
+      const taskText = handsOverTask(name) ? taskFromDelegateArgs(argsRecord) : undefined
 
       const openCall: ToolCallMeta = isPresent(taskText)
         ? { threadId, name, shortArgs: summary, startedAt, taskText }
@@ -486,6 +534,17 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
         },
       }))
 
+      // The request names what the child runs. One that does not is taken for a worker.
+      const spawned = asString(payload.definitionName)
+
+      const labelled = isPresent(spawned)
+        ? labelForDefinition(spawned, next, teams)
+        : {
+            label: `worker ${next.nextWorkerIndex}`,
+            role: 'worker' as const,
+            nextWorkerIndex: next.nextWorkerIndex + 1,
+          }
+
       next = upsertEntry(next, childThreadId, (existing) => {
         if (existing) {
           return isPresent(childTask) && !isPresent(existing.task)
@@ -493,18 +552,10 @@ function reduceWork(state: WorkProjectionState, event: EventEnvelope): WorkProje
             : existing
         }
 
-        const workerIndex = next.nextWorkerIndex
-        return defaultEntry(childThreadId, `worker ${workerIndex}`, 'worker', childTask)
+        return defaultEntry(childThreadId, labelled.label, labelled.role, childTask)
       })
 
-      if (!hadChild) {
-        next = {
-          ...next,
-          nextWorkerIndex: next.nextWorkerIndex + 1,
-        }
-      }
-
-      return next
+      return hadChild ? next : { ...next, nextWorkerIndex: labelled.nextWorkerIndex }
     }
 
     case 'agent.tool.result': {
@@ -706,11 +757,23 @@ export function workAgentsForRead(state: WorkProjectionState, now: number): Work
   })
 }
 
-export const work = shuttleModule.projection({
-  name: 'work',
-  shape: workShape,
-  initialState: workInitialState,
-  reduce(state, event) {
-    return reduceWork(state, event)
-  },
-})
+/**
+ * What each agent of a session is doing, for a host's teams: an agent is labelled by what it is
+ * on the team the session was started on.
+ */
+export function createWork(teams: () => SessionTeams) {
+  return shuttleModule.projection({
+    name: 'work',
+    shape: workShape,
+    initialState: workInitialState,
+    reduce(state, event) {
+      return reduceWork(state, event, teams())
+    },
+  })
+}
+
+/**
+ * The work projection of a session on Shuttle's own teams. They are read when an event is
+ * folded and not when this module loads: the teams' agents load this module themselves.
+ */
+export const work = createWork(() => SHUTTLE_TEAMS)
