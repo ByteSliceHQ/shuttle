@@ -8,7 +8,10 @@
   "exports": {
     "./workspace": "./src/workspace.ts",
     "./pulls": "./src/pulls.ts",
-    "./repo-ref": "./src/repo-ref.ts"
+    "./repo-ref": "./src/repo-ref.ts",
+    "./session": "./src/session.ts",
+    "./reflect": "./src/reflect.ts",
+    "./session-events": "./src/session-events.ts"
   },
   "scripts": {
     "build": "bun x tsc -p tsconfig.build.json",
