@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { askUserGate, AskUserInput } from '@shuttle/api'
+import { shuttleModule } from '@shuttle/core/session'
 import {
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
@@ -126,26 +127,16 @@ export interface VendorTurnDeps {
 }
 
 /**
- * A vendor turn's result: what Looms takes, and the people's messages the agent took while it
- * worked (`steer_delivered`). Looms will carry these on `AgentTurnResult.deliveredMessageIds`; until
- * it does they ride here, and `withDeliveredMessages` is the one place that sets them.
- */
-export type VendorTurnResult = AgentTurnResult & {
-  readonly vendorDeliveredMessageIds?: readonly string[]
-}
-
-/**
- * Says which people's messages the agent took mid-run. When Looms' `AgentTurnResult` gains
- * `deliveredMessageIds`, set it here as well, so Looms counts those messages as answered by this
- * turn instead of waking the agent again for them.
+ * Says which people's messages the agent took while it worked (`steer_delivered`), so Looms counts
+ * them as read by this turn's call and does not wake the agent again for them.
  */
 export function withDeliveredMessages(
   result: AgentTurnResult,
   messageIds: readonly string[],
-): VendorTurnResult {
+): AgentTurnResult {
   return messageIds.length === 0
     ? result
-    : { ...result, vendorDeliveredMessageIds: [...new Set(messageIds)] }
+    : { ...result, deliveredMessageIds: [...new Set(messageIds)] }
 }
 
 /** What a conversation remembers between turns, and across a restart in the middle of one. */
@@ -158,7 +149,10 @@ interface VendorConversation {
    * reply in the Looms history, so "after the last reply" would miss it.
    */
   readonly promptedThrough?: string
-  /** Fingerprints of the messages the agent took while it worked, which it is not sent again. */
+  /**
+   * The ids of the messages the agent took while it worked (the `messageId` of their lines), which
+   * it is not sent again.
+   */
   readonly deliveredMidRun?: readonly string[]
   /** What Shuttle has to tell the agent at the start of its next turn, such as a PR's fate. */
   readonly notes?: readonly string[]
@@ -230,7 +224,8 @@ async function fingerprint(content: string): Promise<string> {
 
 /**
  * What the agent has not read yet, and the fingerprint of the last of it. That is every person's
- * message after the last one it was prompted with, less those it took while it worked. Messages
+ * message after the last one it was prompted with, less those it took while it worked (by their
+ * lines' `messageId`). Messages
  * that arrive while a turn runs wait for the next one, so a turn often has several. With no
  * record of the last prompt (a conversation from before one was kept, or one compacted away),
  * it is every message since the agent's last reply.
@@ -253,7 +248,7 @@ export async function unreadUserText(
       ? prompted + 1
       : messages.findLastIndex((message) => message.role === 'assistant') + 1
 
-  const skip = [...(heard.deliveredMidRun ?? [])]
+  const taken = new Set(heard.deliveredMidRun ?? [])
   const unread: { readonly content: string; readonly print: string }[] = []
 
   for (const [index, message] of messages.entries()) {
@@ -263,10 +258,7 @@ export async function unreadUserText(
       continue
     }
 
-    const taken = skip.indexOf(print)
-
-    if (taken >= 0) {
-      skip.splice(taken, 1)
+    if (message.messageId !== undefined && taken.has(message.messageId)) {
       continue
     }
 
@@ -350,7 +342,7 @@ function sameFiles(
 export async function runVendorTurn(
   deps: VendorTurnDeps,
   args: LlmCompleteArgs,
-): Promise<VendorTurnResult> {
+): Promise<AgentTurnResult> {
   const { harness, sandbox, storage } = deps
   const info = vendorHarnessInfo(harness)
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -482,7 +474,8 @@ export async function runVendorTurn(
       const unread = await unreadUserText(args.messages, conversation)
 
       // Everything new was taken while the agent worked, so it has answered it already. Looms
-      // wakes the agent again for such messages until it reads `deliveredMessageIds`.
+      // does not wake the agent for messages its turn reported delivered; this is for a turn whose
+      // result was lost, as when the Durable Object restarted as the run ended.
       if (unread.text.trim() === '' && (conversation.deliveredMidRun ?? []).length > 0) {
         ended = true
         await save({ ...conversation, deliveredMidRun: [] })
@@ -596,8 +589,6 @@ export async function runVendorTurn(
     let offset = pending.offset
     const signal = args.signal
     const threadId = getTurnThread(signal)
-    /** The text of each message handed to the agent, by its id, to remember once it is taken. */
-    const handed = new Map<string, string>()
     /** The messages the agent took while it worked, in order. */
     const delivered: string[] = []
     let questions = [...(followed.questions ?? [])]
@@ -609,10 +600,7 @@ export async function runVendorTurn(
         runKey,
         midRunSteer: info.midRunSteer,
         since: followed.startedAt ?? Date.now(),
-        steer: async (steer) => {
-          handed.set(steer.messageId, steer.text)
-          return (await sandbox.sendAgentSteer(runKey, steer)).written
-        },
+        steer: async (steer) => (await sandbox.sendAgentSteer(runKey, steer)).written,
         answer: async (questionId, answer) =>
           (await sandbox.sendAskAnswer(runKey, questionId, answer)).delivered,
       })
@@ -658,6 +646,22 @@ export async function runVendorTurn(
             threadId,
           })),
         )
+        .catch(() => {})
+    }
+
+    /**
+     * Tells the session that the agent read a message, at once rather than when the turn ends:
+     * the message box shows it read, and the session refuses to withdraw it from then on.
+     */
+    const markRead = async (messageId: string) => {
+      await deps
+        .signalRun?.([
+          shuttleModule.input(
+            'steer.delivered',
+            { messageId },
+            { idempotencyKey: `shuttle-steer-delivered:${messageId}` },
+          ),
+        ])
         .catch(() => {})
     }
 
@@ -781,16 +785,12 @@ export async function runVendorTurn(
         case 'steer_delivered': {
           delivered.push(event.messageId)
 
-          const text = handed.get(event.messageId)
+          await save({
+            ...conversation,
+            deliveredMidRun: [...(conversation.deliveredMidRun ?? []), event.messageId],
+          })
 
-          if (text !== undefined) {
-            await save({
-              ...conversation,
-              deliveredMidRun: [...(conversation.deliveredMidRun ?? []), await fingerprint(text)],
-            })
-          }
-
-          await steps?.onStep({ type: 'steer_delivered', messageId: event.messageId })
+          await markRead(event.messageId)
           break
         }
 

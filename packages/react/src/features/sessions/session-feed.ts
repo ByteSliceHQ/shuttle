@@ -1016,6 +1016,11 @@ function reduceDecoded(feed: SessionFeed, event: DecodedSessionEvent): SessionFe
     return markRead(feed, [event.payload.messageId])
   }
 
+  // A vendor agent took the message while it worked, before Looms counts it sent at the turn's end.
+  if (event.type === 'shuttle.steer.delivered') {
+    return markRead(feed, [event.payload.messageId])
+  }
+
   if (event.type === 'agent.steer.withdrawn') {
     return removeMessage(feed, event.payload.messageId)
   }

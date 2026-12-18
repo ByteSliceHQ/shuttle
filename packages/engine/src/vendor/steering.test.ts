@@ -154,7 +154,11 @@ const question: BridgeQuestion = {
   multiSelect: false,
 }
 
-const user = (content: string) => ({ role: 'user' as const, content })
+const user = (content: string, messageId?: string) =>
+  messageId === undefined
+    ? { role: 'user' as const, content }
+    : { role: 'user' as const, content, messageId }
+
 const assistant = (content: string) => ({ role: 'assistant' as const, content })
 
 /** What a message is known by in a conversation's memory. */
@@ -180,15 +184,22 @@ describe('unreadUserText', () => {
     ).toEqual({ text: 'Also lint', through: await printOf('Also lint') })
   })
 
-  test('passes over what the agent already took while it worked', async () => {
+  test('passes over what the agent already took while it worked, by its message id', async () => {
     const promptedThrough = await printOf('Add a README')
 
     expect(
       await unreadUserText(
-        [user('Add a README'), user('Use bun'), assistant('Done'), user('Now ship it')],
-        { promptedThrough, deliveredMidRun: [await printOf('Use bun')] },
+        [
+          user('Add a README'),
+          user('Use bun', 'msg_2'),
+          // The same words sent again are another message, which the agent has not read.
+          user('Use bun', 'msg_3'),
+          assistant('Done'),
+          user('Now ship it'),
+        ],
+        { promptedThrough, deliveredMidRun: ['msg_2'] },
       ),
-    ).toEqual({ text: 'Now ship it', through: await printOf('Now ship it') })
+    ).toEqual({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
   })
 
   test('with no record of the last prompt, reads everything since the last reply', async () => {
@@ -230,9 +241,15 @@ describe('mid-run messages', () => {
     )
 
     const storage = memoryStorage()
+    const logged: unknown[] = []
 
     const result = await runVendorTurn(
-      deps(fake.sandbox, { storage }),
+      deps(fake.sandbox, {
+        storage,
+        signalRun: async (events) => {
+          logged.push(...events)
+        },
+      }),
       args([user('Add a README')], steps),
     )
 
@@ -242,17 +259,27 @@ describe('mid-run messages', () => {
 
     expect(result).toMatchObject({
       message: { role: 'assistant', content: 'Added the README, with bun.' },
-      vendorDeliveredMessageIds: ['msg_2'],
+      deliveredMessageIds: ['msg_2'],
     })
 
-    expect(steps).toContainEqual({ type: 'steer_delivered', messageId: 'msg_2' })
+    // On the session's log as the agent reads it, so the message shows read and stays sent.
+    expect(logged).toMatchObject([
+      { type: 'shuttle.steer.delivered', payload: { messageId: 'msg_2' } },
+    ])
 
-    // Looms wakes the agent again for the message it already took. That turn starts no run.
+    expect(logged[0]).not.toHaveProperty('threadId')
+
+    // Should Looms wake the agent again for the message it already took (a lost result), that
+    // turn starts no run.
     const next = fakeSandbox([])
 
     const again = await runVendorTurn(
       deps(next.sandbox, { storage }),
-      args([user('Add a README'), user('Use bun'), assistant('Added the README, with bun.')]),
+      args([
+        user('Add a README'),
+        user('Use bun', 'msg_2'),
+        assistant('Added the README, with bun.'),
+      ]),
     )
 
     expect(next.started).toEqual([])

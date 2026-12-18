@@ -531,10 +531,10 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
   }),
   /**
    * A vendor agent took a person's message while it worked, at its next step, instead of the
-   * message waiting for its next turn. Sent live, for the message box to show the message read.
+   * message waiting for its next turn. Recorded on the session's log as the agent reads it: the
+   * message shows as read, and can no longer be withdrawn.
    */
   'steer.delivered': Schema.Struct({
-    turn: Schema.Finite,
     /** The id the message was sent with (`agent.steered`'s `messageId`). */
     messageId: Schema.String,
   }),

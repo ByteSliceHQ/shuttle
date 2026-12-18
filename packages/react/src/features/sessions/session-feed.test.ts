@@ -1308,6 +1308,16 @@ describe('a message the reader can take back', () => {
     expect(canWithdraw(read, message(read, 'm1'))).toBe(false)
   })
 
+  test('cannot be once a vendor agent took it while it worked', () => {
+    const read = fold([
+      sent('m1'),
+      steered('m1'),
+      event('shuttle.steer.delivered', { messageId: 'm1' }),
+    ])
+
+    expect(canWithdraw(read, message(read, 'm1'))).toBe(false)
+  })
+
   test('cannot be once it interrupts, or when it was asked beside the work', () => {
     const feed = fold([sent('m1', 'correction'), sent('m2', 'question')])
 

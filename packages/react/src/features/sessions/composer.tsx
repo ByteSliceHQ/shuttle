@@ -208,11 +208,11 @@ const MOD_KEY =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 
 /**
- * Whether an agent reads a message only when its run ends. Shuttle's own agents read one at
- * their next step; an agent CLI runs a whole run as one turn.
+ * Whether the session's lead reads a message only when its run ends, as Cursor and Antigravity
+ * do. Shuttle's own agents, Codex and Claude Code read one at their next step.
  */
-function holdsUntilRunEnds(harness: HarnessId): boolean {
-  return harness !== 'shuttle'
+function holdsUntilRunEnds(team: AgentTeam | null): boolean {
+  return team?.agents.find((agent) => agent.role === 'lead')?.midRunSteer === false
 }
 
 function ComposerBox({
@@ -915,7 +915,7 @@ function ComposerBox({
                 <TooltipContent side="top" align="end">
                   <span className="inline-flex items-center gap-1">
                     {working
-                      ? holdsUntilRunEnds(harness)
+                      ? holdsUntilRunEnds(sessionTeam)
                         ? 'Send for when the run ends'
                         : 'Send for its next step'
                       : 'Send'}{' '}
@@ -926,7 +926,7 @@ function ComposerBox({
             </div>
           </div>
         </form>
-        {working && holdsUntilRunEnds(harness) && text.trim() !== '' ? (
+        {working && holdsUntilRunEnds(sessionTeam) && text.trim() !== '' ? (
           <p className="text-muted-foreground mt-2 px-1.5 text-xs">
             {harnessName(harness)} reads a message when its run ends. To have it read now, interrupt
             and send ({MOD_KEY}↵): the run stops and goes on with your message.

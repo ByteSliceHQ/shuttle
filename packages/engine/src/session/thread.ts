@@ -1221,6 +1221,19 @@ export function createSessionThread(
           return { ...state, reflectionLaunched: true }
         }
 
+        // A vendor agent read the message while it worked: it is no longer the session's to take
+        // back, and a withdraw of it is refused.
+        case 'shuttle.steer.delivered': {
+          const messageId = event.payload.messageId
+
+          return state.steered.some((message) => message.messageId === messageId)
+            ? {
+                ...state,
+                steered: state.steered.filter((message) => message.messageId !== messageId),
+              }
+            : state
+        }
+
         case 'agent.context.compacted':
         case 'agent.effects.requested':
         case 'agent.lineage':
@@ -1287,7 +1300,6 @@ export function createSessionThread(
         case 'shuttle.pr.discarded':
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':
-        case 'shuttle.steer.delivered':
         case 'shuttle.team.changed':
         case 'shuttle.turn.billed':
         case 'shuttle.turn.thinking_delta':
