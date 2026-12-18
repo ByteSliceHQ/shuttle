@@ -9,7 +9,7 @@ import { type JsonValue } from '@swirls/looms/core'
 import { createLooms, type Looms } from '@swirls/looms/runtime'
 
 import { fakeEnv } from '../testing/fake-env'
-import { CONDUCTOR_TEAMS } from '../testing/stub-team'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { codingSession, say, shuttleSession, transcript, routing } from './module'
 import { requestPullRequest } from './signals'
 import { sponsorOfMessages } from './sponsor'
@@ -43,8 +43,8 @@ async function waitFor(
   throw new Error('timed out waiting for condition')
 }
 
-const stubNarrator = defineAgent({
-  name: 'narrator',
+const stubAside = defineAgent({
+  name: 'aside',
   input: TextInput,
   instructions: 'Narrate.',
   runTurn: () => ({
@@ -76,12 +76,12 @@ const stubReflector = defineAgent({
   }),
 })
 
-function createSessionLooms(conductor: AgentDefinition) {
+function createSessionLooms(lead: AgentDefinition) {
   return createLooms({
     modules: [
-      agent({ definitions: [conductor, stubNarrator, stubWorker, stubReflector] }),
+      agent({ definitions: [lead, stubAside, stubWorker, stubReflector] }),
       approval(),
-      shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
+      shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
     ],
   })
 }
@@ -97,7 +97,7 @@ async function startCodingSession(
   })
 }
 
-const ConductorSpawnedPayload = z.object({
+const LeadSpawnedPayload = z.object({
   childThreadId: z.string(),
   agent: z.string(),
   role: z.string(),
@@ -107,44 +107,44 @@ const ConductorSpawnedPayload = z.object({
 
 const ApprovalRequestedPayload = z.object({ approvalId: z.string(), description: z.string() })
 
-function conductorSpawnedPayloads(events: readonly { type: string; payload: JsonValue }[]) {
+function leadSpawnedPayloads(events: readonly { type: string; payload: JsonValue }[]) {
   return events
     .filter((event) => event.type === 'shuttle.agent.spawned')
-    .map((event) => ConductorSpawnedPayload.parse(event.payload))
+    .map((event) => LeadSpawnedPayload.parse(event.payload))
     .filter((spawned) => spawned.role === 'lead')
 }
 
 describe('shuttle session routing', () => {
   test('routes a message marked as a question to the aside without requiring a model', async () => {
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
       runTurn: ({ input }) => ({
         message: {
           role: 'assistant',
-          content: `Conductor ready for ${input.text ?? 'goal'}`,
+          content: `Lead ready for ${input.text ?? 'goal'}`,
         },
         done: true,
         output: { ok: true },
       }),
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms, 'Improve greet()')
 
       await looms.signal(runId, [
-        say({ messageId: 'm1', text: 'What is the conductor doing?', forceKind: 'question' }),
+        say({ messageId: 'm1', text: 'What is the lead doing?', forceKind: 'question' }),
       ])
 
       await waitFor(async () => (await looms.project(runId, routing)).chips.length > 0)
 
       const chips = (await looms.project(runId, routing)).chips
       expect(chips[0]?.kind).toBe('question')
-      expect(chips[0]?.summary).toContain('narrator')
+      expect(chips[0]?.summary).toContain('aside')
 
       const messages = (await looms.project(runId, transcript)).messages
       expect(messages.some((message) => message.role === 'user')).toBe(true)
@@ -153,12 +153,12 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('routes a mid-work question while the conductor turn is still in flight', async () => {
+  test('routes a mid-work question while the lead turn is still in flight', async () => {
     let releaseTurn: (() => void) | undefined
     let turnStarted = false
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -181,7 +181,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -190,12 +190,12 @@ describe('shuttle session routing', () => {
       expect(releaseTurn).toBeDefined()
 
       // Do not await: signal joins the in-flight wake and would otherwise wait on the
-      // blocked conductor turn. Non-blocking wake should still route the question mid-flight.
+      // blocked lead turn. Non-blocking wake should still route the question mid-flight.
       void looms
         .signal(runId, [say({ messageId: 'q-mid', text: 'still there?', forceKind: 'question' })])
         .catch(() => undefined)
 
-      // The route must finish before the blocked conductor turn is released.
+      // The route must finish before the blocked lead turn is released.
       await waitFor(async () => {
         const chips = (await looms.project(runId, routing)).chips
         return chips.some((chip) => chip.messageId === 'q-mid' && chip.kind === 'question')
@@ -209,11 +209,11 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('a follow-up task wakes an idle conversational conductor', async () => {
+  test('a follow-up task wakes an idle conversational lead', async () => {
     const seen: string[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -229,7 +229,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -252,7 +252,7 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('initial screenshots reach the first conductor turn with their sandbox paths', async () => {
+  test('initial screenshots reach the first lead turn with their sandbox paths', async () => {
     const lines: { text: string; attachments: readonly { id: string }[] }[] = []
 
     const screenshot = {
@@ -262,8 +262,8 @@ describe('shuttle session routing', () => {
       size: 4096,
     }
 
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       input: TextInput.extend({
         attachments: z
           .array(
@@ -279,7 +279,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(conductor)
+    const looms = createSessionLooms(lead)
 
     try {
       const { runId } = await looms.launch(codingSession, {
@@ -298,11 +298,11 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('a message keeps its attached files on the way to the conductor', async () => {
+  test('a message keeps its attached files on the way to the lead', async () => {
     const lines: { text: string; attachments: readonly { id: string }[] }[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -316,7 +316,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     const screenshot = {
       id: 'ast_0123456789abcdef0123456789abcdef',
@@ -354,11 +354,11 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('a message keeps what it points at with @ on the way to the conductor', async () => {
+  test('a message keeps what it points at with @ on the way to the lead', async () => {
     const lines: string[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -370,7 +370,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -408,8 +408,8 @@ describe('shuttle session routing', () => {
   test('agents learn who a message is from once several people speak, and who the work is for', async () => {
     const turns: { text: string; sponsor: string | null }[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -422,7 +422,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
     const alice = { id: 'alice', name: 'Alice' }
     const bob = { id: 'bob', name: 'Bob' }
     const turnFor = (text: string) => turns.find((turn) => turn.text.includes(text))
@@ -482,8 +482,8 @@ describe('shuttle session routing', () => {
   test('a message that says stop is routed as one without anyone reading it first', async () => {
     const seen: string[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -496,7 +496,7 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -522,11 +522,11 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('stop on the conductor abandons the turn but keeps it alive for the next task', async () => {
+  test('stop on the lead abandons the turn but keeps it alive for the next task', async () => {
     const seen: string[] = []
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -539,16 +539,16 @@ describe('shuttle session routing', () => {
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
 
       await waitFor(() => seen.some((text) => text.includes('Build a todo app')))
 
-      const spawns = conductorSpawnedPayloads(await looms.getEvents(runId))
-      const conductorThreadId = spawns[0]?.childThreadId
-      expect(conductorThreadId).toBeDefined()
+      const spawns = leadSpawnedPayloads(await looms.getEvents(runId))
+      const leadThreadId = spawns[0]?.childThreadId
+      expect(leadThreadId).toBeDefined()
 
       await looms.signal(runId, [say({ messageId: 'stop-1', text: 'stop', forceKind: 'stop' })])
 
@@ -567,23 +567,22 @@ describe('shuttle session routing', () => {
 
       expect(
         events.some(
-          (event) =>
-            event.type === 'runtime.thread.cancelled' && event.threadId === conductorThreadId,
+          (event) => event.type === 'runtime.thread.cancelled' && event.threadId === leadThreadId,
         ),
       ).toBe(false)
 
-      expect(conductorSpawnedPayloads(events)).toHaveLength(1)
+      expect(leadSpawnedPayloads(events)).toHaveLength(1)
     } finally {
       await looms.stop()
     }
   })
 
-  test('respawns the conductor after failure when a later task arrives', async () => {
+  test('respawns the lead after failure when a later task arrives', async () => {
     const seen: string[] = []
     let attempts = 0
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -594,14 +593,14 @@ describe('shuttle session routing', () => {
         seen.push(text)
 
         if (attempts === 1) {
-          throw new Error('conductor crashed')
+          throw new Error('lead crashed')
         }
 
         return { message: { role: 'assistant', content: `ack: ${text.slice(0, 40)}` }, done: true }
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -619,7 +618,7 @@ describe('shuttle session routing', () => {
 
       expect(attempts).toBeGreaterThanOrEqual(2)
 
-      const restarts = conductorSpawnedPayloads(await looms.getEvents(runId))
+      const restarts = leadSpawnedPayloads(await looms.getEvents(runId))
       expect(restarts).toHaveLength(2)
       expect(restarts[1]).toMatchObject({ generation: 1, reason: 'failed' })
     } finally {
@@ -627,12 +626,12 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('queues a task while the conductor is down and includes it in the respawn input', async () => {
+  test('queues a task while the lead is down and includes it in the respawn input', async () => {
     const spawnInputs: string[] = []
     let attempts = 0
 
-    const stubConductor = defineAgent({
-      name: 'conductor',
+    const stubLead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -643,14 +642,14 @@ describe('shuttle session routing', () => {
         spawnInputs.push(text)
 
         if (attempts === 1) {
-          throw new Error('conductor crashed')
+          throw new Error('lead crashed')
         }
 
         return { message: { role: 'assistant', content: 'ready again' }, done: true }
       },
     })
 
-    const looms = createSessionLooms(stubConductor)
+    const looms = createSessionLooms(stubLead)
 
     try {
       const { runId } = await startCodingSession(looms)
@@ -672,12 +671,11 @@ describe('shuttle session routing', () => {
 
       expect(
         spawnInputs.some(
-          (text) =>
-            text.includes('ship it on port 3001') && text.includes('Previous conductor ended'),
+          (text) => text.includes('ship it on port 3001') && text.includes('Previous lead ended'),
         ),
       ).toBe(true)
 
-      const restarts = conductorSpawnedPayloads(await looms.getEvents(runId))
+      const restarts = leadSpawnedPayloads(await looms.getEvents(runId))
       expect(restarts[1]).toMatchObject({ generation: 1, reason: 'failed' })
     } finally {
       await looms.stop()
@@ -693,8 +691,8 @@ function publishGates(events: readonly { type: string; payload: JsonValue }[]) {
 }
 
 describe('the PR button', () => {
-  const idleConductor = defineAgent({
-    name: 'conductor',
+  const idleLead = defineAgent({
+    name: 'lead',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -702,7 +700,7 @@ describe('the PR button', () => {
   })
 
   test('opens the publish card, titled from the goal when nothing is committed', async () => {
-    const looms = createSessionLooms(idleConductor)
+    const looms = createSessionLooms(idleLead)
 
     try {
       const { runId } = await startCodingSession(looms, 'Support attachments in the first message')
@@ -723,7 +721,7 @@ describe('the PR button', () => {
   })
 
   test('asks once while a card is already open', async () => {
-    const looms = createSessionLooms(idleConductor)
+    const looms = createSessionLooms(idleLead)
 
     try {
       const { runId } = await startCodingSession(looms)

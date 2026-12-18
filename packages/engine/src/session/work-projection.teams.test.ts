@@ -65,10 +65,10 @@ describe('work projection on a team', () => {
     expect(state.team).toBe('solo')
 
     expect(labels(state)).toEqual({
-      engineer: 'conductor',
-      'engineer-helper 1': 'worker',
-      'engineer-helper 2': 'worker',
-      aside: 'narrator',
+      engineer: 'lead',
+      'engineer-helper 1': 'member',
+      'engineer-helper 2': 'member',
+      aside: 'aside',
     })
 
     // What the engineer recruited the helper for is the helper's task.
@@ -84,7 +84,7 @@ describe('work projection on a team', () => {
 
     expect(state.team).toBeUndefined()
 
-    expect(labels(state)).toEqual({ engineer: 'conductor', aside: 'narrator' })
+    expect(labels(state)).toEqual({ engineer: 'lead', aside: 'aside' })
   })
 
   test('records that a session on a pull request reviews, so its reviewer leads', () => {
@@ -97,6 +97,6 @@ describe('work projection on a team', () => {
     ])
 
     expect(state.review).toBe(true)
-    expect(labels(state)).toEqual({ reviewer: 'conductor' })
+    expect(labels(state)).toEqual({ reviewer: 'lead' })
   })
 })

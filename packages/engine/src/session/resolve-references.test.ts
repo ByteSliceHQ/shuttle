@@ -47,7 +47,7 @@ function envFor(access: Record<string, SessionAccess | null>) {
           getDigestSource: async () => {
             digestReads.push(runId)
 
-            return { brief: 'fix login', replies: [`done in ${runId}`] }
+            return { asked: ['keep the old route'], replies: [`done in ${runId}`] }
           },
         }) as never,
     },
@@ -81,13 +81,13 @@ describe('resolveReferences', () => {
         sessionId: login,
         title: 'Fix login',
         label: 'Fix login',
-        digest: `Goal: fix login\nStatus: running\nLatest from its agents:\ndone in ${login}`,
+        digest: `Goal: fix login\nStatus: running\nAsked since:\n- keep the old route\nLatest from its agents:\ndone in ${login}`,
       },
       {
         kind: 'session',
         sessionId: calc,
         title: 'Calculator',
-        digest: `Goal: calc\nStatus: completed\nBrief:\nfix login\nLatest from its agents:\ndone in ${calc}`,
+        digest: `Goal: calc\nStatus: completed\nAsked since:\n- keep the old route\nLatest from its agents:\ndone in ${calc}`,
       },
       { kind: 'file', path: 'web/a.ts' },
     ])
@@ -125,47 +125,44 @@ describe('resolveReferences', () => {
 })
 
 describe('readDigestSource', () => {
-  test('keeps the brief and the latest agent messages that say something', async () => {
-    const source = await readDigestSource(async (name) =>
-      Response.json(
-        name === 'brief'
-          ? { value: { text: 'the brief' } }
-          : {
-              value: {
-                messages: [
-                  { role: 'assistant', text: 'first' },
-                  { role: 'user', text: 'a question' },
-                  { role: 'assistant', text: 'second' },
-                  { role: 'assistant', text: 'third' },
-                  { role: 'assistant', text: '  ' },
-                ],
-              },
-            },
-      ),
+  test('keeps what people asked and the latest agent messages that say something', async () => {
+    const source = await readDigestSource(async () =>
+      Response.json({
+        value: {
+          messages: [
+            { role: 'assistant', text: 'first' },
+            { role: 'user', text: 'add dark mode' },
+            { role: 'assistant', text: 'second' },
+            { role: 'user', text: ' ' },
+            { role: 'assistant', text: 'third' },
+            { role: 'assistant', text: '  ' },
+          ],
+        },
+      }),
     )
 
-    expect(source).toEqual({ brief: 'the brief', replies: ['second', 'third'] })
+    expect(source).toEqual({ asked: ['add dark mode'], replies: ['second', 'third'] })
   })
 
-  test('reads nothing from projections it cannot parse', async () => {
+  test('reads nothing from a transcript it cannot parse', async () => {
     expect(await readDigestSource(async () => Response.json(null))).toEqual({
-      brief: '',
+      asked: [],
       replies: [],
     })
   })
 })
 
 describe('sessionDigest', () => {
-  test('leaves out a brief that only repeats the goal, and clips long replies', () => {
+  test('says what was asked since the goal, and clips long replies', () => {
     const digest = sessionDigest({
       goal: 'Fix login',
       status: 'completed',
-      brief: 'Fix login',
+      asked: ['', 'keep the old route'],
       replies: ['', 'x'.repeat(1_300)],
     })
 
     expect(digest).toBe(
-      `Goal: Fix login\nStatus: completed\nLatest from its agents:\n${'x'.repeat(1_200)}…`,
+      `Goal: Fix login\nStatus: completed\nAsked since:\n- keep the old route\nLatest from its agents:\n${'x'.repeat(1_200)}…`,
     )
   })
 })

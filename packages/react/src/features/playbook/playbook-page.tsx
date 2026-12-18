@@ -41,7 +41,7 @@ export function PlaybookPage() {
             <p className="text-muted-foreground mt-2 max-w-xl text-sm leading-relaxed text-pretty">
               When a session goes idle, the custom <code className="text-foreground">reflect</code>{' '}
               module reads its event history, finds friction, and proposes lessons. Approved lessons
-              load into the conductor and workers of the next session.
+              load into the agents of the next session.
             </p>
             <p className="text-muted-foreground mt-2 font-mono text-[11px]">{runId}</p>
           </div>

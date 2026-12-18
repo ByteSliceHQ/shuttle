@@ -1,6 +1,6 @@
 /**
  * Records a session for `createSessionReplay` (`@shuttle/react`), by running one: the session
- * module, its routing and its conductor thread are the real ones, in memory. The conductor has no
+ * module, its routing and its lead's thread are the real ones, in memory. The lead has no
  * model behind it. It follows the script below, and its tools answer from the script too.
  *
  * What a model would stream is not on a session's log, so two things are added afterwards and
@@ -25,8 +25,6 @@ const TextInput = z.object({
   text: z.string().optional(),
   sessionRunId: z.string().optional(),
   playbookRunId: z.string().nullable().optional(),
-  brief: z.string().optional(),
-  workers: z.array(z.string()).optional(),
 })
 
 interface Call {
@@ -243,8 +241,8 @@ const SECOND_TASK: readonly Step[] = [
   },
 ]
 
-/** A conductor that does what the script says, one step for each model turn. */
-function scriptedConductor(): AgentDefinition {
+/** A lead that does what the script says, one step for each model turn. */
+function scriptedLead(): AgentDefinition {
   const tasks = [FIRST_TASK, SECOND_TASK]
   const results = new Map<string, Call>()
   let task = 0
@@ -268,7 +266,7 @@ function scriptedConductor(): AgentDefinition {
     // Shuttle's own team is led by its engineer, so the scripted lead takes that name.
     name: 'engineer',
     input: TextInput,
-    instructions: 'Conduct.',
+    instructions: 'Follow the script.',
     conversational: true,
     maxTurns: 500,
     tools: ['grep', 'read_file', 'write_file', 'edit_file', 'bash'].map(tool),
@@ -335,7 +333,7 @@ async function main() {
   const looms = createLooms({
     modules: [
       agent({
-        definitions: [scriptedConductor(), quiet('aside'), quiet('reflector')],
+        definitions: [scriptedLead(), quiet('aside'), quiet('reflector')],
       }),
       approval(),
       shuttleSession({ definitions: [codingSession], env: fakeEnv() }),

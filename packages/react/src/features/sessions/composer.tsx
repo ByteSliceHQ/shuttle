@@ -107,11 +107,8 @@ const MENTION_LABELS: Record<Mention, string> = {
  * session's team has. A team with none of them, such as one engineer by itself, offers none.
  */
 function teamMentions(team: Team, members: readonly string[]): Mention[] {
-  const mentions: Mention[] = []
-
-  if (team.workers) {
-    mentions.push('worker')
-  }
+  // Shuttle's own worker is on a team only as one of its declared members, such as a reviewer's.
+  const mentions: Mention[] = ['worker']
 
   if (team.codex) {
     mentions.push('codex')
@@ -630,7 +627,7 @@ function ComposerBox({
   function onTeamChange(next: Team) {
     setError(null)
 
-    // Applies from the conductor's next turn, and to sessions started after this unless the host
+    // Applies from the lead's next turn, and to sessions started after this unless the host
     // keeps the defaults as they are.
     setTeam.mutate({ id: runId, team: next })
 

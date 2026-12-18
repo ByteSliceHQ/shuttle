@@ -247,14 +247,14 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
   }
 
   /**
-   * What another session's message quotes when it points at this one: the brief and the latest
-   * agent messages, cut down here so the whole transcript never leaves this object.
+   * What another session's message quotes when it points at this one: what people asked of it
+   * and the latest agent messages, cut down here so the whole transcript never leaves this object.
    */
   async getDigestSource(): Promise<DigestSource> {
     const runId = this.ctx.id.name ?? ''
 
-    return readDigestSource((name) =>
-      this.fetch(new Request(`https://shuttle.internal/runs/${runId}/projections/${name}`)),
+    return readDigestSource(() =>
+      this.fetch(new Request(`https://shuttle.internal/runs/${runId}/projections/transcript`)),
     )
   }
 
@@ -285,7 +285,7 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
     return { harness: await writeStoredHarness(this.ctx.storage, harness) }
   }
 
-  /** Who the conductor may delegate to in this session. The workspace run holds the default. */
+  /** Which vendor agents the lead may delegate to in this session. The workspace run holds the default. */
   async getTeam(): Promise<{ team: Team }> {
     const pinned = await readPinnedTeam(this.ctx.storage)
     const workspace = this.workspaceRun()

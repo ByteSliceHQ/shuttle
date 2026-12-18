@@ -68,9 +68,9 @@ type TrackedThreadActivity =
 export interface SessionActivityState {
   readonly runStatus: 'running' | 'completed' | 'failed' | 'cancelled'
   readonly rootThreadId: string | null
-  readonly conductorThreadId: string | null
+  readonly leadThreadId: string | null
   readonly bindingSandbox: boolean
-  readonly queuedForConductor: boolean
+  readonly queuedForLead: boolean
   readonly sessionError: boolean
   readonly pendingUserMessages: readonly string[]
   /** Threads the session started for an agent that asked for them, while each runs. */
@@ -90,9 +90,9 @@ const DEFAULT_THREAD_ID = '__default__'
 export const initialSessionActivityState: SessionActivityState = {
   runStatus: 'running',
   rootThreadId: null,
-  conductorThreadId: null,
+  leadThreadId: null,
   bindingSandbox: false,
-  queuedForConductor: false,
+  queuedForLead: false,
   sessionError: false,
   pendingUserMessages: [],
   pendingApprovals: {},
@@ -218,7 +218,7 @@ function isThreadActivelyWorking(
         !thread.parkedOnMailbox ||
         state.bindingSandbox ||
         state.pendingUserMessages.length > 0 ||
-        state.queuedForConductor
+        state.queuedForLead
       )
 
     case 'other':
@@ -261,7 +261,7 @@ export function deriveSessionActivity(
     }
   }
 
-  if (state.bindingSandbox || state.pendingUserMessages.length > 0 || state.queuedForConductor) {
+  if (state.bindingSandbox || state.pendingUserMessages.length > 0 || state.queuedForLead) {
     return 'working'
   }
 
@@ -323,7 +323,7 @@ export function reduceSessionActivity(
         ...state,
         runStatus: failed ? 'failed' : 'completed',
         bindingSandbox: false,
-        queuedForConductor: false,
+        queuedForLead: false,
         sessionError: failed,
         pendingUserMessages: [],
         pendingApprovals: {},
@@ -336,7 +336,7 @@ export function reduceSessionActivity(
         ...state,
         runStatus: 'cancelled',
         bindingSandbox: false,
-        queuedForConductor: false,
+        queuedForLead: false,
         pendingUserMessages: [],
         pendingApprovals: {},
         threads: {},
@@ -420,8 +420,8 @@ export function reduceSessionActivity(
 
       const isPrimaryThread =
         threadId === state.rootThreadId ||
-        threadId === state.conductorThreadId ||
-        (state.conductorThreadId === null && Object.keys(nextThreads).length === 0)
+        threadId === state.leadThreadId ||
+        (state.leadThreadId === null && Object.keys(nextThreads).length === 0)
 
       const recruited = state.recruited ?? []
       const awaited = state.awaitingReports ?? []
@@ -431,12 +431,12 @@ export function reduceSessionActivity(
       const reports =
         recruited.includes(threadId) &&
         event.type !== 'runtime.thread.cancelled' &&
-        state.conductorThreadId !== null &&
-        nextThreads[state.conductorThreadId] !== undefined
+        state.leadThreadId !== null &&
+        nextThreads[state.leadThreadId] !== undefined
 
       // With the lead gone, a report waits for the next one, and the session is not working.
       const awaitingReports =
-        threadId === state.conductorThreadId || threadId === state.rootThreadId
+        threadId === state.leadThreadId || threadId === state.rootThreadId
           ? []
           : reports
             ? uniqueAppend(awaited, threadId)
@@ -552,8 +552,8 @@ export function reduceSessionActivity(
 
       return withDerivedActivity({
         ...state,
-        conductorThreadId: childThreadId ?? state.conductorThreadId,
-        queuedForConductor: false,
+        leadThreadId: childThreadId ?? state.leadThreadId,
+        queuedForLead: false,
         sessionError: false,
       })
     }
@@ -563,8 +563,8 @@ export function reduceSessionActivity(
       const childThreadId = asString(payload.childThreadId)
       return withDerivedActivity({
         ...state,
-        conductorThreadId: childThreadId ?? state.conductorThreadId,
-        queuedForConductor: false,
+        leadThreadId: childThreadId ?? state.leadThreadId,
+        queuedForLead: false,
         sessionError: false,
       })
     }
@@ -578,21 +578,13 @@ export function reduceSessionActivity(
       })
     }
 
-    case 'shuttle.reroute': {
-      const messageId = asString(payload.messageId) ?? `reroute_${event.seq}`
-      return withDerivedActivity({
-        ...state,
-        pendingUserMessages: uniqueAppend(state.pendingUserMessages, messageId),
-      })
-    }
-
     case 'shuttle.routed': {
       const messageId = asString(payload.messageId)
       return withDerivedActivity({
         ...state,
         pendingUserMessages:
           messageId !== null ? state.pendingUserMessages.filter((id) => id !== messageId) : [],
-        queuedForConductor: payload.queued === true,
+        queuedForLead: payload.queued === true,
         // A stop drops what ended agents had still to report.
         awaitingReports: payload.kind === 'stop' ? [] : (state.awaitingReports ?? []),
       })
@@ -603,7 +595,7 @@ export function reduceSessionActivity(
     case 'shuttle.turn.stop.requested': {
       const stopped = asString(payload.threadId)
 
-      return stopped === null || stopped === state.conductorThreadId
+      return stopped === null || stopped === state.leadThreadId
         ? withDerivedActivity({ ...state, awaitingReports: [] })
         : state
     }
@@ -1010,14 +1002,18 @@ export interface RouteWaitFallback {
   readonly elapsedMs: number
 }
 
-/** An agent thread (not a narrator) that is mid-turn or executing a tool, for route wait UX. */
+/**
+ * An agent thread that is mid-turn or executing a tool, for route wait UX. An aside, which
+ * answers beside the work, is not what a message waits on.
+ */
 export function findInFlightToolCall(
   activity: Omit<SessionActivityState, 'activity'>,
+  asides: Readonly<Record<string, string>>,
 ): { readonly threadId: string; readonly toolName: string } | null {
   let pick: { threadId: string; toolName: string } | null = null
 
   for (const [threadId, thread] of Object.entries(activity.threads)) {
-    if (thread.kind !== 'agent' || thread.definitionName === 'narrator') {
+    if (thread.kind !== 'agent' || asides[threadId] !== undefined) {
       continue
     }
 
@@ -1090,7 +1086,7 @@ export function deriveRouteWaitFallback(input: {
     }
   }
 
-  const fromActivity = findInFlightToolCall(input.activity)
+  const fromActivity = findInFlightToolCall(input.activity, input.feed.asides)
 
   if (!fromActivity) {
     return null

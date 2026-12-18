@@ -3,7 +3,7 @@ import type { ProjectionDefinition } from '@swirls/looms/core'
 import { jsonNumber } from '../../lib/json'
 import type { SessionEvent } from '../events/event-catalog'
 import type { SessionFeed } from './session-feed'
-import { currentBrief, eventFields } from './session-feed'
+import { eventFields } from './session-feed'
 
 export interface TurnUsage {
   readonly threadId: string | null
@@ -20,7 +20,7 @@ export interface ContextUsageState {
   readonly totals: { readonly input: number; readonly output: number }
 }
 
-export type ContextCategoryId = 'brief' | 'playbook' | 'tools' | 'conversation' | 'other'
+export type ContextCategoryId = 'goal' | 'playbook' | 'tools' | 'conversation' | 'other'
 
 export interface ContextSegment {
   readonly id: ContextCategoryId
@@ -44,7 +44,7 @@ export interface ContextUsageReport {
 
 const CATEGORY_META: Record<ContextCategoryId, { readonly label: string; readonly color: string }> =
   {
-    brief: { label: 'Brief', color: 'oklch(0.72 0.04 265)' },
+    goal: { label: 'Goal', color: 'oklch(0.72 0.04 265)' },
     playbook: { label: 'Playbook', color: 'oklch(0.76 0.13 155)' },
     tools: { label: 'Tool activity', color: 'oklch(0.74 0.12 300)' },
     conversation: { label: 'Conversation', color: 'oklch(0.7 0.16 25)' },
@@ -93,8 +93,7 @@ export function formatTokenTotal(tokens: number): string {
 }
 
 function estimateFromFeed(feed: SessionFeed): Record<ContextCategoryId, number> {
-  const brief = currentBrief(feed)
-  const briefTokens = brief ? estimateTokens(brief.text) : 0
+  const goalTokens = feed.goal ? estimateTokens(feed.goal.text) : 0
 
   const playbookTokens = estimateTokens(
     feed.playbook.lessons.map((lesson) => lesson.text).join('\n'),
@@ -106,7 +105,7 @@ function estimateFromFeed(feed: SessionFeed): Record<ContextCategoryId, number> 
   for (const item of feed.items) {
     switch (item.kind) {
       case 'user': {
-        // Goal text is already counted under Brief.
+        // Goal text is already counted under Goal.
         if (!item.goal) {
           conversationTokens += estimateTokens(item.text)
         }
@@ -187,7 +186,7 @@ function estimateFromFeed(feed: SessionFeed): Record<ContextCategoryId, number> 
   }
 
   return {
-    brief: briefTokens,
+    goal: goalTokens,
     playbook: playbookTokens,
     tools: toolTokens,
     conversation: conversationTokens,
@@ -196,7 +195,7 @@ function estimateFromFeed(feed: SessionFeed): Record<ContextCategoryId, number> 
 }
 
 function toSegments(counts: Record<ContextCategoryId, number>): ContextSegment[] {
-  const order: ContextCategoryId[] = ['other', 'brief', 'playbook', 'tools', 'conversation']
+  const order: ContextCategoryId[] = ['other', 'goal', 'playbook', 'tools', 'conversation']
 
   return order
     .filter((id) => counts[id] > 0)
@@ -223,7 +222,7 @@ export function buildContextUsageReport(
   const estimates = estimateFromFeed(feed)
 
   const estimatedSum =
-    estimates.brief + estimates.playbook + estimates.tools + estimates.conversation
+    estimates.goal + estimates.playbook + estimates.tools + estimates.conversation
 
   const billedInput = usage.lastTurn?.input ?? 0
 
@@ -236,21 +235,21 @@ export function buildContextUsageReport(
     used = billedInput
 
     if (estimatedSum === 0) {
-      counts = { brief: 0, playbook: 0, tools: 0, conversation: 0, other: billedInput }
+      counts = { goal: 0, playbook: 0, tools: 0, conversation: 0, other: billedInput }
     } else if (estimatedSum <= billedInput) {
       counts = { ...estimates, other: billedInput - estimatedSum }
     } else {
       const scale = billedInput / estimatedSum
 
       counts = {
-        brief: Math.round(estimates.brief * scale),
+        goal: Math.round(estimates.goal * scale),
         playbook: Math.round(estimates.playbook * scale),
         tools: Math.round(estimates.tools * scale),
         conversation: Math.round(estimates.conversation * scale),
         other: 0,
       }
 
-      const scaledSum = counts.brief + counts.playbook + counts.tools + counts.conversation
+      const scaledSum = counts.goal + counts.playbook + counts.tools + counts.conversation
       const drift = billedInput - scaledSum
 
       if (drift !== 0) {

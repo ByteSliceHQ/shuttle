@@ -67,16 +67,6 @@ export const reportSkills = shuttleModule.signal({
   build: (input) => shuttleModule.input('skills.placed', input),
 })
 
-export const reroute = shuttleModule.signal({
-  description: 'Route a prior user message again, as the kind given.',
-  input: Schema.Struct({
-    messageId: Schema.String,
-    kind: InterjectionKindSchema,
-    targetThreadId: Schema.optional(Schema.String),
-  }),
-  build: (input) => shuttleModule.input('reroute', input),
-})
-
 /** Asks the session to propose a pull request of its work, as its PR button does. */
 export const requestPullRequest = shuttleModule.signal({
   description: 'Open the publish gate for a pull request of the session work.',

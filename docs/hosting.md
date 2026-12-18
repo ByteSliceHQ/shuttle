@@ -297,7 +297,7 @@ const host = (env: Env): ShuttleHost => ({
   host declares a team with that name. `startHeadlessSession` takes a `team` for one session, and
   refuses a name the host does not offer.
 - **Members.** The session follows each member on Shuttle's own loop that the lead hands work to,
-  and each helper the lead recruits: it receives changes to the brief, and a stop with no target
+  and each helper the lead recruits: it knows when each one ends, and a stop with no target
   reaches one. A vendor agent on the team is handed work but not followed this way.
 - **Reflection.** A session reflects once, when it first goes quiet after a message beyond its
   goal: the lead has answered the latest message it was handed, nobody it handed work to is
@@ -325,9 +325,9 @@ Three routes of the API carry a host's teams to a page:
 - `POST /workspace/sessions` takes an optional `team`, and refuses with a 400 a name the host
   does not offer for a new session. Left out, the session starts on the default.
 
-The session's work projection labels agents the same way: a team's lead has the role
-`conductor` there, the agent that answers beside the work `narrator`, and everyone the lead hands
-work to `worker`, whatever the team calls them.
+The session's work projection labels agents the same way: a team's lead has the role `lead`
+there, the agent that answers beside the work `aside`, and everyone the lead hands work to
+`member`, whatever the team calls them.
 
 A session records `shuttle.agent.spawned` for each agent it starts itself, on every team: the
 `childThreadId`, the `agent` (the name it was declared under) and its `role` (`lead`, `reviewer`,
@@ -604,7 +604,7 @@ from the session's start. The replay serves the session's log and its live strea
 a message from the message box (`onSay` says what the session records in answer), and ends an
 agent's part of the recording when it is stopped. `answer` answers everything else the parts
 ask for; `sessionReplayAnswers` has an answer for each thing a session's own parts ask (the
-session's team is the conductor and workers the recordings were made with), and a request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
+session's team is Shuttle's own engineer, which the recordings were made with), and a request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
 and `replay.finish()` plays the rest at once.
 
 `examples/custom-ade` plays one (`?replay=start`), and
@@ -859,7 +859,7 @@ That decision is made once for each pair of sponsor and session harness, by whic
 the session's own turn, which asks before it is placed (on a session's first turn too, once its
 harness is pinned), or anything else that needs the session's sandbox before then. It is kept until
 a different person asks for work or the session's harness changes, and it never changes while one of
-the session's vendor agents still has a turn under way. A turn of an agent the conductor delegated
+the session's vendor agents still has a turn under way. A turn of an agent the lead delegated
 to never decides it: it runs where the session is. If that is a person's own sandbox and the port
 gives the delegated turn to anyone else, an organization included, the turn does not run and says
 the agent is not connected for this session's sandbox: a person's sandbox runs only that person's

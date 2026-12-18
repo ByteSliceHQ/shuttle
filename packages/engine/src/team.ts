@@ -4,74 +4,42 @@ import type { VendorHarnessId } from './harness'
 import { harnessOffered } from './vendor/harnesses'
 
 /**
- * Who Shuttle's conductor may hand work to in a session: its own workers and any connected
- * vendor agents. This is what makes a session hybrid.
+ * Which vendor agents a session's lead may hand work to, each on the person's own subscription.
+ * A host's team declares the vendor agents as members; this says which of them a session uses.
  */
-export const PRESETS = [
-  'none',
-  'codex-builds-claude-reviews',
-  'claude-builds-codex-reviews',
-  'claude-plans-codex-implements',
-] as const
-
-export type PresetId = (typeof PRESETS)[number]
-
 export interface Team {
-  /** Shuttle's own workers, on OpenRouter. */
-  readonly workers: boolean
   readonly codex: boolean
   readonly claudeCode: boolean
   readonly cursor: boolean
   readonly antigravity: boolean
-  /** Standing roles for the agents, or `none` to let the conductor decide. */
-  readonly preset: PresetId
 }
 
 export const DEFAULT_TEAM: Team = {
-  workers: true,
   codex: false,
   claudeCode: false,
   cursor: false,
   antigravity: false,
-  preset: 'none',
 }
 export const TEAM_STORAGE_KEY = 'shuttle:team'
 
 /** How a task is framed for the agent that receives it. */
 export type DelegateMode = 'build' | 'review' | 'plan'
 
-/** A team as a caller may state it: any part may be missing, and a preset is only a name. */
+/** A team as a caller may state it: any part may be missing. */
 export interface TeamInput {
-  readonly workers?: boolean
   readonly codex?: boolean
   readonly claudeCode?: boolean
   readonly cursor?: boolean
   readonly antigravity?: boolean
-  readonly preset?: string
 }
 
-/**
- * Reads a team leniently: a part that is missing or not a boolean counts as off, except `workers`,
- * which counts as on. A team always has someone to do the work, and a preset only stands when
- * both agents it names are on the team.
- */
-const TeamSchema = z
-  .object({
-    workers: z.boolean().catch(true),
-    codex: z.boolean().catch(false),
-    claudeCode: z.boolean().catch(false),
-    cursor: z.boolean().catch(false),
-    antigravity: z.boolean().catch(false),
-    preset: z.enum(PRESETS).catch('none'),
-  })
-  .transform(({ workers, codex, claudeCode, cursor, antigravity, preset }): Team => ({
-    workers: workers || (!codex && !claudeCode && !cursor && !antigravity),
-    codex,
-    claudeCode,
-    cursor,
-    antigravity,
-    preset: codex && claudeCode ? preset : 'none',
-  }))
+/** Reads a team leniently: a part that is missing or not a boolean counts as off. */
+const TeamSchema = z.object({
+  codex: z.boolean().catch(false),
+  claudeCode: z.boolean().catch(false),
+  cursor: z.boolean().catch(false),
+  antigravity: z.boolean().catch(false),
+})
 
 /** A valid team from a stated one, or null. */
 export function parseTeam(value: TeamInput | null): Team | null {
@@ -118,45 +86,6 @@ export async function writeStoredTeam(
 
   await storage.put(TEAM_STORAGE_KEY, team)
   return team
-}
-
-export interface PresetRoles {
-  readonly readOnlyMember?: 'codex' | 'claude-code'
-  readonly codex?: string
-  readonly claudeCode?: string
-}
-
-/** What a preset asks of each agent. The conductor reads these on its delegate tools. */
-export function presetRoles(preset: PresetId): PresetRoles {
-  switch (preset) {
-    case 'codex-builds-claude-reviews': {
-      return {
-        readOnlyMember: 'claude-code',
-        codex:
-          'Role this session: Codex builds. Give it the implementation work. Claude Code reviews are unavailable. Tell the user and ask before assigning another reviewer.',
-      }
-    }
-
-    case 'claude-builds-codex-reviews': {
-      return {
-        readOnlyMember: 'codex',
-        claudeCode:
-          'Role this session: Claude Code builds. Give it the implementation work. Codex reviews are unavailable. Tell the user and ask before assigning another reviewer.',
-      }
-    }
-
-    case 'claude-plans-codex-implements': {
-      return {
-        readOnlyMember: 'claude-code',
-        codex:
-          'Role this session: Codex implements. Claude Code planning is unavailable. Explain this and ask the user before implementing without that plan.',
-      }
-    }
-
-    case 'none': {
-      return {}
-    }
-  }
 }
 
 /** Frames a task for the agent receiving it, according to its mode. */

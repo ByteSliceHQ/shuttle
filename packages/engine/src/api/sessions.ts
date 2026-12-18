@@ -265,7 +265,7 @@ export const sessionsRouter = {
 
   /**
    * Stops one agent thread and every thread beneath it, the way Looms cancels a subtree. The
-   * session itself keeps going: a stopped conductor is started again by the next task.
+   * session itself keeps going: a stopped lead is started again by the next task.
    *
    * The session's own thread cannot be stopped this way. Cancelling it ends the session for
    * good, which is not what a stop button on an agent means.
@@ -396,7 +396,7 @@ export const sessionsRouter = {
 
       const saved = await stub.setTeam(team)
 
-      // The change takes effect on the conductor's next turn. Put it in the session's history so
+      // The change takes effect on the lead's next turn. Put it in the session's history so
       // "was Codex on the team when I asked?" can be answered from the events.
       await stub
         .signal([

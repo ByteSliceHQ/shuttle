@@ -1,4 +1,3 @@
-import type { InterjectionKind } from '@shuttle/api'
 import type { JsonObject } from '@swirls/looms/core'
 
 import { type ShuttleHost, SignalError } from '../../shuttle'
@@ -23,22 +22,6 @@ async function signal(
 
     throw cause
   }
-}
-
-/** Sends a message the session already has down a different route. */
-export function reroute(
-  host: ShuttleHost,
-  runId: string,
-  messageId: string,
-  kind: InterjectionKind,
-  targetThreadId?: string,
-): Promise<void> {
-  const input: JsonObject =
-    targetThreadId === undefined || targetThreadId === ''
-      ? { messageId, kind }
-      : { messageId, kind, targetThreadId }
-
-  return signal(host, runId, 'shuttle/reroute', input, 'Failed to reroute')
 }
 
 /** Resolves an agent's `ask_user` gate; `null` lets the agent use its own judgment. */

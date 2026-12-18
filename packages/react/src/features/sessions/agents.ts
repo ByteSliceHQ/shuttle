@@ -28,60 +28,61 @@ const roles = {
     tone: 'text-brand',
     blurb: 'Root mailbox that routes every interjection.',
   },
-  conductor: {
-    label: 'Conductor',
-    icon: Compass,
-    tone: 'text-route-task',
-    blurb: 'Plans the work and delegates to workers.',
-  },
   worker: {
     label: 'Worker',
     icon: Hammer,
     tone: 'text-route-idea',
     blurb: 'Edits code inside the sandbox.',
   },
-  // Vendor agents the conductor delegates to in a hybrid session.
+  // Vendor agents a session's lead hands work to.
   codex: {
     label: 'Codex',
     icon: Bot,
     tone: 'text-route-idea',
-    blurb: 'Codex on your subscription, taking tasks from the conductor.',
+    blurb: 'Codex on your subscription, taking tasks from the lead.',
   },
   'claude-code': {
     label: 'Claude Code',
     icon: Bot,
     tone: 'text-route-question',
-    blurb: 'Claude Code on your subscription, taking tasks from the conductor.',
+    blurb: 'Claude Code on your subscription, taking tasks from the lead.',
   },
   cursor: {
     label: 'Cursor',
     icon: Bot,
     tone: 'text-route-idea',
-    blurb: 'Cursor on your subscription, taking tasks from the conductor.',
+    blurb: 'Cursor on your subscription, taking tasks from the lead.',
   },
   antigravity: {
     label: 'Antigravity',
     icon: Bot,
     tone: 'text-route-constraint',
-    blurb: 'Antigravity on your Google subscription, taking tasks from the conductor.',
-  },
-  narrator: {
-    label: 'Narrator',
-    icon: MessageCircleQuestion,
-    tone: 'text-route-question',
-    blurb: 'Answers questions without interrupting the work.',
-  },
-  intake: {
-    label: 'Intake',
-    icon: Filter,
-    tone: 'text-route-constraint',
-    blurb: 'Classifies each message before routing.',
+    blurb: 'Antigravity on your Google subscription, taking tasks from the lead.',
   },
   reflector: {
     label: 'Reflector',
     icon: Sparkles,
     tone: 'text-route-constraint',
     blurb: 'Mines the event history for lessons.',
+  },
+  // Sessions from before hosts declared teams were led, answered and read by these.
+  conductor: {
+    label: 'Conductor',
+    icon: Compass,
+    tone: 'text-route-task',
+    blurb: 'Planned the work and delegated to workers.',
+  },
+  narrator: {
+    label: 'Narrator',
+    icon: MessageCircleQuestion,
+    tone: 'text-route-question',
+    blurb: 'Answered questions without interrupting the work.',
+  },
+  intake: {
+    label: 'Intake',
+    icon: Filter,
+    tone: 'text-route-constraint',
+    blurb: 'Read each message before it was routed.',
   },
 } satisfies Record<string, AgentRole>
 
@@ -118,7 +119,7 @@ const looksByRole = {
   aside: { icon: MessageCircleQuestion, tone: 'text-route-question' },
 } satisfies Record<TeamAgentRole, Required<AgentLook>>
 
-/** The threads Shuttle runs itself in every session, whatever its team. */
+/** The threads Shuttle runs itself in a session, whatever its team, or ran once: intake. */
 const SHUTTLE_DEFINITIONS = new Set(['intake', 'reflector'])
 
 /** The agent of a team that a thread runs as. */
@@ -132,8 +133,9 @@ export function teamAgent(
 }
 
 /**
- * Whether a thread is one of the session's own housekeeping agents: intake and the reflector,
- * and whoever answers a question beside the work. Without a team, that is Shuttle's narrator.
+ * Whether a thread is one of the session's own housekeeping agents: the reflector, and whoever
+ * answers a question beside the work. An agent its team does not name is one of a session from
+ * before teams, where the narrator answered.
  */
 export function isSystemAgent(
   definitionName: string | undefined,
@@ -300,12 +302,12 @@ function isHarnessName(name: string): name is keyof typeof HARNESS_LABELS {
   return Object.hasOwn(HARNESS_LABELS, name)
 }
 
-/** The definition whose turns run on the session's vendor agent, before a session has a team. */
+/** The agent that led a session from before teams. */
 const CONDUCTOR = 'conductor'
 
 /**
  * Whether a thread's turns run on the session's vendor agent: the lead of the session's team.
- * Without a team, that is Shuttle's conductor.
+ * An agent its team does not name is one of a session from before teams, led by the conductor.
  */
 function runsOnSessionHarness(definitionName: string, team: AgentTeam | null | undefined): boolean {
   const agent = teamAgent(team, definitionName)

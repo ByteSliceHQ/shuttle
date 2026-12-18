@@ -4,7 +4,6 @@ import { isJsonObject, isJsonString } from '@swirls/looms/core'
 import type { EventEnvelope, JsonObject, JsonValue } from '@swirls/looms/core'
 
 import { teamOfLaunch } from '../team/describe'
-import { SHUTTLE_TEAMS } from '../team/offered'
 import { workingMembers, type SessionTeams } from '../team/team'
 import { shuttleModule } from './scope'
 
@@ -38,11 +37,7 @@ const RecentToolCallSchema = Schema.Struct({
 const WorkEntrySchema = Schema.Struct({
   threadId: Schema.String,
   label: Schema.String,
-  role: Schema.Union([
-    Schema.Literal('conductor'),
-    Schema.Literal('worker'),
-    Schema.Literal('narrator'),
-  ]),
+  role: Schema.Union([Schema.Literal('lead'), Schema.Literal('member'), Schema.Literal('aside')]),
   task: Schema.optional(Schema.String),
   status: WorkStatusSchema,
   turnCount: Schema.Finite,
@@ -296,11 +291,10 @@ type DefinitionLabel = {
 }
 
 /**
- * What a thread is in the session's team, by the definition it runs. The role keeps the names
- * it has always had: `conductor` is the team's lead, whatever the team calls it, `narrator` the
- * agent that answers beside the work, and `worker` everyone the lead hands work to. Only an
- * agent that can run more than once at a time is numbered: a member on Shuttle's own loop and
- * the helper a lead recruits.
+ * What a thread is in the session's team, by the definition it runs: its `lead`, whatever the
+ * team calls it, its `aside`, which answers beside the work, or a `member`, which is everyone the
+ * lead hands work to. Only an agent that can run more than once at a time is numbered: a member
+ * on Shuttle's own loop and the helper a lead recruits.
  */
 function labelForDefinition(
   definitionName: string | undefined,
@@ -311,29 +305,29 @@ function labelForDefinition(
   const { nextWorkerIndex } = state
 
   if (definitionName === undefined) {
-    return { label: 'agent', role: 'worker', nextWorkerIndex }
+    return { label: 'agent', role: 'member', nextWorkerIndex }
   }
 
   if (definitionName === team.lead.name) {
-    return { label: definitionName, role: 'conductor', nextWorkerIndex }
+    return { label: definitionName, role: 'lead', nextWorkerIndex }
   }
 
   if (definitionName === team.aside?.name) {
-    return { label: definitionName, role: 'narrator', nextWorkerIndex }
+    return { label: definitionName, role: 'aside', nextWorkerIndex }
   }
 
   if (workingMembers(team).includes(definitionName)) {
     return {
       label: `${definitionName} ${nextWorkerIndex}`,
-      role: 'worker',
+      role: 'member',
       nextWorkerIndex: nextWorkerIndex + 1,
     }
   }
 
-  return { label: definitionName, role: 'worker', nextWorkerIndex }
+  return { label: definitionName, role: 'member', nextWorkerIndex }
 }
 
-/** The tools that hand a task to another agent: a conductor's `delegate*`, a lead's `recruit*`. */
+/** The tools that hand a task to another agent: `delegate*` and `recruit*`. */
 function handsOverTask(tool: string): boolean {
   return tool.startsWith('delegate') || tool.startsWith('recruit')
 }
@@ -375,7 +369,7 @@ function reduceWork(
       const labelled = labelForDefinition(definitionName, state, teams)
 
       // Whoever answers beside the work is started with the question it answers.
-      if (labelled.role === 'narrator') {
+      if (labelled.role === 'aside') {
         return upsertEntry(
           state,
           startedThreadId,
@@ -384,7 +378,7 @@ function reduceWork(
             defaultEntry(
               startedThreadId,
               labelled.label,
-              'narrator',
+              'aside',
               asString(asRecord(payload.input).text),
             ),
         )
@@ -541,7 +535,7 @@ function reduceWork(
         ? labelForDefinition(spawned, next, teams)
         : {
             label: `worker ${next.nextWorkerIndex}`,
-            role: 'worker' as const,
+            role: 'member' as const,
             nextWorkerIndex: next.nextWorkerIndex + 1,
           }
 
@@ -771,9 +765,3 @@ export function createWork(teams: () => SessionTeams) {
     },
   })
 }
-
-/**
- * The work projection of a session on Shuttle's own teams. They are read when an event is
- * folded and not when this module loads: the teams' agents load this module themselves.
- */
-export const work = createWork(() => SHUTTLE_TEAMS)

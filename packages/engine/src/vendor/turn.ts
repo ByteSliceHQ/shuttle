@@ -233,8 +233,8 @@ export async function runVendorTurn(
   const info = vendorHarnessInfo(harness)
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
 
-  // Each Looms agent keeps its own vendor conversation: the conductor's work must not share a
-  // context with, say, the narrator answering a side question.
+  // Each Looms agent keeps its own vendor conversation: the lead's work must not share a
+  // context with, say, the aside answering a side question.
   // A vendor conversation lives in the home directory of the person who ran it. In a session
   // that moves between people's sandboxes, each person's turns continue their own.
   const billedTo = present(deps.billedTo)
@@ -249,7 +249,7 @@ export async function runVendorTurn(
   let conversation = (await storage.get<VendorConversation>(conversationKey)) ?? {}
   const owner = deps.member?.threadId
 
-  // The member's conversation is in use by another task (the conductor ran two at once). An
+  // The member's conversation is in use by another task (the lead ran two at once). An
   // agent cannot take two prompts in one conversation, so this task gets one of its own. A turn
   // whose process is gone was abandoned, and its conversation is free again.
   if (deps.member && conversation.pending && conversation.pending.owner !== owner) {
@@ -284,7 +284,7 @@ export async function runVendorTurn(
   }
 
   // Only the agent running the session proposes pull requests, and only where the session has a
-  // repository to open them on: then the conductor has the tool this hands the proposal to.
+  // repository to open them on: then the lead has the tool this hands the proposal to.
   const canPropose =
     !deps.member && args.tools.some((tool) => tool.name === SHUTTLE_PROPOSE_PULL_REQUEST)
 
@@ -676,7 +676,7 @@ export async function runVendorTurn(
 
     const content = text === '' ? `${info.label} finished without a message.` : text
 
-    // Handed to Looms as the conductor's own call, so the person gets the same publish card a
+    // Handed to Looms as the lead's own call, so the person gets the same publish card a
     // Shuttle agent's proposal makes, and Shuttle publishes it the same way.
     if (proposal !== undefined && canPropose) {
       const base = { title: proposal.title, body: proposal.body, draft: proposal.draft }

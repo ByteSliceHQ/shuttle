@@ -30,9 +30,9 @@ export function stubTeams(names: {
   return offeredTeams([team], team.name)
 }
 
-/** A lead named `conductor` that hands work to `worker`, and a `narrator` beside the work. */
-export const CONDUCTOR_TEAMS = stubTeams({
-  lead: 'conductor',
+/** A lead named `lead` that hands work to `worker`, and an `aside` beside the work. */
+export const STUB_TEAMS = stubTeams({
+  lead: 'lead',
   members: ['worker'],
-  aside: 'narrator',
+  aside: 'aside',
 })

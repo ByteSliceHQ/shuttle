@@ -103,13 +103,7 @@ export type OpenArtifact = (
 /** The parts of the feed a row reads that stay as they are while agents work. */
 type RowFeed = Pick<
   SessionFeed,
-  | 'routes'
-  | 'deliveries'
-  | 'classifying'
-  | 'queued'
-  | 'narratorFor'
-  | 'messageText'
-  | 'draftReviewComments'
+  'routes' | 'deliveries' | 'queued' | 'asideFor' | 'messageText' | 'draftReviewComments'
 >
 
 /**
@@ -136,7 +130,7 @@ interface ConversationContext {
   readonly repeats: ReadonlySet<string>
   readonly thoughtOpen: ReadonlyMap<string, boolean>
   readonly setThoughtOpen: (key: string, open: boolean) => void
-  readonly inlineNarratorByMessageId: ReadonlyMap<
+  readonly inlineAsideByMessageId: ReadonlyMap<
     string,
     readonly Extract<FeedItem, { kind: 'agent' }>[]
   >
@@ -328,18 +322,18 @@ export function Conversation({
       }
     }
 
-    const narratorRepliesByMessageId = new Map<string, Extract<FeedItem, { kind: 'agent' }>[]>()
+    const asideRepliesByMessageId = new Map<string, Extract<FeedItem, { kind: 'agent' }>[]>()
 
     for (const item of feed.items) {
       if (item.kind === 'agent' && item.replyTo !== undefined) {
-        const list = narratorRepliesByMessageId.get(item.replyTo) ?? []
+        const list = asideRepliesByMessageId.get(item.replyTo) ?? []
         list.push(item)
-        narratorRepliesByMessageId.set(item.replyTo, list)
+        asideRepliesByMessageId.set(item.replyTo, list)
       }
     }
 
-    // At the top level a narrator's reply sits under the message it answers. Inside the
-    // narrator's own thread there is no such message, so it shows in the timeline.
+    // At the top level an aside's reply sits under the message it answers. Inside the
+    // aside's own thread there is no such message, so it shows in the timeline.
     const visibleItems =
       openThreadId === undefined
         ? feed.items.filter((item) => !(item.kind === 'agent' && item.replyTo !== undefined))
@@ -360,11 +354,11 @@ export function Conversation({
       latestThreadItem,
       settled,
       queued,
-      inlineNarratorByMessageId: narratorRepliesByMessageId,
+      inlineAsideByMessageId: asideRepliesByMessageId,
     }
   }, [feed.items, feed.queued, parents, openThreadId])
 
-  const { inlineNarratorByMessageId } = timeline
+  const { inlineAsideByMessageId } = timeline
 
   const turns = useMemo(() => {
     const attached = new Map<string, StreamingTurn>()
@@ -372,10 +366,7 @@ export function Conversation({
 
     for (const [threadId, turn] of Object.entries(streaming)) {
       // A thread that is folded away or outside this view has no bubble of its own.
-      if (
-        feed.narrators[threadId] !== undefined ||
-        !threadSpeaks(threadId, parents, openThreadId)
-      ) {
+      if (feed.asides[threadId] !== undefined || !threadSpeaks(threadId, parents, openThreadId)) {
         continue
       }
 
@@ -410,7 +401,7 @@ export function Conversation({
       rows: liveRows.length > 0 ? liveRows : NO_ROWS,
       live: { streaming, byToolCard: attached },
     }
-  }, [streaming, feed.narrators, parents, openThreadId, timeline.latestThreadItem])
+  }, [streaming, feed.asides, parents, openThreadId, timeline.latestThreadItem])
 
   const rows = useMemo(
     () =>
@@ -459,20 +450,18 @@ export function Conversation({
 
   // Each of these is the same object until the thing it holds changes, so the rows are told of
   // a new route or a new draft and of nothing else the session records.
-  const { routes, deliveries, classifying, queued, narratorFor, messageText, draftReviewComments } =
-    feed
+  const { routes, deliveries, queued, asideFor, messageText, draftReviewComments } = feed
 
   const rowFeed = useMemo<RowFeed>(
     () => ({
       routes,
       deliveries,
-      classifying,
       queued,
-      narratorFor,
+      asideFor,
       messageText,
       draftReviewComments,
     }),
-    [routes, deliveries, classifying, queued, narratorFor, messageText, draftReviewComments],
+    [routes, deliveries, queued, asideFor, messageText, draftReviewComments],
   )
 
   const context = useMemo<ConversationContext>(
@@ -490,7 +479,7 @@ export function Conversation({
       repeats,
       thoughtOpen,
       setThoughtOpen,
-      inlineNarratorByMessageId,
+      inlineAsideByMessageId,
     }),
     [
       runId,
@@ -506,7 +495,7 @@ export function Conversation({
       repeats,
       thoughtOpen,
       setThoughtOpen,
-      inlineNarratorByMessageId,
+      inlineAsideByMessageId,
     ],
   )
 
@@ -734,22 +723,22 @@ function UserMessage({
           />
         )}
       </div>
-      {!item.goal ? <InlineNarratorReplies messageId={item.messageId} context={context} /> : null}
+      {!item.goal ? <InlineAsideReplies messageId={item.messageId} context={context} /> : null}
     </div>
   )
 }
 
-function InlineNarratorReplies({
+function InlineAsideReplies({
   messageId,
   context,
 }: {
   messageId: string
   context: ConversationContext
 }) {
-  const narratorThreadId = context.feed.narratorFor[messageId]
-  const settled = context.inlineNarratorByMessageId.get(messageId) ?? []
+  const asideThreadId = context.feed.asideFor[messageId]
+  const settled = context.inlineAsideByMessageId.get(messageId) ?? []
   const { streaming } = useContext(LiveTurns)
-  const streamTurn = narratorThreadId === undefined ? undefined : streaming[narratorThreadId]
+  const streamTurn = asideThreadId === undefined ? undefined : streaming[asideThreadId]
 
   const hasStream =
     streamTurn !== undefined &&
@@ -777,10 +766,10 @@ function InlineNarratorReplies({
           onInspect={context.onInspect}
         />
       ))}
-      {hasStream && narratorThreadId !== undefined ? (
+      {hasStream && asideThreadId !== undefined ? (
         <AgentBubble
-          identity={context.identities.get(narratorThreadId)}
-          threadId={narratorThreadId}
+          identity={context.identities.get(asideThreadId)}
+          threadId={asideThreadId}
           turn={streamTurn.turn}
           text={streamTurn.text}
           thinking={streamTurn.thinking}

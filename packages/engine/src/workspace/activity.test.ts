@@ -12,7 +12,7 @@ import type { EngineEnv } from '../env'
 import type { LoomsRunStub } from '../looms-stub'
 import { codingSession, say, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
-import { CONDUCTOR_TEAMS } from '../testing/stub-team'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { createWorkspaceActivityProjector } from './activity'
 import {
   deriveActivityFromRunState,
@@ -144,7 +144,7 @@ describe('workspace activity projector', () => {
     expect(signals[0]?.idempotencyKey).toBe('activity:session_abc:2')
   })
 
-  test('settles a conversational conductor to idle on agent.turn.settled and keeps parallel workers working', async () => {
+  test('settles a conversational lead to idle on agent.turn.settled and keeps parallel workers working', async () => {
     const signals: RecordedSignal[] = []
     const storage = createMemoryStorage()
     const env = createTestEnv(signals)
@@ -165,14 +165,14 @@ describe('workspace activity projector', () => {
         seq: 3,
         ts: 102,
         threadId: 'thr_session',
-        payload: { childThreadId: 'thr_conductor', agent: 'conductor', role: 'lead' },
+        payload: { childThreadId: 'thr_lead', agent: 'lead', role: 'lead' },
       }),
       envelope({
         type: 'runtime.thread.started',
         seq: 4,
         ts: 103,
-        threadId: 'thr_conductor',
-        payload: { threadId: 'thr_conductor', kind: 'agent', definitionName: 'conductor' },
+        threadId: 'thr_lead',
+        payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'lead' },
       }),
       envelope({
         type: 'runtime.wait.registered',
@@ -185,42 +185,42 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 6,
         ts: 110,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, messageCount: 1 },
       }),
       envelope({
         type: 'agent.tool_call.requested',
         seq: 7,
         ts: 115,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, toolCall: { id: 'del_1', name: 'delegate', arguments: {} } },
       }),
       envelope({
         type: 'agent.tool_call.requested',
         seq: 8,
         ts: 116,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, toolCall: { id: 'del_2', name: 'delegate', arguments: {} } },
       }),
       envelope({
         type: 'agent.turn.settled',
         seq: 9,
         ts: 117,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1 },
       }),
       envelope({
         type: 'agent.spawn.requested',
         seq: 10,
         ts: 118,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { toolCallId: 'del_1', childThreadId: 'thr_worker_1' },
       }),
       envelope({
         type: 'agent.spawn.requested',
         seq: 11,
         ts: 119,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { toolCallId: 'del_2', childThreadId: 'thr_worker_2' },
       }),
       envelope({
@@ -258,7 +258,7 @@ describe('workspace activity projector', () => {
         type: 'agent.tool.result',
         seq: 15,
         ts: 151,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
           turn: 1,
           toolCallId: 'del_1',
@@ -272,7 +272,7 @@ describe('workspace activity projector', () => {
     // Still working (within 60s heartbeat window), so no redundant signal emitted.
     expect(signals).toHaveLength(1)
 
-    // Worker 2 finishes, conductor runs its summary turn, and settles without completing its thread.
+    // Worker 2 finishes, lead runs its summary turn, and settles without completing its thread.
     await wokenInstance.project([
       envelope({
         type: 'runtime.thread.completed',
@@ -285,7 +285,7 @@ describe('workspace activity projector', () => {
         type: 'agent.tool.result',
         seq: 17,
         ts: 201,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
           turn: 1,
           toolCallId: 'del_2',
@@ -298,21 +298,21 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 18,
         ts: 210,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2, messageCount: 4 },
       }),
       envelope({
         type: 'agent.message',
         seq: 19,
         ts: 220,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2, message: { role: 'assistant', content: 'All done!' } },
       }),
       envelope({
         type: 'agent.turn.settled',
         seq: 20,
         ts: 225,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2 },
       }),
     ])
@@ -366,8 +366,8 @@ describe('workspace activity projector', () => {
       waitOn: { type: 'approval.decided' },
     })
 
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       conversational: true,
       maxTurns: 20,
       input: TextInput,
@@ -405,8 +405,8 @@ describe('workspace activity projector', () => {
       },
     })
 
-    const narrator = defineAgent({
-      name: 'narrator',
+    const aside = defineAgent({
+      name: 'aside',
       input: TextInput,
       instructions: 'Narrate.',
       runTurn: () => ({ message: { role: 'assistant', content: 'ok' }, done: true }),
@@ -421,9 +421,9 @@ describe('workspace activity projector', () => {
 
     const looms = createLooms({
       modules: [
-        agent({ definitions: [conductor, workerAgent, narrator, reflector] }),
+        agent({ definitions: [lead, workerAgent, aside, reflector] }),
         approval(),
-        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -452,11 +452,11 @@ describe('workspace activity projector', () => {
         playbookVersion: 0,
       })
 
-      // 1. Conductor pauses on ask_user -> 'needs_input'
+      // 1. Lead pauses on ask_user -> 'needs_input'
       await waitUntilActivity(runId, 'needs_input')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('needs_input')
 
-      // 2. Developer approves -> Conductor finishes turn 2 -> settles to 'idle'
+      // 2. Developer approves -> Lead finishes turn 2 -> settles to 'idle'
       await looms.signal(runId, [
         {
           type: 'approval.decided',
@@ -472,7 +472,7 @@ describe('workspace activity projector', () => {
       await waitUntilActivity(runId, 'idle')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('idle')
 
-      // 3. Follow-up task crashes Conductor on turn 3 -> surfaces 'error'
+      // 3. Follow-up task crashes Lead on turn 3 -> surfaces 'error'
       await looms.signal(runId, [
         say({ messageId: 'm_crash', text: 'do step 2', forceKind: 'task' }),
       ])
@@ -480,7 +480,7 @@ describe('workspace activity projector', () => {
       await waitUntilActivity(runId, 'error')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('error')
 
-      // 4. Another message respawns Conductor (gen 1) and settles back to 'idle'
+      // 4. Another message respawns Lead (gen 1) and settles back to 'idle'
       await looms.signal(runId, [
         say({ messageId: 'm_recover', text: 'retry step 2', forceKind: 'task' }),
       ])
@@ -493,7 +493,7 @@ describe('workspace activity projector', () => {
   })
 })
 
-/** A running session whose conductor is idle, with `recorded` messages on the run and `read` read. */
+/** A running session whose lead is idle, with `recorded` messages on the run and `read` read. */
 const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
   const root = {
     threadId: 'thr_root',
@@ -508,9 +508,8 @@ const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
     state: {
       processedMessageIds: [...read],
       pendingMessages: [],
-      activeIntake: null,
       pendingRoute: null,
-      conductor: { status: 'live', threadId: 'thr_conductor', generation: 0 },
+      conductor: { status: 'live', threadId: 'thr_lead', generation: 0 },
     },
   } as const
 
@@ -530,7 +529,7 @@ function spawned(type: string, payload: { childThreadId: string; role?: string }
     type,
     threadId: 'thr_session',
     payload,
-  }).conductorThreadId
+  }).leadThreadId
 }
 
 describe('the lead a session started', () => {

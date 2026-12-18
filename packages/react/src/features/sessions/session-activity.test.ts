@@ -16,7 +16,7 @@ function spawned(type: string, payload: { childThreadId: string; role?: string }
     type,
     threadId: 'thr_root',
     payload,
-  }).conductorThreadId
+  }).leadThreadId
 }
 
 describe('sessionActivity reducer and thread tones', () => {

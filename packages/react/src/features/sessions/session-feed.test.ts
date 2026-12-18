@@ -46,8 +46,7 @@ describe('session feed', () => {
 
     expect(feed.items).toHaveLength(1)
     expect(feed.items[0]).toMatchObject({ kind: 'user', goal: true, text: 'Ship it' })
-    expect(feed.brief).toHaveLength(1)
-    expect(feed.brief[0]).toMatchObject({ version: 1, text: 'Ship it' })
+    expect(feed.goal).toMatchObject({ text: 'Ship it' })
   })
 
   test('keeps the repositories the session started with', () => {
@@ -287,7 +286,6 @@ describe('session feed', () => {
 
     expect(feed.routes.m1?.kind).toBe('correction')
     expect(feed.deliveries.m1).toEqual([{ threadId: 'thr_worker', interrupt: true }])
-    expect(feed.classifying.m1).toBeUndefined()
   })
 
   test('groups consecutive tool calls per agent and settles results', () => {
@@ -372,8 +370,8 @@ describe('session feed', () => {
       }),
     ])
 
-    expect(feed.narrators).toEqual({ thr_aside: 'm1' })
-    expect(feed.narratorFor).toEqual({ m1: 'thr_aside' })
+    expect(feed.asides).toEqual({ thr_aside: 'm1' })
+    expect(feed.asideFor).toEqual({ m1: 'thr_aside' })
     expect(feed.items).toHaveLength(0)
   })
 
@@ -399,7 +397,7 @@ describe('session feed', () => {
       text: 'Conductor restarted (generation 1) after failed.',
     })
 
-    expect(feed.narratorFor).toEqual({ m1: 'thr_narrator' })
+    expect(feed.asideFor).toEqual({ m1: 'thr_narrator' })
   })
 
   test('turns ask_user gates into answerable questions', () => {

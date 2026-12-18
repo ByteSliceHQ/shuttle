@@ -10,11 +10,11 @@ import { createDecideReviewGateEffect } from './decide-review-gate'
 import { codingSession, reviewSession } from './definitions'
 import { createPlaceSkillsEffect } from './place-skills'
 import { createPreparePrPublishGateEffect } from './prepare-pr-publish-gate'
-import { brief, routing, transcript, work } from './projections'
+import { routing, transcript } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
-import { reportSkills, requestPullRequest, reroute, say, stopRequested } from './signals'
+import { reportSkills, requestPullRequest, say, stopRequested } from './signals'
 import { createSubmitReviewEffect } from './submit-review'
 import { thinkingMiddleware } from './thinking-middleware'
 import { createSessionThread } from './thread'
@@ -26,7 +26,7 @@ export interface ShuttleSessionOptions {
   readonly env: EngineEnv
   /** How long an approval waits, and whether the host decides it. Defaults to a person, forever. */
   readonly approvals?: ApprovalPolicy
-  /** The teams a session can run on. Defaults to Shuttle's own conducted and review teams. */
+  /** The teams a session can run on. Defaults to Shuttle's own team and its review team. */
   readonly teams?: SessionTeams
 }
 
@@ -42,15 +42,13 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       'shuttle-session': createSessionThread(teams),
     },
     projections: {
-      brief,
       routing,
       transcript,
       // Labels each agent by what it is on the session's team, so it needs the host's teams.
-      work: options.teams === undefined ? work : createWork(() => teams),
+      work: createWork(() => teams),
     },
     signals: {
       say,
-      reroute,
       requestPullRequest,
       reportSkills,
       stopRequested,
@@ -68,5 +66,5 @@ export function shuttleSession(options: ShuttleSessionOptions) {
   }))
 }
 
-export { say, reroute, brief, routing, transcript, work, codingSession, reviewSession }
+export { say, routing, transcript, codingSession, reviewSession }
 export type { InterjectionKind, SessionState } from './thread'

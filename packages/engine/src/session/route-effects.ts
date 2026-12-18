@@ -3,8 +3,8 @@ import { cancel, emit, spawn, type LoomsIds, type RuntimeEffect } from '@swirls/
 import { SHUTTLE_TEAMS } from '../team/offered'
 import { teamNamed, type ShuttleTeam } from '../team/team'
 import { attributedWithFiles } from './attribution'
-import { liveConductorThreadId } from './conductor'
 import type { JsonObjectBuilder } from './json-object'
+import { liveLeadThreadId } from './lead'
 import { shuttleModule, type AttachmentRef } from './scope'
 import type { PendingRoute, SessionState } from './thread'
 
@@ -79,7 +79,7 @@ export function stopReachesLead(
     return true
   }
 
-  return route.targetThreadId === liveConductorThreadId(state.conductor)
+  return route.targetThreadId === liveLeadThreadId(state.conductor)
 }
 
 /**
@@ -108,12 +108,12 @@ export function routeForEffects(
   runId: string,
   team: ShuttleTeam = teamNamed(SHUTTLE_TEAMS, null),
 ): RouteResult {
-  const conductorThreadId = liveConductorThreadId(state.conductor)
+  const leadThreadId = liveLeadThreadId(state.conductor)
   const text = attributedWithFiles(route, state.speakerIds, runId)
   const { attachments } = route
 
   // A message that names nobody is the lead's: it decides what to do about it.
-  const target = route.targetThreadId ?? conductorThreadId
+  const target = route.targetThreadId ?? leadThreadId
 
   // Nothing labels a message, and the brief is the lead's to keep, so a message is passed on in
   // the person's words.
@@ -132,7 +132,7 @@ export function routeForEffects(
       ),
     )
 
-    return threadId === conductorThreadId
+    return threadId === leadThreadId
       ? { summary: `steered ${team.lead.name}`, queued: false, lead: true }
       : { summary: `steered ${threadId}`, queued: false }
   }
@@ -141,7 +141,7 @@ export function routeForEffects(
     case 'question': {
       // A team with nobody to answer beside the work has its lead answer.
       if (answers === null) {
-        return steer(conductorThreadId)
+        return steer(leadThreadId)
       }
 
       // Whoever the team has answer questions: it replies beside the work.
@@ -165,6 +165,7 @@ export function routeForEffects(
             role: 'aside',
             messageId: route.messageId,
           }),
+          // Named for what an aside was once called; running sessions hold the key.
           `narrator_${route.messageId}`,
         ),
         spawn({
@@ -184,7 +185,7 @@ export function routeForEffects(
       // An agent that keeps a conversation of its own is left out: a message it did not ask for
       // would start another turn of it.
       const recipients = [
-        ...(isPresent(conductorThreadId) ? [conductorThreadId] : []),
+        ...(isPresent(leadThreadId) ? [leadThreadId] : []),
         ...state.workerThreadIds.filter((threadId) => state.helpers?.[threadId]?.steered !== false),
       ]
 
@@ -204,7 +205,7 @@ export function routeForEffects(
       return {
         summary: `${route.kind} to ${recipients.length} agents`,
         queued: false,
-        lead: isPresent(conductorThreadId),
+        lead: isPresent(leadThreadId),
       }
     }
 
@@ -220,11 +221,11 @@ export function routeForEffects(
         ),
       )
 
-      return { summary: `interrupted ${target}`, queued: false, lead: target === conductorThreadId }
+      return { summary: `interrupted ${target}`, queued: false, lead: target === leadThreadId }
     }
 
     case 'task': {
-      return steer(route.targetThreadId ?? conductorThreadId)
+      return steer(route.targetThreadId ?? leadThreadId)
     }
 
     case 'stop': {
@@ -232,10 +233,10 @@ export function routeForEffects(
       // every helper it started is cancelled, so the lead is not left to carry on with whatever a
       // cancelled helper reported.
       if (!isPresent(route.targetThreadId)) {
-        if (isPresent(conductorThreadId)) {
+        if (isPresent(leadThreadId)) {
           effects.push(
             emit(
-              { type: 'agent.turn.stopped', payload: {}, threadId: conductorThreadId },
+              { type: 'agent.turn.stopped', payload: {}, threadId: leadThreadId },
               `stop_${route.messageId}`,
             ),
           )
@@ -245,7 +246,7 @@ export function routeForEffects(
           effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
         }
 
-        return isPresent(conductorThreadId) || state.workerThreadIds.length > 0
+        return isPresent(leadThreadId) || state.workerThreadIds.length > 0
           ? { summary: `stopped ${team.lead.name} and its helpers`, queued: false }
           : { summary: 'stop ignored (no target)', queued: false }
       }
@@ -265,14 +266,14 @@ export function routeForEffects(
         ),
       )
 
-      // Stopping the conductor abandons its turn but keeps the thread alive for follow-ups.
-      if (target !== conductorThreadId) {
+      // Stopping the lead abandons its turn but keeps the thread alive for follow-ups.
+      if (target !== leadThreadId) {
         effects.push(cancel(target, `stop_cancel_${route.messageId}`))
       }
 
       // The agents the session started for the lead are stopped with it: its own turn no longer
       // holds them, so nothing else would.
-      if (target === conductorThreadId) {
+      if (target === leadThreadId) {
         for (const threadId of Object.keys(state.helpers ?? {})) {
           effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
         }

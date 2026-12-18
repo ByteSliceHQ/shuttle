@@ -60,7 +60,7 @@ const GROUPS = ['frontier', 'fast'] as const
 
 /** What a section's models are used for, shown under its name in the rail. */
 function sectionHint(section: ModelSection): string {
-  return section === 'openrouter' ? 'Conductor and workers' : 'Your subscription'
+  return section === 'openrouter' ? 'Agents on Shuttle' : 'Your subscription'
 }
 
 /** One vendor agent's models: the list once it is in, and whether it is still on its way. */
@@ -124,7 +124,7 @@ function useActiveRow(query: string, count: number, resting: number) {
 /**
  * Picks the model for whoever does the work in a session. A session run by Codex, Claude Code,
  * Cursor or Antigravity offers that agent's models; a Shuttle session offers OpenRouter's for the
- * conductor and workers, plus a section for each vendor agent on its team.
+ * agents on Shuttle's own loop, plus a section for each vendor agent on its team.
  */
 export function ModelSwitcher({
   harness,

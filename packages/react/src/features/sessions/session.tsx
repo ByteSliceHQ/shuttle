@@ -417,7 +417,7 @@ function SessionRoot({
   }, [openThreadId, leaveThread])
 
   // Which agent runs the session is known before its first step, so the thread carries the
-  // agent's name from the start and never shows as Shuttle's conductor first. The composer's
+  // agent's name from the start and never shows as another agent first. The composer's
   // agent picker writes to the same query, so a change there renames the thread at once.
   const { harness } = useSuspenseQuery(sessionQueries(host, runId).harness).data
 

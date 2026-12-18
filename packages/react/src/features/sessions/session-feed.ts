@@ -44,7 +44,6 @@ export interface RouteInfo {
   readonly kind: InterjectionKind
   readonly summary: string
   readonly targetThreadId: string | null
-  readonly briefVersion?: number
 }
 
 /**
@@ -228,13 +227,6 @@ export type FeedItem =
       readonly runId?: string
     }
 
-export interface BriefRevision {
-  readonly version: number
-  readonly text: string
-  readonly ts: number
-  readonly sourceMessageId?: string
-}
-
 export interface PublishedPull {
   readonly fullName: string
   readonly number: number
@@ -297,16 +289,18 @@ export interface DraftReviewComment {
 export interface SessionFeed {
   readonly items: readonly FeedItem[]
   readonly routes: Readonly<Record<string, RouteInfo>>
-  /** Steers and narrator spawns land before `shuttle.routed`, so they key on message id alone. */
+  /** Steers and asides land before `shuttle.routed`, so they key on message id alone. */
   readonly deliveries: Readonly<Record<string, readonly RouteDelivery[]>>
-  readonly narratorFor: Readonly<Record<string, string>>
-  readonly classifying: Readonly<Record<string, true>>
+  /** The thread answering each message beside the work, by the message's id. */
+  readonly asideFor: Readonly<Record<string, string>>
   readonly messageText: Readonly<Record<string, string>>
-  readonly brief: readonly BriefRevision[]
+  /** What the session was started to do, and when. */
+  readonly goal?: { readonly text: string; readonly ts: number }
   readonly playbook: { readonly version: number; readonly lessons: readonly PlaybookLessonRef[] }
   readonly reflectionRunId?: string
   readonly rootThreadId?: string
-  readonly narrators: Readonly<Record<string, string>>
+  /** The message each aside thread answers, by the thread's id. */
+  readonly asides: Readonly<Record<string, string>>
   readonly toolIndex: Readonly<Record<string, number>>
   /** The call that asked for each agent the session started for another, by that agent's thread. */
   readonly recruits: Readonly<Record<string, string>>
@@ -397,12 +391,10 @@ const initialFeed: SessionFeed = {
   items: [],
   routes: {},
   deliveries: {},
-  narratorFor: {},
-  classifying: {},
+  asideFor: {},
   messageText: {},
-  brief: [],
   playbook: { version: 0, lessons: [] },
-  narrators: {},
+  asides: {},
   toolIndex: {},
   recruits: {},
   recruiters: {},
@@ -989,7 +981,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ],
         repos,
         rootThreadId: event.threadId,
-        brief: [{ version: 1, text: goal, ts: event.ts }],
+        goal: { text: goal, ts: event.ts },
       }
     }
 
@@ -1035,13 +1027,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
       }
     }
 
-    case 'shuttle.intake.started': {
-      const messageId = jsonText(payload.messageId)
-      return hasText(messageId)
-        ? { ...feed, classifying: { ...feed.classifying, [messageId]: true } }
-        : feed
-    }
-
     case 'shuttle.routed': {
       const messageId = jsonText(payload.messageId)
       const kind = jsonText(payload.kind)
@@ -1052,14 +1037,12 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
       return {
         ...feed,
-        classifying: withoutKey(feed.classifying, messageId),
         routes: {
           ...feed.routes,
           [messageId]: {
             kind,
             summary: jsonText(payload.summary) ?? '',
             targetThreadId: jsonText(payload.targetThreadId) ?? null,
-            briefVersion: jsonNumber(payload.briefVersion),
           },
         },
       }
@@ -1079,8 +1062,8 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
         return {
           ...feed,
-          narrators: { ...feed.narrators, [childThreadId]: messageId },
-          narratorFor: { ...feed.narratorFor, [messageId]: childThreadId },
+          asides: { ...feed.asides, [childThreadId]: messageId },
+          asideFor: { ...feed.asideFor, [messageId]: childThreadId },
         }
       }
 
@@ -1138,25 +1121,8 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
       return {
         ...feed,
-        narrators: { ...feed.narrators, [childThreadId]: messageId },
-        narratorFor: { ...feed.narratorFor, [messageId]: childThreadId },
-      }
-    }
-
-    case 'shuttle.brief.amended': {
-      const version = jsonNumber(payload.version)
-      const text = jsonText(payload.text)
-
-      if (version === undefined || text === undefined) {
-        return feed
-      }
-
-      return {
-        ...feed,
-        brief: [
-          ...feed.brief.filter((revision) => revision.version !== version),
-          { version, text, ts: event.ts, sourceMessageId: jsonText(payload.sourceMessageId) },
-        ],
+        asides: { ...feed.asides, [childThreadId]: messageId },
+        asideFor: { ...feed.asideFor, [messageId]: childThreadId },
       }
     }
 
@@ -1304,6 +1270,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'shuttle.team.changed': {
       const members = [
+        // A team change from before also said whether Shuttle's workers were on it.
         payload.workers === true ? 'Shuttle workers' : null,
         payload.codex === true ? 'Codex' : null,
         payload.claudeCode === true ? 'Claude Code' : null,
@@ -1317,7 +1284,10 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         seq: event.seq,
         ts: event.ts,
         tone: 'info',
-        text: `Team is now ${members.join(', ')}. This applies from the conductor's next turn.`,
+        text:
+          members.length > 0
+            ? `Team is now ${members.join(', ')}. This applies from the lead's next turn.`
+            : `No vendor agents on the team now. This applies from the lead's next turn.`,
       })
     }
 
@@ -1363,7 +1333,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ts: event.ts,
         threadId: event.threadId,
         text,
-        replyTo: taken.feed.narrators[event.threadId],
+        replyTo: taken.feed.asides[event.threadId],
         thought: taken.thought,
       })
     }
@@ -1386,7 +1356,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ts: event.ts,
         threadId: event.threadId,
         text,
-        replyTo: taken.feed.narrators[event.threadId],
+        replyTo: taken.feed.asides[event.threadId],
         thought: taken.thought,
       })
     }
@@ -1917,8 +1887,4 @@ export const streamingTurns: LiveFoldDefinition<
 
     return state
   },
-}
-
-export function currentBrief(feed: SessionFeed): BriefRevision | undefined {
-  return feed.brief.toSorted((left, right) => right.version - left.version)[0]
 }

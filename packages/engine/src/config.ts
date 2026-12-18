@@ -181,7 +181,7 @@ export function resolveLlm(
         return openRouter.complete(args)
       }
 
-      // Worked out on every turn, including the ones OpenRouter runs: a conductor on OpenRouter
+      // Worked out on every turn, including the ones OpenRouter runs: a lead on OpenRouter
       // may hand its work to a vendor agent, which then runs on this person's sign-in.
       // Remembered only once the turn goes ahead, below: a turn that is refused must not change
       // whom the session, its tools and its delegated agents work for.
@@ -204,7 +204,7 @@ export function resolveLlm(
           (await writeStoredHarness(storage, preferred.harness))
       }
 
-      // In a hybrid session the conductor delegates to vendor agents on its team. Such an agent
+      // In a hybrid session the lead delegates to vendor agents on its team. Such an agent
       // names its harness as its model, whatever the session itself runs on.
       const memberHarness = vendorHarnessOfModel(args.model)
       const harness = memberHarness ?? sessionHarness
@@ -239,7 +239,7 @@ export function resolveLlm(
         : null
 
       // Where the session works is decided by its own turns, from its own harness, and passed
-      // straight on. A turn of an agent the conductor delegated to runs where the session is.
+      // straight on. A turn of an agent the lead delegated to runs where the session is.
       const session = await sessionOwner(
         env,
         storage,

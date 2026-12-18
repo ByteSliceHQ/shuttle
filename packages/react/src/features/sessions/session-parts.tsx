@@ -147,7 +147,7 @@ export function SessionComposer({
 
   // The agent whose turn a stop ends: the one whose timeline is open, else the one the
   // session's messages go to.
-  const stopThreadId = session.openThreadId ?? session.activity.conductorThreadId ?? undefined
+  const stopThreadId = session.openThreadId ?? session.activity.leadThreadId ?? undefined
 
   const stop = useCallback(async () => {
     if (stopThreadId !== undefined) {

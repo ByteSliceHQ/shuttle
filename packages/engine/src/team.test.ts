@@ -5,7 +5,6 @@ import {
   frameTask,
   onTeam,
   parseTeam,
-  presetRoles,
   readPinnedTeam,
   TEAM_STORAGE_KEY,
   writeStoredTeam,
@@ -13,54 +12,22 @@ import {
 import { memoryStorage } from './testing/memory-storage'
 
 describe('parseTeam', () => {
-  test('reads a full team', () => {
-    expect(
-      parseTeam({
-        workers: false,
-        codex: true,
-        claudeCode: true,
-        preset: 'codex-builds-claude-reviews',
-      }),
-    ).toEqual({
-      workers: false,
+  test('reads which vendor agents are on, and counts the rest as off', () => {
+    expect(parseTeam({ codex: true, claudeCode: true })).toEqual({
       codex: true,
       claudeCode: true,
       cursor: false,
       antigravity: false,
-      preset: 'codex-builds-claude-reviews',
     })
+
+    expect(parseTeam({ cursor: true })).toMatchObject({ cursor: true, codex: false })
+    expect(parseTeam({ antigravity: true })).toMatchObject({ antigravity: true })
   })
 
-  test('reads a team that includes Cursor', () => {
-    expect(parseTeam({ workers: true, cursor: true })).toEqual({
-      workers: true,
-      codex: false,
-      claudeCode: false,
-      cursor: true,
-      antigravity: false,
-      preset: 'none',
-    })
-  })
+  test('ignores what a team stored before it named only vendor agents', () => {
+    const stored = { workers: true, codex: true, preset: 'none' }
 
-  test('reads a team that includes Antigravity', () => {
-    expect(parseTeam({ workers: false, antigravity: true })).toEqual({
-      workers: false,
-      codex: false,
-      claudeCode: false,
-      cursor: false,
-      antigravity: true,
-      preset: 'none',
-    })
-  })
-
-  test('always leaves someone to do the work', () => {
-    expect(parseTeam({ workers: false })).toEqual(DEFAULT_TEAM)
-    expect(parseTeam({ workers: false, codex: true })?.workers).toBe(false)
-  })
-
-  test('drops a preset whose agents are not both on the team', () => {
-    expect(parseTeam({ codex: true, preset: 'codex-builds-claude-reviews' })?.preset).toBe('none')
-    expect(parseTeam({ codex: true, claudeCode: true, preset: 'made-up' })?.preset).toBe('none')
+    expect(parseTeam(stored)).toEqual({ ...DEFAULT_TEAM, codex: true })
   })
 
   test('rejects values that are not a team', () => {
@@ -87,7 +54,7 @@ describe('stored team', () => {
 
     expect(await readPinnedTeam(storage)).toBeNull()
     expect(await writeStoredTeam(storage, { codex: true })).toMatchObject({ codex: true })
-    expect(await readPinnedTeam(storage)).toMatchObject({ workers: true, codex: true })
+    expect(await readPinnedTeam(storage)).toEqual({ ...DEFAULT_TEAM, codex: true })
     expect(writeStoredTeam(storage, null)).rejects.toThrow('invalid team')
   })
 
@@ -96,16 +63,7 @@ describe('stored team', () => {
   })
 })
 
-describe('presets and task framing', () => {
-  test('a preset distinguishes the read-only agent from the builder', () => {
-    expect(presetRoles('none')).toEqual({})
-
-    const roles = presetRoles('claude-plans-codex-implements')
-
-    expect(roles.readOnlyMember).toBe('claude-code')
-    expect(roles.codex).toContain('implements')
-  })
-
+describe('task framing', () => {
   test('review and plan tasks forbid edits; build tasks pass through', () => {
     expect(frameTask('Add a README', undefined)).toBe('Add a README')
     expect(frameTask('Add a README', 'build')).toBe('Add a README')

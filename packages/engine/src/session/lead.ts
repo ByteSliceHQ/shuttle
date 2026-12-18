@@ -2,13 +2,13 @@ import type { RepoRef } from '@shuttle/core/repo-ref'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 import type { LoomsIds } from '@swirls/looms/core'
 
-import { attributedWithFiles } from './attribution'
+import { attributed, attributedWithFiles } from './attribution'
 import type { AttachmentRef } from './scope'
 import type { PendingMessage } from './thread'
 
-export type ConductorEndReason = 'failed' | 'cancelled' | 'completed'
+export type LeadEndReason = 'failed' | 'cancelled' | 'completed'
 
-export type ConductorState =
+export type LeadState =
   | {
       readonly status: 'starting'
       readonly generation: number
@@ -22,99 +22,89 @@ export type ConductorState =
   | {
       readonly status: 'down'
       readonly generation: number
-      readonly reason: ConductorEndReason
+      readonly reason: LeadEndReason
       readonly queued: readonly PendingMessage[]
     }
 
-export function initialConductor(): ConductorState {
+export function initialLead(): LeadState {
   return { status: 'starting', generation: 0, queued: [] }
 }
 
-export function liveConductorThreadId(conductor: ConductorState): string | null {
-  return conductor.status === 'live' ? conductor.threadId : null
+export function liveLeadThreadId(lead: LeadState): string | null {
+  return lead.status === 'live' ? lead.threadId : null
 }
 
-export function shouldSpawnConductor(conductor: ConductorState): boolean {
-  switch (conductor.status) {
+export function shouldSpawnLead(lead: LeadState): boolean {
+  switch (lead.status) {
     case 'starting':
       return true
     case 'down':
-      return conductor.queued.length > 0
+      return lead.queued.length > 0
     case 'live':
       return false
 
     default: {
-      const exhaustive: never = conductor
+      const exhaustive: never = lead
 
       return exhaustive
     }
   }
 }
 
-/**
- * The thread of a session's lead: `lead` is the name of the agent that leads the session's team,
- * so a session on Shuttle's conducted team keeps the ids it always had.
- */
-export function conductorChildThreadId(
+/** The thread of a session's lead: `lead` is the name of the agent that leads the session's team. */
+export function leadChildThreadId(
   ids: LoomsIds,
   sessionThreadId: string,
   generation: number,
-  lead = 'conductor',
+  lead: string,
 ): string {
   return generation === 0
     ? ids.derive('thread', [sessionThreadId, lead])
     : ids.derive('thread', [sessionThreadId, lead, String(generation)])
 }
 
-export function markConductorLive(conductor: ConductorState, threadId: string): ConductorState {
+export function markLeadLive(lead: LeadState, threadId: string): LeadState {
   return {
     status: 'live',
     threadId,
-    generation: conductor.generation,
+    generation: lead.generation,
   }
 }
 
-/** Idempotent: only transitions away from `live` when `threadId` is the current conductor. */
-export function markConductorDown(
-  conductor: ConductorState,
-  threadId: string,
-  reason: ConductorEndReason,
-): ConductorState {
-  if (conductor.status !== 'live' || conductor.threadId !== threadId) {
-    return conductor
+/** Idempotent: only transitions away from `live` when `threadId` is the current lead. */
+export function markLeadDown(lead: LeadState, threadId: string, reason: LeadEndReason): LeadState {
+  if (lead.status !== 'live' || lead.threadId !== threadId) {
+    return lead
   }
 
   return {
     status: 'down',
-    generation: conductor.generation + 1,
+    generation: lead.generation + 1,
     reason,
     queued: [],
   }
 }
 
-export function queueForConductor(
-  conductor: ConductorState,
-  message: PendingMessage,
-): ConductorState {
-  switch (conductor.status) {
+export function queueForLead(lead: LeadState, message: PendingMessage): LeadState {
+  switch (lead.status) {
     case 'starting':
     case 'down':
       return {
-        ...conductor,
-        queued: [...conductor.queued, message],
+        ...lead,
+        queued: [...lead.queued, message],
       }
     case 'live':
-      return conductor
+      return lead
 
     default: {
-      const exhaustive: never = conductor
+      const exhaustive: never = lead
 
       return exhaustive
     }
   }
 }
 
-export function conductorEndReason(eventType: string | undefined): ConductorEndReason {
+export function leadEndReason(eventType: string | undefined): LeadEndReason {
   switch (eventType) {
     case 'runtime.thread.failed':
       return 'failed'
@@ -128,26 +118,26 @@ export function conductorEndReason(eventType: string | undefined): ConductorEndR
   }
 }
 
-export interface ConductorPromptInput {
+export interface LeadPromptInput {
   readonly runId: string
   readonly goal: string
-  readonly briefText: string
-  readonly briefVersion: number
+  /** What people sent the work since the goal, oldest first; see `SessionState.said`. */
+  readonly said: readonly string[]
   readonly repoUrl: string | null
   readonly repos: readonly RepoRef[]
   readonly lessons: readonly { id: string; text: string; scope?: string }[]
   readonly playbookVersion: number
-  readonly conductor: ConductorState
+  readonly leadState: LeadState
   /** Everyone who has spoken in the session; see `SessionState.speakerIds`. */
   readonly speakerIds?: readonly string[]
-  /** The name of the agent that leads the session's team. Left out: `conductor`. */
-  readonly lead?: string
+  /** The name of the agent that leads the session's team. */
+  readonly lead: string
 }
 
-export function buildConductorInput(input: ConductorPromptInput): string {
-  const { conductor } = input
-  const lead = input.lead ?? 'conductor'
-  const queued = conductor.status === 'live' ? [] : conductor.queued
+export function buildLeadInput(input: LeadPromptInput): string {
+  const { leadState } = input
+  const { lead } = input
+  const queued = leadState.status === 'live' ? [] : leadState.queued
 
   const lessonBlock =
     input.lessons.length > 0
@@ -162,15 +152,20 @@ export function buildConductorInput(input: ConductorPromptInput): string {
       : `\n\nRepo: ${input.repoUrl ?? 'local demo workspace'}\nNo repositories are linked, so this session cannot open pull requests. All work goes in the session worktree, ${worktreeRepoPath(input.runId, 'demo')}: name that path in each task. Files written anywhere else are not shown to the people in the session, not saved, and not shared.`
 
   const restartBlock =
-    conductor.status === 'down'
-      ? `\n\nPrevious ${lead} ended (${conductor.reason}). Continue from the current brief.`
-      : conductor.generation > 0
-        ? `\n\nPrevious ${lead} ended. Continue from the current brief.`
+    leadState.status === 'down'
+      ? `\n\nPrevious ${lead} ended (${leadState.reason}). Continue the work.`
+      : leadState.generation > 0
+        ? `\n\nPrevious ${lead} ended. Continue the work.`
         : ''
 
-  const briefBlock =
-    input.briefText !== input.goal
-      ? `\n\nCurrent brief v${input.briefVersion}:\n${input.briefText}`
+  // A new lead has none of the conversation the one before it had: it is told what was asked.
+  // What is still queued for it is listed below instead.
+  const queuedTexts = new Set(queued.map((message) => attributed(message, input.speakerIds ?? [])))
+  const said = input.said.filter((text) => !queuedTexts.has(text))
+
+  const saidBlock =
+    leadState.generation > 0 && said.length > 0
+      ? `\n\nWhat people sent the work since the goal, oldest first:\n${said.map((text) => `- ${text}`).join('\n')}`
       : ''
 
   const queuedBlock =
@@ -182,31 +177,31 @@ export function buildConductorInput(input: ConductorPromptInput): string {
           .join('\n')}`
       : ''
 
-  return `${input.goal}${lessonBlock}${repoBlock}${briefBlock}${restartBlock}${queuedBlock}`
+  return `${input.goal}${lessonBlock}${repoBlock}${saidBlock}${restartBlock}${queuedBlock}`
 }
 
-export type ConductorSpawnReason = 'initial' | ConductorEndReason
+export type LeadSpawnReason = 'initial' | LeadEndReason
 
-export function spawnReason(conductor: ConductorState): ConductorSpawnReason {
-  switch (conductor.status) {
+export function spawnReason(lead: LeadState): LeadSpawnReason {
+  switch (lead.status) {
     case 'starting':
       return 'initial'
     case 'down':
-      return conductor.reason
+      return lead.reason
     case 'live':
       return 'initial'
 
     default: {
-      const exhaustive: never = conductor
+      const exhaustive: never = lead
 
       return exhaustive
     }
   }
 }
 
-/** Files attached to the messages a conductor starts with, for its first message. */
-export function queuedAttachments(conductor: ConductorState): AttachmentRef[] {
-  return conductor.status === 'live'
+/** Files attached to the messages a lead starts with, for its first message. */
+export function queuedAttachments(lead: LeadState): AttachmentRef[] {
+  return lead.status === 'live'
     ? []
-    : conductor.queued.flatMap((message) => [...(message.attachments ?? [])])
+    : lead.queued.flatMap((message) => [...(message.attachments ?? [])])
 }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { typeIds, type EventEnvelope } from '@swirls/looms/core'
 
-import { liveConductorThreadId } from './conductor'
+import { liveLeadThreadId } from './lead'
 import { createSessionThread, type SessionState } from './thread'
 
 const thread = createSessionThread()
@@ -65,8 +65,8 @@ describe('the session thread and the agents it started', () => {
       }),
     ])
 
-    expect(liveConductorThreadId(state.conductor)).toBe('thr_lead')
-    expect(state.activeNarrators).toEqual(['thr_aside'])
+    expect(liveLeadThreadId(state.conductor)).toBe('thr_lead')
+    expect(state.asides).toEqual(['thr_aside'])
     expect(state.workerThreadIds).toEqual(['thr_helper'])
     expect(state.reviewerSpawned).toBe(false)
   })
@@ -83,7 +83,7 @@ describe('the session thread and the agents it started', () => {
     ])
 
     expect(state.reviewerSpawned).toBe(true)
-    expect(liveConductorThreadId(state.conductor)).toBeNull()
+    expect(liveLeadThreadId(state.conductor)).toBeNull()
   })
 
   test('still reads a log written before `agent.spawned`', () => {
@@ -93,10 +93,11 @@ describe('the session thread and the agents it started', () => {
         generation: 0,
         reason: 'initial',
       }),
+      // A narrator answered once and was gone: there is nothing to follow.
       recorded(2, 'shuttle.narrator.spawned', { messageId: 'm1', childThreadId: 'thr_narrator' }),
     ])
 
-    expect(liveConductorThreadId(state.conductor)).toBe('thr_conductor')
-    expect(state.activeNarrators).toEqual(['thr_narrator'])
+    expect(liveLeadThreadId(state.conductor)).toBe('thr_conductor')
+    expect(state.asides).toEqual([])
   })
 })

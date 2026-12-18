@@ -125,8 +125,9 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     kind: InterjectionKindSchema,
     targetThreadId: Schema.NullOr(Schema.String),
     summary: Schema.String,
+    // Recorded before a session's brief was only its goal.
     briefVersion: Schema.optional(Schema.Finite),
-    /** True when the route held this message for the next conductor spawn. */
+    /** True when the route held this message for the lead's next spawn. */
     queued: Schema.optional(Schema.Boolean),
     /** True when the message was handed to the live lead, which owes it a reply. */
     lead: Schema.optional(Schema.Boolean),
@@ -468,17 +469,18 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** True when the work came from the last save because the machine could not be reached. */
     fromSave: Schema.Boolean,
   }),
-  // The developer changed who the conductor may delegate to. Recorded so the session history
-  // shows when an agent joined or left the team.
+  // The developer changed which vendor agents the lead may hand work to. Recorded so the session
+  // history shows when an agent joined or left the team.
   'team.changed': Schema.Struct({
-    workers: Schema.Boolean,
+    // Recorded before teams named only vendor agents: Shuttle's own workers, and a preset name.
+    workers: Schema.optional(Schema.Boolean),
     codex: Schema.Boolean,
     claudeCode: Schema.Boolean,
     // Optional so team-change events recorded before Cursor was a teammate still validate.
     cursor: Schema.optional(Schema.Boolean),
     // Optional for the same reason, for events from before Antigravity was a teammate.
     antigravity: Schema.optional(Schema.Boolean),
-    preset: Schema.String,
+    preset: Schema.optional(Schema.String),
   }),
   'vendor.turn_started': Schema.Struct({
     turn: Schema.Finite,
@@ -527,6 +529,8 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     text: Schema.String,
     durationMs: Schema.optional(Schema.Finite),
   }),
+  // Recorded before every message went straight to the lead, when a person changed how intake had
+  // labelled one. Nothing records it now; it stays so those sessions' logs still load.
   reroute: Schema.Struct({
     messageId: Schema.String,
     kind: InterjectionKindSchema,

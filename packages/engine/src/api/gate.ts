@@ -29,7 +29,7 @@ const TAB_SIGNALS = [
  */
 const BROWSER_SIGNALS: Record<RunKind, readonly string[]> = {
   // A message goes through `POST /sessions/:id/say`, which records who sent it.
-  session: ['shuttle/reroute', 'approval/decision'],
+  session: ['approval/decision'],
   workspace: [
     'workspace/createFolder',
     'workspace/renameFolder',

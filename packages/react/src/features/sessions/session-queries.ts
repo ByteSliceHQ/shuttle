@@ -14,7 +14,7 @@ export function sessionQueries({ api }: ShuttleHost, id: string) {
   return {
     /** Which agent runs the session. */
     harness: api.sessions.harness.get.queryOptions({ input }),
-    /** Who Shuttle's conductor may hand work to. */
+    /** Which vendor agents the lead may hand work to. */
     team: api.sessions.team.get.queryOptions({ input }),
     /**
      * The team of agents the session runs on. It never changes once the session has started, and
@@ -98,7 +98,7 @@ export function useSetSessionHarness(runId: string, onRefused?: (cause: Error) =
   )
 }
 
-/** Changes the session's team. Applies from the conductor's next turn. */
+/** Changes the session's team. Applies from the lead's next turn. */
 export function useSetSessionTeam(runId: string, onRefused?: (cause: Error) => void) {
   const api = useApi()
   const queryClient = useQueryClient()

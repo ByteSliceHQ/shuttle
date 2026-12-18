@@ -18,43 +18,29 @@ const capabilities: ShuttleCapabilities = { modules: ['session'], previews: fals
 const harness: SessionHarness = { harness: 'shuttle' }
 
 const team: SessionTeam = {
-  team: {
-    workers: true,
-    codex: false,
-    claudeCode: false,
-    cursor: false,
-    antigravity: false,
-    preset: 'none',
-  },
+  team: { codex: false, claudeCode: false, cursor: false, antigravity: false },
 }
 
 /**
- * The agents Shuttle's recordings were made with, a conductor leading workers, unless the page
- * showing one says otherwise.
+ * The agents Shuttle's recordings were made with, its own engineer leading the work, unless the
+ * page showing one says otherwise.
  */
 const agents: AgentTeam = {
-  name: 'conducted',
-  label: 'Conductor and workers',
+  name: 'engineer',
+  label: 'Engineer',
   aside: true,
   agents: [
     {
-      name: 'conductor',
-      label: 'Conductor',
-      description: 'Plans, delegates, verifies',
+      name: 'engineer',
+      label: 'Engineer',
+      description: 'Does the work itself, and recruits help when the work calls for it',
       role: 'lead',
       harness: 'shuttle',
     },
     {
-      name: 'worker',
-      label: 'Worker',
-      description: 'Implements in the sandbox',
-      role: 'member',
-      harness: 'shuttle',
-    },
-    {
-      name: 'narrator',
-      label: 'Narrator',
-      description: 'Answers questions about the session',
+      name: 'aside',
+      label: 'Aside',
+      description: 'Answers a question about the session without interrupting the work',
       role: 'aside',
       harness: 'shuttle',
     },

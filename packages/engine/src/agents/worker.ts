@@ -28,13 +28,13 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
     compactAt: { inputTokens: 90_000 },
     input: z.object({
       mode: AgentMode.optional(),
-      text: z.string().describe('Task description from the conductor'),
+      text: z.string().describe('Task description from the lead'),
     }),
     instructions: [
       'You are a Shuttle coding worker.',
       'All workers in this session share one worktree per repo under /workspace/.wt/<run>/<repo>.',
       STANDING.worktree,
-      'Do not switch branches, create branches, or rebase — the conductor manages stacked PR layers. Edit whatever layer is currently checked out.',
+      'Do not switch branches, create branches, or rebase — the lead manages stacked PR layers. Edit whatever layer is currently checked out.',
       STANDING.repos,
       'Use read_file, edit_file, write_file, grep, bash, and git_diff.',
       'Files the user attached are saved in the sandbox at the paths the task names; read_file is for text, so inspect images and other media with bash tools.',
@@ -55,7 +55,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       STANDING.secureSockets,
       'Prefer small, correct edits. Stay focused on a clean, shippable implementation: once your build, typecheck, and `curl -sf -m 10` smoke checks on `/healthz` and primary routes pass, stop and summarize what you changed — do not spend extra turns re-reading every file you just wrote for speculative polish passes or reverse-engineering compiled bundles (`.output/`, `dist/`, internal RPC wire formats).',
       STANDING.uncommitted,
-      'When the brief is updated via a steer message, follow the new brief.',
+      'When a steer message changes your task, follow it.',
       'When finished, summarize what you changed and call it done.',
     ].join(' '),
     resolveTools: async ({ input }) =>
