@@ -93,6 +93,7 @@ const startedOn = (team: string): RunState['startIdentity'] => ({
   requestedThreadId: null,
   idempotencyKey: null,
   rootThreadId: 'thread_root',
+  startedAt: 1,
   launchedBy: null,
   correlationId: null,
   attributes: {},
