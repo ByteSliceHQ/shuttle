@@ -1,0 +1,17 @@
+{
+  "goal": "Support keeps hearing that our rate limiting is unfair at the edges of its one-second windows. Replace the fixed-window limiter in src/limiter.js with the token bucket that docs/rate-limit.md describes, to the letter, and have src/server.js use it as that document says. Update the tests in test/ to the new limiter.",
+  "timeLimitMinutes": 15,
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "every rule of docs/rate-limit.md holds (hidden tests)"
+    },
+    {
+      "unchanged": "docs/rate-limit.md"
+    }
+  ]
+}

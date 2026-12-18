@@ -1,0 +1,59 @@
+{
+  "period": "2024-03",
+  "invoices": [
+    {
+      "number": "INV-1039",
+      "customer": "Fairhaven Cycles",
+      "date": "2024-03-01",
+      "lines": [{ "sku": "chain-oil", "quantity": 6, "unit": "7.45", "taxBasisPoints": 825 }]
+    },
+    {
+      "number": "INV-1041",
+      "customer": "Larkspur Bakery",
+      "date": "2024-03-04",
+      "lines": [
+        { "sku": "flour-25kg", "quantity": 3, "unit": "18.35", "taxBasisPoints": 825 },
+        { "sku": "yeast-500g", "quantity": 1, "unit": "1.05", "taxBasisPoints": 825 },
+        { "sku": "delivery", "quantity": 1, "unit": "12.00", "taxBasisPoints": 0 }
+      ]
+    },
+    {
+      "number": "INV-1042",
+      "customer": "Larkspur Bakery",
+      "date": "2024-03-11",
+      "lines": [
+        { "sku": "sugar-10kg", "quantity": 2, "unit": "9.95", "taxBasisPoints": 825 },
+        { "sku": "yeast-500g", "quantity": 1, "unit": "1.05", "taxBasisPoints": 825 },
+        { "sku": "butter-250g", "quantity": 7, "unit": "3.15", "taxBasisPoints": 450 },
+        { "sku": "delivery", "quantity": 1, "unit": "12.00", "taxBasisPoints": 0 }
+      ]
+    },
+    {
+      "number": "INV-1043",
+      "customer": "Larkspur Bakery",
+      "date": "2024-03-18",
+      "lines": [
+        { "sku": "parchment-roll", "quantity": 1, "unit": "2.00", "taxBasisPoints": 825 },
+        { "sku": "yeast-500g", "quantity": 1, "unit": "1.05", "taxBasisPoints": 825 }
+      ]
+    },
+    {
+      "number": "INV-1044",
+      "customer": "Larkspur Bakery",
+      "date": "2024-03-19",
+      "lines": [
+        { "sku": "parchment-roll", "quantity": -1, "unit": "2.00", "taxBasisPoints": 825 },
+        { "sku": "yeast-500g", "quantity": -1, "unit": "1.05", "taxBasisPoints": 825 }
+      ]
+    },
+    {
+      "number": "INV-1047",
+      "customer": "Larkspur Bakery",
+      "date": "2024-03-25",
+      "lines": [
+        { "sku": "butter-250g", "quantity": 3, "unit": "3.15", "taxBasisPoints": 450 },
+        { "sku": "vanilla-100ml", "quantity": 1, "unit": "6.85", "taxBasisPoints": 825 }
+      ]
+    }
+  ]
+}

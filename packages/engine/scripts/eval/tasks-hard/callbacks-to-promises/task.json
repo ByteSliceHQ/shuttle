@@ -1,0 +1,16 @@
+{
+  "goal": "Everything under src/ is written with Node-style callbacks. Move all of it to promises. Every exported function, and every method of the db, drops its `done` argument and returns a promise: it resolves with what the function used to pass on, and rejects with the error it used to pass. Nothing else changes: not what anything works out, not the order of results, not the errors' messages. No callback is left anywhere under src/. Bring the tests in test/ along so that they pass against the new code.",
+  "timeLimitMinutes": 20,
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass",
+      "timeoutSeconds": 120
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "every module answers with promises (hidden tests)",
+      "timeoutSeconds": 120
+    }
+  ]
+}

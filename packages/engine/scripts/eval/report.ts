@@ -17,6 +17,22 @@ export function tally(records: readonly RunRecord[]): Tally {
   }
 }
 
+/**
+ * The checks of the judged runs, counted one by one. It tells teams apart on a large task that
+ * none of them gets entirely right.
+ */
+function tallyChecks(records: readonly RunRecord[]): Tally {
+  const checks = records
+    .filter((record) => record.verdict !== 'invalid')
+    .flatMap((record) => record.checks)
+
+  return {
+    passed: checks.filter((check) => check.passed).length,
+    judged: checks.length,
+    invalid: 0,
+  }
+}
+
 /** The share of judged runs that passed. Null when none could be judged. */
 export function passRate(counted: Tally): number | null {
   return counted.judged === 0 ? null : counted.passed / counted.judged
@@ -155,6 +171,7 @@ export function report(teams: readonly string[], result: EvalResult): string {
       ...teams.map((team) => rate(tally(of(team).filter((record) => record.task === task)))),
     ]),
     ['all tasks', ...teams.map((team) => rate(tally(of(team))))],
+    ['checks passed', ...teams.map((team) => rate(tallyChecks(of(team))))],
     ['invalid runs', ...teams.map((team) => String(tally(of(team)).invalid))],
   ])
 

@@ -54,6 +54,22 @@ describe('the eval command', () => {
     )
   })
 
+  test('proves a task set on this machine, starting nothing', async () => {
+    const hard = join(import.meta.dir, 'tasks-hard')
+    const some = ['--task', 'corrections-pile-up', '--task', 'investigate-no-edit']
+    const ran = await evalCommand('--prove', '--tasks', hard, ...some)
+
+    expect(ran.exitCode).toBe(0)
+
+    expect(ran.stdout).toBe(
+      [
+        'corrections-pile-up  sound',
+        'investigate-no-edit  not proved: it has no solution',
+        '',
+      ].join('\n'),
+    )
+  })
+
   test('refuses a ceiling that is not a count', async () => {
     const ran = await evalCommand('--dry-run', '--max-sessions', 'plenty')
 

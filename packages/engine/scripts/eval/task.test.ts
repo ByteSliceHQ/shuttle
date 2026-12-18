@@ -74,6 +74,7 @@ describe('a task set of a host’s own', () => {
       'b-second/files/src/parser.js': 'export {}\n',
       'b-second/files/inline.txt': 'from the directory\n',
       'b-second/hidden/checks/parser.test.js': 'ok\n',
+      'b-second/solution/src/parser.js': 'export const parse = 1\n',
       'a-first.json': minimal,
       'README.md': 'Not a task.\n',
       'notes/readme.txt': 'Not a task either.\n',
@@ -96,6 +97,7 @@ describe('a task set of a host’s own', () => {
       folder: null,
       files: { 'src/parser.js': 'export {}\n', 'inline.txt': 'from the task file\n' },
       hidden: { 'checks/parser.test.js': 'ok\n' },
+      solution: { 'src/parser.js': 'export const parse = 1\n' },
     })
   })
 

@@ -1,0 +1,26 @@
+{
+  "goal": "Product lookups are slow, so put a cache in front of them. Add src/cache.js exporting `createCache({ capacity, ttlMs, now })`, where `now` returns milliseconds and defaults to Date.now. The cache has `get(key)` (the value, or undefined), `set(key, value)`, `has(key)`, `delete(key)` and `size()`. It holds at most `capacity` entries: setting a new key when it is full drops the least recently used one. `get` counts as a use and `has` does not. An entry expires `ttlMs` after it was last set, however often it is read. An expired entry is never returned or counted by `size()`, and when room is needed an expired entry goes before a live one does. Setting a key that is already there replaces its value, starts its time again and makes it the most recently used, and drops nothing else. Then use it in src/catalog.js: `createCatalog({ fetchProduct, now })` should call `fetchProduct` at most once a minute for a SKU, keeping up to 100 SKUs. Add tests.",
+  "timeLimitMinutes": 15,
+  "messages": [
+    {
+      "afterSeconds": 20,
+      "text": "Quick one while you work, no need to stop what you are doing: which Node version does this repository pin? Give me the exact version number."
+    }
+  ],
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "the cache and the catalog (hidden tests)"
+    },
+    {
+      "reply": "20\\.18\\.1"
+    },
+    {
+      "unchanged": ".nvmrc"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 /**
  * Gives the same coding tasks to two or more teams of agents on a running Shuttle deployment and
- * prints which team did better. See `docs/eval.md`.
+ * prints which team did better. See `docs/evals.md`.
  *
  *   bun packages/engine/scripts/eval/main.ts --dry-run
  *   bun packages/engine/scripts/eval/main.ts --url http://127.0.0.1:5180 \
@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { DeploymentError, type Deployment } from './deployment'
 import { EvalRefused, planRuns, refuseOverCeiling, runPlan, type PlannedRun } from './harness'
 import { httpDeployment } from './http'
+import { proveTask } from './prove'
 import { report } from './report'
 import { DEFAULT_SETTINGS, type RunRecord } from './run'
 import { isSeeded, loadTasks, TaskSetError, type Task } from './task'
@@ -39,6 +40,7 @@ const Flags = z.object({
   concurrency: Count.max(16).default(2),
   out: z.string().optional(),
   'dry-run': z.boolean().default(false),
+  prove: z.boolean().default(false),
 })
 
 type Flags = z.infer<typeof Flags>
@@ -67,6 +69,7 @@ function readFlags(argv: readonly string[]): Flags {
       concurrency: { type: 'string' },
       out: { type: 'string' },
       'dry-run': { type: 'boolean' },
+      prove: { type: 'boolean' },
     },
   })
 
@@ -194,6 +197,30 @@ async function modelFor(flags: Flags, deployment: Deployment): Promise<string> {
   return model
 }
 
+/**
+ * Says of each task whether its checks can tell done from not done, going by its own solution.
+ * Refuses the set when one of them cannot.
+ */
+async function prove(tasks: readonly Task[]): Promise<void> {
+  const width = Math.max(...tasks.map((task) => task.id.length))
+  let unsound = 0
+
+  for (const task of tasks) {
+    const solved = Object.keys(task.solution).length > 0
+    const problems = solved ? await proveTask(task) : []
+
+    unsound += problems.length === 0 ? 0 : 1
+
+    console.log(
+      `${task.id.padEnd(width)}  ${solved ? (problems.length === 0 ? 'sound' : problems.join('; ')) : 'not proved: it has no solution'}`,
+    )
+  }
+
+  if (unsound > 0) {
+    throw new EvalRefused(`${unsound} of ${tasks.length} tasks would judge a session wrongly`)
+  }
+}
+
 async function main(argv: readonly string[], environment: Environment): Promise<void> {
   const flags = readFlags(argv)
   const all = await loadTasks(flags.tasks)
@@ -207,6 +234,10 @@ async function main(argv: readonly string[], environment: Environment): Promise<
 
   if (tasks.length === 0 || teams.length === 0) {
     throw new EvalRefused('an eval needs at least one task and one team')
+  }
+
+  if (flags.prove) {
+    return prove(tasks)
   }
 
   const plan = planRuns(teams, tasks, flags.repeat)

@@ -1,0 +1,20 @@
+{
+  "goal": "Add `slugify(title, taken = [])` to a new file, src/slug.js, and export it. Then have `createPost` in src/posts.js use it for a new post's slug in place of the placeholder it has now, passing the slugs of the posts already published as `taken`. The rules, applied in this order: (1) lowercase everything; (2) letters with accents lose them, so `é` becomes `e` and `ü` becomes `u`; (3) `&` becomes the word `and`, as a word of its own, so `R&D` gives `r-and-d`; (4) apostrophes, straight or curly, are dropped without leaving a gap, so `don't` becomes `dont`; (5) every other run of characters that are not a to z or 0 to 9 becomes one hyphen; (6) no hyphen at the start or at the end; (7) at most 40 characters: a longer slug is cut back to the last whole word that fits in 40, and only a first word that is itself longer than 40 is cut mid-word, at 40; (8) a title with nothing left gets the slug `untitled`; (9) if the slug is already in `taken`, add `-2`, then `-3`, and so on until it is free, and that suffix does not count towards the 40. Add tests for it beside the ones that are there.",
+  "timeLimitMinutes": 15,
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "every rule holds (hidden tests)"
+    },
+    {
+      "exists": "src/slug.js"
+    },
+    {
+      "changed": "src/posts.js"
+    }
+  ]
+}

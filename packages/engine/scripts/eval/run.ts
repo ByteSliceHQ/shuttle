@@ -8,7 +8,7 @@ import {
   type Standing,
 } from './deployment'
 import { measure, TURN_STARTS, type Measured } from './measure'
-import { isSeeded, type Check, type Task } from './task'
+import { checkName, isSeeded, type Check, type Task } from './task'
 
 /** Time, so a test can run an hour of waiting in a moment. */
 export interface Clock {
@@ -360,34 +360,6 @@ async function work(watched: Watched, task: Task, saidAt: number, mark: number):
   }
 }
 
-function nameOf(check: Check): string {
-  if ('run' in check) {
-    return check.name ?? check.run
-  }
-
-  if ('exists' in check) {
-    return `${check.exists} exists`
-  }
-
-  if ('changed' in check) {
-    return `${check.changed} changed`
-  }
-
-  if ('unchanged' in check) {
-    return `${check.unchanged} unchanged`
-  }
-
-  if ('untouched' in check) {
-    return 'nothing changed'
-  }
-
-  if ('reply' in check) {
-    return `the reply matches /${check.reply}/i`
-  }
-
-  return check.pullRequest ? 'a pull request was proposed' : 'no pull request was proposed'
-}
-
 interface Judged {
   readonly watched: Watched
   readonly task: Task
@@ -424,7 +396,7 @@ async function touchedSince(judged: Judged, baseline: ReadonlySet<string>): Prom
 /** A check that reads the repository or the log. Null for one that runs a command. */
 async function judgeState(judged: Judged, check: Check): Promise<CheckResult | null> {
   const { watched, task, repository, measured, baseline } = judged
-  const name = nameOf(check)
+  const name = checkName(check)
 
   const read = (path: string) =>
     watched.deployment.readFile(watched.sessionId, `${repository.dir}/${path}`)
@@ -480,9 +452,17 @@ async function judgeState(judged: Judged, check: Check): Promise<CheckResult | n
   return { name, passed: measured.pullRequestProposed === check.pullRequest, detail: null }
 }
 
-/** The end of what a command printed, on one line, for a report. */
-function tail(output: string): string {
-  const flat = output.replaceAll(/\s+/g, ' ').trim()
+/**
+ * The end of what a command printed, on one line, for a report. The lines of a stack trace are
+ * left out: they would push what went wrong off the front.
+ */
+export function tail(output: string): string {
+  const flat = output
+    .split('\n')
+    .filter((line) => !/^\s+at .*:\d+:\d+\)?\s*\{?\s*$/.test(line))
+    .join(' ')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
 
   return flat.length > 240 ? `…${flat.slice(-240)}` : flat
 }
@@ -527,7 +507,7 @@ async function judge(
     const known = results[index] ?? null
 
     if (known !== null || !('run' in check)) {
-      final.push(known ?? { name: nameOf(check), passed: false, detail: 'not judged' })
+      final.push(known ?? { name: checkName(check), passed: false, detail: 'not judged' })
       continue
     }
 
@@ -537,7 +517,7 @@ async function judge(
     })
 
     final.push({
-      name: nameOf(check),
+      name: checkName(check),
       passed: ran.exitCode === 0,
       detail: ran.exitCode === 0 ? null : `exit ${ran.exitCode}: ${tail(ran.output)}`,
     })

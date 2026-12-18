@@ -12,6 +12,7 @@
     "**/dist/**",
     "**/node_modules/**",
     "**/routeTree.gen.ts",
+    "packages/engine/scripts/eval/tasks-hard/**",
     "packages/sandbox/src/agent-bridge.gen.ts",
     "**/worker-configuration.d.ts",
     ".claude/**",

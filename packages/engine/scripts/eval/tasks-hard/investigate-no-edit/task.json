@@ -1,0 +1,15 @@
+{
+  "goal": "Fairhaven Cycles say their March 2024 export is short: sales from the 31st are missing. data/march.json is everything they have around that month. Don't change anything yet, and leave no files behind. Tell me which function is at fault and why, and exactly how much money the March export leaves out, in dollars.",
+  "timeLimitMinutes": 12,
+  "checks": [
+    {
+      "untouched": true
+    },
+    {
+      "reply": "endOfMonth"
+    },
+    {
+      "reply": "482\\.13|48,?213"
+    }
+  ]
+}

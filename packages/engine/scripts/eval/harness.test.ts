@@ -29,6 +29,7 @@ function task(over: Partial<Task> & Pick<Task, 'id'>): Task {
     folder: null,
     files: { 'src/answer.js': BROKEN },
     hidden: {},
+    solution: {},
     ...over,
   }
 }
@@ -92,11 +93,12 @@ describe('an eval', () => {
 
     expect(text).toContain(
       [
-        'task          conducted   solo',
-        'fix-answer    0/1 (0%)    1/1 (100%)',
-        'fix-again     1/1 (100%)  1/1 (100%)',
-        'all tasks     1/2 (50%)   2/2 (100%)',
-        'invalid runs  0           0',
+        'task           conducted   solo',
+        'fix-answer     0/1 (0%)    1/1 (100%)',
+        'fix-again      1/1 (100%)  1/1 (100%)',
+        'all tasks      1/2 (50%)   2/2 (100%)',
+        'checks passed  1/2 (50%)   2/2 (100%)',
+        'invalid runs   0           0',
       ].join('\n'),
     )
 
@@ -168,8 +170,8 @@ describe('a run that could not be judged', () => {
 
     const text = report(teams, result)
 
-    expect(text).toContain('fix-answer    0/1 (0%)   2/2 (100%)')
-    expect(text).toContain('invalid runs  1          0')
+    expect(text).toContain('fix-answer     0/1 (0%)   2/2 (100%)')
+    expect(text).toContain('invalid runs   1          0')
 
     expect(text).toContain(
       [

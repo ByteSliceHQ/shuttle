@@ -53,6 +53,35 @@ const Check = z.union([
 
 export type Check = z.infer<typeof Check>
 
+/** What a check is called in a report: its own name, or what it says. */
+export function checkName(check: Check): string {
+  if ('run' in check) {
+    return check.name ?? check.run
+  }
+
+  if ('exists' in check) {
+    return `${check.exists} exists`
+  }
+
+  if ('changed' in check) {
+    return `${check.changed} changed`
+  }
+
+  if ('unchanged' in check) {
+    return `${check.unchanged} unchanged`
+  }
+
+  if ('untouched' in check) {
+    return 'nothing changed'
+  }
+
+  if ('reply' in check) {
+    return `the reply matches /${check.reply}/i`
+  }
+
+  return check.pullRequest ? 'a pull request was proposed' : 'no pull request was proposed'
+}
+
 const Files = z.record(RepoPath, z.string())
 
 const TASK_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -89,6 +118,11 @@ const TaskFile = z.strictObject({
    * commands, such as a test the agents must not see. Beside the task's `hidden/` directory.
    */
   hidden: Files.default({}),
+  /**
+   * Files that do the task, laid over `files`. They are never sent to a deployment: they are how
+   * `proveTask` finds out that the checks can be passed. Beside the task's `solution/` directory.
+   */
+  solution: Files.default({}),
 })
 
 /** One task of an eval: what to ask, what to start from, and what must be true afterwards. */
@@ -102,6 +136,7 @@ export interface Task {
   readonly folder: string | null
   readonly files: Readonly<Record<string, string>>
   readonly hidden: Readonly<Record<string, string>>
+  readonly solution: Readonly<Record<string, string>>
 }
 
 /** A task set that cannot be run as it is written. */
@@ -154,7 +189,7 @@ function decodeTask(
   source: string,
   text: string,
   fallbackId: string,
-  beside: { readonly files: Record<string, string>; readonly hidden: Record<string, string> },
+  beside: Pick<Task, 'files' | 'hidden' | 'solution'>,
 ): Task {
   const parsed = parseTaskFile(source, text)
 
@@ -173,8 +208,9 @@ function decodeTask(
 
   const files = { ...beside.files, ...task.files }
   const hidden = { ...beside.hidden, ...task.hidden }
+  const solution = { ...beside.solution, ...task.solution }
 
-  for (const path of [...Object.keys(files), ...Object.keys(hidden)]) {
+  for (const path of [files, hidden, solution].flatMap((each) => Object.keys(each))) {
     if (!RepoPath.safeParse(path).success) {
       throw new TaskSetError(`${source}: "${path}" is not a path inside the repository`)
     }
@@ -198,16 +234,18 @@ function decodeTask(
     folder: task.folder ?? null,
     files,
     hidden,
+    solution,
   }
 }
 
-/** A task kept as a directory: `task.json`, with `files/` and `hidden/` beside it. */
+/** A task kept as a directory: `task.json`, with `files/`, `hidden/` and `solution/` beside it. */
 async function loadTaskDirectory(dir: string): Promise<Task> {
   const source = join(dir, 'task.json')
 
   return decodeTask(source, await readFile(source, 'utf8'), basename(dir), {
     files: await filesUnder(join(dir, 'files')),
     hidden: await filesUnder(join(dir, 'hidden')),
+    solution: await filesUnder(join(dir, 'solution')),
   })
 }
 
@@ -216,6 +254,7 @@ async function loadTaskFile(file: string): Promise<Task> {
   return decodeTask(file, await readFile(file, 'utf8'), basename(file, '.json'), {
     files: {},
     hidden: {},
+    solution: {},
   })
 }
 

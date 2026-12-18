@@ -36,6 +36,7 @@ deployment is signed in to.
 | `--concurrency`  | Sessions at once. Default 2.                                                  |
 | `--out`          | Write every run's record to this file as JSON.                                |
 | `--dry-run`      | Print the plan and stop.                                                      |
+| `--prove`        | Prove the task set on this machine and stop. Starts no session.               |
 
 Who is asking comes from the environment, never a flag: `SHUTTLE_EVAL_COOKIE` (a signed-in
 browser's cookie header), `SHUTTLE_EVAL_AUTHORIZATION` (an `Authorization` header, for a host
@@ -91,6 +92,7 @@ task                    conducted   solo
 fix-failing-test        2/2 (100%)  2/2 (100%)
 ...
 all tasks               9/14 (64%)  11/14 (79%)
+checks passed           43/50 (86%)  46/50 (92%)
 invalid runs            0           1
 
 per judged run (median)  conducted  solo
@@ -108,6 +110,9 @@ session id, so it can be opened and read.
 
 Seven tasks once each is a smoke test. A difference of a run or two is noise; use `--repeat`.
 
+The table cannot tell teams apart on tasks that every team passes. Use the hard set (below), or
+tasks of your own, to choose between them.
+
 ## Tasks
 
 A task is data. A task set is a directory holding tasks, each either a directory:
@@ -120,9 +125,12 @@ my-tasks/
       src/dates.js
     hidden/           written after the session is quiet, before the commands run
       checks/dates.test.js
+    solution/         optional: files that do the task, laid over files/
+      src/dates.js
 ```
 
-or a single `parse-dates.json` with `files` and `hidden` written inside it, path to text.
+or a single `parse-dates.json` with `files`, `hidden` and `solution` written inside it, path to
+text.
 
 ```json
 {
@@ -149,10 +157,51 @@ whether one was proposed. There is no check on how the work was done.
 To run a task against a real repository, link it to a folder on the deployment and give the task
 `"folder": "<name>"` instead of `files`. The session starts on the goal in that folder.
 
-The tasks that ship (`packages/engine/scripts/eval/tasks`) need only Node in the sandbox: a bug
-with a failing test, a feature judged by a hidden test, a refactor that must stay green, a
-question that needs no edit, a correction sent mid-session, an instruction that could mean two
-things, and a file written from nothing.
+### Proving a task
+
+A check that nothing can pass, or that passes before any work is done, judges every team wrongly,
+and looks like a result. A task with a `solution` can be proved: `--prove` writes its files and
+hidden files into a temporary directory on your machine, and its checks must fail there and pass
+once the solution is laid over them. A solution is never sent to a deployment. Checks on what the
+session said or proposed are left out, so a task judged on those alone cannot be proved.
+
+```bash
+bun run --cwd packages/engine eval --prove --tasks /path/to/my-tasks
+```
+
+### The tasks that ship
+
+Both sets need only Node in the sandbox.
+
+`packages/engine/scripts/eval/tasks` is the default: seven short ones, for finding out whether a
+team works at all. A bug with a failing test, a feature judged by a hidden test, a refactor that
+must stay green, a question that needs no edit, a correction sent mid-session, an instruction
+that could mean two things, and a file written from nothing.
+
+`packages/engine/scripts/eval/tasks-hard` is for telling teams apart. `--tasks
+scripts/eval/tasks-hard` runs it. Each one is hard in a way that an arrangement of agents can
+help or hurt:
+
+| Task                      | What it asks                                                                | What it is after                                               |
+| ------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `detailed-spec`           | One function with nine rules, all of them in the message                    | Whether details survive being handed from one agent to another |
+| `spec-edge-cases`         | A limiter rebuilt to a document in the repository                           | Edge cases a first draft misses and a second look catches      |
+| `bug-across-layers`       | Two symptoms, two causes, in files neither symptom names                    | Finding a cause and not patching the symptom                   |
+| `callbacks-to-promises`   | Five modules and their tests moved to promises                              | Breadth, with every file depending on the others               |
+| `three-features`          | Three additions that do not touch one another                               | Work that could be split up, and whether splitting it pays     |
+| `corrections-pile-up`     | Three later messages, the last of which takes back part of the first        | Where a person's corrections end up while work is under way    |
+| `question-while-building` | A question sent in the middle of a build                                    | Answering it, and finishing the build                          |
+| `investigate-no-edit`     | Why an export is short, and by exactly how much, with nothing to be changed | Looking into something without touching it                     |
+
+Three more are much larger, and most of what they ask is a check of its own, so a run that gets
+nine things right out of twelve shows as more than a failure. The table's `checks passed` row adds
+those up.
+
+| Task             | What it asks                                                              | What it is after                             |
+| ---------------- | ------------------------------------------------------------------------- | -------------------------------------------- |
+| `schedule-zones` | Cron expressions in any time zone, with rules for when the clocks change  | Rules that go wrong quietly                  |
+| `query-engine`   | A SQL engine from a document: joins, groups, NULL, errors                 | One long build held to a long document       |
+| `support-queue`  | Twelve symptoms in a booking system, some of whose fixes touch each other | Many small causes, which could be shared out |
 
 ## What the API lacks
 
