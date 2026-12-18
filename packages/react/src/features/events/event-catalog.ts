@@ -291,7 +291,7 @@ function summarizeApproval(event: SessionEvent): EventSummary | undefined {
       return { title: 'approval requested', detail: jsonText(payload.title) }
     case 'approval.decided':
       return {
-        title: `approval ${payload.outcome === 'approve' ? 'granted' : 'declined'}`,
+        title: `approval ${payload.outcome === 'approve' ? 'granted' : payload.outcome === 'revise' ? 'sent back for revision' : 'declined'}`,
         detail: jsonText(jsonFields(payload.payload).answer) ?? jsonText(payload.actionId),
       }
     case 'approval.timed_out':

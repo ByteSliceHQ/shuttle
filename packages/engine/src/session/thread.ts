@@ -1132,6 +1132,7 @@ export function createSessionThread(
         case 'agent.tool.progress':
         case 'agent.tool_call.requested':
         case 'agent.turn.retrying':
+        case 'agent.turn.cut_off':
         case 'agent.turn.settled':
         case 'agent.turn.started':
         case 'agent.turn.stopped':

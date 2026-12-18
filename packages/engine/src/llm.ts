@@ -12,7 +12,7 @@ import {
 } from 'ai'
 
 import {
-  LlmCallError,
+  type AgentFinishReason,
   type AgentTurnResult,
   type LlmAdapter,
   type LlmCompleteArgs,
@@ -200,9 +200,6 @@ export interface ReasoningLlmOptions {
   readonly resolveAttachment?: AttachmentResolver
 }
 
-/** How many times in a row a reply that reaches the output limit is asked to go on. */
-const MAX_CONTINUATIONS = 2
-
 /** What one call to the model came back with. */
 interface Reply {
   readonly text: string
@@ -211,35 +208,24 @@ interface Reply {
   readonly finishReason: FinishReason
 }
 
-/**
- * What the model is told when its reply was cut off. What it was thinking is gone, and so is a
- * tool call it had not finished, so it is told to take smaller steps and not only to go on.
- */
-function goOn(text: string): ModelMessage[] {
-  const kept = text.trim() !== ''
-
-  const note = [
-    '[Your reply reached the output limit and was cut off.',
-    kept
-      ? 'The text above was kept: go on from exactly where it stops, without repeating it.'
-      : 'Nothing of it was kept.',
-    'A tool call you had not finished was not run, and the same call would be cut off again.',
-    'Think briefly and do less in this reply. To write a large file, write only its first part now',
-    'and add the rest in later calls, a part at a time.]',
-  ].join(' ')
-
-  return [
-    ...(kept ? [{ role: 'assistant' as const, content: text }] : []),
-    { role: 'user' as const, content: note },
-  ]
+/** Why the model stopped, as Looms reads it: `length` has Looms ask it to go on. */
+function agentFinishReason(reason: FinishReason): AgentFinishReason {
+  switch (reason) {
+    case 'stop':
+    case 'length':
+    case 'content-filter':
+    case 'tool-calls':
+    case 'error':
+    case 'other':
+      return reason
+    case 'interrupted':
+      return 'other'
+  }
 }
 
 /**
  * OpenRouter-aware LLM adapter that streams reasoning deltas to a bound observer
  * and preserves real token usage from the AI SDK.
- *
- * A reply that reaches the model's output limit before it calls a tool is asked to go on. Looms
- * takes a reply with no tool calls for the agent's answer, so half a reply would end the work.
  */
 export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
   const streamEnabled = options.stream !== false
@@ -435,36 +421,16 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
         }
       }
 
-      const messages = [...conversation]
-      const usage = { input: 0, output: 0 }
-      let text = ''
-
-      for (let asked = 0; asked <= MAX_CONTINUATIONS; asked++) {
-        const reply = await ask(messages)
-
-        text += reply.text
-        usage.input += reply.usage.input
-        usage.output += reply.usage.output
-
-        if (reply.finishReason !== 'length' || reply.toolCalls.length > 0) {
-          finishThinking()
-
-          return {
-            message: { role: 'assistant', content: text, toolCalls: reply.toolCalls },
-            toolCalls: reply.toolCalls,
-            usage,
-          }
-        }
-
-        messages.push(...goOn(reply.text))
-      }
+      const reply = await ask(conversation)
 
       finishThinking()
 
-      throw new LlmCallError(
-        `The model reached its output limit ${MAX_CONTINUATIONS + 1} times in a row without finishing a reply.`,
-        { retryable: false },
-      )
+      return {
+        message: { role: 'assistant', content: reply.text, toolCalls: reply.toolCalls },
+        toolCalls: reply.toolCalls,
+        usage: reply.usage,
+        finishReason: agentFinishReason(reply.finishReason),
+      }
     },
   }
 }
