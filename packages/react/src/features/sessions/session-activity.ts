@@ -855,7 +855,7 @@ export function reduceSessionActivity(
 export const sessionActivity: ProjectionDefinition<SessionActivityState> = {
   name: 'shuttleSessionActivity',
   initialState: initialSessionActivityState,
-  reduce(state, event: AnyEventEnvelope) {
+  reduce(state, event: AnyEventEnvelope): SessionActivityState {
     return reduceSessionActivity(state, event)
   },
 }

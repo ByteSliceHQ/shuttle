@@ -15,5 +15,5 @@ export function touchesWorktree(event: SessionEvent): boolean {
 export const worktreeRevision: ProjectionDefinition<number> = {
   name: 'shuttleWorktreeRevision',
   initialState: 0,
-  reduce: (count, event) => (touchesWorktree(event) ? count + 1 : count),
+  reduce: (count, event): number => (touchesWorktree(event) ? count + 1 : count),
 }

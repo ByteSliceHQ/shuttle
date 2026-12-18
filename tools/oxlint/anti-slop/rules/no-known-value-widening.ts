@@ -14,6 +14,7 @@ import {
   functionParameterBindingName,
   functionParameterTypeAnnotation,
 } from '../shared/function-parameters.ts'
+import { isStateMemberFunction } from '../shared/state-members.ts'
 
 type FunctionExpression = ESTree.ArrowFunctionExpression | ESTree.Function
 
@@ -372,6 +373,8 @@ export const noKnownValueWideningRule = defineRule({
       ReturnStatement(node) {
         if (node.argument === null) return
         const owner = enclosingFunction(node)
+        // A definition's state members return the state type the definition declares.
+        if (isStateMemberFunction(owner)) return
         reportFlow(
           node.argument,
           targetFromAnnotation(owner?.returnType),
@@ -379,7 +382,7 @@ export const noKnownValueWideningRule = defineRule({
         )
       },
       ArrowFunctionExpression(node) {
-        if (node.body.type === 'BlockStatement') return
+        if (node.body.type === 'BlockStatement' || isStateMemberFunction(node)) return
         reportFlow(
           node.body,
           targetFromAnnotation(node.returnType),

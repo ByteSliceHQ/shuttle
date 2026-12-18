@@ -757,7 +757,7 @@ export function createWork(teams: () => SessionTeams) {
     name: 'work',
     shape: workShape,
     initialState: workInitialState,
-    reduce(state, event) {
+    reduce(state, event): WorkProjectionState {
       return reduceWork(state, event, teams())
     },
   })

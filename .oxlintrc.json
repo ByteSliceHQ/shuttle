@@ -194,6 +194,7 @@
     "typescript/no-deprecated": "error",
     "typescript/consistent-return": "off",
     "anti-slop/require-disable-reason": "error",
+    "anti-slop/require-reducer-return-type": "error",
     "react/incompatible-library": "off"
   }
 }
