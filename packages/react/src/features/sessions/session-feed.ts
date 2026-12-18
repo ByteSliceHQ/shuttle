@@ -1110,22 +1110,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
       })
     }
 
-    // What a session recorded before `agent.spawned`, when a question was answered beside the work.
-    case 'shuttle.narrator.spawned': {
-      const messageId = jsonText(payload.messageId)
-      const childThreadId = jsonText(payload.childThreadId)
-
-      if (!hasText(messageId) || !hasText(childThreadId)) {
-        return feed
-      }
-
-      return {
-        ...feed,
-        asides: { ...feed.asides, [childThreadId]: messageId },
-        asideFor: { ...feed.asideFor, [messageId]: childThreadId },
-      }
-    }
-
     case 'shuttle.playbook.loaded': {
       const lessons = Array.isArray(payload.lessons) ? payload.lessons : []
       return {
@@ -1140,24 +1124,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
           }),
         },
       }
-    }
-
-    // What a session recorded before `agent.spawned`, when its lead started.
-    case 'shuttle.conductor.spawned': {
-      const generation = jsonNumber(payload.generation) ?? 0
-
-      if (generation <= 0) {
-        return feed
-      }
-
-      return appendItem(feed, {
-        kind: 'notice',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        tone: 'info',
-        text: restartNotice('Conductor', generation, payload.reason),
-      })
     }
 
     case 'shuttle.reflection.launched': {
@@ -1270,8 +1236,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'shuttle.team.changed': {
       const members = [
-        // A team change from before also said whether Shuttle's workers were on it.
-        payload.workers === true ? 'Shuttle workers' : null,
         payload.codex === true ? 'Codex' : null,
         payload.claudeCode === true ? 'Claude Code' : null,
         payload.cursor === true ? 'Cursor' : null,

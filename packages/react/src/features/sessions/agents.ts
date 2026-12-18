@@ -1,7 +1,6 @@
 import {
   Bot,
   Compass,
-  Filter,
   Hammer,
   MessageCircleQuestion,
   Orbit,
@@ -65,25 +64,6 @@ const roles = {
     tone: 'text-route-constraint',
     blurb: 'Mines the event history for lessons.',
   },
-  // Sessions from before hosts declared teams were led, answered and read by these.
-  conductor: {
-    label: 'Conductor',
-    icon: Compass,
-    tone: 'text-route-task',
-    blurb: 'Planned the work and delegated to workers.',
-  },
-  narrator: {
-    label: 'Narrator',
-    icon: MessageCircleQuestion,
-    tone: 'text-route-question',
-    blurb: 'Answered questions without interrupting the work.',
-  },
-  intake: {
-    label: 'Intake',
-    icon: Filter,
-    tone: 'text-route-constraint',
-    blurb: 'Read each message before it was routed.',
-  },
 } satisfies Record<string, AgentRole>
 
 function isRoleName(name: string): name is keyof typeof roles {
@@ -119,8 +99,8 @@ const looksByRole = {
   aside: { icon: MessageCircleQuestion, tone: 'text-route-question' },
 } satisfies Record<TeamAgentRole, Required<AgentLook>>
 
-/** The threads Shuttle runs itself in a session, whatever its team, or ran once: intake. */
-const SHUTTLE_DEFINITIONS = new Set(['intake', 'reflector'])
+/** The threads Shuttle runs itself in a session, whatever its team. */
+const SHUTTLE_DEFINITIONS = new Set(['reflector'])
 
 /** The agent of a team that a thread runs as. */
 export function teamAgent(
@@ -134,8 +114,7 @@ export function teamAgent(
 
 /**
  * Whether a thread is one of the session's own housekeeping agents: the reflector, and whoever
- * answers a question beside the work. An agent its team does not name is one of a session from
- * before teams, where the narrator answered.
+ * answers a question beside the work.
  */
 export function isSystemAgent(
   definitionName: string | undefined,
@@ -149,9 +128,7 @@ export function isSystemAgent(
     return true
   }
 
-  const agent = teamAgent(team, definitionName)
-
-  return agent === undefined ? definitionName === 'narrator' : agent.role === 'aside'
+  return teamAgent(team, definitionName)?.role === 'aside'
 }
 
 /** The look Shuttle's own table gives a name, when it knows it. */
@@ -302,17 +279,9 @@ function isHarnessName(name: string): name is keyof typeof HARNESS_LABELS {
   return Object.hasOwn(HARNESS_LABELS, name)
 }
 
-/** The agent that led a session from before teams. */
-const CONDUCTOR = 'conductor'
-
-/**
- * Whether a thread's turns run on the session's vendor agent: the lead of the session's team.
- * An agent its team does not name is one of a session from before teams, led by the conductor.
- */
+/** Whether a thread's turns run on the session's vendor agent: the lead of the session's team. */
 function runsOnSessionHarness(definitionName: string, team: AgentTeam | null | undefined): boolean {
-  const agent = teamAgent(team, definitionName)
-
-  return agent === undefined ? definitionName === CONDUCTOR : agent.role === 'lead'
+  return teamAgent(team, definitionName)?.role === 'lead'
 }
 
 function renamed(

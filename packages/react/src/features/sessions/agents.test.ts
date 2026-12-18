@@ -15,64 +15,11 @@ import {
 } from './agents'
 import { threadParents, threadSpeaks } from './timeline'
 
-function identity(threadId: string, definitionName: string): AgentIdentity {
-  const role = agentRole(definitionName)
-
-  return { threadId, definitionName, label: role.label, role }
-}
-
-const identities = new Map([
-  ['session', identity('session', 'coding')],
-  ['conductor', identity('conductor', 'conductor')],
-  ['intake', identity('intake', 'intake')],
-])
-
 function labels(result: ReadonlyMap<string, AgentIdentity>): Record<string, string> {
   return Object.fromEntries([...result].map(([threadId, entry]) => [threadId, entry.label]))
 }
 
 const whose = (userId: string) => (userId === 'me' ? 'your' : "Alice's")
-
-const blurb = (billedTo?: string) =>
-  withVendorAgents(
-    identities,
-    { conductor: { label: 'Claude Code', billedTo } },
-    'claude-code',
-    whose,
-  ).get('conductor')?.role.blurb
-
-describe('withVendorAgents', () => {
-  test('names the working thread after the session agent before its first step', () => {
-    expect(labels(withVendorAgents(identities, {}, 'claude-code'))).toEqual({
-      session: 'Session',
-      conductor: 'Claude Code',
-      intake: 'Intake',
-    })
-  })
-
-  test('leaves a Shuttle session alone', () => {
-    expect(withVendorAgents(identities, {}, 'shuttle')).toBe(identities)
-    expect(labels(withVendorAgents(identities, {}))).toMatchObject({ conductor: 'Conductor' })
-  })
-
-  test('what actually ran a thread wins over what the session is set to', () => {
-    const result = withVendorAgents(
-      identities,
-      { conductor: { label: 'Codex', model: 'gpt-test' } },
-      'claude-code',
-    )
-
-    expect(result.get('conductor')?.label).toBe('Codex')
-    expect(result.get('conductor')?.role.blurb).toContain('gpt-test')
-  })
-
-  test('says whose subscription a turn ran on', () => {
-    expect(blurb('me')).toBe('Claude Code on your subscription.')
-    expect(blurb('alice')).toBe("Claude Code on Alice's subscription.")
-    // A turn from before sign-ins were recorded per person.
-    expect(blurb()).toBe('Claude Code on your subscription.')
-  })
-})
 
 const solo: AgentTeam = {
   name: 'solo',
@@ -118,9 +65,56 @@ function node(threadId: string, definitionName: string, children: ThreadNode[] =
 const soloTree = node('session', 'coding', [
   node('lead', 'engineer', [node('h1', 'engineer-helper'), node('h2', 'engineer-helper')]),
   node('answers', 'aside'),
-  node('intake', 'intake'),
   node('odd', 'surveyor'),
 ])
+
+describe('withVendorAgents', () => {
+  const identities = agentIdentities(
+    node('session', 'coding', [node('lead', 'engineer'), node('answers', 'aside')]),
+    solo,
+  )
+
+  const blurb = (billedTo?: string) =>
+    withVendorAgents(
+      identities,
+      { lead: { label: 'Claude Code', billedTo } },
+      'claude-code',
+      whose,
+      solo,
+    ).get('lead')?.role.blurb
+
+  test("names the team's lead after the session's vendor agent before its first step", () => {
+    expect(labels(withVendorAgents(identities, {}, 'claude-code', undefined, solo))).toEqual({
+      session: 'Session',
+      lead: 'Claude Code',
+      answers: 'Aside',
+    })
+  })
+
+  test('leaves a Shuttle session alone', () => {
+    expect(withVendorAgents(identities, {}, 'shuttle', undefined, solo)).toBe(identities)
+  })
+
+  test('what actually ran a thread wins over what the session is set to', () => {
+    const result = withVendorAgents(
+      identities,
+      { lead: { label: 'Codex', model: 'gpt-test' } },
+      'claude-code',
+      undefined,
+      solo,
+    )
+
+    expect(result.get('lead')?.label).toBe('Codex')
+    expect(result.get('lead')?.role.blurb).toContain('gpt-test')
+  })
+
+  test('says whose subscription a turn ran on', () => {
+    expect(blurb('me')).toBe('Claude Code on your subscription.')
+    expect(blurb('alice')).toBe("Claude Code on Alice's subscription.")
+    // A turn that names nobody ran on the viewer's own.
+    expect(blurb()).toBe('Claude Code on your subscription.')
+  })
+})
 
 describe('agentRole', () => {
   test("is what the session's team declares for the agent", () => {
@@ -156,11 +150,10 @@ describe('agentRole', () => {
   })
 
   test("falls back to Shuttle's own table without a team, and to a plain thread for a stranger", () => {
-    expect(agentRole('conductor')).toMatchObject({ label: 'Conductor' })
-    expect(agentRole('conductor', null)).toMatchObject({ label: 'Conductor' })
-    // The session thread and intake are Shuttle's own in every team.
+    expect(agentRole('worker')).toMatchObject({ label: 'Worker' })
+    expect(agentRole('worker', null)).toMatchObject({ label: 'Worker' })
+    // The session thread is Shuttle's own in every team.
     expect(agentRole('coding', solo)).toMatchObject({ label: 'Session' })
-    expect(agentRole('intake', solo)).toMatchObject({ label: 'Intake' })
     expect(agentRole('surveyor', solo)).toMatchObject({ label: 'Thread', icon: Workflow })
     expect(agentRole(undefined, solo)).toMatchObject({ label: 'Thread' })
   })
@@ -174,12 +167,11 @@ describe('agentIdentities', () => {
       h1: 'Helper',
       h2: 'Helper 2',
       answers: 'Aside',
-      intake: 'Intake',
       odd: 'surveyor',
     })
   })
 
-  test('shows the definition name for an agent nobody declared, as it did before teams', () => {
+  test('shows the definition name for an agent nobody declared', () => {
     expect(labels(agentIdentities(soloTree))).toMatchObject({
       lead: 'engineer',
       h1: 'engineer-helper',
@@ -188,38 +180,22 @@ describe('agentIdentities', () => {
     })
   })
 
-  test("marks the team's aside as housekeeping, with intake and the reflector", () => {
+  test("marks the team's aside as housekeeping", () => {
     const named = agentIdentities(soloTree, solo)
 
     expect(named.get('answers')?.system).toBe(true)
-    expect(named.get('intake')?.system).toBe(true)
     expect(named.get('lead')?.system).toBe(false)
     expect(named.get('h1')?.system).toBe(false)
   })
 })
 
 describe('isSystemAgent', () => {
-  test("is Shuttle's narrator without a team, and the team's aside with one", () => {
-    expect(isSystemAgent('narrator')).toBe(true)
+  test("is the team's aside, and the reflector", () => {
     expect(isSystemAgent('aside')).toBe(false)
     expect(isSystemAgent('aside', solo)).toBe(true)
     expect(isSystemAgent('engineer', solo)).toBe(false)
     expect(isSystemAgent('reflector', solo)).toBe(true)
     expect(isSystemAgent(undefined, solo)).toBe(false)
-  })
-})
-
-describe('withVendorAgents on a team', () => {
-  test("names the team's lead after the session's vendor agent", () => {
-    const result = withVendorAgents(
-      agentIdentities(soloTree, solo),
-      {},
-      'claude-code',
-      undefined,
-      solo,
-    )
-
-    expect(labels(result)).toMatchObject({ lead: 'Claude Code', h1: 'Helper', answers: 'Aside' })
   })
 })
 

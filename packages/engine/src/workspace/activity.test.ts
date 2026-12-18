@@ -509,7 +509,7 @@ const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
       processedMessageIds: [...read],
       pendingMessages: [],
       pendingRoute: null,
-      conductor: { status: 'live', threadId: 'thr_lead', generation: 0 },
+      lead: { status: 'live', threadId: 'thr_lead', generation: 0 },
     },
   } as const
 
@@ -549,12 +549,6 @@ describe('the lead a session started', () => {
     expect(
       spawned('shuttle.agent.spawned', { childThreadId: 'thr_helper', role: 'helper' }),
     ).toBeNull()
-  })
-
-  test('is still followed in a log written before `agent.spawned`', () => {
-    expect(spawned('shuttle.conductor.spawned', { childThreadId: 'thr_conductor' })).toBe(
-      'thr_conductor',
-    )
   })
 })
 

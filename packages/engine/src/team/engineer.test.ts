@@ -520,13 +520,6 @@ describe('a session on a team of one engineer', () => {
         ['engineer', 'lead'],
         ['aside', 'aside'],
       ])
-
-      expect(events.some((event) => event.type === 'shuttle.conductor.spawned')).toBe(false)
-      expect(events.some((event) => event.type === 'shuttle.narrator.spawned')).toBe(false)
-
-      // Nothing rewrote the brief: the engineer keeps it.
-      expect(events.some((event) => event.type === 'shuttle.brief.amended')).toBe(false)
-      expect(events.some((event) => event.type === 'shuttle.intake.started')).toBe(false)
     } finally {
       await looms.stop()
     }

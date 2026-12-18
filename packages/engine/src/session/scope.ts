@@ -108,34 +108,15 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     targetThreadId: Schema.NullOr(Schema.String),
     text: Schema.String,
   }),
-  /** Recorded by sessions from before every message went straight to the lead. */
-  'intake.started': Schema.Struct({
-    messageId: Schema.String,
-    childThreadId: Schema.String,
-  }),
-  /** `message.dequeued`, as sessions recorded it before it was named so. */
-  'intake.bypassed': Schema.Struct({
-    messageId: Schema.String,
-    kind: InterjectionKindSchema,
-    targetThreadId: Schema.NullOr(Schema.String),
-    text: Schema.String,
-  }),
   routed: Schema.Struct({
     messageId: Schema.String,
     kind: InterjectionKindSchema,
     targetThreadId: Schema.NullOr(Schema.String),
     summary: Schema.String,
-    // Recorded before a session's brief was only its goal.
-    briefVersion: Schema.optional(Schema.Finite),
     /** True when the route held this message for the lead's next spawn. */
     queued: Schema.optional(Schema.Boolean),
     /** True when the message was handed to the live lead, which owes it a reply. */
     lead: Schema.optional(Schema.Boolean),
-  }),
-  'brief.amended': Schema.Struct({
-    version: Schema.Finite,
-    text: Schema.String,
-    sourceMessageId: Schema.String,
   }),
   'playbook.loaded': Schema.Struct({
     version: Schema.Finite,
@@ -239,19 +220,6 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     ]),
     /** The latest message the reply covers, when it answers one a caller named. */
     replyTo: Schema.optional(Schema.String),
-  }),
-  // What a session recorded before `agent.spawned`, when a question was answered beside the work.
-  // Nothing emits it now; it is kept so a log that holds it still loads.
-  'narrator.spawned': Schema.Struct({
-    messageId: Schema.String,
-    childThreadId: Schema.String,
-  }),
-  // What a session recorded before `agent.spawned`, when its lead (or the lead of a session on a
-  // pull request) started. Nothing emits it now; it is kept so a log that holds it still loads.
-  'conductor.spawned': Schema.Struct({
-    childThreadId: Schema.String,
-    generation: Schema.optional(Schema.Finite),
-    reason: Schema.optional(SpawnReasonSchema),
   }),
   'reflection.launched': Schema.Struct({
     runId: Schema.String,
@@ -472,15 +440,10 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
   // The developer changed which vendor agents the lead may hand work to. Recorded so the session
   // history shows when an agent joined or left the team.
   'team.changed': Schema.Struct({
-    // Recorded before teams named only vendor agents: Shuttle's own workers, and a preset name.
-    workers: Schema.optional(Schema.Boolean),
     codex: Schema.Boolean,
     claudeCode: Schema.Boolean,
-    // Optional so team-change events recorded before Cursor was a teammate still validate.
-    cursor: Schema.optional(Schema.Boolean),
-    // Optional for the same reason, for events from before Antigravity was a teammate.
-    antigravity: Schema.optional(Schema.Boolean),
-    preset: Schema.optional(Schema.String),
+    cursor: Schema.Boolean,
+    antigravity: Schema.Boolean,
   }),
   'vendor.turn_started': Schema.Struct({
     turn: Schema.Finite,
@@ -529,13 +492,6 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     text: Schema.String,
     durationMs: Schema.optional(Schema.Finite),
   }),
-  // Recorded before every message went straight to the lead, when a person changed how intake had
-  // labelled one. Nothing records it now; it stays so those sessions' logs still load.
-  reroute: Schema.Struct({
-    messageId: Schema.String,
-    kind: InterjectionKindSchema,
-    targetThreadId: Schema.optional(Schema.String),
-  }),
   /**
    * A vendor agent asked about the page a person has open in the Browser tab. Only ever sent live,
    * to the browsers following the session: the first one showing the page answers through the
@@ -554,7 +510,7 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
 export const shuttleModule = createModuleScope({
   namespace: 'shuttle',
   protocolVersion: '1.0.0',
-  description: 'Coding session mailbox, brief, and interjection router.',
+  description: 'Coding session mailbox and interjection router.',
   events: shuttleCatalog,
   observes: [agentCatalog, evaluatorCatalog, approvalCatalog],
 })

@@ -8,7 +8,7 @@ import { sessionFeed } from './session-feed'
 
 let seq = 0
 
-function event(type: string, payload: JsonValue, threadId = 'thr_conductor'): SessionEvent {
+function event(type: string, payload: JsonValue, threadId = 'thr_lead'): SessionEvent {
   seq += 1
   return {
     id: `evt_${seq}`,

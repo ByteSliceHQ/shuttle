@@ -24,7 +24,7 @@ describe('readSessionLaunch', () => {
     })
   })
 
-  test('names no team for a session from before teams, one not started, and one it cannot read', async () => {
+  test('names no team for a session that recorded none, one not started, and one it cannot read', async () => {
     const none = { team: null, review: false }
 
     expect(await readSessionLaunch(answering({ value: { entries: [] } }))).toEqual(none)

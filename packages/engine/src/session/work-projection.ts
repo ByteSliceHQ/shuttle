@@ -64,10 +64,7 @@ export const workShape = Schema.Struct({
   entries: Schema.Array(WorkEntrySchema),
   nextWorkerIndex: Schema.Finite,
   openToolCalls: Schema.Record(Schema.String, ToolCallMetaSchema),
-  /**
-   * The name of the team the session was started on. Absent before the session starts and for
-   * one started before sessions recorded a team.
-   */
+  /** The name of the team the session was started on. Absent before the session starts. */
   team: Schema.optional(Schema.String),
   /** True for a session on a pull request, which runs on the host's review team. */
   review: Schema.optional(Schema.Boolean),

@@ -20,7 +20,7 @@ import {
 import { reportActivity, type SessionActivity } from './module'
 
 const MEMBER_KEY = 'workspace-activity:launched-by-workspace'
-const CHECKPOINT_KEY = 'workspace-activity:v5:checkpoint'
+const CHECKPOINT_KEY = 'workspace-activity:v6:checkpoint'
 const WORKING_HEARTBEAT_MS = 60_000
 
 interface ActivityCheckpoint {
@@ -108,7 +108,7 @@ export function createWorkspaceActivityProjector(
 
   return {
     name: 'workspace-activity',
-    version: '5',
+    version: '6',
     async project(events: ReadonlyArray<EventEnvelope>): Promise<void> {
       if (runKindFor(env, runId) !== 'session' || events.length === 0) {
         return

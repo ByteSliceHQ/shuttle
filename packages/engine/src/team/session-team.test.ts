@@ -31,7 +31,6 @@ describe('the team a session is on', () => {
     const offered = offeredTeams([own, shuttleTeam], 'own')
 
     expect(teamOfSession(offered, { pull: null, team: null }).name).toBe('own')
-    expect(teamOfSession(offered, { pull: null }).name).toBe('own')
     expect(teamOfSession(offered, { pull: null, team: 'conducted' }).name).toBe('own')
   })
 })

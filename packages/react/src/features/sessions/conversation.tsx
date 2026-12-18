@@ -117,7 +117,7 @@ interface ConversationContext {
   readonly readOnly: boolean
   readonly feed: RowFeed
   readonly identities: ReadonlyMap<string, AgentIdentity>
-  /** The team of agents the session runs on. Null for a session from before teams. */
+  /** The team of agents the session runs on. Null until it is read. */
   readonly team: AgentTeam | null
   readonly onInspect: (threadId: string, seq?: number) => void
   readonly onOpenArtifact?: OpenArtifact
@@ -258,10 +258,7 @@ export function Conversation({
   activity: SessionActivityState
   streaming: Readonly<Record<string, StreamingTurn>>
   identities: ReadonlyMap<string, AgentIdentity>
-  /**
-   * The team of agents the session runs on. It decides what a sent message shows: its kind where
-   * intake labels each one, and only who it went to where the lead takes every message.
-   */
+  /** The team of agents the session runs on, which says who a sent message went to. */
   team?: AgentTeam | null
   onInspect: (threadId: string, seq?: number) => void
   /** Left out, messages carry no links into the artifacts pane. */

@@ -79,7 +79,7 @@ export function stopReachesLead(
     return true
   }
 
-  return route.targetThreadId === liveLeadThreadId(state.conductor)
+  return route.targetThreadId === liveLeadThreadId(state.lead)
 }
 
 /**
@@ -87,7 +87,7 @@ export function stopReachesLead(
  * messages people sent it. The aside sees none of the lead's conversation otherwise.
  */
 function askedBeside(question: string, state: SessionState): string {
-  const said = state.said ?? []
+  const said = state.said
 
   const asked = [
     `The session's goal: ${state.goal}`,
@@ -108,7 +108,7 @@ export function routeForEffects(
   runId: string,
   team: ShuttleTeam = teamNamed(SHUTTLE_TEAMS, null),
 ): RouteResult {
-  const leadThreadId = liveLeadThreadId(state.conductor)
+  const leadThreadId = liveLeadThreadId(state.lead)
   const text = attributedWithFiles(route, state.speakerIds, runId)
   const { attachments } = route
 
@@ -165,8 +165,7 @@ export function routeForEffects(
             role: 'aside',
             messageId: route.messageId,
           }),
-          // Named for what an aside was once called; running sessions hold the key.
-          `narrator_${route.messageId}`,
+          `aside_${route.messageId}`,
         ),
         spawn({
           childThreadId,
@@ -186,7 +185,7 @@ export function routeForEffects(
       // would start another turn of it.
       const recipients = [
         ...(isPresent(leadThreadId) ? [leadThreadId] : []),
-        ...state.workerThreadIds.filter((threadId) => state.helpers?.[threadId]?.steered !== false),
+        ...state.workerThreadIds.filter((threadId) => state.helpers[threadId]?.steered !== false),
       ]
 
       if (recipients.length === 0) {
@@ -274,7 +273,7 @@ export function routeForEffects(
       // The agents the session started for the lead are stopped with it: its own turn no longer
       // holds them, so nothing else would.
       if (target === leadThreadId) {
-        for (const threadId of Object.keys(state.helpers ?? {})) {
+        for (const threadId of Object.keys(state.helpers)) {
           effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
         }
       }

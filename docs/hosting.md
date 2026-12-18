@@ -334,9 +334,8 @@ A session records `shuttle.agent.spawned` for each agent it starts itself, on ev
 `aside`, `helper` or `member`). A lead's carries its `generation` and the `reason` it was
 started; whoever answers a question beside the work carries the `messageId` it answers; a
 `helper` or `member` the session started for its lead carries the `toolCallId` of the call that
-asked for it, the `recruiter` (the lead's thread) and the `output` that call was answered with. A
-log written before this holds `shuttle.conductor.spawned` and `shuttle.narrator.spawned` instead,
-and still loads. Each `agent.reply` is followed on the same thread by `shuttle.agent.replied`,
+asked for it, the `recruiter` (the lead's thread) and the `output` that call was answered with.
+Each `agent.reply` is followed on the same thread by `shuttle.agent.replied`,
 which repeats its `turn`, `status` and `replyTo` beside the `threadId`.
 
 Recruiting adds three events, all on the session's own thread:

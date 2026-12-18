@@ -98,7 +98,7 @@ function said(messageId: string, text: string): EventEnvelope {
 function routed(state: SessionState, messageId: string, text: string): SessionState {
   const heard = fold(state, [
     said(messageId, text),
-    recorded('shuttle.intake.bypassed', {
+    recorded('shuttle.message.dequeued', {
       messageId,
       kind: text === 'stop' ? 'stop' : 'task',
       targetThreadId: null,
@@ -333,7 +333,7 @@ describe('a session whose helper has ended', () => {
     const leaderless = fold(withHelper(), [
       recorded('runtime.wait.satisfied', {
         waitId: 'wait_lead',
-        tag: { kind: 'shuttle-conductor', childThreadId: 'thr_lead', generation: 0 },
+        tag: { kind: 'shuttle-lead', childThreadId: 'thr_lead', generation: 0 },
         event: {
           type: 'runtime.thread.failed',
           threadId: 'thr_lead',

@@ -210,23 +210,6 @@ function summarizeShuttle(event: SessionEvent): EventSummary | undefined {
         title: `${jsonText(payload.agent) ?? 'helper'} reported (${jsonText(payload.status) ?? '?'})`,
         detail: jsonText(payload.childThreadId),
       }
-    // What sessions recorded before hosts declared teams.
-    case 'shuttle.brief.amended':
-      return {
-        title: `brief v${jsonNumber(payload.version) ?? '?'}`,
-        detail: jsonText(payload.text),
-      }
-    case 'shuttle.intake.started':
-      return { title: 'intake started', detail: jsonText(payload.messageId) }
-    case 'shuttle.conductor.spawned':
-      return { title: 'conductor spawned', detail: jsonText(payload.childThreadId) }
-    case 'shuttle.narrator.spawned':
-      return { title: 'narrator spawned', detail: jsonText(payload.childThreadId) }
-    case 'shuttle.reroute':
-      return {
-        title: `reroute → ${jsonText(payload.kind) ?? '?'}`,
-        detail: jsonText(payload.messageId),
-      }
     case 'shuttle.reflection.launched':
       return { title: 'reflection launched', detail: jsonText(payload.runId) }
     case 'shuttle.turn.thinking_delta':

@@ -101,8 +101,8 @@ export function AgentTree({
     setCollapsed(revealThread(collapsed, selectedThreadId, root))
   }
 
-  // Intake, whoever answers beside the work and the reflector run for every message. They are most of the tree and
-  // rarely what the reader came for, so they sit in one group that starts closed.
+  // Whoever answers beside the work and the reflector are rarely what the reader came for, so
+  // they sit in one group that starts closed.
   const { rows, systemRows } = useMemo(() => {
     const system: ThreadNode[] = []
     const main = flatten(root, collapsed, 0, system, identities)

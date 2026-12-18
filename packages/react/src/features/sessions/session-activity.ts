@@ -74,12 +74,12 @@ export interface SessionActivityState {
   readonly sessionError: boolean
   readonly pendingUserMessages: readonly string[]
   /** Threads the session started for an agent that asked for them, while each runs. */
-  readonly recruited?: readonly string[]
+  readonly recruited: readonly string[]
   /**
    * Those of them that ended with something to report which the session has not passed on yet.
    * The session is still working until it has: the report wakes the agent that asked.
    */
-  readonly awaitingReports?: readonly string[]
+  readonly awaitingReports: readonly string[]
   readonly pendingApprovals: Readonly<Record<string, string>>
   readonly threads: Readonly<Record<string, TrackedThreadActivity>>
   readonly activity: SessionActivity
@@ -95,6 +95,8 @@ export const initialSessionActivityState: SessionActivityState = {
   queuedForLead: false,
   sessionError: false,
   pendingUserMessages: [],
+  recruited: [],
+  awaitingReports: [],
   pendingApprovals: {},
   threads: {},
   activity: 'idle',
@@ -265,7 +267,7 @@ export function deriveSessionActivity(
     return 'working'
   }
 
-  if ((state.awaitingReports ?? []).length > 0) {
+  if (state.awaitingReports.length > 0) {
     return 'working'
   }
 
@@ -423,8 +425,8 @@ export function reduceSessionActivity(
         threadId === state.leadThreadId ||
         (state.leadThreadId === null && Object.keys(nextThreads).length === 0)
 
-      const recruited = state.recruited ?? []
-      const awaited = state.awaitingReports ?? []
+      const recruited = state.recruited
+      const awaited = state.awaitingReports
 
       // A lead that is still there is woken by what an agent it asked for ended with. One the
       // session stopped ends with nothing to say.
@@ -541,7 +543,7 @@ export function reduceSessionActivity(
       // One the session started for an agent that asked for it reports back when it ends.
       if (payload.role === 'helper' || payload.role === 'member') {
         return childThreadId !== null && asString(payload.recruiter) !== null
-          ? { ...state, recruited: uniqueAppend(state.recruited ?? [], childThreadId) }
+          ? { ...state, recruited: uniqueAppend(state.recruited, childThreadId) }
           : state
       }
 
@@ -550,17 +552,6 @@ export function reduceSessionActivity(
         return state
       }
 
-      return withDerivedActivity({
-        ...state,
-        leadThreadId: childThreadId ?? state.leadThreadId,
-        queuedForLead: false,
-        sessionError: false,
-      })
-    }
-
-    // What a session recorded before `agent.spawned`, when its lead started.
-    case 'shuttle.conductor.spawned': {
-      const childThreadId = asString(payload.childThreadId)
       return withDerivedActivity({
         ...state,
         leadThreadId: childThreadId ?? state.leadThreadId,
@@ -586,7 +577,7 @@ export function reduceSessionActivity(
           messageId !== null ? state.pendingUserMessages.filter((id) => id !== messageId) : [],
         queuedForLead: payload.queued === true,
         // A stop drops what ended agents had still to report.
-        awaitingReports: payload.kind === 'stop' ? [] : (state.awaitingReports ?? []),
+        awaitingReports: payload.kind === 'stop' ? [] : state.awaitingReports,
       })
     }
 
@@ -605,7 +596,7 @@ export function reduceSessionActivity(
 
       return withDerivedActivity({
         ...state,
-        awaitingReports: (state.awaitingReports ?? []).filter((id) => id !== childThreadId),
+        awaitingReports: state.awaitingReports.filter((id) => id !== childThreadId),
       })
     }
 

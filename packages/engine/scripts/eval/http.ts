@@ -318,7 +318,6 @@ export function httpDeployment(options: HttpDeploymentOptions): Deployment {
       const response = await call('GET', '/workspace/teams')
       const teams = response.ok ? Teams.safeParse(await response.json().catch(() => null)) : null
 
-      // A deployment from before teams could be listed does not say; the session itself will.
       return teams?.success === true ? teams.data.teams.map((team) => team.name) : null
     },
 

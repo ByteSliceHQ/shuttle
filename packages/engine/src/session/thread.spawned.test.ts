@@ -65,7 +65,7 @@ describe('the session thread and the agents it started', () => {
       }),
     ])
 
-    expect(liveLeadThreadId(state.conductor)).toBe('thr_lead')
+    expect(liveLeadThreadId(state.lead)).toBe('thr_lead')
     expect(state.asides).toEqual(['thr_aside'])
     expect(state.workerThreadIds).toEqual(['thr_helper'])
     expect(state.reviewerSpawned).toBe(false)
@@ -83,21 +83,33 @@ describe('the session thread and the agents it started', () => {
     ])
 
     expect(state.reviewerSpawned).toBe(true)
-    expect(liveLeadThreadId(state.conductor)).toBeNull()
+    expect(liveLeadThreadId(state.lead)).toBeNull()
   })
+})
 
-  test('still reads a log written before `agent.spawned`', () => {
+describe('a message sent while the session has no lead', () => {
+  test('is held for the next lead', () => {
     const state = fold(started({}), [
-      recorded(1, 'shuttle.conductor.spawned', {
-        childThreadId: 'thr_conductor',
-        generation: 0,
-        reason: 'initial',
+      recorded(1, 'shuttle.user.said', { messageId: 'm1', text: 'Use zod' }),
+      recorded(2, 'shuttle.message.dequeued', {
+        messageId: 'm1',
+        kind: 'task',
+        targetThreadId: null,
+        text: 'Use zod',
       }),
-      // A narrator answered once and was gone: there is nothing to follow.
-      recorded(2, 'shuttle.narrator.spawned', { messageId: 'm1', childThreadId: 'thr_narrator' }),
+      recorded(3, 'shuttle.routed', {
+        messageId: 'm1',
+        kind: 'task',
+        targetThreadId: null,
+        summary: 'held for the lead',
+        queued: true,
+      }),
     ])
 
-    expect(liveLeadThreadId(state.conductor)).toBe('thr_conductor')
-    expect(state.asides).toEqual([])
+    expect(state.lead.status).toBe('starting')
+
+    expect(state.lead.status === 'live' ? [] : state.lead.queued).toMatchObject([
+      { messageId: 'm1', text: 'Use zod' },
+    ])
   })
 })
