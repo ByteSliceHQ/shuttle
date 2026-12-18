@@ -1352,3 +1352,32 @@ describe('a message the reader can take back', () => {
     expect(canWithdraw(feed, message(feed, 'm1'))).toBe(false)
   })
 })
+
+describe('an interrupting message', () => {
+  test('stops the calls the turn it interrupts had out', () => {
+    const feed = fold([
+      sent('m1'),
+      event(
+        'agent.tool_call.requested',
+        { turn: 1, toolCall: { id: 'call_1', name: 'bash', arguments: { command: 'sleep 45' } } },
+        'thr_lead',
+      ),
+      event(
+        'agent.steered',
+        {
+          turn: 1,
+          messageId: 'm1',
+          message: { role: 'user', content: 'Skip it' },
+          interrupt: true,
+        },
+        'thr_lead',
+      ),
+    ])
+
+    const tools = feed.items.find((item) => item.kind === 'tools')
+
+    expect(tools?.kind === 'tools' ? tools.calls.map((call) => call.status) : []).toEqual([
+      'stopped',
+    ])
+  })
+})

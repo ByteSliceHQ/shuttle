@@ -1279,8 +1279,11 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
 
       const waits = !delivery.interrupt && feed.openTurns[event.threadId] === true
 
+      // An interruption abandons the turn: the calls it had out are not waited for.
+      const current = delivery.interrupt ? stopOpenCalls(feed, event.threadId, event.ts) : feed
+
       return {
-        ...feed,
+        ...current,
         deliveries: {
           ...feed.deliveries,
           [messageId]: [...(feed.deliveries[messageId] ?? []), delivery],
