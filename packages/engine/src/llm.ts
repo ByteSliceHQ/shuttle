@@ -3,13 +3,22 @@ import {
   jsonSchema,
   streamText,
   tool,
+  type FinishReason,
   type JSONSchema7,
   type LanguageModel,
+  type ModelMessage,
   type TextStreamPart,
   type ToolSet,
 } from 'ai'
 
-import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs, LlmToolSpec } from '@swirls/looms/agent'
+import {
+  LlmCallError,
+  type AgentTurnResult,
+  type LlmAdapter,
+  type LlmCompleteArgs,
+  type LlmToolSpec,
+  type ToolCall,
+} from '@swirls/looms/agent'
 import {
   resolveAttachments,
   toLoomsToolCalls,
@@ -191,9 +200,46 @@ export interface ReasoningLlmOptions {
   readonly resolveAttachment?: AttachmentResolver
 }
 
+/** How many times in a row a reply that reaches the output limit is asked to go on. */
+const MAX_CONTINUATIONS = 2
+
+/** What one call to the model came back with. */
+interface Reply {
+  readonly text: string
+  readonly toolCalls: ToolCall[]
+  readonly usage: { readonly input: number; readonly output: number }
+  readonly finishReason: FinishReason
+}
+
+/**
+ * What the model is told when its reply was cut off. What it was thinking is gone, and so is a
+ * tool call it had not finished, so it is told to take smaller steps and not only to go on.
+ */
+function goOn(text: string): ModelMessage[] {
+  const kept = text.trim() !== ''
+
+  const note = [
+    '[Your reply reached the output limit and was cut off.',
+    kept
+      ? 'The text above was kept: go on from exactly where it stops, without repeating it.'
+      : 'Nothing of it was kept.',
+    'A tool call you had not finished was not run, and the same call would be cut off again.',
+    'Think briefly and do less in this reply. To write a large file, write only its first part now',
+    'and add the rest in later calls, a part at a time.]',
+  ].join(' ')
+
+  return [
+    ...(kept ? [{ role: 'assistant' as const, content: text }] : []),
+    { role: 'user' as const, content: note },
+  ]
+}
+
 /**
  * OpenRouter-aware LLM adapter that streams reasoning deltas to a bound observer
  * and preserves real token usage from the AI SDK.
+ *
+ * A reply that reaches the model's output limit before it calls a tool is asked to go on. Looms
+ * takes a reply with no tool calls for the agent's answer, so half a reply would end the work.
  */
 export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
   const streamEnabled = options.stream !== false
@@ -204,7 +250,7 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
         ? await resolveAttachments(args.messages, options.resolveAttachment, args.run)
         : undefined
 
-      const messages = toModelMessages(args.messages, { attachments })
+      const conversation = toModelMessages(args.messages, { attachments })
 
       const tools =
         args.toolSpecs && args.toolSpecs.length > 0 ? toAiTools(args.toolSpecs) : undefined
@@ -272,122 +318,153 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
         }
       }
 
-      if (streamEnabled && (args.onTextDelta || observer)) {
-        // A provider that stops sending without closing the stream would hold this turn open
-        // forever. The guard ends the call once it has been silent too long.
-        const guard = stallGuard(args.signal)
+      const ask = async (messages: ModelMessage[]): Promise<Reply> => {
+        if (streamEnabled && (args.onTextDelta || observer)) {
+          // A provider that stops sending without closing the stream would hold this turn open
+          // forever. The guard ends the call once it has been silent too long.
+          const guard = stallGuard(args.signal)
 
-        const result = tools
-          ? streamText({
-              model: options.model,
-              instructions: args.instructions,
-              messages,
-              abortSignal: guard.signal,
-              tools,
-            })
-          : streamText({
-              model: options.model,
-              instructions: args.instructions,
-              messages,
-              abortSignal: guard.signal,
-            })
+          const result = tools
+            ? streamText({
+                model: options.model,
+                instructions: args.instructions,
+                messages,
+                abortSignal: guard.signal,
+                tools,
+              })
+            : streamText({
+                model: options.model,
+                instructions: args.instructions,
+                messages,
+                abortSignal: guard.signal,
+              })
 
-        try {
-          for await (const part of result.stream) {
-            guard.touch()
-            await handlePart(part)
+          try {
+            for await (const part of result.stream) {
+              guard.touch()
+              await handlePart(part)
+            }
+          } catch (cause) {
+            guard.done()
+
+            throw guard.stalled() ? guard.signal.reason : cause
           }
-        } catch (cause) {
+
           guard.done()
 
-          throw guard.stalled() ? guard.signal.reason : cause
+          try {
+            const [text, rawToolCalls, { reasoningText }, usage, finishReason] = await Promise.all([
+              result.text,
+              result.toolCalls,
+              result.finalStep,
+              result.usage,
+              result.finishReason,
+            ])
+
+            if (
+              thinking.trim() === '' &&
+              reasoningText !== undefined &&
+              reasoningText.trim() !== ''
+            ) {
+              await noteThinking(reasoningText)
+            }
+
+            const toolCalls = toLoomsToolCalls(
+              rawToolCalls.map((call) => ({
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                input: toolCallInput(call),
+              })),
+            )
+
+            return {
+              text,
+              toolCalls,
+              usage: {
+                input: usage.inputTokens ?? 0,
+                output: usage.outputTokens ?? text.length,
+              },
+              finishReason,
+            }
+          } catch (cause) {
+            if (!(cause instanceof Error && cause.message.includes('No output generated'))) {
+              throw cause
+            }
+
+            // Fall through to generateText.
+          }
         }
 
-        guard.done()
+        const result = tools
+          ? await generateText({
+              model: options.model,
+              instructions: args.instructions,
+              messages,
+              abortSignal: args.signal,
+              tools,
+            })
+          : await generateText({
+              model: options.model,
+              instructions: args.instructions,
+              messages,
+              abortSignal: args.signal,
+            })
 
-        try {
-          const [text, rawToolCalls, { reasoningText }, usage] = await Promise.all([
-            result.text,
-            result.toolCalls,
-            result.finalStep,
-            result.usage,
-          ])
+        const { reasoningText } = result.finalStep
 
-          if (
-            thinking.trim() === '' &&
-            reasoningText !== undefined &&
-            reasoningText.trim() !== ''
-          ) {
-            await noteThinking(reasoningText)
-          }
+        if (thinking.trim() === '' && reasoningText !== undefined && reasoningText.trim() !== '') {
+          await noteThinking(reasoningText)
+        }
 
-          finishThinking()
+        const toolCalls = toLoomsToolCalls(
+          result.toolCalls.map((call) => ({
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            input: toolCallInput(call),
+          })),
+        )
 
-          const toolCalls = toLoomsToolCalls(
-            rawToolCalls.map((call) => ({
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              input: toolCallInput(call),
-            })),
-          )
-
-          return {
-            message: { role: 'assistant', content: text, toolCalls },
-            toolCalls,
-            usage: {
-              input: usage.inputTokens ?? 0,
-              output: usage.outputTokens ?? text.length,
-            },
-          }
-        } catch (cause) {
-          if (cause instanceof Error && cause.message.includes('No output generated')) {
-            finishThinking()
-            // Fall through to generateText.
-          } else {
-            throw cause
-          }
+        return {
+          text: result.text,
+          toolCalls,
+          usage: {
+            input: result.usage.inputTokens ?? 0,
+            output: result.usage.outputTokens ?? result.text.length,
+          },
+          finishReason: result.finishReason,
         }
       }
 
-      const result = tools
-        ? await generateText({
-            model: options.model,
-            instructions: args.instructions,
-            messages,
-            abortSignal: args.signal,
-            tools,
-          })
-        : await generateText({
-            model: options.model,
-            instructions: args.instructions,
-            messages,
-            abortSignal: args.signal,
-          })
+      const messages = [...conversation]
+      const usage = { input: 0, output: 0 }
+      let text = ''
 
-      const { reasoningText } = result.finalStep
+      for (let asked = 0; asked <= MAX_CONTINUATIONS; asked++) {
+        const reply = await ask(messages)
 
-      if (thinking.trim() === '' && reasoningText !== undefined && reasoningText.trim() !== '') {
-        await noteThinking(reasoningText)
+        text += reply.text
+        usage.input += reply.usage.input
+        usage.output += reply.usage.output
+
+        if (reply.finishReason !== 'length' || reply.toolCalls.length > 0) {
+          finishThinking()
+
+          return {
+            message: { role: 'assistant', content: text, toolCalls: reply.toolCalls },
+            toolCalls: reply.toolCalls,
+            usage,
+          }
+        }
+
+        messages.push(...goOn(reply.text))
       }
 
       finishThinking()
 
-      const toolCalls = toLoomsToolCalls(
-        result.toolCalls.map((call) => ({
-          toolCallId: call.toolCallId,
-          toolName: call.toolName,
-          input: toolCallInput(call),
-        })),
+      throw new LlmCallError(
+        `The model reached its output limit ${MAX_CONTINUATIONS + 1} times in a row without finishing a reply.`,
+        { retryable: false },
       )
-
-      return {
-        message: { role: 'assistant', content: result.text, toolCalls },
-        toolCalls,
-        usage: {
-          input: result.usage.inputTokens ?? 0,
-          output: result.usage.outputTokens ?? result.text.length,
-        },
-      }
     },
   }
 }

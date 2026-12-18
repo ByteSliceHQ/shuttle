@@ -1,5 +1,6 @@
 import type { SandboxEnv } from './env'
 import type { SetupResult } from './environment'
+import { FileTurns } from './file-turns'
 import { isDemoRepo } from './names'
 import { defaultSnapshotSource, type RepoSnapshot } from './snapshot-source'
 import { branchForLayer, parentBranchForLayer } from './stack'
@@ -43,6 +44,7 @@ export class MemoryWorkspace implements Workspace {
   /** Files that are not text. Kept for this instance only: the memory workspace stores text. */
   private readonly binaries = new Map<string, Uint8Array>()
   private readonly dirty = new Set<string>()
+  private readonly turns = new FileTurns()
   private readonly baseShas = new Map<string, string>()
   /** Per worktree key `${runId}/${repo}` → current layer and layer count per stack. */
   private readonly stackMeta = new Map<string, MemoryStackMeta>()
@@ -375,9 +377,14 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async writeFile(path: string, content: string, cwd?: string): Promise<void> {
+    const resolved = resolvePath(path, cwd)
+
+    await this.turns.take(resolved, () => this.put(resolved, content))
+  }
+
+  private async put(resolved: string, content: string): Promise<void> {
     this.throwIfAborted()
     await this.hydrate()
-    const resolved = resolvePath(path, cwd)
     this.files.set(resolved, content)
     this.dirty.add(resolved)
     await this.flush()
@@ -395,17 +402,22 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async editFile(path: string, oldText: string, newText: string, cwd?: string): Promise<number> {
-    this.throwIfAborted()
-    const current = await this.readFile(path, cwd)
+    const resolved = resolvePath(path, cwd)
 
-    if (!current.includes(oldText)) {
-      throw new Error(`edit_file: old_text not found in ${resolvePath(path, cwd)}`)
-    }
+    return this.turns.take(resolved, async () => {
+      this.throwIfAborted()
+      const current = await this.readFile(resolved)
 
-    const next = current.split(oldText).join(newText)
-    const replacements = current.split(oldText).length - 1
-    await this.writeFile(path, next, cwd)
-    return replacements
+      if (!current.includes(oldText)) {
+        throw new Error(`edit_file: old_text not found in ${resolved}`)
+      }
+
+      const pieces = current.split(oldText)
+
+      await this.put(resolved, pieces.join(newText))
+
+      return pieces.length - 1
+    })
   }
 
   async grep(pattern: string, path?: string, cwd?: string): Promise<string> {
