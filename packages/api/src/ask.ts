@@ -57,6 +57,13 @@ export const ASK_USER_ACTIONS = [
   { id: 'defer', label: 'Use your judgment', outcome: 'reject' },
 ] as const
 
+/** One of the gate's actions, as an approval gate takes it. */
+export type AskUserAction = {
+  readonly id: (typeof ASK_USER_ACTIONS)[number]['id']
+  readonly label: string
+  readonly outcome: 'approve' | 'reject'
+}
+
 /** The key on the gate's form schema that carries the questions as they were asked. */
 export const ASK_USER_SCHEMA_KEY = 'x-shuttle-ask-user'
 
@@ -65,7 +72,7 @@ export const ASK_USER_SCHEMA_KEY = 'x-shuttle-ask-user'
 export type AskUserGate = {
   readonly title: string
   readonly description?: string
-  readonly actions: typeof ASK_USER_ACTIONS
+  readonly actions: AskUserAction[]
   /**
    * A JSON Schema of the answer payload (`AskUserAnswers`), with the questions themselves under
    * `ASK_USER_SCHEMA_KEY` for a page that draws them as choices.
@@ -124,8 +131,8 @@ export function askUserGate(input: AskUserInput): AskUserGate {
   }
 
   return description === undefined
-    ? { title, actions: ASK_USER_ACTIONS, schema }
-    : { title, description, actions: ASK_USER_ACTIONS, schema }
+    ? { title, actions: [...ASK_USER_ACTIONS], schema }
+    : { title, description, actions: [...ASK_USER_ACTIONS], schema }
 }
 
 /**
@@ -135,30 +142,34 @@ export function askUserGate(input: AskUserInput): AskUserGate {
 export const AskUserGateQuestions = z.object({ [ASK_USER_SCHEMA_KEY]: AskUserInput })
 
 /**
- * What the agent is told of a decision on its questions: the answers as text, or that the person
- * left it to the agent. `payload` is the decision's payload, as the person sent it.
+ * An answer in words: what a person wrote in place of choosing, given as their "Other" answer to
+ * every question. Where a reply comes as plain text, such as from a headless host.
  */
-export function describeAskUserDecision(
-  decision: { readonly outcome: 'approve' | 'reject'; readonly payload?: unknown },
-  input: AskUserInput,
-): string {
-  if (decision.outcome === 'reject') {
-    return 'The person left these decisions to you. Use your own judgment and go on.'
+export function askUserTextAnswers(
+  questions: readonly { readonly question: string }[],
+  text: string,
+): AskUserAnswers {
+  return {
+    answers: questions.map((question) => ({
+      question: question.question,
+      selected: [],
+      other: text,
+    })),
   }
+}
 
-  const answers = AskUserAnswers.safeParse(decision.payload).data?.answers ?? []
+/**
+ * The answers as the session shows them: what was chosen and written, one line per question, each
+ * line led by its question when there were several.
+ */
+export function askUserAnswerText(answers: AskUserAnswers): string {
+  const lines = answers.answers.map((answer) => {
+    const other = answer.other?.trim() ?? ''
+    const chosen = other === '' ? [...answer.selected] : [...answer.selected, other]
+    const said = chosen.length === 0 ? '(no answer)' : chosen.join(', ')
 
-  const lines = input.questions.map((question) => {
-    const answer = answers.find((entry) => entry.question === question.question)
-    const chosen = [...(answer?.selected ?? [])]
-    const other = answer?.other?.trim() ?? ''
-
-    if (other !== '') {
-      chosen.push(other)
-    }
-
-    return `${question.header}: ${question.question}\nAnswer: ${chosen.length === 0 ? '(no answer)' : chosen.join('; ')}`
+    return answers.answers.length === 1 ? said : `${answer.question} ${said}`
   })
 
-  return lines.join('\n\n')
+  return lines.join('\n')
 }

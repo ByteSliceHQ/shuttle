@@ -492,11 +492,18 @@ const { runId } = await startHeadlessSession(host(env), {
 const outcome = await headlessOutcome(host(env), runId)
 // { state: 'working' }
 // { state: 'completed', pullRequests: [{ repo, number, url, draft }] }
-// { state: 'blocked', question: { approvalId, title, description, kind, expiresAt }, pullRequests }
+// { state: 'blocked', question: { approvalId, title, description, kind, asks, expiresAt }, pullRequests }
 // { state: 'failed', error, pullRequests }
 
 if (outcome.state === 'blocked' &amp;&amp; outcome.question.approvalId !== null) {
-  await answerHeadlessQuestion(host(env), runId, outcome.question.approvalId, { text: 'Use Postgres' }, acting)
+  // `asks` lists the agent's questions and their options; answer each by choice, words, or both.
+  const answers = (outcome.question.asks?.questions ?? []).map((q) =&gt; ({
+    question: q.question,
+    selected: q.options.slice(0, 1).map((option) =&gt; option.label),
+  }))
+
+  await answerHeadlessQuestion(host(env), runId, outcome.question.approvalId, { answers }, acting)
+  // Or words alone, which answer every question: { text: 'Use Postgres' }
 }</code></pre>
         <ul>
           <li>

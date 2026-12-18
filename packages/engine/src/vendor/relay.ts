@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { AskUserAnswers } from '@shuttle/api'
 import type { BridgeAskAnswer, BridgeQuestion, BridgeSteer } from '@shuttle/sandbox/bridge/protocol'
 import type { EventEnvelope } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
@@ -103,25 +104,13 @@ const DecidedPayload = z.object({
   payload: z.unknown().optional(),
 })
 
-const AnswersPayload = z.object({
-  answers: z
-    .array(
-      z.object({
-        question: z.string(),
-        selected: z.array(z.string()).catch([]),
-        other: z.string().optional().catch(undefined),
-      }),
-    )
-    .catch([]),
-})
-
 /** The answer the agent gets for a decision on its gate. */
 export function askAnswerOf(decision: z.infer<typeof DecidedPayload>): BridgeAskAnswer {
   if (decision.outcome === 'reject') {
     return { kind: 'deferred' }
   }
 
-  const answers = AnswersPayload.safeParse(decision.payload).data?.answers ?? []
+  const answers = AskUserAnswers.safeParse(decision.payload).data?.answers ?? []
 
   return {
     kind: 'answered',

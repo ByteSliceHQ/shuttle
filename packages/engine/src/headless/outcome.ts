@@ -1,5 +1,6 @@
 import { Predicate } from 'effect'
 
+import { ASK_USER_SCHEMA_KEY, AskUserGateQuestions, type AskUserInput } from '@shuttle/api'
 import { readRepoRef } from '@shuttle/core/repo-ref'
 import { isJsonObject, type JsonObject, type JsonValue, type RunState } from '@swirls/looms/core'
 
@@ -46,6 +47,11 @@ export interface SessionQuestion {
    * has drafted: each is approved or rejected.
    */
   readonly kind: QuestionKind
+  /**
+   * For a `question` an agent asked with `ask_user`: its questions, each with the options to
+   * choose from. Null for other kinds, and when the run does not show what was asked.
+   */
+  readonly asks: AskUserInput | null
   /** When a decision stops being accepted, as epoch milliseconds. Null: it waits for as long as it takes. */
   readonly expiresAt: number | null
 }
@@ -83,6 +89,8 @@ export interface AskedQuestion {
   /** The question as the agent put it, when the run still shows the call that asked. */
   readonly title: string | null
   readonly description: string | null
+  /** Its questions and their options, read from the gate's form schema. */
+  readonly asks: AskUserInput | null
 }
 
 /** What the outcome is read from. */
@@ -155,6 +163,7 @@ export function questionsOf(source: Omit<OutcomeSource, 'activity'>): SessionQue
             title: 'Publish this pull request?',
             description: Predicate.isString(proposal.title) ? proposal.title : null,
             kind: 'publish-pull-request',
+            asks: null,
             expiresAt: Predicate.isNumber(proposal.expiresAt) ? proposal.expiresAt : null,
           },
         ]
@@ -167,6 +176,7 @@ export function questionsOf(source: Omit<OutcomeSource, 'activity'>): SessionQue
       title: entry.title ?? 'Needs your decision',
       description: entry.description,
       kind: entry.approvalId.startsWith(REVIEW_APPROVAL) ? 'submit-review' : 'question',
+      asks: entry.approvalId.startsWith(REVIEW_APPROVAL) ? null : entry.asks,
       expiresAt: null,
     }))
 
@@ -220,13 +230,15 @@ export function askedOf(run: RunState): AskedQuestion[] {
       return []
     }
 
-    const { title, description } = requestsOf(owner.state).get(approvalId) ?? {}
+    const { title, description, schema } = requestsOf(owner.state).get(approvalId) ?? {}
+    const asks = AskUserGateQuestions.safeParse(schema)
 
     return [
       {
         approvalId,
         title: Predicate.isString(title) ? title : null,
         description: Predicate.isString(description) ? description : null,
+        asks: asks.success ? asks.data[ASK_USER_SCHEMA_KEY] : null,
       },
     ]
   })
@@ -264,6 +276,7 @@ export function outcomeOf(source: OutcomeSource): SessionOutcome {
           title: 'Needs your decision',
           description: null,
           kind: 'question',
+          asks: null,
           expiresAt: null,
         },
         changes,

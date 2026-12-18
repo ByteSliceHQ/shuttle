@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { askUserGate } from '@shuttle/api'
 import type { JsonValue } from '@swirls/looms/core'
 
 import type { SessionEvent } from '../events/event-catalog'
@@ -399,6 +400,42 @@ describe('session feed', () => {
     )
 
     expect(answered.items[0]).toMatchObject({ decision: { answer: 'The first one' } })
+  })
+
+  test("reads an ask_user gate's questions, and the answer as what was chosen and written", () => {
+    const asks = {
+      questions: [
+        {
+          header: 'Database',
+          question: 'Which database?',
+          options: [
+            { label: 'Redis', description: '' },
+            { label: 'Postgres', description: '' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    }
+
+    const pending = fold([
+      event('approval.requested', { approvalId: 'a1', ...askUserGate(asks) }, 'thr_lead'),
+    ])
+
+    expect(pending.items[0]).toMatchObject({ kind: 'question', title: 'Which database?', asks })
+
+    const answered = sessionFeed.reduce(
+      pending,
+      event('approval.decided', {
+        approvalId: 'a1',
+        actionId: 'answer',
+        outcome: 'approve',
+        payload: {
+          answers: [{ question: 'Which database?', selected: ['Postgres'], other: 'v18' }],
+        },
+      }),
+    )
+
+    expect(answered.items[0]).toMatchObject({ decision: { answer: 'Postgres, v18' } })
   })
 
   test('links published PRs to the thread that proposed them', () => {

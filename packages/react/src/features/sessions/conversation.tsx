@@ -27,7 +27,7 @@ import {
   type ReactNode,
 } from 'react'
 
-import type { AgentTeam } from '@shuttle/api'
+import { askUserTextAnswers, type AgentTeam, type AskUserAnswers } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 
 import { FollowList } from '../../components/follow-list'
@@ -45,6 +45,7 @@ import { Link, useApi, useShuttleHost, useTenant } from '../../shuttle'
 import { changedPaths, previewPorts } from '../artifacts/artifact-links'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
+import { AskUserForm } from './ask-user-form'
 import { MediaStrip } from './media-strip'
 import { CopyMessageButton, MentionText } from './mentions/text'
 import { PullPublishCard } from './pull-publish-card'
@@ -1853,7 +1854,8 @@ function AskUserCard({
 
   // `null` leaves the question to the agent's judgment.
   const answer = useMutation({
-    mutationFn: (text: string | null) => answerQuestion(host, context.runId, item.approvalId, text),
+    mutationFn: (answers: AskUserAnswers | null) =>
+      answerQuestion(host, context.runId, item.approvalId, answers),
   })
 
   // Once the session has the answer the card stays locked: the feed replaces it with the outcome.
@@ -1900,9 +1902,11 @@ function AskUserCard({
             onToggle={() => context.setThoughtOpen(key, !thoughtExpanded)}
           />
         ) : null}
-        <p className="text-foreground/95 mt-1.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
-          {humanize(item.title, context.identities)}
-        </p>
+        {item.asks !== undefined && item.asks.questions.length > 1 ? null : (
+          <p className="text-foreground/95 mt-1.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+            {humanize(item.title, context.identities)}
+          </p>
+        )}
         {item.decision ? (
           <p className="text-muted-foreground mt-2.5 flex items-start gap-1.5 border-t pt-2.5 text-xs">
             <CornerDownRight className="mt-0.5 size-3 shrink-0" />
@@ -1912,6 +1916,15 @@ function AskUserCard({
               <span className="text-foreground/90 whitespace-pre-wrap">{item.decision.answer}</span>
             )}
           </p>
+        ) : item.asks !== undefined ? (
+          <AskUserForm
+            asks={item.asks}
+            disabled={context.readOnly}
+            pending={pending}
+            error={error}
+            onAnswer={(answers) => answer.mutate(answers)}
+            onDefer={() => answer.mutate(null)}
+          />
         ) : (
           <form
             className="mt-3 flex flex-col gap-2"
@@ -1919,7 +1932,7 @@ function AskUserCard({
               event.preventDefault()
 
               if (draft.trim() !== '') {
-                answer.mutate(draft.trim())
+                answer.mutate(askUserTextAnswers([{ question: item.title }], draft.trim()))
               }
             }}
           >

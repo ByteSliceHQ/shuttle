@@ -1,33 +1,24 @@
-import { z } from 'zod'
-
+import { ASK_USER_TOOL, AskUserInput, askUserGate } from '@shuttle/api'
 import { asEffectsTool } from '@swirls/looms/agent'
 import { gate } from '@swirls/looms/approval'
-import { isJsonObject, isJsonString } from '@swirls/looms/core'
+import type { JsonValue, RuntimeEffect } from '@swirls/looms/core'
 
-/** Pauses the session on a question only a person can answer, as an approval gate. */
+/** The gate `ask_user` raises for `input`, which Looms has already checked is `AskUserInput`. */
+export function askUserEffects(input: JsonValue): RuntimeEffect[] {
+  return gate(askUserGate(AskUserInput.parse(input)))
+}
+
+/**
+ * Pauses the session on questions only a person can answer, as an approval gate. A vendor agent's
+ * `ask_user` raises the same gate (`askUserGate`), so the person answers both the same way.
+ */
 export function createAskUserTool() {
   return asEffectsTool({
-    name: 'ask_user',
+    name: ASK_USER_TOOL,
     description:
-      'Pause the entire session to ask the human user a genuinely blocking clarifying question. NEVER call this for status updates, progress notes, or routine work — only call it when you cannot proceed without a human decision.',
-    input: z.object({
-      title: z
-        .string()
-        .describe('The specific question requiring the user to decide before work can continue'),
-    }),
-    effects: (input) => {
-      const title =
-        isJsonObject(input) && isJsonString(input.title) ? input.title : 'Need your decision'
-
-      return gate({
-        title,
-        actions: [
-          { id: 'answer', label: 'Answer', outcome: 'approve' },
-          { id: 'defer', label: 'Use your judgment', outcome: 'reject' },
-        ],
-        schema: { type: 'object', properties: { answer: { type: 'string' } } },
-      })
-    },
+      'Pause the session to ask the person one to four questions you cannot go on without: a choice between approaches with real trade-offs, a requirement that is unclear, or something only they know. Each question has a short header (at most 30 characters), the question itself, two to four options (a label and what choosing it means) and whether several options may be chosen. The person may also answer in their own words. NEVER call this for status updates, progress notes, or routine work.',
+    input: AskUserInput,
+    effects: askUserEffects,
     waitOn: { type: 'approval.decided' },
   })
 }

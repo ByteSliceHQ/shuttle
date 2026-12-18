@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { z } from 'zod'
 
+import { AskUserInput, askUserGate } from '@shuttle/api'
 import type { EnvironmentPort, SetupRequest, SetupResult } from '@shuttle/sandbox/environment'
 import {
   agent,
@@ -60,6 +61,20 @@ function stubAgent(name: string) {
  * A host with every run in one in-memory Looms: the workspace runs that list sessions and the
  * sessions they launch. `LOOMS_RUN` answers the calls a headless start, outcome and answer make.
  */
+const DATABASE_QUESTION = {
+  questions: [
+    {
+      header: 'Database',
+      question: 'Which database?',
+      options: [
+        { label: 'Postgres', description: 'Already running.' },
+        { label: 'SQLite', description: 'One file.' },
+      ],
+      multiSelect: false,
+    },
+  ],
+}
+
 /** A lead that asks one question before it does anything, and reports the answer. */
 function askingLead(): AgentDefinition {
   let turns = 0
@@ -67,20 +82,12 @@ function askingLead(): AgentDefinition {
   const askUser = asEffectsTool({
     name: 'ask_user',
     description: 'Ask the person',
-    input: z.object({ title: z.string() }),
-    effects: () =>
-      gate({
-        approvalId: 'ask_1',
-        title: 'Which database?',
-        actions: [
-          { id: 'answer', label: 'Answer', outcome: 'approve' },
-          { id: 'defer', label: 'Use your judgment', outcome: 'reject' },
-        ],
-      }),
+    input: AskUserInput,
+    effects: () => gate({ approvalId: 'ask_1', ...askUserGate(DATABASE_QUESTION) }),
     waitOn: { type: 'approval.decided' },
   })
 
-  const ask = { id: 'tc_ask', name: 'ask_user', arguments: { title: 'Which database?' } }
+  const ask = { id: 'tc_ask', name: 'ask_user', arguments: DATABASE_QUESTION }
 
   return defineAgent({
     name: 'lead',
@@ -459,6 +466,7 @@ describe('a headless session, from start to finished', () => {
           title: 'Which database?',
           description: null,
           kind: 'question',
+          asks: DATABASE_QUESTION,
           expiresAt: null,
         },
         changes: [],
@@ -474,7 +482,11 @@ describe('a headless session, from start to finished', () => {
 
       expect(answered).toMatchObject({
         origin: { type: 'external', actorId: 'service_build-host' },
-        payload: { approvalId: 'ask_1', outcome: 'approve', payload: { answer: 'Postgres' } },
+        payload: {
+          approvalId: 'ask_1',
+          outcome: 'approve',
+          payload: { answers: [{ question: 'Which database?', selected: [], other: 'Postgres' }] },
+        },
       })
     } finally {
       await looms.stop()
@@ -570,7 +582,7 @@ describe('a headless session, from start to finished', () => {
         await refusal(
           answerHeadlessQuestion(host, runId, 'ask_1', { decision: 'approve' }, organization),
         ),
-      ).toContain('answered with { text }')
+      ).toContain('answered with { answers } or { text }')
 
       expect((await headlessOutcome(host, runId)).state).toBe('blocked')
     } finally {
