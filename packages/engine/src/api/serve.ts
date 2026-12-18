@@ -4,7 +4,7 @@ import { issueRunGrant, runGrantToken } from '@swirls/looms/runtime'
 
 import { resolveHost, type ResolvedHost, type ShuttleHost } from '../ports/host'
 import { actorOfActing } from '../ports/identity'
-import { offeredTeams } from '../team/conducted'
+import { offeredTeams } from '../team/offered'
 import type { Actor } from '../tenancy/access'
 import { handleAssetRoutes } from './assets'
 import type { ApiContext } from './base'

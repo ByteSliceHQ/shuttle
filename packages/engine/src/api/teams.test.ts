@@ -5,10 +5,11 @@ import { AgentTeam, OfferedTeams } from '@shuttle/api'
 import type { EngineEnv } from '../env'
 import type { ShuttleHost } from '../ports/host'
 import type { IdentityPort } from '../ports/identity'
-import { offeredTeams, teams } from '../team/conducted'
 import { describeSessionTeam, type SessionLaunch } from '../team/describe'
+import { offeredTeams } from '../team/offered'
 import type { ShuttleTeam } from '../team/team'
 import { fakeEnv } from '../testing/fake-env'
+import { solo, survey } from '../testing/teams'
 import { serveShuttle, sessionApi } from './serve'
 
 const RUN = 'o-org1-session_1'
@@ -59,24 +60,24 @@ async function ask(path: string, host: ShuttleHost, init: RequestInit = asAda) {
 }
 
 describe('GET /workspace/teams', () => {
-  test('lists the conducted team alone for a host that declares none', async () => {
+  test("lists Shuttle's own team alone for a host that declares none", async () => {
     const response = await ask('/workspace/teams', hostWith())
 
     expect(response?.status).toBe(200)
 
     const offered = OfferedTeams.parse(await response?.json())
 
-    expect(offered.defaultTeam).toBe('conducted')
-    expect(offered.teams.map((team) => team.name)).toEqual(['conducted'])
+    expect(offered.defaultTeam).toBe('engineer')
+    expect(offered.teams.map((team) => team.name)).toEqual(['engineer'])
   })
 
   test("lists a host's teams and its default, without the team that reviews", async () => {
-    const host = hostWith({ teams: [teams.solo(), teams.conducted()], defaultTeam: 'solo' })
+    const host = hostWith({ teams: [solo, survey], defaultTeam: 'solo' })
     const offered = OfferedTeams.parse(await (await ask('/workspace/teams', host))?.json())
 
     expect(offered.defaultTeam).toBe('solo')
-    expect(offered.teams.map((team) => team.name)).toEqual(['solo', 'conducted'])
-    expect(offered.teams[0]).toMatchObject({ router: 'direct', aside: true })
+    expect(offered.teams.map((team) => team.name)).toEqual(['solo', 'survey'])
+    expect(offered.teams[0]).toMatchObject({ aside: true })
 
     expect(offered.teams[0]?.agents.map((agent) => [agent.name, agent.role])).toEqual([
       ['engineer', 'lead'],
@@ -91,9 +92,9 @@ describe('GET /workspace/teams', () => {
 })
 
 describe('GET /sessions/{id}/agents', () => {
-  const declared = { teams: [teams.solo(), teams.conducted()], defaultTeam: 'solo' }
+  const declared = { teams: [survey, solo], defaultTeam: 'survey' }
 
-  test('carries the team the session was started on, with its router and agents', async () => {
+  test('carries the team the session was started on, with its agents', async () => {
     const response = await ask(
       `/sessions/${RUN}/agents`,
       hostWith(declared, { team: 'solo', review: false }),
@@ -106,7 +107,6 @@ describe('GET /sessions/{id}/agents', () => {
     expect(team).toMatchObject({
       name: 'solo',
       label: 'One engineer',
-      router: 'direct',
       aside: true,
     })
 
@@ -119,11 +119,11 @@ describe('GET /sessions/{id}/agents', () => {
     })
   })
 
-  test('says a session from before teams is on the conducted team', async () => {
+  test('says a session that recorded no team is on the default', async () => {
     const response = await ask(`/sessions/${RUN}/agents`, hostWith(declared))
     const team = AgentTeam.parse(await response?.json())
 
-    expect(team).toMatchObject({ name: 'conducted', router: 'intake', aside: true })
+    expect(team).toMatchObject({ name: 'survey', aside: false })
   })
 
   test("is hidden from another organization's member", async () => {

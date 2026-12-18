@@ -57,7 +57,7 @@ export function agentRestriction(
   }
 
   if (traits?.turnLimited === true && policy.workerTurns !== null && turn > policy.workerTurns) {
-    // Named as the team declares it: a worker on Shuttle's conducted team, a helper on another.
+    // Named as the team declares it: a worker on Shuttle's review team, a helper on another.
     const name = `${agent.charAt(0).toUpperCase()}${agent.slice(1)}`
 
     return `${name} stopped at its limit of ${policy.workerTurns} model turns. Review the work before continuing.`

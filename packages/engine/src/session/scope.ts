@@ -101,10 +101,19 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** Files and sessions picked after `@`. The Worker has checked each session may be opened. */
     references: Schema.optional(Schema.Array(MessageReferenceSchema)),
   }),
+  /** A message taken off the queue with what it is, on its way to the agent it is for. */
+  'message.dequeued': Schema.Struct({
+    messageId: Schema.String,
+    kind: InterjectionKindSchema,
+    targetThreadId: Schema.NullOr(Schema.String),
+    text: Schema.String,
+  }),
+  /** Recorded by sessions from before every message went straight to the lead. */
   'intake.started': Schema.Struct({
     messageId: Schema.String,
     childThreadId: Schema.String,
   }),
+  /** `message.dequeued`, as sessions recorded it before it was named so. */
   'intake.bypassed': Schema.Struct({
     messageId: Schema.String,
     kind: InterjectionKindSchema,

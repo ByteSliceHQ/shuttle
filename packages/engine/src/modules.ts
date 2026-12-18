@@ -1,16 +1,14 @@
 import { agent } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 
-import { intake } from './agents/intake'
 import { createReflectorAgent } from './agents/reflector'
-import { resolveEvaluator, resolveLlm } from './config'
+import { resolveLlm } from './config'
 import type { ShuttleHost } from './ports/host'
 import { resolveHost } from './ports/host'
 import { pulls } from './pulls/module'
 import { reflect } from './reflect/module'
 import { codingSession, reviewSession, shuttleSession } from './session/module'
-import { offeredTeams } from './team/conducted'
+import { offeredTeams } from './team/offered'
 import { teamDefinitions, traitsOfTeams } from './team/team'
 import { workspace } from './workspace/module'
 
@@ -41,7 +39,6 @@ export function shuttleModules(
     traitsOfTeams(teams.offered),
   )
 
-  const { evaluator: evaluatorAdapter, evaluatorPolicy } = resolveEvaluator(env)
   const reflector = createReflectorAgent(env, runId)
 
   return [
@@ -58,11 +55,6 @@ export function shuttleModules(
         backoffMs: 2_000,
         maxBackoffMs: 30_000,
       },
-    }),
-    evaluator({
-      definitions: [intake],
-      evaluator: evaluatorAdapter,
-      evaluatorPolicy,
     }),
     approval(),
     shuttleSession({

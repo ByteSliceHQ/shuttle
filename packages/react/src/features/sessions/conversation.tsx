@@ -11,7 +11,6 @@ import {
   LoaderCircle,
   MessageCircleQuestion,
   MessageSquareDashed,
-  Shuffle,
   Sparkles,
   TriangleAlert,
   X,
@@ -36,13 +35,6 @@ import { Markdown } from '../../components/markdown'
 import { statusClass, statusLabel } from '../../components/status'
 import { StatusDot } from '../../components/status-dot'
 import { Button } from '../../components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from '../../components/ui/dropdown-menu'
 import { EmptyState } from '../../components/ui/panel'
 import { Textarea } from '../../components/ui/textarea'
 import { cn, compactJson } from '../../lib/cn'
@@ -53,8 +45,6 @@ import { Link, useApi, useShuttleHost, useTenant } from '../../shuttle'
 import { changedPaths, previewPorts } from '../artifacts/artifact-links'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
-import { classifyHeuristic } from './intake-heuristic'
-import { provisionalRouteSummary, routeStyles } from './interjection-routes'
 import { MediaStrip } from './media-strip'
 import { CopyMessageButton, MentionText } from './mentions/text'
 import { PullPublishCard } from './pull-publish-card'
@@ -66,7 +56,6 @@ import {
 } from './session-activity'
 import {
   callProgress,
-  interjectionKinds,
   type FeedItem,
   type InterjectionKind,
   type RecruitedAgent,
@@ -77,8 +66,8 @@ import {
   type ThoughtInfo,
   type ToolCallItem,
 } from './session-feed'
-import { answerQuestion, decideStructuredApproval, reroute } from './signals'
-import { directRecipient, routerOf } from './team-routing'
+import { answerQuestion, decideStructuredApproval } from './signals'
+import { directRecipient } from './team-routing'
 import {
   projectTimeline,
   repeatedMessages,
@@ -601,7 +590,6 @@ const RowView = memo(function RowView({
           context={context}
           route={context.feed.routes[row.messageId]}
           deliveries={context.feed.deliveries[row.messageId] ?? []}
-          classifying={Boolean(context.feed.classifying[row.messageId])}
         />
       )
     case 'agent':
@@ -679,14 +667,12 @@ function UserMessage({
   item,
   route,
   deliveries,
-  classifying,
   context,
   className,
 }: {
   item: Extract<FeedItem, { kind: 'user' }>
   route: RouteInfo | undefined
   deliveries: readonly RouteDelivery[]
-  classifying: boolean
   context: ConversationContext
   className?: string
 }) {
@@ -738,15 +724,11 @@ function UserMessage({
         ) : null}
         {item.goal ? null : (
           <RouteChip
-            runId={context.runId}
             messageId={item.messageId}
             messageTs={item.ts}
-            text={item.text}
             route={route}
             deliveries={deliveries}
-            classifying={classifying}
             forcedKind={item.forced}
-            identities={context.identities}
             context={context}
             onInspect={context.onInspect}
           />
@@ -859,70 +841,37 @@ function RouteWaitFallbackRow({
   )
 }
 
-/** Owns the 1s clock so only unrouted messages re-render while waiting. */
-function PendingRouteChip({
-  runId,
+/** Owns the 1s clock so only a message nobody has taken yet re-renders while it waits. */
+function RouteWait({
   messageTs,
-  text,
-  classifying,
-  forcedKind,
-  identities,
+  context,
   onInspect,
 }: {
-  runId: string
   messageTs: number
-  text: string
-  classifying: boolean
-  forcedKind?: InterjectionKind
-  identities: ReadonlyMap<string, AgentIdentity>
+  context: ConversationContext
   onInspect: (threadId: string, seq?: number) => void
 }) {
   const now = useNow(1_000)
   const { activity, feed } = useLiveState()
-  const waitFallback = deriveRouteWaitFallback({ messageTs, hasRoute: false, now, activity, feed })
+  const wait = deriveRouteWaitFallback({ messageTs, hasRoute: false, now, activity, feed })
 
-  // Only intake gives a message a kind, so only then is one guessed while intake reads it.
-  const provisionalKind = forcedKind ?? classifyHeuristic(text)
-  const style = routeStyles[provisionalKind]
-  const Icon = style.icon
-
-  return (
-    <div className="flex max-w-[85%] flex-col items-end gap-1.5">
-      <span
-        className={cn(
-          'inline-flex h-6 items-center gap-1.5 rounded-full bg-current/10 px-2 text-[11px] font-medium ring-1 ring-current/15 ring-inset',
-          style.tone,
-        )}
-        title={style.description}
-      >
-        {classifying ? (
-          <LoaderCircle className="size-3 animate-spin" />
-        ) : (
-          <Icon className="size-3" />
-        )}
-        <span>
-          {style.label}
-          <span className="opacity-70"> · {provisionalRouteSummary(provisionalKind)}</span>
-        </span>
-      </span>
-      {waitFallback ? (
-        <RouteWaitFallbackRow
-          runId={runId}
-          wait={waitFallback}
-          identities={identities}
-          onInspect={onInspect}
-        />
-      ) : null}
-    </div>
+  return wait === null ? null : (
+    <RouteWaitFallbackRow
+      runId={context.runId}
+      wait={wait}
+      identities={context.identities}
+      onInspect={onInspect}
+    />
   )
 }
 
 /**
- * A sent message on a team whose lead takes every message: who it went to, and nothing about
- * what kind of message it was, which nobody decided.
+ * Who a sent message went to: the lead, the member it addressed, or the aside for one asked
+ * beside the work. Until the session takes it, it says the work it is waiting behind.
  */
-function DirectRouteChip({
+function RouteChip({
   messageId,
+  messageTs,
   route,
   deliveries,
   forcedKind,
@@ -930,6 +879,7 @@ function DirectRouteChip({
   onInspect,
 }: {
   messageId: string
+  messageTs: number
   route: RouteInfo | undefined
   deliveries: readonly RouteDelivery[]
   forcedKind?: InterjectionKind
@@ -942,27 +892,32 @@ function DirectRouteChip({
 
   if (targets.length === 0) {
     return (
-      <span
-        className={cn(
-          'inline-flex h-6 max-w-[85%] items-center gap-1 rounded-full border px-2 text-[11px]',
-          asked ? 'text-route-question' : 'text-muted-foreground',
-        )}
-        title={
-          asked
-            ? 'Answered beside the work, which goes on'
-            : route === undefined
-              ? undefined
-              : humanize(route.summary, context.identities)
-        }
-      >
+      <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+        <span
+          className={cn(
+            'inline-flex h-6 max-w-[85%] items-center gap-1 rounded-full border px-2 text-[11px]',
+            asked ? 'text-route-question' : 'text-muted-foreground',
+          )}
+          title={
+            asked
+              ? 'Answered beside the work, which goes on'
+              : route === undefined
+                ? undefined
+                : humanize(route.summary, context.identities)
+          }
+        >
+          {route === undefined ? (
+            <LoaderCircle className="size-3 animate-spin" />
+          ) : (
+            <ArrowRight className="size-3" />
+          )}
+          {recipient?.label ?? 'agent'}
+          {asked ? <span className="opacity-70">· not interrupting</span> : null}
+        </span>
         {route === undefined ? (
-          <LoaderCircle className="size-3 animate-spin" />
-        ) : (
-          <ArrowRight className="size-3" />
-        )}
-        {recipient?.label ?? 'agent'}
-        {asked ? <span className="opacity-70">· not interrupting</span> : null}
-      </span>
+          <RouteWait messageTs={messageTs} context={context} onInspect={onInspect} />
+        ) : null}
+      </div>
     )
   }
 
@@ -1009,146 +964,6 @@ function RunningElapsed({ startedAt }: { startedAt: number }) {
     <span className="text-status-running ml-auto shrink-0 tabular-nums">
       {formatSeconds(Math.max(0, now - startedAt))}
     </span>
-  )
-}
-
-function RouteChip({
-  runId,
-  messageId,
-  messageTs,
-  text,
-  route,
-  deliveries,
-  classifying,
-  forcedKind,
-  identities,
-  context,
-  onInspect,
-}: {
-  runId: string
-  messageId: string
-  messageTs: number
-  text: string
-  route: RouteInfo | undefined
-  deliveries: readonly RouteDelivery[]
-  classifying: boolean
-  forcedKind?: InterjectionKind
-  identities: ReadonlyMap<string, AgentIdentity>
-  context: ConversationContext
-  onInspect: (threadId: string, seq?: number) => void
-}) {
-  const host = useShuttleHost()
-
-  // What becomes of a reroute shows on the feed, as the message's new route.
-  const sendReroute = useMutation({
-    mutationFn: (kind: InterjectionKind) => reroute(host, runId, messageId, kind),
-  })
-
-  // Where the lead takes every message itself, a message has no kind: it shows who it went to.
-  if (routerOf(context.team) === 'direct') {
-    return (
-      <DirectRouteChip
-        messageId={messageId}
-        route={route}
-        deliveries={deliveries}
-        forcedKind={forcedKind}
-        context={context}
-        onInspect={onInspect}
-      />
-    )
-  }
-
-  if (!route) {
-    return (
-      <PendingRouteChip
-        runId={runId}
-        messageTs={messageTs}
-        text={text}
-        classifying={classifying}
-        forcedKind={forcedKind}
-        identities={identities}
-        onInspect={onInspect}
-      />
-    )
-  }
-
-  const style = routeStyles[route.kind]
-  const Icon = style.icon
-  const targets = [...new Map(deliveries.map((entry) => [entry.threadId, entry])).values()]
-  const forced = forcedKind !== undefined
-
-  return (
-    <div className="flex max-w-[85%] flex-wrap items-center justify-end gap-1.5 text-[11px]">
-      <span
-        className={cn(
-          'inline-flex h-6 items-center gap-1.5 rounded-full bg-current/10 px-2 font-medium ring-1 ring-current/15 ring-inset',
-          style.tone,
-        )}
-        title={style.description}
-      >
-        <Icon className="size-3" />
-        {style.label}
-        {forced ? <span className="opacity-60">· forced</span> : null}
-      </span>
-      {targets.length > 0 ? (
-        targets.map((delivery) => {
-          const identity = identities.get(delivery.threadId)
-          const label = identity?.label ?? 'agent'
-          const waiting = context.feed.queued[messageId] === delivery.threadId
-
-          return (
-            <button
-              key={delivery.threadId}
-              type="button"
-              onClick={() => onInspect(delivery.threadId)}
-              className="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex h-6 items-center gap-1 rounded-full border px-2 transition-colors duration-100"
-              title={
-                delivery.interrupt
-                  ? 'Interrupted the current turn'
-                  : waiting
-                    ? `${label} reads this when it finishes its current turn`
-                    : 'Queued for the next step'
-              }
-            >
-              <ArrowRight className="size-3" />
-              {label}
-              {delivery.interrupt ? (
-                <span className="text-route-correction font-medium">interrupt</span>
-              ) : waiting ? (
-                <span className="opacity-70">· after this turn</span>
-              ) : null}
-            </button>
-          )
-        })
-      ) : (
-        <span className="text-muted-foreground px-1">{humanize(route.summary, identities)}</span>
-      )}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label="Reroute message"
-            className="text-muted-foreground hover:text-foreground hover:bg-accent data-[state=open]:bg-accent flex size-6 items-center justify-center rounded-full opacity-0 transition-opacity duration-150 group-hover/user:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
-          >
-            <Shuffle className="size-3" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuLabel>Reroute as…</DropdownMenuLabel>
-          {interjectionKinds
-            .filter((kind) => kind !== route.kind)
-            .map((kind) => (
-              <DropdownMenuItem key={kind} onSelect={() => sendReroute.mutate(kind)}>
-                <span className={cn('size-1.5 rounded-full', routeStyles[kind].dot)} />
-                {routeStyles[kind].label}
-                <span className="text-muted-foreground ml-auto pl-3 text-[11px]">
-                  {routeStyles[kind].description}
-                </span>
-              </DropdownMenuItem>
-            ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
   )
 }
 

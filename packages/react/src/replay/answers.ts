@@ -28,11 +28,13 @@ const team: SessionTeam = {
   },
 }
 
-/** A recording is of Shuttle's conducted team unless the page showing it says otherwise. */
+/**
+ * The agents Shuttle's recordings were made with, a conductor leading workers, unless the page
+ * showing one says otherwise.
+ */
 const agents: AgentTeam = {
   name: 'conducted',
   label: 'Conductor and workers',
-  router: 'intake',
   aside: true,
   agents: [
     {

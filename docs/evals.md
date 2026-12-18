@@ -12,7 +12,7 @@ bun run --cwd packages/engine eval --dry-run
 SHUTTLE_EVAL_EMAIL=you@example.com SHUTTLE_EVAL_PASSWORD=... \
   bun run --cwd packages/engine eval \
     --url http://127.0.0.1:5180 \
-    --teams conducted,solo \
+    --teams engineer,own \
     --model <model id> \
     --max-sessions 14
 ```
@@ -26,7 +26,7 @@ deployment is signed in to.
 | Flag             |                                                                               |
 | ---------------- | ----------------------------------------------------------------------------- |
 | `--url`          | Where the web app is served. Or `SHUTTLE_EVAL_URL`.                           |
-| `--teams`        | Team names, comma separated. Default `conducted,solo`.                        |
+| `--teams`        | Team names, comma separated. Default `engineer`, Shuttle's own.               |
 | `--tasks`        | A task set: a directory of tasks, or one task. Default: the tasks that ship.  |
 | `--task`         | Run only this task of the set. Repeatable.                                    |
 | `--repeat`       | How many times each team gets each task. Default 1.                           |
@@ -86,16 +86,16 @@ One run goes like this:
 ## Reading the table
 
 ```text
-solo passed more: 11/14 (79%) against conducted's 9/14 (64%). With 14 judged runs a team, ...
+own passed more: 11/14 (79%) against engineer's 9/14 (64%). With 14 judged runs a team, ...
 
-task                    conducted   solo
+task                    engineer    own
 fix-failing-test        2/2 (100%)  2/2 (100%)
 ...
 all tasks               9/14 (64%)  11/14 (79%)
 checks passed           43/50 (86%)  46/50 (92%)
 invalid runs            0           1
 
-per judged run (median)  conducted  solo
+per judged run (median)  engineer   own
 model turns              14         9
 input tokens             212k       96k
 ...

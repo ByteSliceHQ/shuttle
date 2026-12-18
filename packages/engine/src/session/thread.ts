@@ -25,12 +25,12 @@ import {
 } from '@swirls/looms/core'
 
 import { AttachmentInputSchema } from '../agents/attachment-input'
-import { intake, isHardStop } from '../agents/intake'
 import { withAttachmentManifest } from '../assets/sandbox'
-import { SHUTTLE_TEAMS } from '../team/conducted'
 import { teamOfLaunch } from '../team/describe'
+import { SHUTTLE_TEAMS } from '../team/offered'
 import { startedAnswer } from '../team/recruit'
 import { workingMembers, type SessionTeams, type ShuttleTeam } from '../team/team'
+import { attributed } from './attribution'
 import {
   buildConductorInput,
   conductorChildThreadId,
@@ -46,6 +46,7 @@ import {
   queuedAttachments,
 } from './conductor'
 import { ChangeBranchesZ, SessionEnvironmentZ } from './definitions'
+import { isHardStop } from './hard-stop'
 import {
   labelOf,
   MAX_HELPERS,
@@ -96,17 +97,6 @@ export interface PendingMessage {
   readonly references?: readonly MessageReference[]
 }
 
-export interface ActiveIntake {
-  readonly messageId: string
-  readonly childThreadId: string
-  readonly text: string
-  readonly forceKind?: InterjectionKind
-  readonly targetThreadId?: string
-  readonly author?: MessageAuthor
-  readonly attachments?: readonly AttachmentRef[]
-  readonly references?: readonly MessageReference[]
-}
-
 export interface PendingRoute {
   readonly messageId: string
   readonly kind: InterjectionKind
@@ -125,9 +115,6 @@ export interface SessionPullRef {
   readonly headSha: string
   readonly baseSha: string
 }
-
-/** The evaluator an intake router labels each message with. */
-const INTAKE = intake.name
 
 export interface SessionState {
   /**
@@ -165,12 +152,16 @@ export interface SessionState {
   readonly briefVersion: number
   readonly briefText: string
   readonly pendingMessages: readonly PendingMessage[]
-  readonly activeIntake: ActiveIntake | null
   readonly pendingRoute: PendingRoute | null
   readonly activeNarrators: readonly string[]
   /** The threads of the team's working members: every agent the lead handed work to. */
   readonly workerThreadIds: readonly string[]
   readonly processedMessageIds: readonly string[]
+  /**
+   * The latest messages people sent the work after its goal, as the agents were given them,
+   * oldest first: what the aside is told was asked. Absent in sessions from before it.
+   */
+  readonly said?: readonly string[]
   readonly reflectionLaunched: boolean
   /**
    * The latest message handed to the live lead that it has not replied to: its exchange is still
@@ -321,58 +312,19 @@ function asEventLike(value: JsonValue | undefined): EventLike | null {
   }
 }
 
-function readKind(value: JsonValue | undefined): InterjectionKind | null {
-  return value === 'question' ||
-    value === 'idea' ||
-    value === 'constraint' ||
-    value === 'correction' ||
-    value === 'task' ||
-    value === 'stop'
-    ? value
-    : null
-}
-
-function kindFromEvaluator(event: EventEnvelope, fallback?: InterjectionKind): InterjectionKind {
-  const payload = objectPayload(event)
-  const embedded = asEventLike(payload.event)
-  const embeddedPayload = asObject(embedded?.payload)
-
-  const output = Predicate.isObject(embeddedPayload.output)
-    ? asObject(embeddedPayload.output)
-    : embeddedPayload
-
-  const route = readKind(output.route)
-
-  if (route !== null) {
-    return route
-  }
-
-  const answers = asObject(output.answers)
-  const kindAnswer = asObject(answers.kind)
-  const fromAnswer = readKind(kindAnswer.value)
-
-  if (fromAnswer !== null) {
-    return fromAnswer
-  }
-
-  return fallback ?? 'task'
-}
+/** How many of the latest messages to the work the session keeps for its aside. */
+const SAID_KEPT = 12
 
 /**
- * What a message is without asking intake: the kind the person gave it, or a stop. Where the
- * team's lead takes every message itself (`direct`), any other is passed on as it is, for the
- * lead to decide what it is.
+ * What a message is: the kind the person gave it, or a stop. Any other is passed on as it is, for
+ * the lead to decide what it is.
  */
-function bypassIntakeKind(message: PendingMessage, team: ShuttleTeam): InterjectionKind | null {
+function kindOf(message: Pick<PendingMessage, 'forceKind' | 'text'>): InterjectionKind {
   if (message.forceKind !== undefined) {
     return message.forceKind
   }
 
-  if (isHardStop(message.text)) {
-    return 'stop'
-  }
-
-  return team.router.kind === 'direct' ? 'task' : null
+  return isHardStop(message.text) ? 'stop' : 'task'
 }
 
 /** Drop a finished child from workers/narrators, and demote the conductor if it matches. */
@@ -624,7 +576,6 @@ export function createSessionThread(
         briefVersion: 1,
         briefText: asString(input.goal) ?? 'Improve the repository',
         pendingMessages: [],
-        activeIntake: null,
         pendingRoute: null,
         activeNarrators: [],
         workerThreadIds: [],
@@ -1009,6 +960,8 @@ export function createSessionThread(
           }
         }
 
+        // Sessions from before every message went straight to the lead recorded one being read
+        // by intake. Taken here as the person sent it, the way a message is now.
         case 'shuttle.intake.started': {
           const pending = state.pendingMessages.find(
             (message) => message.messageId === event.payload.messageId,
@@ -1023,16 +976,19 @@ export function createSessionThread(
             pendingMessages: state.pendingMessages.filter(
               (message) => message.messageId !== event.payload.messageId,
             ),
-            activeIntake: {
+            pendingRoute: {
               messageId: pending.messageId,
-              childThreadId: event.payload.childThreadId,
+              kind: kindOf(pending),
+              targetThreadId: pending.targetThreadId ?? null,
               text: pending.text,
-              forceKind: pending.forceKind,
-              targetThreadId: pending.targetThreadId,
               ...carried(pending),
             },
+            mailboxEpoch: state.mailboxEpoch + 1,
           }
         }
+
+        // `intake.bypassed` is what sessions recorded before it was named `message.dequeued`.
+        case 'shuttle.message.dequeued':
 
         case 'shuttle.intake.bypassed': {
           const payload = event.payload
@@ -1064,21 +1020,6 @@ export function createSessionThread(
           const embeddedPayload = asObject(embedded?.payload)
           // Stable wait ids stay completed forever unless we bump the epoch.
           const base = { ...state, mailboxEpoch: state.mailboxEpoch + 1 }
-
-          if (tag.kind === 'shuttle-intake' && base.activeIntake !== null) {
-            const kind = base.activeIntake.forceKind ?? kindFromEvaluator(event, 'task')
-            return {
-              ...base,
-              activeIntake: null,
-              pendingRoute: {
-                messageId: base.activeIntake.messageId,
-                kind,
-                targetThreadId: base.activeIntake.targetThreadId ?? null,
-                text: base.activeIntake.text,
-                ...carried(base.activeIntake),
-              },
-            }
-          }
 
           // The lead answered the latest message it was handed: its exchange is over.
           if (tag.kind === 'shuttle-lead-reply') {
@@ -1178,9 +1119,7 @@ export function createSessionThread(
           // A stop that reached the lead stops what it started too: those agents end without a
           // report, and nothing it asked for and has not got is started behind the stop.
           const stopped =
-            event.payload.kind === 'stop' &&
-            route !== null &&
-            stopReachesLead(state, route, teamOfSession(teams, state))
+            event.payload.kind === 'stop' && route !== null && stopReachesLead(state, route)
 
           const helpers = stopped
             ? Object.fromEntries(
@@ -1191,10 +1130,17 @@ export function createSessionThread(
               )
             : (state.helpers ?? {})
 
+          // A question is answered beside the work, so it is not something the work was asked.
+          const said =
+            route === null || route.kind === 'question'
+              ? (state.said ?? [])
+              : [...(state.said ?? []), attributed(route, state.speakerIds)].slice(-SAID_KEPT)
+
           return {
             ...state,
             pendingRoute: null,
             mailboxEpoch: state.mailboxEpoch + 1,
+            said,
             helpers,
             pendingRecruits: stopped ? [] : (state.pendingRecruits ?? []),
             refusedRecruits: stopped ? [] : (state.refusedRecruits ?? []),
@@ -1567,65 +1513,18 @@ export function createSessionThread(
         )
       }
 
-      if (state.activeIntake !== null) {
-        effects.push(
-          spawn({
-            childThreadId: state.activeIntake.childThreadId,
-            kind: 'evaluator',
-            definitionName: INTAKE,
-            input: {
-              text: state.activeIntake.text,
-              activeWorkers: state.workerThreadIds,
-              hasConductor: conductorThreadId !== null,
-            },
-          }),
-          wait({
-            waitId: createWaitId(ctx.threadId, `intake_${state.activeIntake.messageId}`),
-            on: {
-              type: [
-                'runtime.thread.completed',
-                'runtime.thread.failed',
-                'runtime.thread.cancelled',
-              ],
-              match: { threadId: state.activeIntake.childThreadId },
-            },
-            tag: { kind: 'shuttle-intake', messageId: state.activeIntake.messageId },
-          }),
-        )
-
-        return effects
-      }
-
       const next = state.pendingMessages[0]
 
       if (next !== undefined) {
-        const bypassKind = bypassIntakeKind(next, team)
-
-        if (bypassKind !== null) {
-          effects.push(
-            emit(
-              shuttleModule.input('intake.bypassed', {
-                messageId: next.messageId,
-                kind: bypassKind,
-                targetThreadId: next.targetThreadId ?? null,
-                text: next.text,
-              }),
-              `intake_bypass_${next.messageId}`,
-            ),
-          )
-
-          return effects
-        }
-
-        const childThreadId = ctx.ids.derive('thread', [ctx.threadId, 'intake', next.messageId])
-
         effects.push(
           emit(
-            shuttleModule.input('intake.started', {
+            shuttleModule.input('message.dequeued', {
               messageId: next.messageId,
-              childThreadId,
+              kind: kindOf(next),
+              targetThreadId: next.targetThreadId ?? null,
+              text: next.text,
             }),
-            `intake_start_${next.messageId}`,
+            `message_dequeued_${next.messageId}`,
           ),
         )
 

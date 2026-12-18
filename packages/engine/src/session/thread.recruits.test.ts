@@ -4,7 +4,7 @@ import { z } from 'zod'
 
 import { typeIds, type EventEnvelope, type JsonValue } from '@swirls/looms/core'
 
-import { solo } from '../team/solo'
+import { solo } from '../testing/teams'
 import { MAX_HELPERS } from './helpers'
 import { createSessionThread, type SessionState } from './thread'
 

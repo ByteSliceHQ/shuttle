@@ -16,10 +16,8 @@ import {
 } from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { invoke, type EventInput, type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms, type Looms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import type { EngineEnv } from '../env'
 import type { ApprovalDecisionRequest, ApprovalPolicy, ApprovalVerdict } from '../ports/approvals'
@@ -29,6 +27,7 @@ import { codingSession, shuttleSession } from '../session/module'
 import { requestPullRequest } from '../session/signals'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import { workspace } from '../workspace/module'
 import type { SessionOutcome } from './outcome'
 import {
@@ -246,9 +245,8 @@ function memoryHost({
         agent({
           definitions: [conductor, worker, ...['narrator', 'reflector'].map(stubAgent)],
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env, approvals }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env, approvals }),
         workspace(),
       ],
     }),

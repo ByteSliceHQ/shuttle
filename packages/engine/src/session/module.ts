@@ -2,7 +2,7 @@ import { defineModule, type DefinitionRef } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
 import { neverExpire, type ApprovalPolicy } from '../ports/approvals'
-import { SHUTTLE_TEAMS } from '../team/conducted'
+import { SHUTTLE_TEAMS } from '../team/offered'
 import type { SessionTeams } from '../team/team'
 import { createBindSandboxEffect } from './bind-sandbox'
 import { browserQueryMiddleware } from './browser-queries'

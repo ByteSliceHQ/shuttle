@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test'
 
 import type { EventEnvelope, JsonValue } from '@swirls/looms/core'
 
-import { offeredTeams, teams } from '../team/conducted'
+import { offeredTeams } from '../team/offered'
+import { solo, survey } from '../testing/teams'
 import { createWork, workInitialState, type WorkProjectionState } from './work-projection'
 
-const offered = offeredTeams([teams.solo(), teams.conducted()], 'solo')
+const offered = offeredTeams([solo, survey], 'solo')
 const work = createWork(() => offered)
 
 function fold(events: readonly (readonly [string, string | null, JsonValue])[]) {
@@ -74,22 +75,16 @@ describe('work projection on a team', () => {
     expect(state.entries.find((entry) => entry.threadId === 'thr_h1')?.task).toBe('Map the routes')
   })
 
-  test('keeps a session that names no team on the conducted team, whatever the default is', () => {
+  test('labels a session that names no team by the default team', () => {
     const state = fold([
       started('thr_session', 'coding', 'shuttle-session', { goal: 'Ship it' }),
-      started('thr_conductor', 'conductor'),
-      ['agent.spawn.requested', 'thr_conductor', { childThreadId: 'thr_w1' }],
-      started('thr_w1', 'worker'),
-      started('thr_narrator', 'narrator'),
+      started('thr_engineer', 'engineer'),
+      started('thr_aside', 'aside'),
     ])
 
     expect(state.team).toBeUndefined()
 
-    expect(labels(state)).toEqual({
-      conductor: 'conductor',
-      'worker 1': 'worker',
-      narrator: 'narrator',
-    })
+    expect(labels(state)).toEqual({ engineer: 'conductor', aside: 'narrator' })
   })
 
   test('records that a session on a pull request reviews, so its reviewer leads', () => {

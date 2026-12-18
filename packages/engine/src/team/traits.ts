@@ -22,13 +22,9 @@ export interface AgentTraits {
 /** The traits an agent was declared with, or null for one no team declares. */
 export type AgentTraitsOf = (agent: string) => AgentTraits | null
 
-const UNRESTRICTED: AgentTraits = { readOnly: false, turnLimited: false, instructsVendor: false }
-
 /** The traits Shuttle's own agents are declared with. */
 export const SHUTTLE_TRAITS = {
-  conductor: UNRESTRICTED,
   worker: { readOnly: false, turnLimited: true, instructsVendor: false },
-  narrator: { readOnly: true, turnLimited: false, instructsVendor: false },
   reviewer: { readOnly: true, turnLimited: false, instructsVendor: false },
 } as const satisfies Record<string, AgentTraits>
 

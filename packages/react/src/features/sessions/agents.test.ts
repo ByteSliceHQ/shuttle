@@ -77,7 +77,6 @@ describe('withVendorAgents', () => {
 const solo: AgentTeam = {
   name: 'solo',
   label: 'One engineer',
-  router: 'direct',
   aside: true,
   agents: [
     {

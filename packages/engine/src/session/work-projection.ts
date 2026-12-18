@@ -3,9 +3,9 @@ import { Schema } from 'effect'
 import { isJsonObject, isJsonString } from '@swirls/looms/core'
 import type { EventEnvelope, JsonObject, JsonValue } from '@swirls/looms/core'
 
-import { SHUTTLE_TEAMS } from '../team/conducted'
 import { teamOfLaunch } from '../team/describe'
-import { answersOf, workingMembers, type SessionTeams } from '../team/team'
+import { SHUTTLE_TEAMS } from '../team/offered'
+import { workingMembers, type SessionTeams } from '../team/team'
 import { shuttleModule } from './scope'
 
 const WorkStatusSchema = Schema.Union([
@@ -318,7 +318,7 @@ function labelForDefinition(
     return { label: definitionName, role: 'conductor', nextWorkerIndex }
   }
 
-  if (definitionName === answersOf(team)?.name) {
+  if (definitionName === team.aside?.name) {
     return { label: definitionName, role: 'narrator', nextWorkerIndex }
   }
 

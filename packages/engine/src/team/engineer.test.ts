@@ -21,12 +21,13 @@ import { codingSession } from '../session/definitions'
 import { routing, say } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
 import { memoryStorage } from '../testing/memory-storage'
+import { solo, survey } from '../testing/teams'
 import { requestSession, workspaceDefinition } from '../workspace/module'
 import { NO_FOLDER } from '../workspace/scope'
 import { defineShuttleAgent } from './agent'
 import { vendorAgents, workerAgent } from './agents'
-import { teams } from './conducted'
-import { asideAgent, engineerAgent } from './solo'
+import { asideAgent, engineerAgent } from './agents'
+import { shuttleTeam } from './offered'
 import { declaredAgents, defineTeam, teamDefinitions, traitsOfTeams, workingMembers } from './team'
 
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 2_000) {
@@ -91,13 +92,11 @@ function helperOf(agent: { readonly helper: typeof engineerAgent.helper }) {
 const PUBLISHING = ['stack_layer', 'propose_pull_request']
 const READING = ['read_file', 'grep', 'git_diff']
 
-describe('the solo team', () => {
-  test('is one engineer that recruits, an aside, and no intake', () => {
-    const solo = teams.solo()
-
+describe('a team of one engineer', () => {
+  test('is the engineer that recruits and an aside, with no members', () => {
     expect(solo.lead).toBe(engineerAgent)
     expect(solo.members).toEqual([])
-    expect(solo.router).toEqual({ kind: 'direct', aside: asideAgent })
+    expect(solo.aside).toBe(asideAgent)
 
     expect(declaredAgents([solo]).map((agent) => agent.name)).toEqual([
       'engineer',
@@ -109,20 +108,25 @@ describe('the solo team', () => {
     expect(workingMembers(solo)).toEqual(['engineer-helper'])
   })
 
-  test('is offered only by a host that lists it', () => {
-    expect(resolveHost({ env: fakeEnv() }).teams.map((team) => team.name)).toEqual([
-      'conducted',
-      'review',
+  test("is Shuttle's own team without the vendor members, which a host that declares none gets", () => {
+    expect(shuttleTeam.lead).toBe(engineerAgent)
+    expect(shuttleTeam.aside).toBe(asideAgent)
+
+    expect(shuttleTeam.members.map((member) => member.harness)).toEqual([
+      'codex',
+      'claude-code',
+      'cursor',
+      'antigravity',
     ])
 
-    const listed = resolveHost({ env: fakeEnv(), teams: [teams.conducted(), teams.solo()] })
+    const resolved = resolveHost({ env: fakeEnv() })
 
-    expect(listed.teams.map((team) => team.name)).toEqual(['conducted', 'solo', 'review'])
-    expect(listed.defaultTeam).toBe('conducted')
+    expect(resolved.teams.map((team) => team.name)).toEqual(['engineer', 'review'])
+    expect(resolved.defaultTeam).toBe('engineer')
   })
 
   test('gives its engineer the pull request tools only where there is a repository', async () => {
-    const [engineer] = teamDefinitions([teams.solo()], run)
+    const [engineer] = teamDefinitions([solo], run)
 
     if (engineer === undefined) {
       throw new Error('expected the engineer')
@@ -170,7 +174,7 @@ describe('the solo team', () => {
   })
 
   test('holds its helpers to the turn limit, and never its engineer', () => {
-    const traitsOf = traitsOfTeams([teams.solo()])
+    const traitsOf = traitsOfTeams([solo])
     const limited = { mode: 'build', workerTurns: 2 } as const
 
     expect(agentRestriction(limited, 'engineer-helper', {}, 3, false, traitsOf)).toContain(
@@ -314,7 +318,6 @@ describe('an agent that recruits', () => {
       name: 'crew',
       lead: chief,
       members: [workerAgent, vendorAgents.claudeCode],
-      messages: { kind: 'direct' },
     })
 
     const [definition] = teamDefinitions([crew], run)
@@ -348,14 +351,14 @@ describe('an agent that recruits', () => {
     const chief = defineShuttleAgent({ name: 'chief', recruit: true, instructions: () => 'Lead.' })
     const other = defineShuttleAgent({ name: 'other', instructions: () => 'Lead.' })
 
-    expect(() =>
-      defineTeam({ name: 'crew', lead: other, members: [chief], messages: { kind: 'direct' } }),
-    ).toThrow('Team "crew" lists "chief", which recruits, as a member: only a lead recruits')
+    expect(() => defineTeam({ name: 'crew', lead: other, members: [chief] })).toThrow(
+      'Team "crew" lists "chief", which recruits, as a member: only a lead recruits',
+    )
 
     // Whoever answers a question ends with its answer, and would never read a helper's report.
-    expect(() =>
-      defineTeam({ name: 'crew', lead: other, messages: { kind: 'direct', aside: chief } }),
-    ).toThrow('Team "crew" answers questions with "chief", which recruits: only a lead recruits')
+    expect(() => defineTeam({ name: 'crew', lead: other, aside: chief })).toThrow(
+      'Team "crew" answers questions with "chief", which recruits: only a lead recruits',
+    )
 
     expect(() =>
       defineShuttleAgent({
@@ -366,13 +369,12 @@ describe('an agent that recruits', () => {
       }),
     ).toThrow('it cannot recruit')
 
-    const one = defineTeam({ name: 'one', lead: chief, messages: { kind: 'direct' } })
+    const one = defineTeam({ name: 'one', lead: chief })
 
     const two = defineTeam({
       name: 'two',
       lead: chief,
       members: [workerAgent],
-      messages: { kind: 'direct' },
     })
 
     expect(() => teamDefinitions([one, two], run)).toThrow(
@@ -415,7 +417,7 @@ function reply(content: string) {
   return { message: { role: 'assistant' as const, content }, done: true }
 }
 
-describe('a session on the solo team', () => {
+describe('a session on a team of one engineer', () => {
   test('sends every message straight to its engineer, with no intake', async () => {
     const calls: Call[] = []
 
@@ -432,7 +434,7 @@ describe('a session on the solo team', () => {
 
     const host = {
       env: fakeEnv(),
-      teams: [teams.conducted(), teams.solo()],
+      teams: [survey, solo],
       ports: { llm: { resolve: () => model } },
     }
 
@@ -479,6 +481,10 @@ describe('a session on the solo team', () => {
       ])
 
       await waitFor(() => heardBy('aside', 'What is happening?'))
+
+      // The aside sees none of the engineer's conversation, so it is told what the work was asked.
+      expect(heardBy('aside', "The session's goal: Build a todo app")).toBe(true)
+      expect(heardBy('aside', '- is the build passing?\n- add dark mode')).toBe(true)
 
       await looms.signal(runId, [say({ messageId: 'm4', text: 'stop' })])
       await waitFor(async () => (await chips()).length === 4)
@@ -570,7 +576,7 @@ describe('a session on the solo team', () => {
 
     const host = {
       env: fakeEnv(),
-      teams: [teams.solo()],
+      teams: [solo],
       ports: { llm: { resolve: () => model } },
     }
 
@@ -666,7 +672,7 @@ describe('a stop on the solo team', () => {
 
     const host = {
       env: fakeEnv(),
-      teams: [teams.solo()],
+      teams: [solo],
       ports: { llm: { resolve: () => model } },
     }
 
@@ -733,7 +739,7 @@ describe('reflection on the solo team', () => {
 
     const host = {
       env: fakeEnv(),
-      teams: [teams.solo()],
+      teams: [solo],
       ports: { llm: { resolve: () => model } },
     }
 
@@ -782,47 +788,6 @@ describe('reflection on the solo team', () => {
   })
 })
 
-describe('a session on the conducted team', () => {
-  test('still has intake label a message before anyone gets it', async () => {
-    const looms = createLooms({
-      modules: shuttleModules(
-        { env: fakeEnv(), teams: [teams.conducted(), teams.solo()] },
-        'run_1',
-      ),
-    })
-
-    try {
-      const { runId } = await looms.launch(codingSession, {
-        goal: 'Build a todo app',
-        lessons: [],
-        playbookVersion: 0,
-      })
-
-      await waitFor(async () =>
-        (await startedIn(looms, runId)).some((thread) => thread.definitionName === 'conductor'),
-      )
-
-      await looms.signal(runId, [say({ messageId: 'm1', text: 'is the build passing?' })])
-
-      await waitFor(async () => (await looms.project(runId, routing)).chips.length === 1)
-
-      const started = await startedIn(looms, runId)
-
-      expect(started.filter((thread) => thread.kind === 'evaluator')).toMatchObject([
-        { definitionName: 'intake' },
-      ])
-
-      expect(started.some((thread) => thread.definitionName === 'engineer')).toBe(false)
-
-      expect(
-        (await looms.getEvents(runId)).some((event) => event.type === 'shuttle.intake.started'),
-      ).toBe(true)
-    } finally {
-      await looms.stop()
-    }
-  })
-})
-
 describe('a session a workspace is asked for', () => {
   const SessionInput = z.object({
     kind: z.literal('shuttle-session'),
@@ -830,7 +795,7 @@ describe('a session a workspace is asked for', () => {
   })
 
   test('starts on the team the request named, and on the default when it named none', async () => {
-    const host = { env: fakeEnv(), teams: [teams.conducted(), teams.solo()] }
+    const host = { env: fakeEnv(), teams: [survey, solo] }
     const looms = createLooms({ modules: shuttleModules(host, 'run_1') })
 
     const asked = { folderId: NO_FOLDER, lessons: [], playbookVersion: 0, playbookRunId: null }
@@ -856,7 +821,7 @@ describe('a session a workspace is asked for', () => {
       await waitFor(async () => (await teamOf('session_plain').catch(() => [])).length === 1)
 
       expect(await teamOf('session_solo')).toEqual(['solo'])
-      expect(await teamOf('session_plain')).toEqual(['conducted'])
+      expect(await teamOf('session_plain')).toEqual(['survey'])
     } finally {
       await looms.stop()
     }

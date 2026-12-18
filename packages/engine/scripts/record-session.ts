@@ -16,10 +16,8 @@ import { z } from 'zod'
 import { agent, defineAgent, defineTool, type AgentDefinition } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
 import { type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../src/agents/intake'
 import { codingSession, say, shuttleSession } from '../src/session/module'
 import { fakeEnv } from '../src/testing/fake-env'
 
@@ -267,7 +265,8 @@ function scriptedConductor(): AgentDefinition {
     })
 
   return defineAgent({
-    name: 'conductor',
+    // Shuttle's own team is led by its engineer, so the scripted lead takes that name.
+    name: 'engineer',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -336,9 +335,8 @@ async function main() {
   const looms = createLooms({
     modules: [
       agent({
-        definitions: [scriptedConductor(), quiet('narrator'), quiet('worker'), quiet('reflector')],
+        definitions: [scriptedConductor(), quiet('aside'), quiet('reflector')],
       }),
-      evaluator({ definitions: [intake] }),
       approval(),
       shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
     ],

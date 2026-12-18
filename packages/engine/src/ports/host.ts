@@ -10,7 +10,7 @@ import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
 import type { EngineEnv } from '../env'
-import { offeredTeams } from '../team/conducted'
+import { offeredTeams } from '../team/offered'
 import type { ShuttleTeam } from '../team/team'
 import { neverExpire, type ApprovalPolicy } from './approvals'
 import { sponsorCredentials, type CredentialPort } from './credentials'
@@ -145,10 +145,11 @@ export interface ShuttleHost {
    */
   readonly lockSessionDefaults?: boolean
   /**
-   * The teams of agents a session can run on, each declared with `defineTeam`: one agent, or a
+   * The teams of agents a session can run on, each declared with `defineTeam`: a lead alone, or a
    * lead and the members it hands work to. Every agent they name is registered for every run. A
    * session that reviews a pull request is on the team named `review`, which is Shuttle's own
-   * unless one of these has that name. Standalone: Shuttle's conducted team (`teams.conducted()`).
+   * unless one of these has that name. Standalone: Shuttle's own team (`SHUTTLE_TEAM`), its
+   * `engineerAgent` leading the vendor agents with `asideAgent` beside the work.
    */
   readonly teams?: readonly ShuttleTeam[]
   /**

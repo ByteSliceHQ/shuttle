@@ -5,13 +5,12 @@ import { z } from 'zod'
 
 import { agent, defineAgent } from '@swirls/looms/agent'
 import { approval, decision } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import { recordPublished } from '../pulls/signals'
 import { fakeEnv } from '../testing/fake-env'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import { codingSession, shuttleSession } from './module'
 
 const TextInput = z.object({
@@ -78,9 +77,8 @@ describe('PR publish thread links', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [coder, quiet('narrator'), quiet('worker'), quiet('reflector')] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -168,9 +166,8 @@ describe('PR publish thread links', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [coder, quiet('narrator'), quiet('worker'), quiet('reflector')] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 

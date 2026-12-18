@@ -68,7 +68,7 @@ export const reportSkills = shuttleModule.signal({
 })
 
 export const reroute = shuttleModule.signal({
-  description: 'Override intake routing for a prior user message.',
+  description: 'Route a prior user message again, as the kind given.',
   input: Schema.Struct({
     messageId: Schema.String,
     kind: InterjectionKindSchema,

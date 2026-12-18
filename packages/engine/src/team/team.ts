@@ -5,40 +5,15 @@ import type { TeamRun } from './toolbox'
 import type { AgentTraits, AgentTraitsOf } from './traits'
 
 /**
- * How a message someone sends reaches the team. `intake` labels each message first: a question
- * goes to `answers`, which replies beside the work without interrupting it, and everything else
- * goes to the lead or to the member it concerns.
+ * A session's agents: who leads it, who the lead can hand work to, and who answers a question
+ * beside the work. A team of one is its lead alone.
+ *
+ * Every message reaches the lead as the person wrote it, and the lead decides what it is: a
+ * question, a correction or new work. Nothing labels a message first. A message arrives without
+ * interrupting the lead's turn and waits for the lead while none is running; "stop" stops the
+ * work at once, and a message the person addressed to an agent, or marked as a kind themselves,
+ * goes where they said.
  */
-export interface IntakeRouter {
-  readonly kind: 'intake'
-  /** The agent that answers a question about the session. */
-  readonly answers: ShuttleAgent
-}
-
-/**
- * `direct` sends every message to the lead as the person wrote it, and the lead decides what it
- * is: a question, a correction or new work. Nothing labels a message first. A message arrives
- * without interrupting the lead's turn and waits for the lead while none is running; "stop"
- * still stops the work at once, and a message the person addressed to an agent, or marked as a
- * kind themselves, goes where they said.
- */
-export interface DirectRouter {
-  readonly kind: 'direct'
-  /**
-   * An agent that answers a message the person marked as a question, beside the work, so the
-   * answer does not wait for the lead's turn. Left out: such a message goes to the lead too.
-   */
-  readonly aside?: ShuttleAgent
-}
-
-export type TeamRouter = IntakeRouter | DirectRouter
-
-/** The agent that answers a question beside the work, or null where the lead takes them all. */
-export function answersOf(team: Pick<ShuttleTeam, 'router'>): ShuttleAgent | null {
-  return team.router.kind === 'intake' ? team.router.answers : (team.router.aside ?? null)
-}
-
-/** A session's agents: who leads it, who the lead can hand work to, and how messages arrive. */
 export interface ShuttleTeam {
   /** What a session is pinned to. */
   readonly name: string
@@ -48,7 +23,11 @@ export interface ShuttleTeam {
   readonly lead: ShuttleAgent
   /** The agents the lead can hand work to. */
   readonly members: readonly ShuttleAgent[]
-  readonly router: TeamRouter
+  /**
+   * The agent that answers a message the person marked as a question, beside the work, so the
+   * answer does not wait for the lead's turn. Null: such a message goes to the lead too.
+   */
+  readonly aside: ShuttleAgent | null
 }
 
 export interface TeamDeclaration {
@@ -58,7 +37,8 @@ export interface TeamDeclaration {
   readonly lead: ShuttleAgent
   /** Left out: none, and the lead does all the work itself. */
   readonly members?: readonly ShuttleAgent[]
-  readonly messages: TeamRouter
+  /** Left out: none, and the lead answers questions too. */
+  readonly aside?: ShuttleAgent
 }
 
 /**
@@ -66,8 +46,8 @@ export interface TeamDeclaration {
  * one, and the helper of a lead that recruits.
  */
 export function teamAgents(team: ShuttleTeam): ShuttleAgent[] {
-  const answers = answersOf(team)
-  const named = [team.lead, ...team.members, ...(answers === null ? [] : [answers])]
+  const { aside } = team
+  const named = [team.lead, ...team.members, ...(aside === null ? [] : [aside])]
 
   return [...named, ...(team.lead.helper === null ? [] : [team.lead.helper])]
 }
@@ -86,7 +66,7 @@ export function defineTeam(declaration: TeamDeclaration): ShuttleTeam {
     label: declaration.label ?? name,
     lead,
     members,
-    router: declaration.messages,
+    aside: declaration.aside ?? null,
   }
 
   const declared = new Map<string, ShuttleAgent>()
@@ -114,13 +94,13 @@ export function defineTeam(declaration: TeamDeclaration): ShuttleTeam {
     )
   }
 
-  const answers = answersOf(team)
+  const { aside } = team
 
   // Whoever answers a question ends with its answer, so nothing would be left to read what a
   // helper of its own reported.
-  if (answers !== null && answers.helper !== null) {
+  if (aside !== null && aside.helper !== null) {
     throw new Error(
-      `Team "${name}" answers questions with "${answers.name}", which recruits: only a lead recruits`,
+      `Team "${name}" answers questions with "${aside.name}", which recruits: only a lead recruits`,
     )
   }
 
@@ -137,7 +117,7 @@ export interface SessionTeams {
 }
 
 /** Names Shuttle's own definitions go by, which no team's agent may take. */
-const RESERVED = ['reflector', 'intake']
+const RESERVED = ['reflector']
 
 /** Every agent the teams declare, once each. Two different agents under one name are refused. */
 export function declaredAgents(teams: readonly ShuttleTeam[]): ShuttleAgent[] {

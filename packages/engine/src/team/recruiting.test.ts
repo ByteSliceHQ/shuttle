@@ -12,13 +12,13 @@ import { MAX_HELPERS } from '../session/helpers'
 import { routing, say } from '../session/module'
 import { stopRequested } from '../session/signals'
 import { fakeEnv } from '../testing/fake-env'
+import { solo } from '../testing/teams'
 import {
   deriveSessionActivity,
   initialSessionActivityState,
   reduceSessionActivity,
 } from '../workspace/activity-state'
 import { defineShuttleAgent } from './agent'
-import { teams } from './conducted'
 import { defineTeam, type ShuttleTeam } from './team'
 
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 3_000) {
@@ -122,7 +122,7 @@ function modelOf(
   }
 }
 
-function sessionWith(model: LlmAdapter, offered: readonly ShuttleTeam[] = [teams.solo()]) {
+function sessionWith(model: LlmAdapter, offered: readonly ShuttleTeam[] = [solo]) {
   return createLooms({
     modules: shuttleModules(
       { env: fakeEnv(), teams: [...offered], ports: { llm: { resolve: () => model } } },
@@ -683,7 +683,6 @@ describe('a lead that hands a task to a member of its team', () => {
     name: 'crew',
     lead: chief,
     members: [painter],
-    messages: { kind: 'direct' },
   })
 
   test('is answered at once and gets the member’s report as a message', async () => {

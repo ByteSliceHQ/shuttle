@@ -202,18 +202,26 @@ shared with no one and has no preview.
 
 ### Agents and teams
 
-A session runs on a team of agents: a lead, the members it can hand work to, and a rule for how
-messages reach them. A host declares the teams it offers on its `ShuttleHost`. One that declares
-none gets `teams.conducted()`: a conductor that plans and delegates, workers and vendor agents
-that do the work, intake that labels each message, and a narrator that answers questions.
+A session runs on a team of agents: a lead, the members it can hand work to, and optionally an
+agent that answers questions beside the work. A team of one is a lead alone; there is no other
+kind of team. Every message goes to the lead as the person wrote it, and the lead decides whether
+it is a question, a correction or new work. Nothing labels a message first.
 
-Shuttle declares a second team a host can list, `teams.solo()`: one engineer that does the work
-itself and recruits its own helpers when the work calls for it. Nothing labels a message first.
-Every message goes to the engineer, which decides whether it is a question, a correction or new
-work.
+A host declares the teams it offers on its `ShuttleHost`. One that declares none gets Shuttle's
+own, named `engineer` (`SHUTTLE_TEAM`): one engineer that does the work itself and recruits its
+own helpers when the work calls for it, the vendor agents the person has connected as members it
+can hand work to, and an aside that answers questions beside the work. Its agents are exported
+(`engineerAgent`, `asideAgent`, `vendorAgents`, `workerAgent`, `reviewerAgent`) for a host that
+builds a team of its own from them.
 
 ```ts
-import { defineShuttleAgent, defineTeam, teams, type ShuttleHost } from '@swirls/shuttle/engine'
+import {
+  asideAgent,
+  defineShuttleAgent,
+  defineTeam,
+  engineerAgent,
+  type ShuttleHost,
+} from '@swirls/shuttle/engine'
 
 const coder = defineShuttleAgent({
   name: 'coder',
@@ -230,12 +238,13 @@ const coder = defineShuttleAgent({
   tools: ({ shuttle }) => [shuttle.files, shuttle.shell, shuttle.share, shuttle.pulls, lookup],
 })
 
-const own = defineTeam({ name: 'own', lead: coder, messages: { kind: 'direct' } })
+const own = defineTeam({ name: 'own', lead: coder })
+const engineer = defineTeam({ name: 'engineer', lead: engineerAgent, aside: asideAgent })
 
 const host = (env: Env): ShuttleHost => ({
   env,
-  teams: [teams.solo(), own, teams.conducted()],
-  defaultTeam: 'solo',
+  teams: [engineer, own],
+  defaultTeam: 'engineer',
 })
 ```
 
@@ -274,21 +283,16 @@ const host = (env: Env): ShuttleHost => ({
   leads the same members in both. A lead recruits through the session that started it, which
   hands it its own thread as `sessionThreadId` in its input: a lead built from a ready
   `definition` is handed it too, and can ignore it.
-- **How messages arrive** is the team's `messages`:
-  - `{ kind: 'intake', answers }` has Shuttle's intake label each message first. A question goes
-    to `answers`, which replies beside the work; an idea or a constraint is added to the brief and
-    passed to the lead and the members at work; a correction interrupts; anything else goes to the
-    lead.
-  - `{ kind: 'direct', aside? }` passes every message to the lead as the person wrote it, without
-    interrupting its turn, and keeps it for the lead while none is running. No intake runs and
-    nothing rewrites the brief. "stop" still stops the work at once, a message a person addressed
-    to an agent goes to that agent, and one they marked as a kind themselves is treated as that
-    kind: a correction interrupts, and a question is answered beside the work by `aside` when the
-    team declares one, and by the lead when it does not. A lead whose helpers are at work reads
-    its messages as they come: it does not wait on them.
+- **How messages arrive.** Every message goes to the lead as the person wrote it, without
+  interrupting its turn, and waits for the lead while none is running. Nothing rewrites the
+  brief. "stop" stops the work at once, a message a person addressed to an agent goes to that
+  agent, and one they marked as a kind themselves is treated as that kind: a correction
+  interrupts, and a question is answered beside the work by the team's `aside` when it declares
+  one, and by the lead when it does not. A lead whose helpers are at work reads its messages as
+  they come: it does not wait on them.
 - **Which team.** A session starts on `defaultTeam`, which is the first of `teams` when left out,
   and keeps that team for its life: changing the default moves no session that is already open. A
-  session started before teams existed stays on the conducted team while the host offers it. A
+  session with no team recorded, or on one the host no longer offers, runs on the default. A
   session on a pull request runs on the team named `review`: Shuttle's own reviewer unless the
   host declares a team with that name. `startHeadlessSession` takes a `team` for one session, and
   refuses a name the host does not offer.
@@ -309,16 +313,12 @@ const host = (env: Env): ShuttleHost => ({
   lead that recruits. Two different declarations under one name are refused when the host is
   resolved.
 
-`teams.solo()` is not offered unless a host lists it. Its lead is `engineer` and its aside is
-`aside`, exported as `engineerAgent` and `asideAgent` for a host that builds a team of its own
-from them.
-
 Three routes of the API carry a host's teams to a page:
 
 - `GET /workspace/teams` lists the teams a new session can start on, each with its agents, and the default:
   every team the host offers but `review`, which only a pull request starts.
-- `GET /sessions/{id}/agents` is the team one session runs on: its `name` and `label`, its
-  `router` (`intake` or `direct`), whether it has an `aside`, and its `agents`, each with a
+- `GET /sessions/{id}/agents` is the team one session runs on: its `name` and `label`,
+  whether it has an `aside`, and its `agents`, each with a
   `name`, `label`, `description`, `harness` and a `role`: `lead`, `member`, `helper` (what a lead
   that recruits starts), `aside` (who answers beside the work) or `reviewer` (the lead of a
   session on a pull request).
@@ -488,24 +488,22 @@ const host = createShuttleHost({
   the live `shuttle.browser.requested` event, and the first one showing the page answers through
   `POST /sessions/{id}/sandbox/browser-answers`. A host with no Browser tab of its own passes
   `browser: false` to `runVendorTurn`, so its agents are not offered a tool nobody answers.
-  Shuttle's own agents (the conductor and its workers) have the same `inspect_browser` tool and
+  Shuttle's own agents (the engineer, its helpers and the reviewer's workers) have the same `inspect_browser` tool and
   send the same event, under a run key of the session kept for them. The route hands an
   answer under that key to the session's run, where the call waits, through
   `ShuttleRun.answerBrowserQuery`; their tool cannot ask for a screenshot.
 - **The session's team.** The parts read `GET /sessions/{id}/agents` once a session has started
   and show each agent as its team declares it: a thread is named by its agent's `label`, with a
   number when the agent runs more than once (`Helper 2`), and described by its `description`. A
-  thread running something no team declares is shown by its definition's name, and a backend
-  that does not serve the route gets Shuttle's own names for its conducted team. `useSession()`
+  thread running something no team declares, or one shown before the team is known, is shown by
+  its definition's name. `useSession()`
   gives the team as `team`.
 - **How an agent is drawn.** `agents` on `createShuttleHost` gives a host's own agents an icon
   and a colour, by the name each was declared with:
   `createShuttleHost({ agents: { coder: { icon: Wrench, tone: 'text-route-task' } } })`. An
   agent left out is drawn by what it is on its team.
-- **What the message box offers** follows the team's router. Where intake labels each message
-  (`intake`), a message can be given a kind and shows the kind it was taken as. Where the lead
-  takes every message (`direct`), there is no kind to pick and a sent message shows only who it
-  went to; with an `aside` on the team the box offers "Ask without interrupting", which sends
+- **What the message box offers** follows the team. There is no kind to pick, and a sent message
+  shows only who it went to; with an `aside` on the team the box offers "Ask without interrupting", which sends
   that one message as a question to be answered beside the work. A message can be addressed
   with `@` and the name of one of the team's members, or the first word of a name with more than
   one (`@claude` for `claude-code`).
@@ -606,7 +604,7 @@ from the session's start. The replay serves the session's log and its live strea
 a message from the message box (`onSay` says what the session records in answer), and ends an
 agent's part of the recording when it is stopped. `answer` answers everything else the parts
 ask for; `sessionReplayAnswers` has an answer for each thing a session's own parts ask (the
-session's team is Shuttle's conducted one there), and a request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
+session's team is the conductor and workers the recordings were made with), and a request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
 and `replay.finish()` plays the rest at once.
 
 `examples/custom-ade` plays one (`?replay=start`), and

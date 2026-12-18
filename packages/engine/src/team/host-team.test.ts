@@ -14,8 +14,8 @@ import { codingSession } from '../session/definitions'
 import { routing, say } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
 import { defineShuttleAgent } from './agent'
-import { conductorAgent, narratorAgent, workerAgent } from './agents'
-import { teams } from './conducted'
+import { asideAgent, engineerAgent, workerAgent } from './agents'
+import { reviewTeam } from './offered'
 import { declaredAgents, defineTeam, teamDefinitions, traitsOfTeams } from './team'
 
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 2_000) {
@@ -85,21 +85,22 @@ const guide = defineShuttleAgent({
 })
 
 describe('a host that declares no team', () => {
-  test('offers the conducted team, and the review team for pull requests', () => {
+  test("offers Shuttle's own team, and the review team for pull requests", () => {
     const { teams: offered, defaultTeam } = resolveHost({ env: fakeEnv() })
 
-    expect(offered.map((team) => team.name)).toEqual(['conducted', 'review'])
-    expect(defaultTeam).toBe('conducted')
+    expect(offered.map((team) => team.name)).toEqual(['engineer', 'review'])
+    expect(defaultTeam).toBe('engineer')
 
     expect(declaredAgents(offered).map((agent) => agent.name)).toEqual([
-      'conductor',
-      'worker',
+      'engineer',
       'codex',
       'claude-code',
       'cursor',
       'antigravity',
-      'narrator',
+      'aside',
+      'engineer-helper',
       'reviewer',
+      'worker',
     ])
   })
 
@@ -120,7 +121,7 @@ describe('a host that declares a team of one agent', () => {
     const solo = defineTeam({
       name: 'solo',
       lead: pilot,
-      messages: { kind: 'intake', answers: guide },
+      aside: guide,
     })
 
     const host = { env: fakeEnv(), teams: [solo] }
@@ -130,12 +131,12 @@ describe('a host that declares a team of one agent', () => {
     expect(resolved.teams.map((team) => team.name)).toEqual(['solo', 'review'])
     expect(resolved.defaultTeam).toBe('solo')
 
-    // The conductor is not on any team this host offers, so no run has it.
+    // Shuttle's engineer is not on any team this host offers, so no run has it.
     expect(
       teamDefinitions(resolved.teams, { env: resolved.env, runId: 'run_1' }).map(
         (definition) => definition.name,
       ),
-    ).toEqual(['pilot', 'guide', 'reviewer', 'worker', 'narrator'])
+    ).toEqual(['pilot', 'guide', 'reviewer', 'worker', 'aside'])
 
     const looms = createLooms({ modules: shuttleModules(host, 'run_1') })
 
@@ -191,7 +192,7 @@ describe('a host that declares a team of one agent', () => {
     const solo = defineTeam({
       name: 'solo',
       lead: pilotOf([]),
-      messages: { kind: 'intake', answers: guide },
+      aside: guide,
     })
 
     expect(() => resolveHost({ env: fakeEnv(), teams: [solo], defaultTeam: 'crew' })).toThrow(
@@ -256,7 +257,7 @@ describe('a host that declares a lead with a member', () => {
       name: 'crew',
       lead: captain,
       members: [mate],
-      messages: { kind: 'intake', answers: guide },
+      aside: guide,
     })
 
     const looms = createLooms({
@@ -272,7 +273,7 @@ describe('a host that declares a lead with a member', () => {
 
       await waitFor(() => mateStarted)
 
-      // A change to the brief reaches the lead and the member it handed work to. Not awaited:
+      // An idea someone marked as one reaches the lead and the member it handed work to. Not awaited:
       // the signal joins the wake that is waiting on the member's turn.
       void looms
         .signal(runId, [say({ messageId: 'm1', text: 'make it red', forceKind: 'idea' })])
@@ -280,7 +281,7 @@ describe('a host that declares a lead with a member', () => {
 
       await waitFor(async () => (await looms.project(runId, routing)).chips.length === 1)
 
-      expect((await looms.project(runId, routing)).chips[0]?.summary).toBe('brief v2 to 2 agents')
+      expect((await looms.project(runId, routing)).chips[0]?.summary).toBe('idea to 2 agents')
     } finally {
       release?.()
       await looms.stop()
@@ -298,20 +299,20 @@ describe('a team', () => {
     expect(() =>
       defineTeam({
         name: 'crew',
-        lead: conductorAgent,
+        lead: engineerAgent,
         members: [workerAgent, other],
-        messages: { kind: 'intake', answers: narratorAgent },
+        aside: asideAgent,
       }),
     ).toThrow('Team "crew" declares two different agents named "worker"')
 
     const crew = defineTeam({
       name: 'crew',
-      lead: conductorAgent,
+      lead: engineerAgent,
       members: [other],
-      messages: { kind: 'intake', answers: narratorAgent },
+      aside: asideAgent,
     })
 
-    expect(() => declaredAgents([teams.conducted(), crew])).toThrow(
+    expect(() => declaredAgents([reviewTeam, crew])).toThrow(
       'Two different agents are named "worker"',
     )
   })
@@ -330,7 +331,7 @@ describe('the session permissions, for agents a host declared', () => {
     name: 'crew',
     lead: pilotOf([]),
     members: [builder, auditor],
-    messages: { kind: 'intake', answers: guide },
+    aside: guide,
   })
 
   const traitsOf = traitsOfTeams([crew])

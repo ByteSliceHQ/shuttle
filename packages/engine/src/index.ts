@@ -16,16 +16,8 @@ export {
   type ShuttleAgent,
   type WrappedAgent,
 } from './team/agent'
-export {
-  defineTeam,
-  type DirectRouter,
-  type IntakeRouter,
-  type SessionTeams,
-  type ShuttleTeam,
-  type TeamDeclaration,
-  type TeamRouter,
-} from './team/team'
-export { REVIEW_TEAM, teams } from './team/conducted'
+export { defineTeam, type SessionTeams, type ShuttleTeam, type TeamDeclaration } from './team/team'
+export { REVIEW_TEAM, SHUTTLE_TEAM } from './team/offered'
 export {
   describeOffered,
   describeSessionTeam,
@@ -33,14 +25,7 @@ export {
   startableTeams,
   type SessionLaunch,
 } from './team/describe'
-export { asideAgent, engineerAgent, SOLO_TEAM } from './team/solo'
-export {
-  conductorAgent,
-  narratorAgent,
-  reviewerAgent,
-  vendorAgents,
-  workerAgent,
-} from './team/agents'
+export { asideAgent, engineerAgent, reviewerAgent, vendorAgents, workerAgent } from './team/agents'
 export {
   accessOf,
   narrowToMode,

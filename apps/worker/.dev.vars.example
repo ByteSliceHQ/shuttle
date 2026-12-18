@@ -2,16 +2,6 @@
 OPENROUTER_API_KEY=
 LOOMS_MODEL=anthropic/claude-sonnet-5.5
 
-# TypeSafe Jev for Looms evaluator decisions (intake routing).
-# Create a key at https://typesafe.ai — without it, intake uses local heuristics.
-TYPESAFE_AI_API_KEY=
-# Optional; defaults to jev-latest
-# JEV_MODEL=jev-latest
-
-# The team new sessions start on: conducted (a conductor and workers, the default) or solo (one
-# engineer that takes every message itself and recruits its own help).
-# SHUTTLE_DEFAULT_TEAM=solo
-
 SHUTTLE_WORKSPACE_MODE=memory
 SHUTTLE_PLAYBOOK_RUN_ID=shuttle-playbook
 SHUTTLE_WORKSPACE_RUN_ID=shuttle-workspace

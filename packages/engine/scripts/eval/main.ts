@@ -4,7 +4,7 @@
  *
  *   bun packages/engine/scripts/eval/main.ts --dry-run
  *   bun packages/engine/scripts/eval/main.ts --url http://127.0.0.1:5180 \
- *     --teams conducted,solo --model <model id> --max-sessions 14
+ *     --teams engineer,own --model <model id> --max-sessions 14
  *
  * Every session it starts is a real one, on real models: nothing starts without `--max-sessions`.
  */
@@ -30,7 +30,7 @@ const Count = z.coerce.number().int().positive()
 /** The command line, as typed. */
 const Flags = z.object({
   url: z.string().optional(),
-  teams: z.string().default('conducted,solo'),
+  teams: z.string().default('engineer'),
   tasks: z.string().default(DEFAULT_TASKS),
   task: z.array(z.string()).default([]),
   repeat: Count.default(1),

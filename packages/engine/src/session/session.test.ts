@@ -6,11 +6,10 @@ import { z } from 'zod'
 import { agent, defineAgent, type AgentDefinition, type Message } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
 import { type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms, type Looms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { fakeEnv } from '../testing/fake-env'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import { codingSession, say, shuttleSession, transcript, routing } from './module'
 import { requestPullRequest } from './signals'
 import { sponsorOfMessages } from './sponsor'
@@ -81,9 +80,8 @@ function createSessionLooms(conductor: AgentDefinition) {
   return createLooms({
     modules: [
       agent({ definitions: [conductor, stubNarrator, stubWorker, stubReflector] }),
-      evaluator({ definitions: [intake] }),
       approval(),
-      shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+      shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
     ],
   })
 }
@@ -117,7 +115,7 @@ function conductorSpawnedPayloads(events: readonly { type: string; payload: Json
 }
 
 describe('shuttle session routing', () => {
-  test('routes a question to the narrator without requiring a model', async () => {
+  test('routes a message marked as a question to the aside without requiring a model', async () => {
     const stubConductor = defineAgent({
       name: 'conductor',
       input: TextInput,
@@ -138,7 +136,9 @@ describe('shuttle session routing', () => {
     try {
       const { runId } = await startCodingSession(looms, 'Improve greet()')
 
-      await looms.signal(runId, [say({ messageId: 'm1', text: 'What is the conductor doing?' })])
+      await looms.signal(runId, [
+        say({ messageId: 'm1', text: 'What is the conductor doing?', forceKind: 'question' }),
+      ])
 
       await waitFor(async () => (await looms.project(runId, routing)).chips.length > 0)
 
@@ -190,12 +190,12 @@ describe('shuttle session routing', () => {
       expect(releaseTurn).toBeDefined()
 
       // Do not await: signal joins the in-flight wake and would otherwise wait on the
-      // blocked conductor turn. Non-blocking wake should still plan intake mid-flight.
+      // blocked conductor turn. Non-blocking wake should still route the question mid-flight.
       void looms
-        .signal(runId, [say({ messageId: 'q-mid', text: 'still there?' })])
+        .signal(runId, [say({ messageId: 'q-mid', text: 'still there?', forceKind: 'question' })])
         .catch(() => undefined)
 
-      // Intake + route must finish before the blocked conductor turn is released.
+      // The route must finish before the blocked conductor turn is released.
       await waitFor(async () => {
         const chips = (await looms.project(runId, routing)).chips
         return chips.some((chip) => chip.messageId === 'q-mid' && chip.kind === 'question')
@@ -469,9 +469,9 @@ describe('shuttle session routing', () => {
 
       await waitFor(() => turnFor('keep it accessible') !== undefined)
 
-      // A constraint changes the brief, not who the work is for.
+      // A constraint reaches the lead as it was written, and does not change who the work is for.
       expect(turnFor('keep it accessible')).toEqual({
-        text: 'Brief v2: Alice: keep it accessible',
+        text: 'Alice: keep it accessible',
         sponsor: 'bob',
       })
     } finally {
@@ -479,7 +479,7 @@ describe('shuttle session routing', () => {
     }
   })
 
-  test('heuristic stop bypasses intake and stops quickly', async () => {
+  test('a message that says stop is routed as one without anyone reading it first', async () => {
     const seen: string[] = []
 
     const stubConductor = defineAgent({
@@ -503,9 +503,6 @@ describe('shuttle session routing', () => {
 
       await waitFor(() => seen.some((text) => text.includes('Build a todo app')))
 
-      const before = await looms.getEvents(runId)
-      const intakeBefore = before.filter((event) => event.type === 'shuttle.intake.started').length
-
       await looms.signal(runId, [say({ messageId: 'stop-heuristic', text: 'stop now' })])
 
       await waitFor(async () => {
@@ -513,13 +510,13 @@ describe('shuttle session routing', () => {
         return chips.some((chip) => chip.kind === 'stop')
       })
 
-      const after = await looms.getEvents(runId)
-
-      expect(after.some((event) => event.type === 'shuttle.intake.bypassed')).toBe(true)
-
-      expect(after.filter((event) => event.type === 'shuttle.intake.started').length).toBe(
-        intakeBefore,
+      const dequeued = (await looms.getEvents(runId)).filter(
+        (event) => event.type === 'shuttle.message.dequeued',
       )
+
+      expect(dequeued.map((event) => event.payload)).toMatchObject([
+        { messageId: 'stop-heuristic', kind: 'stop' },
+      ])
     } finally {
       await looms.stop()
     }

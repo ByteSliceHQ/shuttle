@@ -10,9 +10,9 @@ import type { EngineEnv } from '../env'
 import type { ShuttleHost } from '../ports/host'
 import type { ActingFor } from '../ports/identity'
 import type { SessionStartRequest } from '../ports/session-start'
-import { teams } from '../team/conducted'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
+import { solo, survey } from '../testing/teams'
 import { NO_FOLDER } from '../workspace/scope'
 import { HeadlessRequestError, startHeadlessSession, type HeadlessSessionRequest } from './start'
 
@@ -485,7 +485,7 @@ describe('a start that names a team', () => {
     const { namespace, runs } = recordingNamespace()
     const env = fakeEnv({ LOOMS_RUN: namespace })
 
-    // A host that declares no teams offers the conducted team, and not the solo one.
+    // A host that declares no teams offers Shuttle's own, and not one called solo.
     const refused = await rejection(startHeadlessSession({ env }, request({ team: 'solo' })))
 
     expect(refused).toBeInstanceOf(HeadlessRequestError)
@@ -496,7 +496,7 @@ describe('a start that names a team', () => {
   test('carries a team the host offers to the session it requests', async () => {
     const { namespace, runs } = recordingNamespace()
     const env = fakeEnv({ LOOMS_RUN: namespace })
-    const host = { env, teams: [teams.conducted(), teams.solo()] }
+    const host = { env, teams: [survey, solo] }
 
     await startHeadlessSession(host, request({ team: 'solo' }))
     await startHeadlessSession(host, request())

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import { defineShuttleAgent } from './agent'
-import { offeredTeams, SHUTTLE_TEAMS, teams } from './conducted'
+import { asideAgent, engineerAgent } from './agents'
 import { describeOffered, describeSessionTeam, describeTeam, startableTeams } from './describe'
+import { offeredTeams, SHUTTLE_TEAMS, shuttleTeam } from './offered'
 import { defineTeam } from './team'
 
 const surveyor = defineShuttleAgent({
@@ -18,7 +19,14 @@ const survey = defineTeam({
   name: 'survey',
   label: 'One surveyor',
   lead: surveyor,
-  messages: { kind: 'direct' },
+})
+
+/** A team of one engineer, as a host declares it from Shuttle's agents. */
+const solo = defineTeam({
+  name: 'solo',
+  label: 'One engineer',
+  lead: engineerAgent,
+  aside: asideAgent,
 })
 
 function roles(team: ReturnType<typeof describeTeam>): Record<string, string> {
@@ -26,28 +34,28 @@ function roles(team: ReturnType<typeof describeTeam>): Record<string, string> {
 }
 
 describe('describeTeam', () => {
-  test('says what each agent of the conducted team is, and that intake labels its messages', () => {
-    const described = describeTeam(teams.conducted())
+  test("says what each agent of Shuttle's own team is", () => {
+    const described = describeTeam(shuttleTeam)
 
-    expect(described).toMatchObject({ name: 'conducted', router: 'intake', aside: true })
+    expect(described).toMatchObject({ name: 'engineer', aside: true })
 
     expect(roles(described)).toEqual({
-      conductor: 'lead',
-      worker: 'member',
+      engineer: 'lead',
       codex: 'member',
       'claude-code': 'member',
       cursor: 'member',
       antigravity: 'member',
-      narrator: 'aside',
+      aside: 'aside',
+      'engineer-helper': 'helper',
     })
 
     expect(described.agents.find((agent) => agent.name === 'codex')?.harness).toBe('codex')
   })
 
-  test('says a solo team has a lead, the helper it recruits and an aside, and no members', () => {
-    const described = describeTeam(teams.solo())
+  test('says a team of one has a lead, the helper it recruits and an aside, and no members', () => {
+    const described = describeTeam(solo)
 
-    expect(described).toMatchObject({ name: 'solo', router: 'direct', aside: true })
+    expect(described).toMatchObject({ name: 'solo', aside: true })
 
     expect(roles(described)).toEqual({
       engineer: 'lead',
@@ -68,7 +76,6 @@ describe('describeTeam', () => {
     expect(describeTeam(survey)).toEqual({
       name: 'survey',
       label: 'One surveyor',
-      router: 'direct',
       aside: false,
       agents: [
         {
@@ -84,49 +91,50 @@ describe('describeTeam', () => {
 })
 
 describe('describeSessionTeam', () => {
-  const offered = offeredTeams([teams.solo(), teams.conducted(), survey], 'solo')
+  const offered = offeredTeams([solo, survey], 'solo')
 
   test('is the team the session was started on', () => {
     expect(describeSessionTeam(offered, { team: 'survey', review: false }).name).toBe('survey')
     expect(describeSessionTeam(offered, { team: 'solo', review: false }).name).toBe('solo')
   })
 
-  test('keeps a session from before teams on the conducted team, whatever the default is now', () => {
-    expect(describeSessionTeam(offered, { team: null, review: false }).name).toBe('conducted')
+  test('puts a session with no team recorded on the default', () => {
+    expect(describeSessionTeam(offered, { team: null, review: false }).name).toBe('solo')
   })
 
   test('falls back to the default for a team the host no longer offers', () => {
     expect(describeSessionTeam(offered, { team: 'retired', review: false }).name).toBe('solo')
-
-    const soloOnly = offeredTeams([teams.solo()], undefined)
-
-    expect(describeSessionTeam(soloOnly, { team: null, review: false }).name).toBe('solo')
   })
 
   test('puts a session on a pull request on the review team, led by its reviewer', () => {
     const described = describeSessionTeam(offered, { team: 'solo', review: true })
 
     expect(described.name).toBe('review')
-    expect(roles(described)).toMatchObject({ reviewer: 'reviewer', worker: 'member' })
+
+    expect(roles(described)).toMatchObject({
+      reviewer: 'reviewer',
+      worker: 'member',
+      aside: 'aside',
+    })
   })
 })
 
 describe('describeOffered', () => {
   test('lists the teams a new session can start on, without the one that reviews', () => {
-    const offered = offeredTeams([teams.solo(), teams.conducted()], 'conducted')
+    const offered = offeredTeams([solo, survey], 'survey')
 
-    expect(startableTeams(offered).map((team) => team.name)).toEqual(['solo', 'conducted'])
+    expect(startableTeams(offered).map((team) => team.name)).toEqual(['solo', 'survey'])
 
     expect(describeOffered(offered)).toMatchObject({
-      defaultTeam: 'conducted',
-      teams: [{ name: 'solo' }, { name: 'conducted' }],
+      defaultTeam: 'survey',
+      teams: [{ name: 'solo' }, { name: 'survey' }],
     })
   })
 
-  test('is the conducted team alone for a host that declares none', () => {
+  test("is Shuttle's own team alone for a host that declares none", () => {
     const described = describeOffered(SHUTTLE_TEAMS)
 
-    expect(described.defaultTeam).toBe('conducted')
-    expect(described.teams.map((team) => team.name)).toEqual(['conducted'])
+    expect(described.defaultTeam).toBe('engineer')
+    expect(described.teams.map((team) => team.name)).toEqual(['engineer'])
   })
 })

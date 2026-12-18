@@ -11,7 +11,7 @@ import { shuttleModules } from '../modules'
 import { codingSession } from '../session/definitions'
 import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
-import { teams } from './conducted'
+import { solo } from '../testing/teams'
 
 async function waitFor(predicate: () => Promise<boolean>, timeoutMs = 3_000) {
   const deadline = Date.now() + timeoutMs
@@ -65,7 +65,7 @@ function proposing(calls: Call[]): LlmAdapter {
 function soloSession(model: LlmAdapter) {
   return createLooms({
     modules: shuttleModules(
-      { env: fakeEnv(), teams: [teams.solo()], ports: { llm: { resolve: () => model } } },
+      { env: fakeEnv(), teams: [solo], ports: { llm: { resolve: () => model } } },
       'run_1',
     ),
   })

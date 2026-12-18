@@ -1,4 +1,10 @@
-import { defineShuttleAgent, defineTeam, teams, type ShuttleHost } from '@shuttle/engine'
+import {
+  asideAgent,
+  defineShuttleAgent,
+  defineTeam,
+  engineerAgent,
+  type ShuttleHost,
+} from '@shuttle/engine'
 
 /**
  * This host's own agent: it reads a codebase and writes up how it fits together, and changes
@@ -23,20 +29,29 @@ export const cartographer = defineShuttleAgent({
 
 /**
  * A team of this host's own: the cartographer alone, taking every message as it was written.
- * Nothing labels a message first and nobody answers beside it, so the message box offers
- * neither a kind to pick nor a way to ask without interrupting.
+ * Nobody answers beside it, so the message box offers no way to ask without interrupting.
  */
 export const survey = defineTeam({
   name: 'survey',
   label: 'One cartographer',
   lead: cartographer,
-  messages: { kind: 'direct' },
 })
 
 /**
- * A host that offers the survey team beside Shuttle's conducted one. A Worker that serves this
- * example passes its own host through this before handing it to `serveShuttle` and its run.
+ * Shuttle's own engineer, offered beside the survey: a team is its agents, so a host that wants
+ * Shuttle's lead names it as any other agent, here with Shuttle's aside answering questions.
+ */
+export const build = defineTeam({
+  name: 'build',
+  label: 'Engineer',
+  lead: engineerAgent,
+  aside: asideAgent,
+})
+
+/**
+ * A host that offers the survey team beside a building one. A Worker that serves this example
+ * passes its own host through this before handing it to `serveShuttle` and its run.
  */
 export function withSurveyTeam(host: ShuttleHost): ShuttleHost {
-  return { ...host, teams: [survey, teams.conducted()], defaultTeam: survey.name }
+  return { ...host, teams: [survey, build], defaultTeam: survey.name }
 }

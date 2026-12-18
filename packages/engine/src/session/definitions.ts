@@ -91,7 +91,7 @@ export function defineShuttleSession(def: {
 
 export const codingSession = defineShuttleSession({
   name: 'coding',
-  description: 'Root coding session with intake routing, brief, and conductor',
+  description: 'Root coding session: a team of agents led by one that takes every message',
 })
 
 export const reviewSession = defineShuttleSession({

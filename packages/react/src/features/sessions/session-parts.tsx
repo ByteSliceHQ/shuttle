@@ -169,7 +169,6 @@ export function SessionComposer({
       team={session.team}
       disabled={disabled ?? session.summary.finished}
       send={send}
-      showExamples={!session.feed.items.some((item) => item.kind === 'user' && !item.goal)}
       targetThreadId={session.openThreadId}
       history={history}
       working={session.activity.activity === 'working' && stopThreadId !== undefined}

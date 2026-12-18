@@ -23,10 +23,10 @@ describe('the eval command', () => {
     const ran = await evalCommand('--dry-run', '--repeat', '2')
 
     expect(ran.exitCode).toBe(0)
-    expect(ran.stdout).toContain('teams       conducted, solo')
+    expect(ran.stdout).toContain('teams       engineer')
 
     expect(ran.stdout).toContain(
-      'sessions    28 (no --max-sessions: nothing can start without one)',
+      'sessions    14 (no --max-sessions: nothing can start without one)',
     )
 
     expect(ran.stdout).toContain('fix-failing-test')
@@ -45,12 +45,12 @@ describe('the eval command', () => {
   })
 
   test('refuses a plan over the ceiling before it signs in or calls the deployment', async () => {
-    const ran = await evalCommand('--url', 'http://localhost:1', '--max-sessions', '13')
+    const ran = await evalCommand('--url', 'http://localhost:1', '--max-sessions', '6')
 
     expect(ran.exitCode).toBe(1)
 
     expect(ran.stderr).toContain(
-      'the plan starts 14 sessions and --max-sessions allows 13: nothing was started',
+      'the plan starts 7 sessions and --max-sessions allows 6: nothing was started',
     )
   })
 

@@ -33,8 +33,8 @@ import {
   upsertComment,
 } from '@shuttle/engine/pulls/signals'
 import { syncPullThreads } from '@shuttle/engine/pulls/thread-sync'
-import { SHUTTLE_TEAMS } from '@shuttle/engine/team/conducted'
 import { startableTeams } from '@shuttle/engine/team/describe'
+import { SHUTTLE_TEAMS } from '@shuttle/engine/team/offered'
 import { isOrgAdmin, type Actor, type SessionAccess } from '@shuttle/engine/tenancy/access'
 import {
   linkRepo,

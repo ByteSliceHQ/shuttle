@@ -7,13 +7,12 @@ import { z } from 'zod'
 import { ArtifactTabKind } from '@shuttle/api'
 import { agent, defineAgent } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { codingSession, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import {
   archiveFolder,
   archiveSession,
@@ -95,9 +94,8 @@ describe('workspace module', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })
@@ -252,9 +250,8 @@ describe('workspace module', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })
@@ -361,9 +358,8 @@ describe('workspace module', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })

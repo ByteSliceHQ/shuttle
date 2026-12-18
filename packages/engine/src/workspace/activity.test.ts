@@ -6,14 +6,13 @@ import { z } from 'zod'
 import { agent, asAgentTool, asEffectsTool, defineAgent } from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { emptyRunState, type EventEnvelope, type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import type { EngineEnv } from '../env'
 import type { LoomsRunStub } from '../looms-stub'
 import { codingSession, say, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import { createWorkspaceActivityProjector } from './activity'
 import {
   deriveActivityFromRunState,
@@ -423,9 +422,8 @@ describe('workspace activity projector', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [conductor, workerAgent, narrator, reflector] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 

@@ -110,7 +110,7 @@ A session has a policy for its agents: `{ mode, workerTurns }`, read and set at
   so.
 - **Shuttle's own agents only.** A vendor agent (Claude Code, Codex and the others) runs its own
   tools, where the engine cannot hold it to reading. The engine therefore refuses to start one
-  for a `plan` or `review` task, or as a reviewer or narrator, before its bridge opens. The vendor planning
+  for a `plan` or `review` task, or as a reviewer or an aside, before its bridge opens. The vendor planning
   and review roles in team presets are paused for the same reason. To use a vendor for coding
   in a restricted session, choose **Conductor decides** and turn on Shuttle workers for the
   restricted tasks.

@@ -4,7 +4,6 @@ import { AgentMode } from '@shuttle/api'
 import { asEffectsTool, defineAgent, type AgentDefinition } from '@swirls/looms/agent'
 import { emit, isJsonString, type JsonValue } from '@swirls/looms/core'
 
-import { sessionTeam } from '../agents/conductor'
 import { isVendorHarness, readPinnedHarness, type VendorHarnessId } from '../harness'
 import { readAgentPolicy, taskMode } from '../session/agent-policy'
 import type { JsonObjectBuilder } from '../session/json-object'
@@ -22,6 +21,7 @@ import {
 } from './grant'
 import type { ShuttleInstructions } from './instructions'
 import type { ShuttleToolbox, TeamRun } from './toolbox'
+import { sessionTeam } from './vendor-team'
 
 /** The name of the helper an agent recruits. */
 export function helperName(recruiter: string): string {

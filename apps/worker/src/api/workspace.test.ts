@@ -10,8 +10,9 @@ import {
   type SessionTabsState,
 } from '@shuttle/api'
 import type { FolderSyncReport as SyncReport } from '@shuttle/engine/pulls/folder-sync'
-import { offeredTeams, teams } from '@shuttle/engine/team/conducted'
+import { offeredTeams } from '@shuttle/engine/team/offered'
 import type { Actor, SessionAccess } from '@shuttle/engine/tenancy/access'
+import { solo, survey } from '@shuttle/engine/testing/teams'
 import { sessionTabs, workspaceTree } from '@shuttle/engine/workspace/module'
 import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
 
@@ -502,9 +503,9 @@ describe('workspace routes', () => {
 })
 
 describe('the team a session starts on', () => {
-  const offered = offeredTeams([teams.solo(), teams.conducted()], 'solo')
+  const offered = offeredTeams([solo, survey], 'solo')
 
-  /** Starts a session on a host that offers the solo and the conducted team. */
+  /** Starts a session on a host that offers two teams of one: solo and survey. */
   function start(env: ShuttleEnv, body: JsonValue) {
     return handleApi({
       env,
@@ -520,14 +521,14 @@ describe('the team a session starts on', () => {
 
   test('POST /workspace/sessions carries a team the host offers to the session', async () => {
     const { env, signals } = fakeRuns({ workspaceTree: tree })
-    const response = await start(env, { folderId: 'f1', goal: 'Fix the build', team: 'conducted' })
+    const response = await start(env, { folderId: 'f1', goal: 'Fix the build', team: 'survey' })
 
     expect(response?.status).toBe(200)
 
     const { runId } = await started(response)
 
     expect(signals).toHaveLength(1)
-    expect(signals[0]?.events[0]).toMatchObject({ payload: { runId, team: 'conducted' } })
+    expect(signals[0]?.events[0]).toMatchObject({ payload: { runId, team: 'survey' } })
   })
 
   test('POST /workspace/sessions names no team when none is asked for, so the default stands', async () => {
@@ -566,17 +567,17 @@ describe('the team a session starts on', () => {
     expect(signals).toHaveLength(0)
   })
 
-  test('a host that declares no team offers the conducted one, and refuses solo', async () => {
+  test("a host that declares no team offers Shuttle's own, and refuses one called solo", async () => {
     const { env, signals } = fakeRuns({ workspaceTree: tree })
     const ask = { folderId: 'f1', goal: 'Fix the build' }
-    const solo = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'solo' })
+    const refused = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'solo' })
 
-    expect(solo?.status).toBe(400)
+    expect(refused?.status).toBe(400)
     expect(signals).toHaveLength(0)
 
-    const conducted = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'conducted' })
+    const own = await send(env, 'POST', '/workspace/sessions', { ...ask, team: 'engineer' })
 
-    expect(conducted?.status).toBe(200)
+    expect(own?.status).toBe(200)
     expect(signals).toHaveLength(1)
   })
 })

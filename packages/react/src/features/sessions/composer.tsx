@@ -12,7 +12,6 @@ import {
   X,
 } from 'lucide-react'
 import {
-  useCallback,
   useEffect,
   useImperativeHandle,
   type Ref,
@@ -58,14 +57,13 @@ import { AttachmentTray, releaseAttachments, useComposerAttachments } from './co
 import { readDraft, writeDraft } from './composer-drafts'
 import { ContextUsage } from './context-usage-meter'
 import { HarnessSwitcher } from './harness-switcher'
-import { routeStyles } from './interjection-routes'
 import { readStoredLlmModel, writeStoredLlmModel, type OpenRouterModelId } from './llm-models'
 import { MESSAGE_TEXT_METRICS } from './mentions/highlights'
 import { pickOf, picksIn } from './mentions/picks'
 import { useComposerMentions } from './mentions/use-composer-mentions'
 import { ModelSwitcher } from './model-switcher'
 import { recallStep } from './recall'
-import { interjectionKinds, isInterjectionKind, type InterjectionKind } from './session-feed'
+import type { InterjectionKind } from './session-feed'
 import {
   sessionQueries,
   useSetSessionDefaults,
@@ -139,8 +137,6 @@ function carriesFiles(event: DragEvent) {
   return event.dataTransfer.types.includes('Files')
 }
 
-const STARTER_KINDS = ['question', 'idea', 'constraint', 'correction'] as const
-
 /** A message as the message box is about to send it, for a host that sends it some other way. */
 export interface ComposerMessage {
   /** Chosen here, so whatever records the message can tell a repeat of it. */
@@ -165,9 +161,8 @@ export interface ComposerProps {
   runId: string
   identities: ReadonlyMap<string, AgentIdentity>
   /**
-   * The team of agents the session runs on, which decides what the box offers: kinds to pick
-   * where intake labels each message, asking beside the work where the lead takes every one.
-   * Left out or null, the box is the one of a session from before teams.
+   * The team of agents the session runs on, which decides what the box offers: asking beside the
+   * work where the team has an agent for it, and who a message can be addressed to.
    */
   team?: AgentTeam | null
   /**
@@ -178,7 +173,6 @@ export interface ComposerProps {
    */
   send?: (message: ComposerMessage) => Promise<void>
   disabled?: boolean
-  showExamples?: boolean
   /**
    * The agent whose timeline is open. Messages go to it while it is, unless the sender picks
    * someone else.
@@ -217,7 +211,6 @@ function ComposerBox({
   identities,
   team: sessionTeam = null,
   disabled = false,
-  showExamples = true,
   context,
   targetThreadId,
   send,
@@ -233,7 +226,6 @@ function ComposerBox({
   /** How far back in `history` the box is showing. Null while it shows what is being written. */
   const [recalled, setRecalled] = useState<number | null>(null)
   const [stopping, setStopping] = useState(false)
-  const [kind, setKind] = useState<InterjectionKind | typeof AUTO>(AUTO)
   /** Whether the next message is asked beside the work, which goes on without it. */
   const [asking, setAsking] = useState(false)
   const [target, setTarget] = useState<string>(targetThreadId ?? AUTO)
@@ -394,14 +386,6 @@ function ComposerBox({
     writeDraft(runId, { text, references: picksIn(text, picks).map((pick) => pick.shown) })
   }, [runId, text, picks])
 
-  const revealExamples =
-    showExamples &&
-    offers.kinds &&
-    inputFocused &&
-    text.length === 0 &&
-    browserContext === '' &&
-    !disabled
-
   // Agents never block the composer: a message can always be written and sent, even while the
   // one before it is still on its way. The one exception is an agent that is not signed in where
   // the session runs, which could only answer with an error.
@@ -435,11 +419,7 @@ function ComposerBox({
     // A message addressed to an agent is work for it, so it must not be answered as a question.
     const addressed = activeMention !== null || (hybrid && isAddressed(typed, sessionTeam))
 
-    const forceKind = forcedKindOf(sessionTeam, {
-      asking,
-      addressed,
-      kind: kind === AUTO ? undefined : kind,
-    })
+    const forceKind = forcedKindOf(sessionTeam, { asking, addressed })
 
     // A question asked beside the work goes to whoever answers those, not to an agent picked.
     const targetThread = asking || effectiveTarget === AUTO ? undefined : effectiveTarget
@@ -686,17 +666,6 @@ function ComposerBox({
         className="from-background via-background/85 pointer-events-none absolute inset-x-0 top-0 bottom-0 -z-10 bg-linear-to-t via-65% to-transparent"
       />
       <div className="@container mx-auto w-full max-w-3xl">
-        {showExamples && offers.kinds ? (
-          <StarterSuggestions
-            visible={revealExamples}
-            onPick={(example) => {
-              setText(example)
-              setKind(AUTO)
-              inputRef.current?.focus()
-            }}
-          />
-        ) : null}
-
         <form
           onSubmit={submit}
           onDragEnter={onDragEnter}
@@ -814,10 +783,7 @@ function ComposerBox({
                 </TooltipContent>
               </Tooltip>
               <SteerMenu
-                kinds={offers.kinds}
-                lead={leadOf(sessionTeam)?.label ?? 'Conductor'}
-                kind={kind}
-                onKindChange={setKind}
+                lead={leadOf(sessionTeam)?.label ?? 'Lead'}
                 target={effectiveTarget}
                 onTargetChange={setTarget}
                 targets={targets}
@@ -864,16 +830,6 @@ function ComposerBox({
                       : 'Have the next message answered beside the work, which goes on'}
                   </TooltipContent>
                 </Tooltip>
-              ) : null}
-              {offers.kinds && kind !== AUTO ? (
-                <OverridePill
-                  label={routeStyles[kind].label}
-                  icon={
-                    <span className={cn('size-1.5 shrink-0 rounded-full', routeStyles[kind].dot)} />
-                  }
-                  clearLabel={`Reset route from ${routeStyles[kind].label}`}
-                  onClear={() => setKind(AUTO)}
-                />
               ) : null}
               {selectedTarget ? (
                 <OverridePill
@@ -994,94 +950,8 @@ function ComposerBox({
   )
 }
 
-function StarterSuggestions({
-  visible,
-  onPick,
-}: {
-  visible: boolean
-  onPick: (example: string) => void
-}) {
-  const scrollerRef = useRef<HTMLDivElement>(null)
-  const [fadeLeft, setFadeLeft] = useState(false)
-  const [fadeRight, setFadeRight] = useState(true)
-
-  const syncEdges = useCallback(() => {
-    const el = scrollerRef.current
-
-    if (!el) {
-      return
-    }
-
-    setFadeLeft(el.scrollLeft > 2)
-    setFadeRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2)
-  }, [])
-
-  useEffect(() => {
-    const el = scrollerRef.current
-
-    if (!el) {
-      return
-    }
-
-    syncEdges()
-    const observer = new ResizeObserver(syncEdges)
-    observer.observe(el)
-
-    return () => observer.disconnect()
-  }, [syncEdges])
-
-  const maskImage =
-    fadeLeft && fadeRight
-      ? 'linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent)'
-      : fadeLeft
-        ? 'linear-gradient(to right, transparent, black 28px)'
-        : fadeRight
-          ? 'linear-gradient(to right, black calc(100% - 28px), transparent)'
-          : undefined
-
-  return (
-    <div
-      inert={!visible}
-      className={cn(
-        'ease-snappy grid transition-[grid-template-rows,opacity,margin-bottom] duration-180 motion-reduce:transition-none',
-        visible ? 'mb-2 grid-rows-[1fr] opacity-100' : 'mb-0 grid-rows-[0fr] opacity-0',
-      )}
-    >
-      <div className="min-h-0 overflow-hidden">
-        <div
-          ref={scrollerRef}
-          onScroll={syncEdges}
-          style={maskImage === undefined ? undefined : { maskImage }}
-          className="flex [scrollbar-width:none] items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-        >
-          {STARTER_KINDS.map((example) => {
-            const style = routeStyles[example]
-            const Icon = style.icon
-
-            return (
-              <button
-                key={example}
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onPick(style.example)}
-                className="text-muted-foreground hover:text-foreground hover:bg-accent/60 bg-card/60 ease-snappy inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] whitespace-nowrap transition-[background-color,color,transform] duration-150 active:scale-[0.97]"
-              >
-                <Icon className={cn('size-3 shrink-0', style.tone)} />
-                {style.example}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-    </div>
-  )
-}
-
 function SteerMenu({
-  kinds,
   lead,
-  kind,
-  onKindChange,
   target,
   onTargetChange,
   targets,
@@ -1090,12 +960,8 @@ function SteerMenu({
   onMentionChange,
   disabled,
 }: {
-  /** Whether a message has a kind to pick: only where intake labels each one. */
-  kinds: boolean
   /** What the team's lead is called, which hands an addressed message on. */
   lead: string
-  kind: InterjectionKind | typeof AUTO
-  onKindChange: (next: InterjectionKind | typeof AUTO) => void
   target: string
   onTargetChange: (next: string) => void
   targets: readonly AgentIdentity[]
@@ -1106,10 +972,10 @@ function SteerMenu({
   disabled: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const hasOverride = (kinds && kind !== AUTO) || target !== AUTO || mention !== null
+  const hasOverride = target !== AUTO || mention !== null
 
-  // A team whose lead takes every message, with nobody else to aim one at, has nothing to steer.
-  if (!kinds && mentions.length === 0 && targets.length === 0) {
+  // With nobody but the lead to aim a message at, there is nothing to steer.
+  if (mentions.length === 0 && targets.length === 0) {
     return null
   }
 
@@ -1119,7 +985,7 @@ function SteerMenu({
         <TooltipTrigger asChild>
           <DropdownMenuTrigger
             disabled={disabled}
-            aria-label="Steer routing and target"
+            aria-label="Choose who the message is for"
             className={cn(
               'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50',
               hasOverride ? 'text-foreground' : 'text-muted-foreground',
@@ -1129,7 +995,7 @@ function SteerMenu({
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="top" align="start">
-          Steer routing & target
+          Choose who it is for
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
@@ -1139,34 +1005,8 @@ function SteerMenu({
         className="w-60"
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
-        {kinds ? (
-          <>
-            <DropdownMenuLabel>Route as</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={kind}
-              onValueChange={(value) => onKindChange(isInterjectionKind(value) ? value : AUTO)}
-            >
-              <DropdownMenuRadioItem value={AUTO} description="Intake classifies the message">
-                <Sparkles className="text-muted-foreground size-3 shrink-0" />
-                <span>Auto route</span>
-              </DropdownMenuRadioItem>
-              {interjectionKinds.map((option) => (
-                <DropdownMenuRadioItem
-                  key={option}
-                  value={option}
-                  description={routeStyles[option].description}
-                >
-                  <span className={cn('size-1.5 shrink-0 rounded-full', routeStyles[option].dot)} />
-                  <span>{routeStyles[option].label}</span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </>
-        ) : null}
-
         {mentions.length > 0 ? (
           <>
-            {kinds ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel>Hand to</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={mention ?? AUTO}
@@ -1196,7 +1036,7 @@ function SteerMenu({
 
         {targets.length > 0 ? (
           <>
-            {kinds || mentions.length > 0 ? <DropdownMenuSeparator /> : null}
+            {mentions.length > 0 ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel>Target agent</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={target} onValueChange={onTargetChange}>
               <DropdownMenuRadioItem value={AUTO} description="Session picks the recipient">

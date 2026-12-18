@@ -71,17 +71,12 @@ export const TeamAgent = z.object({
 export type TeamAgent = z.infer<typeof TeamAgent>
 
 /**
- * How a person's message reaches a team. `intake` labels each message first; `direct` hands
- * every message to the lead as it was written.
+ * A team of agents a session runs on, as the host declared it. Every message goes to its lead as
+ * the person wrote it.
  */
-export const TeamRouterKind = z.enum(['intake', 'direct'])
-export type TeamRouterKind = z.infer<typeof TeamRouterKind>
-
-/** A team of agents a session runs on, as the host declared it. */
 export const AgentTeam = z.object({
   name: z.string(),
   label: z.string(),
-  router: TeamRouterKind,
   /** Whether a message marked as a question is answered beside the work by an agent of its own. */
   aside: z.boolean(),
   agents: z.array(TeamAgent).readonly(),

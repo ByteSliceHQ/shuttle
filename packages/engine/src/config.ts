@@ -1,4 +1,3 @@
-import { createTypeSafeAi } from '@ai-sdk/typesafe-ai'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
@@ -6,16 +5,10 @@ import { environmentValues } from '@shuttle/sandbox/environment'
 import { isLocalSandbox, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
 import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
-import { vercelEvaluator, type AttachmentResolver } from '@swirls/looms/ai-vercel'
-import type {
-  EvaluatorAdapter,
-  EvaluatorEvaluateArgs,
-  StubEvaluatorPolicy,
-} from '@swirls/looms/evaluator'
+import type { AttachmentResolver } from '@swirls/looms/ai-vercel'
 import type { Projector } from '@swirls/looms/projectors'
 import { d1ReplicaDatabase, sqliteReplica } from '@swirls/looms/projectors/replica/sqlite'
 
-import { classifyHeuristic, parseIntakeMessage } from './agents/intake'
 import { vendorHarnessOfModel } from './agents/vendor-member'
 import { collectSharedFiles, shareInstructions, stageAttachments } from './assets/sandbox'
 import { getAsset } from './assets/store'
@@ -122,7 +115,6 @@ async function stageMessageAttachments(
 }
 
 export const DEFAULT_LLM_MODEL = 'anthropic/claude-sonnet-5.5'
-export const DEFAULT_JEV_MODEL = 'jev-latest'
 export const LLM_MODEL_STORAGE_KEY = 'shuttle:llmModel'
 
 function reasoningSettingsFor(modelId: string) {
@@ -576,48 +568,6 @@ function openRouterLlm(
         }).complete(args)
       }
     },
-  }
-}
-
-export interface ResolvedEvaluator {
-  readonly evaluator?: EvaluatorAdapter
-  readonly evaluatorPolicy?: StubEvaluatorPolicy
-}
-
-/**
- * Prefer TypeSafe Jev when `TYPESAFE_AI_API_KEY` is set.
- * Without a key, fall back to local intake heuristics (no network).
- */
-export function resolveEvaluator(env: EngineEnv): ResolvedEvaluator {
-  const apiKey = present(env.TYPESAFE_AI_API_KEY?.trim())
-
-  if (apiKey === undefined) {
-    return {
-      evaluatorPolicy: {
-        evaluate: heuristicIntakeEvaluate,
-      },
-    }
-  }
-
-  const model = present(env.JEV_MODEL?.trim()) ?? DEFAULT_JEV_MODEL
-
-  return {
-    evaluator: vercelEvaluator({
-      model,
-      provider: createTypeSafeAi({ apiKey }),
-    }),
-  }
-}
-
-/** Offline intake fallback when TYPESAFE_AI_API_KEY is unset. */
-async function heuristicIntakeEvaluate(args: EvaluatorEvaluateArgs) {
-  const kind = classifyHeuristic(parseIntakeMessage(args.state))
-
-  return {
-    answers: {
-      kind: { type: 'choice' as const, value: kind },
-    },
-    usage: { input: 0, output: 0 },
   }
 }
 

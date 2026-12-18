@@ -2,23 +2,6 @@ import type { AgentTeam, TeamAgent } from '@shuttle/api'
 
 import type { InterjectionKind } from './session-feed'
 
-/**
- * The agents a message could be addressed to before a session said what team it runs on: the
- * members of Shuttle's conducted team.
- */
-const CONDUCTED_MEMBERS = ['worker', 'codex', 'claude-code', 'cursor', 'antigravity']
-
-/** The threads a message could be aimed at before a session said what team it runs on. */
-const CONDUCTED_STEERABLE = new Set(['conductor', 'worker'])
-
-/**
- * How a session's messages reach its agents. A session that has not said what team it runs on
- * is one from before teams, where intake labels every message.
- */
-export function routerOf(team: AgentTeam | null | undefined): AgentTeam['router'] {
-  return team?.router ?? 'intake'
-}
-
 /** The agent that leads a team: its lead, or the reviewer of one on a pull request. */
 export function leadOf(team: AgentTeam | null | undefined): TeamAgent | undefined {
   return team?.agents.find((agent) => agent.role === 'lead' || agent.role === 'reviewer')
@@ -29,11 +12,9 @@ export function asideOf(team: AgentTeam | null | undefined): TeamAgent | undefin
   return team?.agents.find((agent) => agent.role === 'aside')
 }
 
-/** The names of the agents a team's lead hands work to. */
+/** The names of the agents a team's lead hands work to. None until the team is known. */
 export function memberNames(team: AgentTeam | null | undefined): readonly string[] {
-  return team === null || team === undefined
-    ? CONDUCTED_MEMBERS
-    : team.agents.filter((agent) => agent.role === 'member').map((agent) => agent.name)
+  return (team?.agents ?? []).filter((agent) => agent.role === 'member').map((agent) => agent.name)
 }
 
 function escaped(text: string): string {
@@ -71,26 +52,14 @@ export function isAddressed(text: string, team: AgentTeam | null | undefined): b
  * a vendor's agent is reached through the lead.
  */
 export function isSteerable(definitionName: string, team: AgentTeam | null | undefined): boolean {
-  if (team === null || team === undefined) {
-    return CONDUCTED_STEERABLE.has(definitionName)
-  }
-
-  const agent = team.agents.find((candidate) => candidate.name === definitionName)
+  const agent = team?.agents.find((candidate) => candidate.name === definitionName)
 
   return agent !== undefined && agent.role !== 'aside' && agent.harness === 'shuttle'
 }
 
-/** What the message box offers, which follows from how the team takes a message. */
+/** What the message box offers, which follows from the team the session runs on. */
 export interface ComposerAffordances {
-  /**
-   * Whether a message has a kind someone can pick: only where intake labels each one. Where the
-   * lead takes every message itself, a kind would say nothing.
-   */
-  readonly kinds: boolean
-  /**
-   * Whether a message can be asked without interrupting: where the lead takes every message and
-   * the team has an agent that answers beside the work.
-   */
+  /** Whether a message can be asked without interrupting: where the team has an agent for it. */
   readonly askAside: boolean
   /** What the empty box says. */
   readonly placeholder: string
@@ -103,27 +72,17 @@ export function composerAffordances(
   team: AgentTeam | null | undefined,
   asking = false,
 ): ComposerAffordances {
-  if (routerOf(team) === 'intake') {
-    return {
-      kinds: true,
-      askAside: false,
-      placeholder: `Ask anything, or ${ATTACH}. Questions don't interrupt the agents.`,
-    }
-  }
-
   const askAside = asideOf(team) !== undefined
   const lead = leadOf(team)?.label.toLowerCase() ?? 'agent'
 
   if (askAside && asking) {
     return {
-      kinds: false,
       askAside,
       placeholder: `Ask about the session. The ${lead} keeps working and does not see the question.`,
     }
   }
 
   return {
-    kinds: false,
     askAside,
     placeholder: `Message the ${lead}, or ${ATTACH}. It reads each message before its next step.`,
   }
@@ -131,33 +90,23 @@ export function composerAffordances(
 
 /**
  * How the box's choices become the kind a message is sent with. Asking beside the work is a
- * question whatever else is set; a message addressed to a member is work for it, so it is never
- * answered as a question; a kind is only ever picked where intake labels messages.
+ * question; a message addressed to a member is work for it, so it is never answered as a
+ * question; any other is sent as written, for the lead to decide what it is.
  */
 export function forcedKindOf(
   team: AgentTeam | null | undefined,
-  choice: {
-    readonly asking: boolean
-    readonly addressed: boolean
-    readonly kind: InterjectionKind | undefined
-  },
+  choice: { readonly asking: boolean; readonly addressed: boolean },
 ): InterjectionKind | undefined {
-  const offers = composerAffordances(team)
-
-  if (offers.askAside && choice.asking) {
+  if (composerAffordances(team).askAside && choice.asking) {
     return 'question'
   }
 
-  if (choice.addressed) {
-    return 'task'
-  }
-
-  return offers.kinds ? choice.kind : undefined
+  return choice.addressed ? 'task' : undefined
 }
 
 /**
- * Who a message is on its way to, on a team whose lead takes every message itself: the agent
- * that answers beside the work for one asked that way, else the lead.
+ * Who a message is on its way to: the agent that answers beside the work for one asked that way,
+ * else the lead.
  */
 export function directRecipient(
   team: AgentTeam | null | undefined,
@@ -197,15 +146,15 @@ export function teamSummary(team: AgentTeam): TeamSummary {
   const recruits = team.agents.some((agent) => agent.role === 'helper')
 
   const messages =
-    team.router === 'intake'
-      ? 'Intake classifies each message as a question, idea, constraint, correction, task, or stop.'
-      : aside === undefined
-        ? `Every message goes straight to the ${lead}, which reads it before its next step.`
-        : `Every message goes straight to the ${lead}, which reads it before its next step. Ask without interrupting and it is answered beside the work.`
+    aside === undefined
+      ? `Every message goes straight to the ${lead}, which reads it before its next step.`
+      : `Every message goes straight to the ${lead}, which reads it before its next step. Ask without interrupting and it is answered beside the work.`
+
+  const helpers = recruits ? ', and recruits helpers when the work calls for it' : ''
 
   const agents =
     members.length > 0
-      ? `A ${lead} hands work to ${listed(members)} in the session's sandbox. Every thread is inspectable.`
+      ? `The ${lead} works in the session's sandbox and hands work to ${listed(members)}${helpers}. Every thread is inspectable.`
       : recruits
         ? `One ${lead} does the work itself in the session's sandbox, and recruits helpers when the work calls for it. Every thread is inspectable.`
         : `One ${lead} does the work itself in the session's sandbox. Every thread is inspectable.`

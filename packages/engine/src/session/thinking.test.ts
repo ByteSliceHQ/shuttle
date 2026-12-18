@@ -5,12 +5,11 @@ import { z } from 'zod'
 
 import { agent, defineAgent, type LlmAdapter } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createStubThinkingLlm, getThinkingObserver } from '../llm'
 import { fakeEnv } from '../testing/fake-env'
+import { CONDUCTOR_TEAMS } from '../testing/stub-team'
 import { codingSession, shuttleSession } from './module'
 
 const TextInput = z.object({
@@ -59,9 +58,8 @@ describe('thinking traces', () => {
     const looms = createLooms({
       modules: [
         agent({ definitions: [conductor] }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -97,9 +95,8 @@ describe('thinking traces', () => {
           definitions: [conductor],
           llm: createStubThinkingLlm(),
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -162,9 +159,8 @@ describe('thinking traces', () => {
           definitions: [conductor],
           llm: toolOnlyLlm,
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: CONDUCTOR_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 

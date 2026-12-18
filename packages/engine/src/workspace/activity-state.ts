@@ -858,8 +858,7 @@ function waitAwaitsApproval(wait: RunState['waits'][string]): boolean {
 
 /**
  * Whether the session holds a message on its way to an agent: recorded on the run but not yet
- * read by the session, waiting for intake, being classified, waiting to be routed, or queued for
- * a conductor that is starting again.
+ * read by the session, waiting to be routed, or queued for a lead that is starting again.
  */
 function hasUntakenMessage(run: RunState, rootState: JsonObject, conductor: JsonObject): boolean {
   const pending = rootState.pendingMessages
