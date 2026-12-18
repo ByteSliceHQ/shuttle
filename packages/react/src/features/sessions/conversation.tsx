@@ -56,6 +56,7 @@ import {
 } from './session-activity'
 import {
   callProgress,
+  canWithdraw,
   type FeedItem,
   type InterjectionKind,
   type RecruitedAgent,
@@ -103,8 +104,20 @@ export type OpenArtifact = (
 /** The parts of the feed a row reads that stay as they are while agents work. */
 type RowFeed = Pick<
   SessionFeed,
-  'routes' | 'deliveries' | 'queued' | 'asideFor' | 'messageText' | 'draftReviewComments'
+  | 'routes'
+  | 'deliveries'
+  | 'queued'
+  | 'readMessages'
+  | 'asideFor'
+  | 'messageText'
+  | 'draftReviewComments'
 >
+
+/**
+ * Takes back one of the reader's messages no agent has read yet. With `edit`, its text goes back
+ * into the message box to be changed and sent again.
+ */
+export type WithdrawMessage = (item: Extract<FeedItem, { kind: 'user' }>, edit: boolean) => void
 
 /**
  * What every row is given. Nothing here changes with a word an agent writes or a step it takes,
@@ -116,6 +129,8 @@ interface ConversationContext {
   /** Whether questions and proposals are shown without the means to answer them. */
   readonly readOnly: boolean
   readonly feed: RowFeed
+  /** Left out, the reader's waiting messages cannot be taken back. */
+  readonly onWithdraw?: WithdrawMessage
   readonly identities: ReadonlyMap<string, AgentIdentity>
   /** The team of agents the session runs on. Null until it is read. */
   readonly team: AgentTeam | null
@@ -251,6 +266,7 @@ export function Conversation({
   root,
   openThreadId,
   onOpenThread,
+  onWithdraw,
   readOnly = false,
 }: {
   runId: string
@@ -275,6 +291,8 @@ export function Conversation({
   onOpenThread: (threadId: string) => void
   /** Shows questions and proposals without the means to answer them. */
   readOnly?: boolean
+  /** Takes back a message of the reader's no agent has read yet. Left out, none can be. */
+  onWithdraw?: WithdrawMessage
 }) {
   const { parents, threadNodes } = useMemo(() => {
     const nodes = new Map<string, ThreadNode>()
@@ -447,18 +465,20 @@ export function Conversation({
 
   // Each of these is the same object until the thing it holds changes, so the rows are told of
   // a new route or a new draft and of nothing else the session records.
-  const { routes, deliveries, queued, asideFor, messageText, draftReviewComments } = feed
+  const { routes, deliveries, queued, readMessages, asideFor, messageText, draftReviewComments } =
+    feed
 
   const rowFeed = useMemo<RowFeed>(
     () => ({
       routes,
       deliveries,
       queued,
+      readMessages,
       asideFor,
       messageText,
       draftReviewComments,
     }),
-    [routes, deliveries, queued, asideFor, messageText, draftReviewComments],
+    [routes, deliveries, queued, readMessages, asideFor, messageText, draftReviewComments],
   )
 
   const context = useMemo<ConversationContext>(
@@ -466,6 +486,7 @@ export function Conversation({
       runId,
       readOnly,
       feed: rowFeed,
+      onWithdraw: readOnly ? undefined : onWithdraw,
       identities,
       team,
       onInspect,
@@ -482,6 +503,7 @@ export function Conversation({
       runId,
       readOnly,
       rowFeed,
+      onWithdraw,
       identities,
       team,
       onInspect,
@@ -663,6 +685,13 @@ function UserMessage({
   className?: string
 }) {
   const me = useTenant().user.id
+  const { onWithdraw } = context
+
+  // The reader's own message no agent has read yet can still be changed or taken back.
+  const withdrawable =
+    onWithdraw !== undefined &&
+    (item.author === undefined || item.author.id === me) &&
+    canWithdraw(context.feed, item)
 
   return (
     <div className={cn('group/user flex w-full flex-col gap-1.5', className)}>
@@ -707,6 +736,29 @@ function UserMessage({
             align="end"
             className="max-w-[85%]"
           />
+        ) : null}
+        {withdrawable ? (
+          <div className="text-muted-foreground flex items-center gap-1 pr-1 text-[11px]">
+            <span title="No agent has read this yet. It is read at the agent's next step.">
+              Not read yet
+            </span>
+            <span aria-hidden>·</span>
+            <button
+              type="button"
+              className="hover:text-foreground underline-offset-2 hover:underline"
+              onClick={() => onWithdraw(item, true)}
+            >
+              Edit
+            </button>
+            <span aria-hidden>·</span>
+            <button
+              type="button"
+              className="hover:text-foreground underline-offset-2 hover:underline"
+              onClick={() => onWithdraw(item, false)}
+            >
+              Withdraw
+            </button>
+          </div>
         ) : null}
         {item.goal ? null : (
           <RouteChip

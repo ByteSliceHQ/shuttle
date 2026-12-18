@@ -87,6 +87,17 @@ export type { SessionRepoStack, SessionStackLayer, SessionStackNative } from './
 
 export type InterjectionKind = 'question' | 'idea' | 'constraint' | 'correction' | 'task' | 'stop'
 
+/** What `shuttle.routed` records of a message the session passed on. */
+type RoutedPayload = {
+  messageId: string
+  kind: InterjectionKind
+  targetThreadId: string | null
+  summary: string
+  queued: boolean
+  lead: boolean
+  steeredThreadId?: string
+}
+
 export interface PendingMessage {
   readonly messageId: string
   readonly text: string
@@ -114,6 +125,68 @@ export interface SessionPullRef {
   readonly number: number
   readonly headSha: string
   readonly baseSha: string
+}
+
+/** A message handed to an agent, to be read at its next step. */
+export interface SteeredMessage {
+  readonly messageId: string
+  readonly threadId: string
+}
+
+/**
+ * What became of a message a person took back: dropped while the session held it, forwarded to
+ * the agent it waits for, or refused once read or never had.
+ */
+export interface Withdrawal {
+  readonly messageId: string
+  readonly outcome: 'withdrawn' | 'forwarded' | 'refused'
+  readonly threadId?: string
+}
+
+/** How many steered messages the session remembers, to withdraw one from its agent. */
+const STEERED_KEPT = 50
+
+/** Take back a message: drop it while the session holds it, else ask the agent it waits for. */
+function withdrawMessage(state: SessionState, messageId: string): SessionState {
+  const held = (message: PendingMessage) => message.messageId === messageId
+  const steered = state.steered.find((message) => message.messageId === messageId)
+  const lead = state.lead
+
+  const record = (withdrawal: Withdrawal): Withdrawal[] => [
+    ...state.withdrawals.filter((item) => item.messageId !== messageId),
+    withdrawal,
+  ]
+
+  if (state.pendingMessages.some(held)) {
+    return {
+      ...state,
+      pendingMessages: state.pendingMessages.filter((message) => !held(message)),
+      withdrawals: record({ messageId, outcome: 'withdrawn' }),
+    }
+  }
+
+  if (lead.status !== 'live' && lead.queued.some(held)) {
+    return {
+      ...state,
+      lead: { ...lead, queued: lead.queued.filter((message) => !held(message)) },
+      withdrawals: record({ messageId, outcome: 'withdrawn' }),
+    }
+  }
+
+  // Being handed on now: what became of it is known once it is.
+  if (state.pendingRoute?.messageId === messageId) {
+    return { ...state, withdrawOnRoute: messageId }
+  }
+
+  if (steered !== undefined) {
+    return {
+      ...state,
+      steered: state.steered.filter((message) => message.messageId !== messageId),
+      withdrawals: record({ messageId, outcome: 'forwarded', threadId: steered.threadId }),
+    }
+  }
+
+  return { ...state, withdrawals: record({ messageId, outcome: 'refused' }) }
 }
 
 export interface SessionState {
@@ -161,6 +234,12 @@ export interface SessionState {
    * oldest first: what the aside is told was asked.
    */
   readonly said: readonly string[]
+  /** Messages handed to an agent for its next step, newest last: they can still be withdrawn. */
+  readonly steered: readonly SteeredMessage[]
+  /** Messages a person took back, and what became of each, until that is recorded. */
+  readonly withdrawals: readonly Withdrawal[]
+  /** A message taken back while it was being handed on: settled once it is. */
+  readonly withdrawOnRoute: string | null
   readonly reflectionLaunched: boolean
   /**
    * The latest message handed to the live lead that it has not replied to: its exchange is still
@@ -576,6 +655,9 @@ export function createSessionThread(
         pendingRoute: null,
         asides: [],
         said: [],
+        steered: [],
+        withdrawals: [],
+        withdrawOnRoute: null,
         leadReplyTo: null,
         leadReplied: false,
         leadReplyReport: false,
@@ -940,6 +1022,17 @@ export function createSessionThread(
           }
         }
 
+        case 'shuttle.user.withdrew':
+          return withdrawMessage(state, event.payload.messageId)
+
+        case 'shuttle.message.withdraw.handled':
+          return {
+            ...state,
+            withdrawals: state.withdrawals.filter(
+              (item) => item.messageId !== event.payload.messageId,
+            ),
+          }
+
         case 'shuttle.message.dequeued': {
           const payload = event.payload
 
@@ -1086,9 +1179,10 @@ export function createSessionThread(
               ? state.said
               : [...state.said, attributed(route, state.speakerIds)].slice(-SAID_KEPT)
 
-          return {
+          const routed: SessionState = {
             ...state,
             pendingRoute: null,
+            withdrawOnRoute: null,
             mailboxEpoch: state.mailboxEpoch + 1,
             said,
             helpers,
@@ -1097,6 +1191,13 @@ export function createSessionThread(
             pendingReports: stopped ? [] : state.pendingReports,
             // The hold lasts until the lead is handed something new to work on.
             recruitHold: stopped || (!handed && state.recruitHold),
+            steered:
+              event.payload.steeredThreadId === undefined
+                ? state.steered
+                : [
+                    ...state.steered,
+                    { messageId: event.payload.messageId, threadId: event.payload.steeredThreadId },
+                  ].slice(-STEERED_KEPT),
             leadReplyTo: handed ? event.payload.messageId : state.leadReplyTo,
             leadReplied: handed ? false : state.leadReplied,
             leadReplyReport: handed ? false : state.leadReplyReport,
@@ -1109,6 +1210,11 @@ export function createSessionThread(
                   })
                 : state.lead,
           }
+
+          // Taken back while it was handed on: now that it is, take it back from where it went.
+          return state.withdrawOnRoute === event.payload.messageId
+            ? withdrawMessage(routed, event.payload.messageId)
+            : routed
         }
 
         case 'shuttle.reflection.launched': {
@@ -1132,6 +1238,10 @@ export function createSessionThread(
         case 'agent.tool.progress':
         case 'agent.tool_call.requested':
         case 'agent.turn.retrying':
+        case 'agent.steer.sent':
+        case 'agent.steer.withdraw.requested':
+        case 'agent.steer.withdrawn':
+        case 'agent.steer.withdraw_refused':
         case 'agent.turn.cut_off':
         case 'agent.turn.settled':
         case 'agent.turn.started':
@@ -1335,12 +1445,36 @@ export function createSessionThread(
         )
       }
 
+      // A message a person took back: the agent it waits for is asked to drop it, and the
+      // session records what became of it.
+      for (const withdrawal of state.withdrawals) {
+        if (withdrawal.outcome === 'forwarded' && withdrawal.threadId !== undefined) {
+          effects.push(
+            emit(
+              {
+                type: 'agent.steer.withdraw.requested',
+                payload: { messageId: withdrawal.messageId },
+                threadId: withdrawal.threadId,
+              },
+              `withdraw_${withdrawal.messageId}`,
+            ),
+          )
+        }
+
+        effects.push(
+          emit(
+            shuttleModule.input('message.withdraw.handled', withdrawal),
+            `withdraw_handled_${withdrawal.messageId}`,
+          ),
+        )
+      }
+
       // Route before spawning so task/idea/constraint can queue onto state, then the next
       // wake includes those messages in the lead's spawn input.
       if (state.pendingRoute !== null) {
         const route = state.pendingRoute
 
-        const { summary, queued, lead } = routeForEffects(
+        const { summary, queued, lead, steeredThreadId } = routeForEffects(
           state,
           route,
           effects,
@@ -1357,19 +1491,20 @@ export function createSessionThread(
           effects.push(leadReplyWait(ctx.threadId, leadThreadId, route.messageId))
         }
 
-        effects.push(
-          emit(
-            shuttleModule.input('routed', {
-              messageId: route.messageId,
-              kind: route.kind,
-              targetThreadId: route.targetThreadId,
-              summary,
-              queued,
-              lead: handed,
-            }),
-            `routed_${route.messageId}`,
-          ),
-        )
+        const routed: RoutedPayload = {
+          messageId: route.messageId,
+          kind: route.kind,
+          targetThreadId: route.targetThreadId,
+          summary,
+          queued,
+          lead: handed,
+        }
+
+        if (steeredThreadId !== undefined) {
+          routed.steeredThreadId = steeredThreadId
+        }
+
+        effects.push(emit(shuttleModule.input('routed', routed), `routed_${route.messageId}`))
 
         return effects
       }

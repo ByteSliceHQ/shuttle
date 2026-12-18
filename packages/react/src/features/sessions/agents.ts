@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-import type { AgentTeam, TeamAgent, TeamAgentRole } from '@shuttle/api'
+import type { AgentTeam, HarnessId, TeamAgent, TeamAgentRole } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 
 export interface AgentRole {
@@ -277,6 +277,15 @@ const HARNESS_LABELS = {
 
 function isHarnessName(name: string): name is keyof typeof HARNESS_LABELS {
   return Object.hasOwn(HARNESS_LABELS, name)
+}
+
+/** What a person calls the agent a harness runs: its product's name, or an ACP agent's own. */
+export function harnessName(harness: HarnessId): string {
+  if (harness === 'shuttle') {
+    return 'Shuttle'
+  }
+
+  return isHarnessName(harness) ? HARNESS_LABELS[harness] : harness.slice('acp:'.length)
 }
 
 /** Whether a thread's turns run on the session's vendor agent: the lead of the session's team. */

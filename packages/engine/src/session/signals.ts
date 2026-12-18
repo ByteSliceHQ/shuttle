@@ -37,6 +37,21 @@ export const say = shuttleModule.signal({
 })
 
 /**
+ * Takes back a message the agents have not read yet. The session records what became of it in
+ * `shuttle.message.withdraw.handled`.
+ */
+export const withdraw = shuttleModule.signal({
+  description: 'Take back a message the agents have not read yet.',
+  input: Schema.Struct({ messageId: Schema.String }),
+  build: ({ messageId }) =>
+    shuttleModule.input(
+      'user.withdrew',
+      { messageId },
+      { idempotencyKey: `shuttle-withdraw:${messageId}` },
+    ),
+})
+
+/**
  * Tells the session a person stopped the turn of the agent on `threadId`, or with no thread the
  * whole session. It goes with Looms' `agent.turn.stopped` for each stopped thread, which the
  * session's own thread never sees.

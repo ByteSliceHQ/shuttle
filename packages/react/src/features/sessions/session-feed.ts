@@ -2,6 +2,10 @@ import { z } from 'zod'
 
 import { readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import {
+  decodeSessionEvent,
+  type SessionEvent as DecodedSessionEvent,
+} from '@shuttle/core/session-events'
+import {
   isJsonObject,
   type JsonObject,
   type JsonValue,
@@ -44,6 +48,10 @@ export interface RouteInfo {
   readonly kind: InterjectionKind
   readonly summary: string
   readonly targetThreadId: string | null
+  /** The agent the message waits for, while it can still be taken back from it. */
+  readonly steeredThreadId?: string
+  /** True while the session holds the message for its next lead. */
+  readonly held?: boolean
 }
 
 /**
@@ -321,6 +329,8 @@ export interface SessionFeed {
    * for. The agent reads them when that turn ends, so that is where they belong in the feed.
    */
   readonly queued: Readonly<Record<string, string>>
+  /** People's messages, by id, an agent was asked to read: too late to take them back. */
+  readonly readMessages: Readonly<Record<string, true>>
   /** People's messages, by id, that a stopped turn was answering and the feed has said so of. */
   readonly unanswered: Readonly<Record<string, true>>
   /** Every file in the session, oldest first: those people attached and those agents shared. */
@@ -403,6 +413,7 @@ const initialFeed: SessionFeed = {
   pendingThoughts: {},
   openTurns: {},
   queued: {},
+  readMessages: {},
   unanswered: {},
   vendorAgents: {},
 }
@@ -942,7 +953,105 @@ function startingReposOf(value: JsonValue | undefined): readonly RepoRef[] {
   return repos.every((repo) => repo !== null) ? repos : []
 }
 
-function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
+/** Marks people's messages read: an agent was asked to read them, so they stay. */
+function markRead(feed: SessionFeed, messageIds: readonly string[]): SessionFeed {
+  const unread = messageIds.filter((messageId) => feed.readMessages[messageId] === undefined)
+
+  if (unread.length === 0) {
+    return feed
+  }
+
+  return {
+    ...feed,
+    readMessages: {
+      ...feed.readMessages,
+      ...Object.fromEntries(unread.map((messageId) => [messageId, true as const])),
+    },
+  }
+}
+
+/** Takes a person's message out of the feed: they took it back before any agent read it. */
+function removeMessage(feed: SessionFeed, messageId: string): SessionFeed {
+  const index = feed.items.findIndex(
+    (item) => item.kind === 'user' && !item.goal && item.messageId === messageId,
+  )
+
+  if (index === -1) {
+    return feed
+  }
+
+  const moved = (at: number) => (at > index ? at - 1 : at)
+
+  return {
+    ...feed,
+    items: feed.items.filter((_, at) => at !== index),
+    toolIndex: mapValues(feed.toolIndex, moved),
+    questionIndex: mapValues(feed.questionIndex, moved),
+    routes: withoutKey(feed.routes, messageId),
+    deliveries: withoutKey(feed.deliveries, messageId),
+    queued: withoutKey(feed.queued, messageId),
+    messageText: withoutKey(feed.messageText, messageId),
+  }
+}
+
+/**
+ * The events the feed reads typed, decoded by their catalogs. Undefined for any other: the
+ * untyped reducer below takes those, until each moves here.
+ */
+function reduceDecoded(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed | undefined {
+  if (event.type === 'agent.steer.sent') {
+    return markRead(feed, event.payload.messageIds)
+  }
+
+  if (event.type === 'agent.steer.withdraw_refused') {
+    return markRead(feed, [event.payload.messageId])
+  }
+
+  if (event.type === 'agent.steer.withdrawn') {
+    return removeMessage(feed, event.payload.messageId)
+  }
+
+  if (event.type === 'shuttle.message.withdraw.handled') {
+    switch (event.payload.outcome) {
+      case 'withdrawn':
+        return removeMessage(feed, event.payload.messageId)
+      case 'refused':
+        return markRead(feed, [event.payload.messageId])
+      case 'forwarded':
+        return feed
+
+      default: {
+        const exhaustive: never = event.payload.outcome
+
+        return exhaustive
+      }
+    }
+  }
+
+  return undefined
+}
+
+/** Messages the session held for its next lead: a lead that starts is given them to read. */
+function heldMessages(feed: SessionFeed): string[] {
+  return Object.entries(feed.routes).flatMap(([messageId, route]) =>
+    route.held === true ? [messageId] : [],
+  )
+}
+
+function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
+  const decoded = decodeSessionEvent(event)
+
+  const feed =
+    decoded?.type === 'shuttle.agent.spawned' && decoded.payload.role === 'lead'
+      ? markRead(before, heldMessages(before))
+      : before
+
+  const typed = decoded === undefined ? undefined : reduceDecoded(feed, decoded)
+
+  if (typed !== undefined) {
+    return typed
+  }
+
   const payload = eventFields(event)
 
   switch (event.type) {
@@ -1035,17 +1144,17 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         return feed
       }
 
-      return {
-        ...feed,
-        routes: {
-          ...feed.routes,
-          [messageId]: {
-            kind,
-            summary: jsonText(payload.summary) ?? '',
-            targetThreadId: jsonText(payload.targetThreadId) ?? null,
-          },
-        },
+      const steeredThreadId = jsonText(payload.steeredThreadId)
+
+      const route: RouteInfo = {
+        kind,
+        summary: jsonText(payload.summary) ?? '',
+        targetThreadId: jsonText(payload.targetThreadId) ?? null,
+        steeredThreadId: hasText(steeredThreadId) ? steeredThreadId : undefined,
+        held: payload.queued === true,
       }
+
+      return { ...feed, routes: { ...feed.routes, [messageId]: route } }
     }
 
     case 'shuttle.agent.spawned': {
@@ -1851,4 +1960,26 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
 
     return state
   },
+}
+
+/**
+ * Whether a person's message can still be taken back, to drop it or send it again changed: no
+ * agent has been asked to read it, and it went to one that reads it at its next step, or waits
+ * in the session. A question, an interruption or a stop is acted on at once.
+ */
+export function canWithdraw(
+  feed: Pick<SessionFeed, 'readMessages' | 'routes'>,
+  item: Extract<FeedItem, { kind: 'user' }>,
+): boolean {
+  if (item.goal || feed.readMessages[item.messageId] !== undefined) {
+    return false
+  }
+
+  if (item.forced === 'question' || item.forced === 'correction' || item.forced === 'stop') {
+    return false
+  }
+
+  const route = feed.routes[item.messageId]
+
+  return route === undefined || route.held === true || route.steeredThreadId !== undefined
 }

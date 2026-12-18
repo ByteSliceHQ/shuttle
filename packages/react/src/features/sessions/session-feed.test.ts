@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { JsonValue } from '@swirls/looms/core'
 
 import type { SessionEvent } from '../events/event-catalog'
-import { callProgress, sessionFeed, streamingTurns } from './session-feed'
+import { callProgress, canWithdraw, sessionFeed, streamingTurns } from './session-feed'
 
 let seq = 0
 
@@ -1224,5 +1224,131 @@ describe('a report from a helper', () => {
 
     expect(feed.deliveries.m1).toEqual([{ threadId: 'thr_lead', interrupt: false }])
     expect(feed.unclaimedSteers).toEqual({})
+  })
+})
+
+const sent = (messageId: string, forceKind?: string) =>
+  event(
+    'shuttle.user.said',
+    forceKind === undefined
+      ? { messageId, text: 'Use zod' }
+      : { messageId, text: 'Use zod', forceKind },
+  )
+
+const steered = (messageId: string) =>
+  event('shuttle.routed', {
+    messageId,
+    kind: 'task',
+    targetThreadId: null,
+    summary: 'steered engineer',
+    queued: false,
+    lead: true,
+    steeredThreadId: 'thr_lead',
+  })
+
+function message(feed: ReturnType<typeof fold>, messageId: string) {
+  const item = feed.items.find((entry) => entry.kind === 'user' && entry.messageId === messageId)
+
+  if (item?.kind !== 'user') {
+    throw new Error(`no message ${messageId}`)
+  }
+
+  return item
+}
+
+describe('a message the reader can take back', () => {
+  test('can be until an agent is asked to read it', () => {
+    const waiting = fold([sent('m1'), steered('m1')])
+
+    expect(canWithdraw(waiting, message(waiting, 'm1'))).toBe(true)
+
+    const read = fold([
+      sent('m1'),
+      steered('m1'),
+      event('agent.steer.sent', { turn: 2, messageIds: ['m1'] }, 'thr_lead'),
+    ])
+
+    expect(canWithdraw(read, message(read, 'm1'))).toBe(false)
+  })
+
+  test('cannot be once it interrupts, or when it was asked beside the work', () => {
+    const feed = fold([sent('m1', 'correction'), sent('m2', 'question')])
+
+    expect(canWithdraw(feed, message(feed, 'm1'))).toBe(false)
+    expect(canWithdraw(feed, message(feed, 'm2'))).toBe(false)
+  })
+
+  test('cannot be once it went to every agent at once', () => {
+    const feed = fold([
+      sent('m1'),
+      event('shuttle.routed', {
+        messageId: 'm1',
+        kind: 'constraint',
+        targetThreadId: null,
+        summary: 'constraint to 2 agents',
+        queued: false,
+      }),
+    ])
+
+    expect(canWithdraw(feed, message(feed, 'm1'))).toBe(false)
+  })
+
+  test('held for the next lead, is read once a lead starts', () => {
+    const held = fold([
+      sent('m1'),
+      event('shuttle.routed', {
+        messageId: 'm1',
+        kind: 'task',
+        targetThreadId: null,
+        summary: 'held for the lead',
+        queued: true,
+      }),
+    ])
+
+    expect(canWithdraw(held, message(held, 'm1'))).toBe(true)
+
+    const started = sessionFeed.reduce(
+      held,
+      event('shuttle.agent.spawned', {
+        childThreadId: 'thr_lead',
+        agent: 'engineer',
+        role: 'lead',
+        generation: 0,
+        reason: 'initial',
+      }),
+    )
+
+    expect(canWithdraw(started, message(started, 'm1'))).toBe(false)
+  })
+
+  test('leaves the feed once taken back, from the session or from its agent', () => {
+    const fromSession = fold([
+      sent('m1'),
+      sent('m2'),
+      event('shuttle.message.withdraw.handled', { messageId: 'm1', outcome: 'withdrawn' }),
+    ])
+
+    expect(order(fromSession).slice(-1)).toEqual(['m2'])
+    expect(fromSession.messageText.m1).toBeUndefined()
+
+    const fromAgent = fold([
+      sent('m1'),
+      steered('m1'),
+      event('agent.steer.withdrawn', { messageId: 'm1' }, 'thr_lead'),
+    ])
+
+    expect(order(fromAgent)).not.toContain('m1')
+    expect(fromAgent.routes.m1).toBeUndefined()
+  })
+
+  test('stays, read, when taking it back was refused', () => {
+    const feed = fold([
+      sent('m1'),
+      steered('m1'),
+      event('agent.steer.withdraw_refused', { messageId: 'm1', reason: 'sent' }, 'thr_lead'),
+    ])
+
+    expect(order(feed)).toContain('m1')
+    expect(canWithdraw(feed, message(feed, 'm1'))).toBe(false)
   })
 })
