@@ -61,7 +61,7 @@ describe('withPrProposal', () => {
         repo: 'glue',
         layer: 1,
       },
-      'thr_conductor',
+      'thr_lead',
     )
 
     expect(next.pendingPrPublish?.layer).toBe(1)
@@ -80,13 +80,13 @@ describe('withPrProposal', () => {
       layer: 1,
     }
 
-    const proposed = withPrProposal(baseState, proposal, 'thr_conductor')
+    const proposed = withPrProposal(baseState, proposal, 'thr_lead')
     const decided: typeof proposed = { ...proposed, pendingPrPublish: null }
 
-    expect(withPrProposal(decided, proposal, 'thr_conductor')).toBe(decided)
+    expect(withPrProposal(decided, proposal, 'thr_lead')).toBe(decided)
 
     expect(
-      withPrProposal(decided, { ...proposal, approvalId: 'pr_publish_2' }, 'thr_conductor')
+      withPrProposal(decided, { ...proposal, approvalId: 'pr_publish_2' }, 'thr_lead')
         .pendingPrPublish?.approvalId,
     ).toBe('pr_publish_2')
   })
@@ -102,7 +102,7 @@ describe('withPrProposal', () => {
         repos: ['glue'],
         repo: 'glue',
       },
-      'thr_conductor',
+      'thr_lead',
     )
 
     expect(next.pendingPrPublish?.layer).toBeNull()
@@ -124,7 +124,7 @@ describe('withPrProposal', () => {
         stackId: 2,
         layer: 1,
       },
-      'thr_conductor',
+      'thr_lead',
     )
 
     expect(next.pendingPrPublish?.stackId).toBe(2)
@@ -144,7 +144,7 @@ describe('withPrProposal', () => {
         repo: 'glue',
         layer: 2,
       },
-      'thr_conductor',
+      'thr_lead',
     )
 
     expect(next.pendingPrPublish?.stackId).toBe(1)

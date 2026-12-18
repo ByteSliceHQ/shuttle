@@ -66,7 +66,6 @@ describe('PUBLIC_DEPLOY_VARS', () => {
       'DAYTONA_API_KEY',
       'ARCHIL_API_KEY',
       'OPENROUTER_API_KEY',
-      'TYPESAFE_AI_API_KEY',
       'PIERRE_PRIVATE_KEY',
     ]) {
       expect(PUBLIC_DEPLOY_VARS.has(name)).toBe(false)

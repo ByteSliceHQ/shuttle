@@ -308,6 +308,9 @@ const DIFF_TIMEOUT_MS = 20_000
 /** Longest listing a session's paths is waited for. */
 const PATHS_TIMEOUT_MS = 20_000
 
+/** Longest the check that a session's worktree is there is waited for. */
+const WORKTREE_CHECK_TIMEOUT_MS = 10_000
+
 /**
  * What the sandbox's language server says about one file, for the editor to draw: the file as
  * saved, or, given `draft`, text someone is typing and has not saved. `path` is
@@ -985,6 +988,21 @@ export const sandboxRouter = {
     const absolute = `/workspace/.wt/${runId}/${file.relative}`
 
     return reporting(async () => {
+      // The worktree is made when an agent first works in the session, and only where nothing
+      // stands in its place. A file written before that would leave a plain directory there,
+      // and the session would never get its worktree.
+      const worktree = await home.stub.exec(
+        `test -d ${shellQuote(worktreeRepoPath(runId, file.repo.dir))}`,
+        { timeoutMs: WORKTREE_CHECK_TIMEOUT_MS },
+      )
+
+      if (worktree.exitCode !== 0) {
+        throw new ORPCError('CONFLICT', {
+          message:
+            'This session has no worktree yet. It is made when an agent first works in the session; edit after that.',
+        })
+      }
+
       if (input.expected !== undefined) {
         const current = await home.stub.readFile(absolute)
 

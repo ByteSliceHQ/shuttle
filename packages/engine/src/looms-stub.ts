@@ -1,4 +1,4 @@
-import type { AgentPolicy } from '@shuttle/api'
+import type { AgentPolicy, AgentTeam } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
 import type { EventInput, JsonValue, RunState, RunStatusSnapshot } from '@swirls/looms/core'
 
@@ -55,6 +55,8 @@ export interface LoomsRunStub {
   getAgentPolicy(): Promise<AgentPolicy>
   setAgentPolicy(policy: AgentPolicy): Promise<AgentPolicy | null>
   getTeam(): Promise<{ team: Team }>
+  /** The team of agents this session runs on, as the host declared it. */
+  getAgentTeam(): Promise<AgentTeam>
   setTeam(team: TeamInput | null): Promise<{ team: Team }>
   getVendorModelChoices(): Promise<{ choices: VendorModelChoices }>
   setVendorModelChoice(

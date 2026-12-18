@@ -8,8 +8,8 @@ import type {
 } from '@shuttle/api'
 
 /**
- * Whose models the picker offers. `openrouter` is Shuttle's own loop (the conductor and its
- * workers); the others are vendor agents, which run on the developer's subscription.
+ * Whose models the picker offers. `openrouter` is Shuttle's own loop, which every agent not on a
+ * vendor runs on; the others are vendor agents, which run on the developer's subscription.
  */
 export type ModelSection = 'openrouter' | VendorHarnessId
 

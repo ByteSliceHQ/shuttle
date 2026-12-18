@@ -57,7 +57,7 @@ export function workerGithubPeople(env: ShuttleEnv): GithubPeople | null {
  * Shuttle's own Worker as a host of the engine: its environment, the signed-in person as the one
  * it acts for, and its sign-in database for who is in an organization, for their GitHub tokens
  * and for preview keys.
- * Every other port is left to the engine's standalone behaviour.
+ * Every other port is left to the engine's standalone behaviour, Shuttle's own team among them.
  */
 export function workerHost(env: ShuttleEnv): ShuttleHost {
   return {

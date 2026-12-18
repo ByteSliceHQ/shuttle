@@ -302,7 +302,7 @@ export function sessionOutcome(run: RunState): SessionOutcome {
     asked: askedOf(run),
   })
 
-  // A session that failed outright, not in its conductor, says why on its thread, or on the
+  // A session that failed outright, not in its lead, says why on its thread, or on the
   // thread or effect that failed under it (a model call refused, say).
   return outcome.state === 'failed' && outcome.error === null
     ? { ...outcome, error: root.error ?? failureOf(run) }

@@ -2,14 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 
-import {
-  HarnessId,
-  TEAM_PRESETS,
-  TeamPreset,
-  type Connection,
-  type HostLlmProvider,
-  type Team,
-} from '@shuttle/api'
+import { HarnessId, type Connection, type HostLlmProvider, type Team } from '@shuttle/api'
 
 import {
   DropdownMenu,
@@ -23,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
-import { capabilitiesQuery, Link, statusOf, useShuttleHost } from '../../shuttle'
+import { Link, statusOf, useShuttleHost } from '../../shuttle'
 import { signedInAt, type SignInPlace } from '../connections/places'
 import {
   connectionsQuery,
@@ -31,17 +24,10 @@ import {
   useServesConnections,
 } from '../connections/queries'
 import { useSetSessionDefaults } from './session-queries'
-import { canRunAt, DEFAULT_TEAM, effectiveTeam, withTeamChange } from './team'
+import { canRunAt, DEFAULT_TEAM, effectiveTeam } from './team'
 import { sectionLabel } from './vendor-models'
 
 const SHUTTLE_LABEL = 'Shuttle'
-
-const PRESET_LABELS: Record<TeamPreset, string> = {
-  none: 'Conductor decides',
-  'codex-builds-claude-reviews': 'Codex builds, Claude reviews',
-  'claude-builds-codex-reviews': 'Claude builds, Codex reviews',
-  'claude-plans-codex-implements': 'Claude plans, Codex implements',
-}
 
 /** What the picker shows for a Shuttle session, naming the vendor agents on its team. */
 function teamLabel(team: Team | undefined, baseLabel: string = SHUTTLE_LABEL): string {
@@ -123,7 +109,7 @@ export function HarnessSwitcher({
 }: {
   value: HarnessId
   onChange: (harness: HarnessId) => void
-  /** Who Shuttle's conductor may delegate to. Only applies to a Shuttle session. */
+  /** Which vendor agents the lead may hand work to. Only applies to a Shuttle session. */
   team?: Team
   onTeamChange?: (team: Team) => void
   disabled?: boolean
@@ -135,7 +121,6 @@ export function HarnessSwitcher({
   provider?: HostLlmProvider | null
 }) {
   const host = useShuttleHost()
-  const protectedRoles = useQuery(capabilitiesQuery(host)).data?.workbench === true
   const { data: state, refetch } = useQuery(connectionsQuery(host))
   // A backend that does not serve sign-in has no connections to manage.
   const served = useServesConnections()
@@ -209,17 +194,6 @@ export function HarnessSwitcher({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{shuttleLabel}&apos;s team</DropdownMenuLabel>
-            <DropdownMenuCheckboxItem
-              checked={shown.workers}
-              // Keep the menu open: a team is usually set with a few clicks.
-              onSelect={(event) => event.preventDefault()}
-              onCheckedChange={(checked) =>
-                onTeamChange(withTeamChange(shown, { workers: checked }))
-              }
-            >
-              {shuttleLabel} workers
-              <span className="text-muted-foreground ml-auto text-[10px]">{providerSubtitle}</span>
-            </DropdownMenuCheckboxItem>
             {connections.map((connection) => {
               const key = teamKey(connection.harness)
 
@@ -229,10 +203,9 @@ export function HarnessSwitcher({
                   checked={shown[key]}
                   // A team member has no message box of its own to sign in from.
                   disabled={!canRunAt(connection, place)}
+                  // Keep the menu open: a team is usually set with a few clicks.
                   onSelect={(event) => event.preventDefault()}
-                  onCheckedChange={(checked) =>
-                    onTeamChange(withTeamChange(shown, { [key]: checked }))
-                  }
+                  onCheckedChange={(checked) => onTeamChange({ ...shown, [key]: checked })}
                 >
                   {connection.label}
                   <span className="text-muted-foreground ml-auto text-[10px]">
@@ -245,39 +218,6 @@ export function HarnessSwitcher({
                 </DropdownMenuCheckboxItem>
               )
             })}
-            {shown.codex && shown.claudeCode ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel>Roles</DropdownMenuLabel>
-                {protectedRoles ? (
-                  <p className="text-muted-foreground max-w-64 px-2 py-1 text-xs">
-                    Read-only work requires Shuttle workers. Vendor planning and review roles are
-                    paused. Choose Conductor decides to use both agents for edits.
-                  </p>
-                ) : null}
-                <DropdownMenuRadioGroup
-                  value={shown.preset}
-                  onValueChange={(next) => {
-                    const preset = TeamPreset.safeParse(next)
-
-                    if (preset.success) {
-                      onTeamChange(withTeamChange(shown, { preset: preset.data }))
-                    }
-                  }}
-                >
-                  {TEAM_PRESETS.map((preset) => (
-                    <DropdownMenuRadioItem
-                      key={preset}
-                      disabled={protectedRoles && preset !== 'none'}
-                      value={preset}
-                      onSelect={(event) => event.preventDefault()}
-                    >
-                      {PRESET_LABELS[preset]}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </>
-            ) : null}
           </>
         ) : null}
         {served === false ? null : (

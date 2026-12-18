@@ -31,7 +31,7 @@ export function vendorHarnessOfModel(model: string | undefined): VendorHarnessId
 export type VendorMemberHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity'
 
 /**
- * A vendor agent (Codex, Claude Code, Cursor, Antigravity) as a member of the session's team. The conductor
+ * A vendor agent (Codex, Claude Code, Cursor, Antigravity) as a member of the session's team. The lead
  * delegates to it the way it does to a worker; each of its turns runs on the vendor agent in the
  * sandbox, which does its own planning and tool use and replies with what it did.
  */
@@ -46,7 +46,7 @@ export function createVendorMemberAgent(harness: VendorMemberHarness) {
     maxTurns: 3,
     input: z.object({
       mode: AgentMode.optional(),
-      text: z.string().describe('Task from the conductor'),
+      text: z.string().describe('Task from the lead'),
     }),
     instructions: `You are ${label}, a member of this Shuttle session's team.`,
     tools: [],

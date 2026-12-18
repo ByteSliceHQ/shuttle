@@ -22,7 +22,7 @@ import { readSponsor } from './sponsor'
  * sandbox it was bound to otherwise. That is decided for the pair (sponsor, session harness) and
  * kept: by the session's own turn, or by anything that needs the sandbox before one has run. It
  * changes only when a different person asks for work or the session's harness changes, and never
- * while one of the session's vendor agents is still working. A turn of an agent the conductor
+ * while one of the session's vendor agents is still working. A turn of an agent the lead
  * delegated to never decides it: that turn runs where the session is.
  */
 

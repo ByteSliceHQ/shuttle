@@ -2,12 +2,15 @@ import { describe, expect, test } from 'bun:test'
 
 import type { EventEnvelope } from '@swirls/looms/core'
 
+import { STUB_TEAMS } from '../testing/stub-team'
 import {
-  work,
+  createWork,
   workAgentsForRead,
   workInitialState,
   type WorkProjectionState,
 } from './work-projection'
+
+const work = createWork(() => STUB_TEAMS)
 
 function evt(
   partial: Pick<EventEnvelope, 'type' | 'payload' | 'threadId'> &
@@ -38,11 +41,11 @@ describe('work projection', () => {
         type: 'runtime.thread.started',
         seq: 1,
         ts: baseTs,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
-          threadId: 'thr_conductor',
+          threadId: 'thr_lead',
           kind: 'agent',
-          definitionName: 'conductor',
+          definitionName: 'lead',
           input: { text: 'Ship the feature' },
         },
       }),
@@ -50,7 +53,7 @@ describe('work projection', () => {
         type: 'agent.tool_call.requested',
         seq: 2,
         ts: baseTs + 10,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
           turn: 1,
           toolCall: {
@@ -64,7 +67,7 @@ describe('work projection', () => {
         type: 'agent.spawn.requested',
         seq: 3,
         ts: baseTs + 11,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { toolCallId: 'del_1', childThreadId: 'thr_worker_1' },
       }),
       evt({

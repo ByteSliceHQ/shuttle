@@ -2,24 +2,12 @@ import type { Connection, Team } from '@shuttle/api'
 
 import { signedInAt, type SignInPlace } from '../connections/places'
 
-/** The team a session has before anyone chooses one: Shuttle's own workers and nobody else. */
+/** The vendor agents a session's lead may hand work to before anyone chooses: none. */
 export const DEFAULT_TEAM: Team = {
-  workers: true,
   codex: false,
   claudeCode: false,
   cursor: false,
   antigravity: false,
-  preset: 'none',
-}
-
-/** A team always has someone to do the work, and a preset needs both agents it names. */
-export function withTeamChange(team: Team, change: Partial<Team>): Team {
-  const next = { ...team, ...change }
-
-  const workers =
-    next.workers || (!next.codex && !next.claudeCode && !next.cursor && !next.antigravity)
-
-  return { ...next, workers, preset: next.codex && next.claudeCode ? next.preset : 'none' }
 }
 
 /**
@@ -45,10 +33,10 @@ export function effectiveTeam(
     connections.filter((entry) => canRunAt(entry, place)).map((entry) => entry.harness),
   )
 
-  return withTeamChange(team, {
+  return {
     codex: team.codex && connected.has('codex'),
     claudeCode: team.claudeCode && connected.has('claude-code'),
     cursor: team.cursor && connected.has('cursor'),
     antigravity: team.antigravity && connected.has('antigravity'),
-  })
+  }
 }

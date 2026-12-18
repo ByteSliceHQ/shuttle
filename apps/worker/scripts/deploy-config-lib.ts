@@ -16,7 +16,6 @@ export const PUBLIC_DEPLOY_VARS: ReadonlySet<string> = new Set([
   'GITHUB_APP_ID',
   'GITHUB_APP_SLUG',
   'GITHUB_CLIENT_ID',
-  'JEV_MODEL',
   'LOOMS_MODEL',
   'PIERRE_ORG',
   'SHUTTLE_PLAYBOOK_RUN_ID',

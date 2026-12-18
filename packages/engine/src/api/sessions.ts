@@ -12,8 +12,10 @@ import { loomsStub } from '../looms-stub'
 import { noPeople } from '../ports/people'
 import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
-import { requestPullRequest, say } from '../session/signals'
+import { requestPullRequest, say, stopRequested } from '../session/signals'
 import { parseTeam, teamOffered } from '../team'
+import { describeOffered } from '../team/describe'
+import { SHUTTLE_TEAMS } from '../team/offered'
 import { canShareSession, isPublicSession, type Actor, type SessionAccess } from '../tenancy/access'
 import { harnessOffered, vendorHarnessInfo } from '../vendor/harnesses'
 import { parseVendorModelChoice } from '../vendor/models'
@@ -244,12 +246,17 @@ export const sessionsRouter = {
   }),
 
   stop: sessions.stop.handler(async ({ input, context: { env } }) => {
+    const at = Date.now()
+
+    // The agent's own thread ends its turn, and the session hears of it too: a stopped lead's
+    // helpers are the session's to stop.
     await loomsStub(env.LOOMS_RUN, input.id).signal([
+      stopRequested({ threadId: input.threadId, key: `ui:${at}` }),
       {
         type: 'agent.turn.stopped',
         threadId: input.threadId,
         payload: {},
-        idempotencyKey: `ui-stop:${input.threadId}:${Date.now()}`,
+        idempotencyKey: `ui-stop:${input.threadId}:${at}`,
       },
     ])
 
@@ -258,7 +265,7 @@ export const sessionsRouter = {
 
   /**
    * Stops one agent thread and every thread beneath it, the way Looms cancels a subtree. The
-   * session itself keeps going: a stopped conductor is started again by the next task.
+   * session itself keeps going: a stopped lead is started again by the next task.
    *
    * The session's own thread cannot be stopped this way. Cancelling it ends the session for
    * good, which is not what a stop button on an agent means.
@@ -368,6 +375,12 @@ export const sessionsRouter = {
     }),
   },
 
+  agents: {
+    get: sessions.agents.get.handler(({ input, context: { env } }) =>
+      loomsStub(env.LOOMS_RUN, input.id).getAgentTeam(),
+    ),
+  },
+
   team: {
     get: sessions.team.get.handler(({ input, context: { env } }) =>
       loomsStub(env.LOOMS_RUN, input.id).getTeam(),
@@ -383,7 +396,7 @@ export const sessionsRouter = {
 
       const saved = await stub.setTeam(team)
 
-      // The change takes effect on the conductor's next turn. Put it in the session's history so
+      // The change takes effect on the lead's next turn. Put it in the session's history so
       // "was Codex on the team when I asked?" can be answered from the events.
       await stub
         .signal([
@@ -433,6 +446,10 @@ export const sessionsRouter = {
 }
 
 const emptyPlaybook: PlaybookState = { version: 0, lessons: [], proposed: {} }
+
+export const teamsRouter = {
+  list: api.teams.list.handler(({ context }) => describeOffered(context.teams ?? SHUTTLE_TEAMS)),
+}
 
 export const playbookRouter = {
   get: api.playbook.get.handler(async ({ context: { env, actor } }) => {

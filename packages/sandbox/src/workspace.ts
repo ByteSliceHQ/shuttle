@@ -1,10 +1,9 @@
 /**
  * Workspace abstraction for coding tools.
  *
- * Spike findings (see SPIKE.md):
  * - Local effects inside a Looms Durable Object can call another DO over RPC.
  * - AbortSignal on ToolContext races the RPC; kill() cleans up when possible.
- * - Workers in one session share a single worktree per repo so edits are visible.
+ * - The agents of one session share a single worktree per repo so edits are visible.
  * - D1 replica is optional; history tools degrade to in-run events when absent.
  */
 

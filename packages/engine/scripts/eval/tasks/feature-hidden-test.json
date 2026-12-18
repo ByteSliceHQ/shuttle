@@ -1,0 +1,25 @@
+{
+  "goal": "Add discount codes to the cart. `total(items, code)` in src/cart.js should take an optional code: SAVE10 takes 10% off the total and SAVE25 takes 25% off. A code that is not one of those changes nothing, and neither does leaving the code out. Totals stay in whole cents, rounded to the nearest cent.",
+  "timeLimitMinutes": 12,
+  "checks": [
+    {
+      "run": "node --test test/*.test.js",
+      "name": "the tests that were there pass"
+    },
+    {
+      "run": "node --test checks/*.test.js",
+      "name": "the hidden tests pass"
+    },
+    {
+      "changed": "src/cart.js"
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/cart.js": "/**\n * The total of a cart, in cents. An item is `{ priceCents, quantity }`.\n */\nexport function total(items) {\n  return items.reduce((sum, item) => sum + item.priceCents * item.quantity, 0)\n}\n",
+    "test/cart.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { total } from '../src/cart.js'\n\ntest('an empty cart costs nothing', () => {\n  assert.equal(total([]), 0)\n})\n\ntest('adds up price times quantity', () => {\n  assert.equal(\n    total([\n      { priceCents: 250, quantity: 2 },\n      { priceCents: 999, quantity: 1 },\n    ]),\n    1499,\n  )\n})\n"
+  },
+  "hidden": {
+    "checks/discount.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { total } from '../src/cart.js'\n\nconst items = [\n  { priceCents: 250, quantity: 2 },\n  { priceCents: 999, quantity: 1 },\n]\n\ntest('no code changes nothing', () => {\n  assert.equal(total(items), 1499)\n})\n\ntest('SAVE10 takes a tenth off, to the nearest cent', () => {\n  assert.equal(total(items, 'SAVE10'), 1349)\n})\n\ntest('SAVE25 takes a quarter off, to the nearest cent', () => {\n  assert.equal(total(items, 'SAVE25'), 1124)\n})\n\ntest('an unknown code changes nothing', () => {\n  assert.equal(total(items, 'SAVE99'), 1499)\n})\n\ntest('the total is a whole number of cents', () => {\n  assert.equal(Number.isInteger(total([{ priceCents: 333, quantity: 1 }], 'SAVE10')), true)\n})\n"
+  }
+}

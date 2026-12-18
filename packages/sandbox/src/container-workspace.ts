@@ -12,6 +12,7 @@ import {
   type SetupResult,
 } from './environment'
 import { shellQuote, timedBashArgv } from './exec-argv'
+import { FileTurns } from './file-turns'
 import type { SandboxHost } from './host'
 import { isDemoRepo } from './names'
 import { parentDirectory } from './paths'
@@ -126,6 +127,7 @@ export function killArgv(pid: number): string[] {
 export class ContainerWorkspace implements Workspace {
   /** One sandbox serves every worker in a session, so kills must target a specific exec. */
   private readonly activePids = new Map<string, number>()
+  private readonly turns = new FileTurns()
 
   /** Commands under way, whether or not the host could report a pid for them. */
   private running = 0
@@ -405,16 +407,19 @@ export class ContainerWorkspace implements Workspace {
   }
 
   async writeFile(path: string, content: string, cwd?: string): Promise<void> {
-    const host = await this.host()
     const resolved = resolvePath(path, cwd)
-    const parent = parentDirectory(resolved)
 
-    // Match memory-workspace behavior: creating a file implies creating parents.
-    if (parent !== null) {
-      await host.mkdir(parent)
-    }
+    await this.turns.take(resolved, async () => {
+      const host = await this.host()
+      const parent = parentDirectory(resolved)
 
-    await host.writeFile(resolved, content)
+      // Match memory-workspace behavior: creating a file implies creating parents.
+      if (parent !== null) {
+        await host.mkdir(parent)
+      }
+
+      await host.writeFile(resolved, content)
+    })
   }
 
   async readBytes(path: string, cwd?: string): Promise<Uint8Array> {
@@ -422,35 +427,37 @@ export class ContainerWorkspace implements Workspace {
   }
 
   async writeBytes(path: string, content: Uint8Array, cwd?: string): Promise<void> {
-    const host = await this.host()
     const resolved = resolvePath(path, cwd)
-    const parent = parentDirectory(resolved)
 
-    if (parent !== null) {
-      await host.mkdir(parent)
-    }
+    await this.turns.take(resolved, async () => {
+      const host = await this.host()
+      const parent = parentDirectory(resolved)
 
-    await host.writeBytes(resolved, content)
+      if (parent !== null) {
+        await host.mkdir(parent)
+      }
+
+      await host.writeBytes(resolved, content)
+    })
   }
 
   async editFile(path: string, oldText: string, newText: string, cwd?: string): Promise<number> {
-    const host = await this.host()
     const resolved = resolvePath(path, cwd)
-    const current = await host.readFile(resolved)
 
-    if (!current.includes(oldText)) {
-      throw new Error(`edit_file: old_text not found in ${resolved}`)
-    }
+    return this.turns.take(resolved, async () => {
+      const host = await this.host()
+      const current = await host.readFile(resolved)
 
-    const replacements = current.split(oldText).length - 1
-    const parent = parentDirectory(resolved)
+      if (!current.includes(oldText)) {
+        throw new Error(`edit_file: old_text not found in ${resolved}`)
+      }
 
-    if (parent !== null) {
-      await host.mkdir(parent)
-    }
+      const pieces = current.split(oldText)
 
-    await host.writeFile(resolved, current.split(oldText).join(newText))
-    return replacements
+      await host.writeFile(resolved, pieces.join(newText))
+
+      return pieces.length - 1
+    })
   }
 
   async grep(pattern: string, path?: string, cwd?: string): Promise<string> {

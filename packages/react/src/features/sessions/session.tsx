@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react'
 
+import type { AgentTeam } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 import {
   useEventCounts,
@@ -39,7 +40,7 @@ import type { SessionEvent } from '../events/event-catalog'
 import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls'
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
-import { agentIdentities, withVendorAgents, type AgentIdentity } from './agents'
+import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
 import type { AppendDraft } from './composer'
 import { rememberSession } from './recent-sessions'
 import {
@@ -90,6 +91,11 @@ export interface SessionValue {
   /** The session's agents, as a tree of threads. */
   readonly root: ThreadNode | null
   readonly identities: ReadonlyMap<string, AgentIdentity>
+  /**
+   * The team of agents the session runs on, as the backend declares it. Null until it is read,
+   * and for a backend from before teams, where the parts go by Shuttle's own agent names.
+   */
+  readonly team: AgentTeam | null
   readonly labelFor: (threadId: string | null) => string | undefined
 
   /** The agent whose own timeline is open. Undefined at the session's top level. */
@@ -282,6 +288,9 @@ function SessionRoot({
     [durableFeed, liveVendorSteps],
   )
 
+  // An agent the session started for its lead belongs under the lead, wherever the run has it.
+  const root = useMemo(() => nestRecruits(tree.root, feed.recruiters), [tree.root, feed.recruiters])
+
   const activity = useProjection(store, sessionActivity)
   const reportLiveSession = useReportLiveSession()
 
@@ -367,11 +376,11 @@ function SessionRoot({
   // The conversation shows one timeline at a time: the session's top level, or one agent's.
   // The session's own thread is the top level.
   const openThreadId =
-    wantedThread !== undefined && wantedThread !== tree.root?.threadId ? wantedThread : undefined
+    wantedThread !== undefined && wantedThread !== root?.threadId ? wantedThread : undefined
 
   const path = useMemo(
-    () => (openThreadId !== undefined ? threadPath(openThreadId, threadParents(tree.root)) : []),
-    [openThreadId, tree.root],
+    () => (openThreadId !== undefined ? threadPath(openThreadId, threadParents(root)) : []),
+    [openThreadId, root],
   )
 
   const leaveThread = useCallback(() => {
@@ -408,19 +417,29 @@ function SessionRoot({
   }, [openThreadId, leaveThread])
 
   // Which agent runs the session is known before its first step, so the thread carries the
-  // agent's name from the start and never shows as Shuttle's conductor first. The composer's
+  // agent's name from the start and never shows as another agent first. The composer's
   // agent picker writes to the same query, so a change there renames the thread at once.
   const { harness } = useSuspenseQuery(sessionQueries(host, runId).harness).data
 
   const me = useTenant().user.id
   const people = useOrgPeople()
 
+  // A session's team is settled when it starts, so it is read once its first thread has.
+  const { data: team = null } = useQuery({
+    ...sessionQueries(host, runId).agents,
+    enabled: tree.root !== null,
+  })
+
   const identities = useMemo(
     () =>
-      withVendorAgents(agentIdentities(tree.root), feed.vendorAgents, harness, (userId) =>
-        possessive(userId, me, people),
+      withVendorAgents(
+        agentIdentities(root, team, host.agents),
+        feed.vendorAgents,
+        harness,
+        (userId) => possessive(userId, me, people),
+        team,
       ),
-    [tree.root, feed.vendorAgents, harness, me, people],
+    [root, team, host.agents, feed.vendorAgents, harness, me, people],
   )
 
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
@@ -505,8 +524,9 @@ function SessionRoot({
     folder,
     feed,
     activity,
-    root: tree.root,
+    root,
     identities,
+    team,
     labelFor,
     openThreadId,
     threadPath: path,

@@ -1,14 +1,18 @@
 import { cancel, emit, spawn, type LoomsIds, type RuntimeEffect } from '@swirls/looms/core'
 
+import { SHUTTLE_TEAMS } from '../team/offered'
+import { teamNamed, type ShuttleTeam } from '../team/team'
 import { attributedWithFiles } from './attribution'
-import { liveConductorThreadId } from './conductor'
 import type { JsonObjectBuilder } from './json-object'
+import { liveLeadThreadId } from './lead'
 import { shuttleModule, type AttachmentRef } from './scope'
 import type { PendingRoute, SessionState } from './thread'
 
 export interface RouteResult {
   readonly summary: string
   readonly queued: boolean
+  /** True when the message was handed to the live lead, which owes it a reply. */
+  readonly lead?: boolean
 }
 
 type SteerMessage = {
@@ -35,7 +39,7 @@ function isPresent(value: string | undefined | null): value is string {
  * on that person's sign-in (see `sponsor.ts`). Questions and brief changes carry none, so they
  * never change whose sign-in the work runs on.
  */
-function steerEvent(
+export function steerEvent(
   threadId: string,
   content: string,
   interrupt: boolean,
@@ -63,6 +67,38 @@ function steerEvent(
   return { type: 'agent.steered' as const, payload, threadId }
 }
 
+/**
+ * Whether a stop reaches the session's lead: one that names nobody, or one whose target is the
+ * lead. Such a stop stops the agents the session started for the lead too.
+ */
+export function stopReachesLead(
+  state: SessionState,
+  route: Pick<PendingRoute, 'targetThreadId'>,
+): boolean {
+  if (!isPresent(route.targetThreadId)) {
+    return true
+  }
+
+  return route.targetThreadId === liveLeadThreadId(state.lead)
+}
+
+/**
+ * A question asked beside the work, with what the work was asked: its goal and the latest
+ * messages people sent it. The aside sees none of the lead's conversation otherwise.
+ */
+function askedBeside(question: string, state: SessionState): string {
+  const said = state.said
+
+  const asked = [
+    `The session's goal: ${state.goal}`,
+    ...(said.length === 0
+      ? []
+      : ['What people sent the work since, oldest first:', ...said.map((text) => `- ${text}`)]),
+  ]
+
+  return `${question}\n\n${asked.join('\n')}`
+}
+
 export function routeForEffects(
   state: SessionState,
   route: PendingRoute,
@@ -70,95 +106,106 @@ export function routeForEffects(
   ids: LoomsIds,
   sessionThreadId: string,
   runId: string,
+  team: ShuttleTeam = teamNamed(SHUTTLE_TEAMS, null),
 ): RouteResult {
-  const conductorThreadId = liveConductorThreadId(state.conductor)
+  const leadThreadId = liveLeadThreadId(state.lead)
   const text = attributedWithFiles(route, state.speakerIds, runId)
   const { attachments } = route
 
-  const target =
-    route.targetThreadId ??
-    (route.kind === 'correction' || route.kind === 'stop'
-      ? (state.workerThreadIds[0] ?? conductorThreadId)
-      : conductorThreadId)
+  // A message that names nobody is the lead's: it decides what to do about it.
+  const target = route.targetThreadId ?? leadThreadId
+
+  // Nothing labels a message, and the brief is the lead's to keep, so a message is passed on in
+  // the person's words.
+  const answers = team.aside
+
+  /** Passes the message to an agent for its next turn, or keeps it for a lead that is down. */
+  const steer = (threadId: string | null): RouteResult => {
+    if (!isPresent(threadId)) {
+      return { summary: `queued for ${team.lead.name}`, queued: true }
+    }
+
+    effects.push(
+      emit(
+        steerEvent(threadId, text, false, route.messageId, route.author?.id, attachments),
+        `steer_task_${route.messageId}`,
+      ),
+    )
+
+    return threadId === leadThreadId
+      ? { summary: `steered ${team.lead.name}`, queued: false, lead: true }
+      : { summary: `steered ${threadId}`, queued: false }
+  }
 
   switch (route.kind) {
     case 'question': {
-      const childThreadId = ids.derive('thread', [sessionThreadId, 'narrator', route.messageId])
+      // A team with nobody to answer beside the work has its lead answer.
+      if (answers === null) {
+        return steer(leadThreadId)
+      }
 
-      const narratorInput: JsonObjectBuilder = {
-        text,
+      // Whoever the team has answer questions: it replies beside the work.
+      const childThreadId = ids.derive('thread', [sessionThreadId, answers.name, route.messageId])
+
+      const asideInput: JsonObjectBuilder = {
+        text: askedBeside(text, state),
         messageId: route.messageId,
         sessionRunId: runId,
-        brief: state.briefText,
-        workers: state.workerThreadIds,
       }
 
       if (attachments !== undefined && attachments.length > 0) {
-        narratorInput.attachments = [...attachments]
+        asideInput.attachments = [...attachments]
       }
 
       effects.push(
         emit(
-          shuttleModule.input('narrator.spawned', {
-            messageId: route.messageId,
+          shuttleModule.input('agent.spawned', {
             childThreadId,
+            agent: answers.name,
+            role: 'aside',
+            messageId: route.messageId,
           }),
-          `narrator_${route.messageId}`,
+          `aside_${route.messageId}`,
         ),
         spawn({
           childThreadId,
           kind: 'agent',
-          definitionName: 'narrator',
-          input: narratorInput,
+          definitionName: answers.name,
+          input: asideInput,
         }),
       )
 
-      return { summary: 'answered by narrator', queued: false }
+      return { summary: `answered by ${answers.name}`, queued: false }
     }
 
     case 'idea':
 
     case 'constraint': {
-      const nextVersion = state.briefVersion + 1
-      const nextBrief = `${state.briefText}\n\n[${route.kind} v${nextVersion}] ${text}`
-
-      effects.push(
-        emit(
-          shuttleModule.input('brief.amended', {
-            version: nextVersion,
-            text: nextBrief,
-            sourceMessageId: route.messageId,
-          }),
-          `brief_${route.messageId}`,
-        ),
-      )
-
+      // An agent that keeps a conversation of its own is left out: a message it did not ask for
+      // would start another turn of it.
       const recipients = [
-        ...(isPresent(conductorThreadId) ? [conductorThreadId] : []),
-        ...state.workerThreadIds,
+        ...(isPresent(leadThreadId) ? [leadThreadId] : []),
+        ...state.workerThreadIds.filter((threadId) => state.helpers[threadId]?.steered !== false),
       ]
 
       if (recipients.length === 0) {
-        return { summary: `brief v${nextVersion}; queued for conductor`, queued: true }
+        return { summary: `queued for ${team.lead.name}`, queued: true }
       }
 
       for (const threadId of recipients) {
         effects.push(
           emit(
-            steerEvent(
-              threadId,
-              `Brief v${nextVersion}: ${text}`,
-              false,
-              route.messageId,
-              undefined,
-              attachments,
-            ),
-            `steer_brief_${route.messageId}_${threadId}`,
+            steerEvent(threadId, text, false, route.messageId, undefined, attachments),
+            `steer_${route.kind}_${route.messageId}_${threadId}`,
           ),
         )
       }
 
-      return { summary: `brief v${nextVersion} to ${recipients.length} agents`, queued: false }
+      return {
+        summary: `${route.kind} to ${recipients.length} agents`,
+        queued: false,
+        lead: isPresent(leadThreadId),
+      }
     }
 
     case 'correction': {
@@ -173,32 +220,36 @@ export function routeForEffects(
         ),
       )
 
-      return { summary: `interrupted ${target}`, queued: false }
+      return { summary: `interrupted ${target}`, queued: false, lead: target === leadThreadId }
     }
 
     case 'task': {
-      if (!isPresent(conductorThreadId)) {
-        return { summary: 'queued for conductor', queued: true }
-      }
-
-      effects.push(
-        emit(
-          steerEvent(
-            conductorThreadId,
-            text,
-            false,
-            route.messageId,
-            route.author?.id,
-            attachments,
-          ),
-          `steer_task_${route.messageId}`,
-        ),
-      )
-
-      return { summary: 'steered conductor', queued: false }
+      return steer(route.targetThreadId ?? leadThreadId)
     }
 
     case 'stop': {
+      // A stop that names nobody: the person means the session. The lead's turn is abandoned and
+      // every helper it started is cancelled, so the lead is not left to carry on with whatever a
+      // cancelled helper reported.
+      if (!isPresent(route.targetThreadId)) {
+        if (isPresent(leadThreadId)) {
+          effects.push(
+            emit(
+              { type: 'agent.turn.stopped', payload: {}, threadId: leadThreadId },
+              `stop_${route.messageId}`,
+            ),
+          )
+        }
+
+        for (const threadId of state.workerThreadIds) {
+          effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
+        }
+
+        return isPresent(leadThreadId) || state.workerThreadIds.length > 0
+          ? { summary: `stopped ${team.lead.name} and its helpers`, queued: false }
+          : { summary: 'stop ignored (no target)', queued: false }
+      }
+
       if (!isPresent(target)) {
         return { summary: 'stop ignored (no target)', queued: false }
       }
@@ -214,9 +265,17 @@ export function routeForEffects(
         ),
       )
 
-      // Stopping the conductor abandons its turn but keeps the thread alive for follow-ups.
-      if (target !== conductorThreadId) {
+      // Stopping the lead abandons its turn but keeps the thread alive for follow-ups.
+      if (target !== leadThreadId) {
         effects.push(cancel(target, `stop_cancel_${route.messageId}`))
+      }
+
+      // The agents the session started for the lead are stopped with it: its own turn no longer
+      // holds them, so nothing else would.
+      if (target === leadThreadId) {
+        for (const threadId of Object.keys(state.helpers)) {
+          effects.push(cancel(threadId, `stop_cancel_${route.messageId}_${threadId}`))
+        }
       }
 
       return { summary: `stopped ${target}`, queued: false }

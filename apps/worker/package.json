@@ -15,7 +15,6 @@
     "deploy:config": "bun run --cwd ../web build && bun scripts/deploy-config.ts"
   },
   "dependencies": {
-    "@ai-sdk/typesafe-ai": "^3.0.35",
     "@cloudflare/sandbox": "^1.0.3",
     "@daytona/sdk": "^0.231.1",
     "@openrouter/ai-sdk-provider": "^3.0.0",

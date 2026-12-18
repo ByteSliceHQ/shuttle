@@ -10,15 +10,15 @@ import {
   type TimelineThread,
 } from './timeline'
 
-// session → conductor → worker → helper, with a narrator beside the conductor.
+// session → lead → worker → helper, with an aside beside the lead.
 const tree: TimelineThread = {
   threadId: 'session',
   children: [
     {
-      threadId: 'conductor',
+      threadId: 'lead',
       children: [{ threadId: 'worker', children: [{ threadId: 'helper', children: [] }] }],
     },
-    { threadId: 'narrator', children: [] },
+    { threadId: 'aside', children: [] },
   ],
 }
 
@@ -69,12 +69,12 @@ function question(threadId: string): FeedItem {
 
 const items: FeedItem[] = [
   user('build it'),
-  agent('conductor', 'I will delegate.'),
+  agent('lead', 'I will delegate.'),
   tools('worker', [call('write_file', 'app.js'), call('bash', 'x', 'error')]),
-  agent('narrator', 'Still working.'),
+  agent('aside', 'Still working.'),
   tools('helper', [call('edit_file', 'style.css')]),
   agent('worker', 'Done with the app.'),
-  agent('conductor', 'All finished.'),
+  agent('lead', 'All finished.'),
 ]
 
 function idAt(index: number): string {
@@ -117,8 +117,8 @@ describe('projectTimeline', () => {
   })
 
   test('brief thoughts are dropped and keeps long ones', () => {
-    const brief = thought('conductor', 100)
-    const long = thought('conductor', 9000)
+    const brief = thought('lead', 100)
+    const long = thought('lead', 9000)
     const rows = projectTimeline([brief, long], parents)
 
     expect(rows).toEqual([long])
@@ -133,7 +133,7 @@ describe('projectTimeline', () => {
 
 describe('threadPath', () => {
   test('lists the agents from the top down, without the session itself', () => {
-    expect(threadPath('helper', parents)).toEqual(['conductor', 'worker', 'helper'])
+    expect(threadPath('helper', parents)).toEqual(['lead', 'worker', 'helper'])
     expect(threadPath('session', parents)).toEqual([])
   })
 })
@@ -141,9 +141,9 @@ describe('threadPath', () => {
 describe('repeatedMessages', () => {
   test('marks a later message that says the same thing, whoever says it', () => {
     const notice = 'Claude Code is not connected for the person this work is for.'
-    const first = agent('narrator', notice)
-    const other = agent('conductor', 'I will inspect the repository.')
-    const again = agent('conductor', `${notice}  `)
+    const first = agent('aside', notice)
+    const other = agent('lead', 'I will inspect the repository.')
+    const again = agent('lead', `${notice}  `)
 
     expect([...repeatedMessages([first, other, again])]).toEqual([again.id])
   })

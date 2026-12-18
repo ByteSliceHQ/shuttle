@@ -6,14 +6,13 @@ import { z } from 'zod'
 import { agent, asAgentTool, asEffectsTool, defineAgent } from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { emptyRunState, type EventEnvelope, type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import type { EngineEnv } from '../env'
 import type { LoomsRunStub } from '../looms-stub'
 import { codingSession, say, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { createWorkspaceActivityProjector } from './activity'
 import {
   deriveActivityFromRunState,
@@ -145,7 +144,7 @@ describe('workspace activity projector', () => {
     expect(signals[0]?.idempotencyKey).toBe('activity:session_abc:2')
   })
 
-  test('settles a conversational conductor to idle on agent.turn.settled and keeps parallel workers working', async () => {
+  test('settles a conversational lead to idle on agent.turn.settled and keeps parallel workers working', async () => {
     const signals: RecordedSignal[] = []
     const storage = createMemoryStorage()
     const env = createTestEnv(signals)
@@ -162,18 +161,18 @@ describe('workspace activity projector', () => {
         payload: { threadId: 'thr_session', kind: 'shuttle-session', definitionName: 'coding' },
       }),
       envelope({
-        type: 'shuttle.conductor.spawned',
+        type: 'shuttle.agent.spawned',
         seq: 3,
         ts: 102,
         threadId: 'thr_session',
-        payload: { childThreadId: 'thr_conductor' },
+        payload: { childThreadId: 'thr_lead', agent: 'lead', role: 'lead' },
       }),
       envelope({
         type: 'runtime.thread.started',
         seq: 4,
         ts: 103,
-        threadId: 'thr_conductor',
-        payload: { threadId: 'thr_conductor', kind: 'agent', definitionName: 'conductor' },
+        threadId: 'thr_lead',
+        payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'lead' },
       }),
       envelope({
         type: 'runtime.wait.registered',
@@ -186,42 +185,42 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 6,
         ts: 110,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, messageCount: 1 },
       }),
       envelope({
         type: 'agent.tool_call.requested',
         seq: 7,
         ts: 115,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, toolCall: { id: 'del_1', name: 'delegate', arguments: {} } },
       }),
       envelope({
         type: 'agent.tool_call.requested',
         seq: 8,
         ts: 116,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1, toolCall: { id: 'del_2', name: 'delegate', arguments: {} } },
       }),
       envelope({
         type: 'agent.turn.settled',
         seq: 9,
         ts: 117,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 1 },
       }),
       envelope({
         type: 'agent.spawn.requested',
         seq: 10,
         ts: 118,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { toolCallId: 'del_1', childThreadId: 'thr_worker_1' },
       }),
       envelope({
         type: 'agent.spawn.requested',
         seq: 11,
         ts: 119,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { toolCallId: 'del_2', childThreadId: 'thr_worker_2' },
       }),
       envelope({
@@ -259,7 +258,7 @@ describe('workspace activity projector', () => {
         type: 'agent.tool.result',
         seq: 15,
         ts: 151,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
           turn: 1,
           toolCallId: 'del_1',
@@ -273,7 +272,7 @@ describe('workspace activity projector', () => {
     // Still working (within 60s heartbeat window), so no redundant signal emitted.
     expect(signals).toHaveLength(1)
 
-    // Worker 2 finishes, conductor runs its summary turn, and settles without completing its thread.
+    // Worker 2 finishes, lead runs its summary turn, and settles without completing its thread.
     await wokenInstance.project([
       envelope({
         type: 'runtime.thread.completed',
@@ -286,7 +285,7 @@ describe('workspace activity projector', () => {
         type: 'agent.tool.result',
         seq: 17,
         ts: 201,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: {
           turn: 1,
           toolCallId: 'del_2',
@@ -299,21 +298,21 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 18,
         ts: 210,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2, messageCount: 4 },
       }),
       envelope({
         type: 'agent.message',
         seq: 19,
         ts: 220,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2, message: { role: 'assistant', content: 'All done!' } },
       }),
       envelope({
         type: 'agent.turn.settled',
         seq: 20,
         ts: 225,
-        threadId: 'thr_conductor',
+        threadId: 'thr_lead',
         payload: { turn: 2 },
       }),
     ])
@@ -367,8 +366,8 @@ describe('workspace activity projector', () => {
       waitOn: { type: 'approval.decided' },
     })
 
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       conversational: true,
       maxTurns: 20,
       input: TextInput,
@@ -406,8 +405,8 @@ describe('workspace activity projector', () => {
       },
     })
 
-    const narrator = defineAgent({
-      name: 'narrator',
+    const aside = defineAgent({
+      name: 'aside',
       input: TextInput,
       instructions: 'Narrate.',
       runTurn: () => ({ message: { role: 'assistant', content: 'ok' }, done: true }),
@@ -422,10 +421,9 @@ describe('workspace activity projector', () => {
 
     const looms = createLooms({
       modules: [
-        agent({ definitions: [conductor, workerAgent, narrator, reflector] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [lead, workerAgent, aside, reflector] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -454,11 +452,11 @@ describe('workspace activity projector', () => {
         playbookVersion: 0,
       })
 
-      // 1. Conductor pauses on ask_user -> 'needs_input'
+      // 1. Lead pauses on ask_user -> 'needs_input'
       await waitUntilActivity(runId, 'needs_input')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('needs_input')
 
-      // 2. Developer approves -> Conductor finishes turn 2 -> settles to 'idle'
+      // 2. Developer approves -> Lead finishes turn 2 -> settles to 'idle'
       await looms.signal(runId, [
         {
           type: 'approval.decided',
@@ -474,7 +472,7 @@ describe('workspace activity projector', () => {
       await waitUntilActivity(runId, 'idle')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('idle')
 
-      // 3. Follow-up task crashes Conductor on turn 3 -> surfaces 'error'
+      // 3. Follow-up task crashes Lead on turn 3 -> surfaces 'error'
       await looms.signal(runId, [
         say({ messageId: 'm_crash', text: 'do step 2', forceKind: 'task' }),
       ])
@@ -482,7 +480,7 @@ describe('workspace activity projector', () => {
       await waitUntilActivity(runId, 'error')
       expect(deriveActivityFromRunState(await looms.getRun(runId))).toBe('error')
 
-      // 4. Another message respawns Conductor (gen 1) and settles back to 'idle'
+      // 4. Another message respawns Lead (gen 1) and settles back to 'idle'
       await looms.signal(runId, [
         say({ messageId: 'm_recover', text: 'retry step 2', forceKind: 'task' }),
       ])
@@ -495,7 +493,7 @@ describe('workspace activity projector', () => {
   })
 })
 
-/** A running session whose conductor is idle, with `recorded` messages on the run and `read` read. */
+/** A running session whose lead is idle, with `recorded` messages on the run and `read` read. */
 const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
   const root = {
     threadId: 'thr_root',
@@ -510,9 +508,8 @@ const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
     state: {
       processedMessageIds: [...read],
       pendingMessages: [],
-      activeIntake: null,
       pendingRoute: null,
-      conductor: { status: 'live', threadId: 'thr_conductor', generation: 0 },
+      lead: { status: 'live', threadId: 'thr_lead', generation: 0 },
     },
   } as const
 
@@ -525,9 +522,160 @@ const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
   } as const
 }
 
+/** The thread the reducer takes for the lead after one spawn event on a new session. */
+function spawned(type: string, payload: { childThreadId: string; role?: string }) {
+  return reduceSessionActivity(initialSessionActivityState, {
+    seq: 1,
+    type,
+    threadId: 'thr_session',
+    payload,
+  }).leadThreadId
+}
+
+describe('the lead a session started', () => {
+  test('is followed from `agent.spawned`, and nobody else takes its place', () => {
+    expect(spawned('shuttle.agent.spawned', { childThreadId: 'thr_lead', role: 'lead' })).toBe(
+      'thr_lead',
+    )
+
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_reviewer', role: 'reviewer' }),
+    ).toBe('thr_reviewer')
+
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_aside', role: 'aside' }),
+    ).toBeNull()
+
+    expect(
+      spawned('shuttle.agent.spawned', { childThreadId: 'thr_helper', role: 'helper' }),
+    ).toBeNull()
+  })
+})
+
 describe('a session sent a message it has not read yet', () => {
   test('is working until the session has read it', () => {
     expect(deriveActivityFromRunState(sessionRun(['m1'], []))).toBe('working')
     expect(deriveActivityFromRunState(sessionRun(['m1'], ['m1']))).toBe('idle')
+  })
+})
+
+/** A session whose lead has gone quiet while a helper the session started for it works. */
+function helping() {
+  const events: readonly {
+    readonly type: string
+    readonly threadId?: string
+    readonly payload: { readonly [key: string]: string | number | { readonly kind: string } }
+  }[] = [
+    { type: 'runtime.run.started', payload: { rootThreadId: 'thr_root' } },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_root',
+      payload: { threadId: 'thr_root', kind: 'shuttle-session', definitionName: 'coding' },
+    },
+    {
+      type: 'runtime.wait.registered',
+      threadId: 'thr_root',
+      payload: { waitId: 'wait_mailbox', tag: { kind: 'shuttle-mailbox' } },
+    },
+    {
+      type: 'shuttle.agent.spawned',
+      threadId: 'thr_root',
+      payload: { childThreadId: 'thr_lead', agent: 'engineer', role: 'lead' },
+    },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_lead',
+      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
+    },
+    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1 } },
+    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
+    {
+      type: 'shuttle.agent.spawned',
+      threadId: 'thr_root',
+      payload: {
+        childThreadId: 'thr_helper',
+        agent: 'engineer-helper',
+        role: 'helper',
+        toolCallId: 'call_1',
+        recruiter: 'thr_lead',
+      },
+    },
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_helper',
+      payload: { threadId: 'thr_helper', kind: 'agent', definitionName: 'engineer-helper' },
+    },
+  ]
+
+  return events.reduce(
+    (state, event, index) => reduceSessionActivity(state, { seq: index + 1, ...event }),
+    initialSessionActivityState,
+  )
+}
+
+function helperEnded(type: string) {
+  return { seq: 20, type, threadId: 'thr_helper', payload: { threadId: 'thr_helper' } }
+}
+
+const REPORTED = {
+  seq: 21,
+  type: 'shuttle.helper.reported',
+  threadId: 'thr_root',
+  payload: { childThreadId: 'thr_helper', recruiter: 'thr_lead', messageId: 'helper_report_1' },
+}
+
+describe('a session whose lead recruited a helper', () => {
+  test('is working while the helper works, though its lead has gone quiet', () => {
+    expect(deriveSessionActivity(helping())).toBe('working')
+  })
+
+  test('is still working from the helper’s end until its report has been passed on', () => {
+    for (const type of ['runtime.thread.completed', 'runtime.thread.failed']) {
+      const ended = reduceSessionActivity(helping(), helperEnded(type))
+
+      expect(deriveSessionActivity(ended)).toBe('working')
+      expect(deriveSessionActivity(reduceSessionActivity(ended, REPORTED))).toBe('idle')
+    }
+  })
+
+  test('has nothing left to do once a helper that was stopped has ended', () => {
+    const cancelled = reduceSessionActivity(helping(), helperEnded('runtime.thread.cancelled'))
+
+    expect(deriveSessionActivity(cancelled)).toBe('idle')
+  })
+
+  test('does not wait on a report a stop dropped, or one no lead is there to read', () => {
+    const ended = reduceSessionActivity(helping(), helperEnded('runtime.thread.completed'))
+
+    const stopped = reduceSessionActivity(ended, {
+      seq: 21,
+      type: 'shuttle.routed',
+      threadId: 'thr_root',
+      payload: { messageId: 'm1', kind: 'stop', queued: false },
+    })
+
+    expect(deriveSessionActivity(stopped)).toBe('idle')
+
+    const leaderless = reduceSessionActivity(ended, {
+      seq: 21,
+      type: 'runtime.thread.completed',
+      threadId: 'thr_lead',
+      payload: { threadId: 'thr_lead' },
+    })
+
+    expect(deriveSessionActivity(leaderless)).toBe('idle')
+
+    // A helper that outlives its lead ends with a report that waits for the next lead.
+    const outlived = reduceSessionActivity(
+      reduceSessionActivity(helping(), {
+        seq: 20,
+        type: 'runtime.thread.completed',
+        threadId: 'thr_lead',
+        payload: { threadId: 'thr_lead' },
+      }),
+      { ...helperEnded('runtime.thread.completed'), seq: 21 },
+    )
+
+    expect(deriveSessionActivity(outlived)).toBe('idle')
   })
 })

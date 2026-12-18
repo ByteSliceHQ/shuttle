@@ -8,6 +8,10 @@ Shuttle's parts instead of using Shuttle's own app:
 - a part of its own, `StatusStrip`, that reads the session with `useSession()` like the stock
   parts do
 - an artifact type of its own, `acme:notes`, offered in the artifacts pane's menu
+- a team of its own, in [`worker/team.ts`](worker/team.ts): one agent, the `cartographer`,
+  declared with `defineShuttleAgent` and put on a team with `defineTeam`. Its label and
+  description come from that declaration, and its icon from the page
+  (`createShuttleHost({ agents })`)
 - a router adapter for a host with a single page
 
 It talks to a Shuttle Worker on this machine and is signed in as whoever is signed in to
@@ -19,6 +23,23 @@ bun run --cwd examples/custom-ade start
 ```
 
 Then open `http://127.0.0.1:5190/?session=<a session's run id>`.
+
+## Its own team
+
+A team is declared where the agents run, so `worker/team.ts` is for a Worker and not for this
+page. A Worker offers it by passing its host through `withSurveyTeam`:
+
+```ts
+import { withSurveyTeam } from './team'
+
+const host = (env: Env) => withSurveyTeam({ env })
+```
+
+A session started there runs on `survey` unless it names another team the host offers. The parts
+ask the backend what team a session is on (`GET /sessions/{id}/agents`) and show the cartographer
+by the label it was declared with, drawn with the icon `src/main.tsx` gives it. Its team takes
+every message directly and has nobody who answers beside the work, so the message box offers
+neither a kind to pick nor "Ask without interrupting".
 
 ## Without a Worker
 

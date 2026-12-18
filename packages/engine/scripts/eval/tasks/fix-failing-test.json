@@ -1,0 +1,21 @@
+{
+  "goal": "`npm test` fails in this repository. Find the bug and fix it. Do not change the test.",
+  "timeLimitMinutes": 10,
+  "checks": [
+    {
+      "run": "node --test test/*.test.js",
+      "name": "the tests pass"
+    },
+    {
+      "unchanged": "test/slugify.test.js"
+    },
+    {
+      "changed": "src/slugify.js"
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/slugify.js": "/** Turns a title into the last part of a URL: \"Hello, World!\" becomes \"hello-world\". */\nexport function slugify(title) {\n  return title\n    .toLowerCase()\n    .replace(/[^a-z0-9]/, '-')\n    .replace(/^-+|-+$/g, '')\n}\n",
+    "test/slugify.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { slugify } from '../src/slugify.js'\n\ntest('lowercases a single word', () => {\n  assert.equal(slugify('Hello'), 'hello')\n})\n\ntest('joins words with one dash', () => {\n  assert.equal(slugify('Hello, World!'), 'hello-world')\n})\n\ntest('keeps digits', () => {\n  assert.equal(slugify('Top 10 lists of 2020'), 'top-10-lists-of-2020')\n})\n\ntest('has no dash at either end', () => {\n  assert.equal(slugify('  -- Spaces around --  '), 'spaces-around')\n})\n"
+  }
+}

@@ -36,6 +36,20 @@ export const say = shuttleModule.signal({
     }),
 })
 
+/**
+ * Tells the session a person stopped the turn of the agent on `threadId`, or with no thread the
+ * whole session. It goes with Looms' `agent.turn.stopped` for each stopped thread, which the
+ * session's own thread never sees.
+ */
+export const stopRequested = shuttleModule.signal({
+  description: "Tell the session a person stopped an agent's turn, or the session.",
+  input: Schema.Struct({ threadId: Schema.optional(Schema.String), key: Schema.String }),
+  build: ({ threadId, key }) =>
+    shuttleModule.input('turn.stop.requested', threadId === undefined ? {} : { threadId }, {
+      idempotencyKey: `shuttle-stop:${threadId ?? 'session'}:${key}`,
+    }),
+})
+
 /** Says which skills the session's sandbox holds, after they were asked for anew. */
 export const reportSkills = shuttleModule.signal({
   description: "Record the skills now in the session's sandbox.",
@@ -51,16 +65,6 @@ export const reportSkills = shuttleModule.signal({
     skipped: Schema.Array(Schema.String),
   }),
   build: (input) => shuttleModule.input('skills.placed', input),
-})
-
-export const reroute = shuttleModule.signal({
-  description: 'Override intake routing for a prior user message.',
-  input: Schema.Struct({
-    messageId: Schema.String,
-    kind: InterjectionKindSchema,
-    targetThreadId: Schema.optional(Schema.String),
-  }),
-  build: (input) => shuttleModule.input('reroute', input),
 })
 
 /** Asks the session to propose a pull request of its work, as its PR button does. */

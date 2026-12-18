@@ -200,6 +200,164 @@ Two more ports feed the API: `people` says who is in an organization, which shar
 checked against, and `previews` keeps the keys of preview hostnames. Without them a session is
 shared with no one and has no preview.
 
+### Agents and teams
+
+A session runs on a team of agents: a lead, the members it can hand work to, and optionally an
+agent that answers questions beside the work. A team of one is a lead alone; there is no other
+kind of team. Every message goes to the lead as the person wrote it, and the lead decides whether
+it is a question, a correction or new work. Nothing labels a message first.
+
+A host declares the teams it offers on its `ShuttleHost`. One that declares none gets Shuttle's
+own, named `engineer` (`SHUTTLE_TEAM`): one engineer that does the work itself and recruits its
+own helpers when the work calls for it, the vendor agents the person has connected as members it
+can hand work to, and an aside that answers questions beside the work. Its agents are exported
+(`engineerAgent`, `asideAgent`, `vendorAgents`, `workerAgent`, `reviewerAgent`) for a host that
+builds a team of its own from them.
+
+```ts
+import {
+  asideAgent,
+  defineShuttleAgent,
+  defineTeam,
+  engineerAgent,
+  type ShuttleHost,
+} from '@swirls/shuttle/engine'
+
+const coder = defineShuttleAgent({
+  name: 'coder',
+  label: 'Coder',
+  conversational: true,
+  recruit: true,
+  instructions: ({ shuttle }) => [
+    'You are the coding agent of this session. Do the work yourself.',
+    shuttle.sandbox,
+    shuttle.previews,
+    shuttle.uncommitted,
+    shuttle.pulls,
+  ],
+  tools: ({ shuttle }) => [shuttle.files, shuttle.shell, shuttle.share, shuttle.pulls, lookup],
+})
+
+const own = defineTeam({ name: 'own', lead: coder })
+const engineer = defineTeam({ name: 'engineer', lead: engineerAgent, aside: asideAgent })
+
+const host = (env: Env): ShuttleHost => ({
+  env,
+  teams: [engineer, own],
+  defaultTeam: 'engineer',
+})
+```
+
+- **An agent** is declared from what Shuttle gives every agent (`shuttle`): its standing
+  instructions (the worktree, previews, publishing, skills) and its own tools for the run, so a
+  host's agent never copies either. A lead is `conversational`: it stays open for the next message.
+  A host that already builds a Looms definition passes it as `definition` instead.
+- **Tools** are marked as reading or writing. In a plan or a review, and always for an agent
+  declared `readOnly`, an agent keeps only its reading tools. A host's own tool given as it is
+  counts as one that writes; wrap it as `{ tool, access: 'read' }` to say it only reads. An agent
+  holds the pull request tools (`shuttle.pulls`) only in a session with a repository to publish to.
+- **Permissions go by the declaration, not the name.** A `readOnly` agent is refused on a vendor
+  agent, which runs tools of its own. A member stops at the session's limit on model turns for a
+  task (`turnLimited: false` exempts it); a lead has none.
+- **Recruiting.** An agent declared with `recruit: true` holds `recruit`: it has the session
+  start a helper with a fresh context for one task. The call answers at once, with
+  `{ status: 'started', thread }`, and the helper works beside its recruiter, which goes on with
+  its turn or ends it and reads what people say in the meantime. When the helper ends, the
+  session passes what it ended with to the recruiter as a message that begins `[Report from`,
+  which waits for the recruiter's turn and wakes it when it has none; a helper that failed
+  reports why. A session runs at most eight such agents at once and refuses the next with a
+  reason, as it refuses a request from anyone but its lead. A stop that reaches the lead cancels
+  every agent it started, and those report nothing; one a person stopped on its own reports that
+  it was stopped. A report with no lead to read it waits for the next lead. The recruiter says
+  what the helper is for (`purpose`), which of its own tools the helper gets (`tools`, all of
+  them when left out) and whether it only reads (`read_only`, which also leaves it without the
+  shell). A helper's task reaches it in its recruiter's words. A helper holds only tools its
+  recruiter was declared with, never `ask_user` or the pull request tools, is held to the
+  session's permissions and the limit on model turns, and cannot recruit. It runs as an agent
+  named after its recruiter, `coder-helper` here. A lead that recruits also holds one
+  `recruit_<member>` tool per member of its team; a vendor member is offered while it is on the
+  session's team in the agent picker and connected. A member a lead recruits takes
+  `{ text, mode? }` as its input, is started and reports the same way. Only a lead recruits: a
+  team is refused a member, or an agent that answers questions, declared with `recruit`, and an
+  agent on a vendor harness cannot be declared with it. A recruiting agent that leads two teams
+  leads the same members in both. A lead recruits through the session that started it, which
+  hands it its own thread as `sessionThreadId` in its input: a lead built from a ready
+  `definition` is handed it too, and can ignore it.
+- **How messages arrive.** Every message goes to the lead as the person wrote it, without
+  interrupting its turn, and waits for the lead while none is running. Nothing rewrites the
+  brief. "stop" stops the work at once, a message a person addressed to an agent goes to that
+  agent, and one they marked as a kind themselves is treated as that kind: a correction
+  interrupts, and a question is answered beside the work by the team's `aside` when it declares
+  one, and by the lead when it does not. A lead whose helpers are at work reads its messages as
+  they come: it does not wait on them.
+- **Which team.** A session starts on `defaultTeam`, which is the first of `teams` when left out,
+  and keeps that team for its life: changing the default moves no session that is already open. A
+  session with no team recorded, or on one the host no longer offers, runs on the default. A
+  session on a pull request runs on the team named `review`: Shuttle's own reviewer unless the
+  host declares a team with that name. `startHeadlessSession` takes a `team` for one session, and
+  refuses a name the host does not offer.
+- **Members.** The session follows each member on Shuttle's own loop that the lead hands work to,
+  and each helper the lead recruits: it knows when each one ends, and a stop with no target
+  reaches one. A vendor agent on the team is handed work but not followed this way.
+- **Reflection.** A session reflects once, when it first goes quiet after a message beyond its
+  goal: the lead has answered the latest message it was handed, nobody it handed work to is
+  still working, and it has answered every report it was passed. A message that is only routed,
+  with the lead still working on it, does not start it, and neither does a turn that was
+  stopped. An answer to a helper's report is not an answer to a person.
+- **On a vendor harness.** In a session whose own harness is a vendor agent (`claude-code`,
+  `codex`, …), that agent runs the lead's turns with tools of its own. A lead declared by its
+  `instructions` has them sent to the vendor agent, ahead of Shuttle's standing ones, and is
+  offered no tool that recruits. One built from a ready `definition` is sent only the standing
+  ones, as before.
+- Every agent the teams name is registered for every run, each name once, with the helper of each
+  lead that recruits. Two different declarations under one name are refused when the host is
+  resolved.
+
+Three routes of the API carry a host's teams to a page:
+
+- `GET /workspace/teams` lists the teams a new session can start on, each with its agents, and the default:
+  every team the host offers but `review`, which only a pull request starts.
+- `GET /sessions/{id}/agents` is the team one session runs on: its `name` and `label`,
+  whether it has an `aside`, and its `agents`, each with a
+  `name`, `label`, `description`, `harness` and a `role`: `lead`, `member`, `helper` (what a lead
+  that recruits starts), `aside` (who answers beside the work) or `reviewer` (the lead of a
+  session on a pull request).
+- `POST /workspace/sessions` takes an optional `team`, and refuses with a 400 a name the host
+  does not offer for a new session. Left out, the session starts on the default.
+
+The session's work projection labels agents the same way: a team's lead has the role `lead`
+there, the agent that answers beside the work `aside`, and everyone the lead hands work to
+`member`, whatever the team calls them.
+
+A session records `shuttle.agent.spawned` for each agent it starts itself, on every team: the
+`childThreadId`, the `agent` (the name it was declared under) and its `role` (`lead`, `reviewer`,
+`aside`, `helper` or `member`). A lead's carries its `generation` and the `reason` it was
+started; whoever answers a question beside the work carries the `messageId` it answers; a
+`helper` or `member` the session started for its lead carries the `toolCallId` of the call that
+asked for it, the `recruiter` (the lead's thread) and the `output` that call was answered with.
+Each `agent.reply` is followed on the same thread by `shuttle.agent.replied`,
+which repeats its `turn`, `status` and `replyTo` beside the `threadId`.
+
+Recruiting adds three events, all on the session's own thread:
+
+- `shuttle.helper.requested`: an agent asked for one (`toolCallId`, `recruiter`, `agent`, `task`,
+  and the `input` the agent is started with).
+- `shuttle.helper.refused`: the session did not start it, with the `error` the call was answered
+  with.
+- `shuttle.helper.reported`: an agent the session started ended and its report was passed on
+  (`childThreadId`, `recruiter` as the thread it went to, `agent`, `toolCallId`, `status` of
+  `completed`, `failed` or `stopped`, and the `messageId` of the message that carries it). The
+  report itself is the `agent.steered` with that `messageId` on the recruiter's thread.
+
+A session with a helper at work, or with a report it has not passed on yet, reads as working.
+
+Stopping the lead stops what the session started for it. `POST /sessions/{id}/stop` and
+`stopHeadlessSession` send the session `shuttle.turn.stop.requested` (with the stopped `threadId`,
+or none for the whole session) beside Looms' `agent.turn.stopped`. When it names the lead or
+nobody, the session cancels every helper and member at work, passes on no report from them, and
+starts nothing the lead had asked for until the lead is handed its next message. A host that
+stops an agent by signalling `agent.turn.stopped` itself sends `stopRequested` with it.
+
 ### Subscription sign-in
 
 A person can run their sessions' vendor agents (Claude Code, Codex, Cursor, Antigravity) on their
@@ -329,10 +487,30 @@ const host = createShuttleHost({
   the live `shuttle.browser.requested` event, and the first one showing the page answers through
   `POST /sessions/{id}/sandbox/browser-answers`. A host with no Browser tab of its own passes
   `browser: false` to `runVendorTurn`, so its agents are not offered a tool nobody answers.
-  Shuttle's own agents (the conductor and its workers) have the same `inspect_browser` tool and
+  Shuttle's own agents (the engineer, its helpers and the reviewer's workers) have the same `inspect_browser` tool and
   send the same event, under a run key of the session kept for them. The route hands an
   answer under that key to the session's run, where the call waits, through
   `ShuttleRun.answerBrowserQuery`; their tool cannot ask for a screenshot.
+- **The session's team.** The parts read `GET /sessions/{id}/agents` once a session has started
+  and show each agent as its team declares it: a thread is named by its agent's `label`, with a
+  number when the agent runs more than once (`Helper 2`), and described by its `description`. A
+  thread running something no team declares, or one shown before the team is known, is shown by
+  its definition's name. `useSession()`
+  gives the team as `team`.
+- **How an agent is drawn.** `agents` on `createShuttleHost` gives a host's own agents an icon
+  and a colour, by the name each was declared with:
+  `createShuttleHost({ agents: { coder: { icon: Wrench, tone: 'text-route-task' } } })`. An
+  agent left out is drawn by what it is on its team.
+- **What the message box offers** follows the team. There is no kind to pick, and a sent message
+  shows only who it went to; with an `aside` on the team the box offers "Ask without interrupting", which sends
+  that one message as a question to be answered beside the work. A message can be addressed
+  with `@` and the name of one of the team's members, or the first word of a name with more than
+  one (`@claude` for `claude-code`).
+- **Starting a session.** `useStartTeam()` reads `GET /workspace/teams` and holds the team a new session
+  is about to start on; `<TeamPicker start={...} />` lets a person choose, and draws nothing
+  where the host offers one team. `startWorkspaceSession` takes the choice as `team`, and
+  `teamSummary(team)` says in two sentences how the team takes messages and who does the work,
+  for a page that explains it.
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered. The parts also leave out stopping an agent, interactive terminals, changing files in
@@ -424,8 +602,8 @@ A recording is a list of `{ at, type, payload, threadId, ephemeral }`, `at` bein
 from the session's start. The replay serves the session's log and its live stream from it, takes
 a message from the message box (`onSay` says what the session records in answer), and ends an
 agent's part of the recording when it is stopped. `answer` answers everything else the parts
-ask for; `sessionReplayAnswers` has an answer for each thing a session's own parts ask, and a
-request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
+ask for; `sessionReplayAnswers` has an answer for each thing a session's own parts ask (the
+session's team is Shuttle's own engineer, which the recordings were made with), and a request nothing answers is a 404. `replay.position()` and `replay.duration` say how far in it is,
 and `replay.finish()` plays the rest at once.
 
 `examples/custom-ade` plays one (`?replay=start`), and
@@ -680,7 +858,7 @@ That decision is made once for each pair of sponsor and session harness, by whic
 the session's own turn, which asks before it is placed (on a session's first turn too, once its
 harness is pinned), or anything else that needs the session's sandbox before then. It is kept until
 a different person asks for work or the session's harness changes, and it never changes while one of
-the session's vendor agents still has a turn under way. A turn of an agent the conductor delegated
+the session's vendor agents still has a turn under way. A turn of an agent the lead delegated
 to never decides it: it runs where the session is. If that is a person's own sandbox and the port
 gives the delegated turn to anyone else, an organization included, the turn does not run and says
 the agent is not connected for this session's sandbox: a person's sandbox runs only that person's
@@ -787,7 +965,8 @@ await stopHeadlessSession(host, runId, acting)
 
 A headless session has no folder (`NO_FOLDER`) and a sandbox of its own, `session:<runId>`.
 `harness` picks the agent that works it (`claude-code`, `codex`, …); left out, it runs on the
-deployment's default. A vendor harness runs on the credential the `credentials` port names, so a
+deployment's default. `team` names the team of agents it runs on, one the host offers (see
+"Agents and teams"); left out, it runs on the host's default team. A vendor harness runs on the credential the `credentials` port names, so a
 host paying with an organization's own API key picks the vendor that key is for. A
 person's session is private to them; an organization's is open to the organization. `metadata` is a
 string map Shuttle carries on the session (`hostMetadata` in the session input) and never reads.

@@ -12,12 +12,10 @@ import {
 } from './vendor-models'
 
 const team = (change: Partial<Team> = {}): Team => ({
-  workers: true,
   codex: false,
   claudeCode: false,
   cursor: false,
   antigravity: false,
-  preset: 'none',
   ...change,
 })
 

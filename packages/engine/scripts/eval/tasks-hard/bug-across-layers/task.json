@@ -1,0 +1,20 @@
+{
+  "goal": "Two things are wrong with Larkspur Bakery's March statement. The invoices are in data/larkspur-march.json. First, the statement's total is not the sum of its invoices' totals: it is a few cents out. Second, invoice INV-1043 was credited in full by INV-1044, yet the two do not cancel: a cent is left over. docs/money.md says how money is meant to work here. Find the causes and fix them. The tests that are there must still pass, and the data file is right: leave it alone.",
+  "timeLimitMinutes": 20,
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "statements add up and credits cancel (hidden tests)"
+    },
+    {
+      "unchanged": "data/larkspur-march.json"
+    },
+    {
+      "unchanged": "docs/money.md"
+    }
+  ]
+}

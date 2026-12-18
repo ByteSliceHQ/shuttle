@@ -10,19 +10,14 @@ import { Button } from '../../components/ui/button'
 import { EmptyState } from '../../components/ui/panel'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../../components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
-import { cn, shortId } from '../../lib/cn'
+import { shortId } from '../../lib/cn'
 import { fullDateTime, relativeTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useShuttleHost } from '../../shuttle'
 import { playbookQuery } from '../playbook/playbook-query'
-import {
-  currentBrief,
-  type BriefRevision,
-  type PlaybookLessonRef,
-  type SessionFeed,
-} from './session-feed'
+import type { PlaybookLessonRef, SessionFeed } from './session-feed'
 
-type ContextTab = 'brief' | 'playbook'
+type ContextTab = 'goal' | 'playbook'
 
 /** The playbook as it is now, which says more about each lesson than the session recorded. */
 type LivePlaybook =
@@ -31,30 +26,23 @@ type LivePlaybook =
   | { state: 'ready'; lessons: ReadonlyMap<string, PlaybookLesson> }
   | { state: 'failed'; error: string }
 
-const QUOTE_MAX = 140
-
 function isContextTab(value: string): value is ContextTab {
-  return value === 'brief' || value === 'playbook'
+  return value === 'goal' || value === 'playbook'
 }
 
 function lessonCountLabel(count: number): string {
   return count === 1 ? '1 lesson' : `${count} lessons`
 }
 
-function quote(text: string): string {
-  const chars = Array.from(text.replace(/\s+/g, ' ').trim())
-  return chars.length > QUOTE_MAX ? `${chars.slice(0, QUOTE_MAX - 1).join('')}…` : chars.join('')
-}
-
 /**
- * The brief the agents are working from, as one chip under the composer. Its sheet also holds
- * the playbook lessons the session started with. The version shows only once it was amended.
+ * The goal the agents are working to, as one chip under the composer. Its sheet also holds the
+ * playbook lessons the session started with.
  */
 export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
   const host = useShuttleHost()
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<ContextTab>('brief')
-  const brief = currentBrief(feed)
+  const [tab, setTab] = useState<ContextTab>('goal')
+  const { goal } = feed
   const lessons = feed.playbook.lessons
 
   // Read only once the playbook tab is showing lessons to say more about.
@@ -81,7 +69,7 @@ export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
     setOpen(true)
   }
 
-  if (!brief) {
+  if (!goal) {
     return null
   }
 
@@ -90,22 +78,17 @@ export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
       <Button
         variant="ghost"
         size="sm"
-        onClick={() => show('brief')}
-        title="Brief"
+        onClick={() => show('goal')}
+        title="Goal"
         aria-label={
           lessons.length > 0
-            ? `Brief, with ${lessonCountLabel(lessons.length)} from the playbook`
-            : 'Brief'
+            ? `Goal, with ${lessonCountLabel(lessons.length)} from the playbook`
+            : 'Goal'
         }
       >
         <FileText />
         {/* Icon only where the composer is narrow, so the row under it stays on one line. */}
-        <span className="hidden @md:inline">Brief</span>
-        {feed.brief.length > 1 ? (
-          <span className="text-route-idea font-mono text-[10px] tabular-nums">
-            v{brief.version}
-          </span>
-        ) : null}
+        <span className="hidden @md:inline">Goal</span>
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent>
@@ -121,12 +104,12 @@ export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
             <div className="border-b px-5 pt-5 pb-4">
               <SheetTitle className="pr-8">Session context</SheetTitle>
               <SheetDescription className="mt-1 pr-8">
-                What the conductor and its workers were told to work from.
+                What the session's agents were told to work to.
               </SheetDescription>
               <TabsList className="mt-4">
-                <TabsTrigger value="brief">
+                <TabsTrigger value="goal">
                   <FileText />
-                  Brief
+                  Goal
                 </TabsTrigger>
                 <TabsTrigger value="playbook">
                   <BookOpen />
@@ -137,8 +120,8 @@ export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
                 </TabsTrigger>
               </TabsList>
             </div>
-            <TabsContent value="brief" className="overflow-y-auto overscroll-contain">
-              <BriefHistory current={brief} feed={feed} />
+            <TabsContent value="goal" className="overflow-y-auto overscroll-contain">
+              <Goal text={goal.text} ts={goal.ts} />
             </TabsContent>
             <TabsContent value="playbook" className="overflow-y-auto overscroll-contain">
               <PlaybookLessons
@@ -155,90 +138,29 @@ export function SessionContextButtons({ feed }: { feed: SessionFeed }) {
   )
 }
 
-function BriefHistory({ current, feed }: { current: BriefRevision; feed: SessionFeed }) {
+function Goal({ text, ts }: { text: string; ts: number }) {
   const now = useNow()
 
-  const earlier = feed.brief
-    .filter((revision) => revision.version !== current.version)
-    .toSorted((left, right) => right.version - left.version)
-
-  const trigger =
-    current.sourceMessageId === undefined ? undefined : feed.messageText[current.sourceMessageId]
-
   return (
-    <div className="flex flex-col gap-6 p-5">
-      <section>
-        <RevisionMeta
-          revision={current}
-          label={earlier.length > 0 ? 'Current' : 'Original goal'}
-          now={now}
-          emphasis
-        />
-        <p
-          dir="auto"
-          className="bg-card mt-2 rounded-xl border p-4 text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap"
+    <section className="p-5">
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <span className="text-foreground font-medium">Goal</span>
+        <span className="text-muted-foreground/60">·</span>
+        <time
+          className="text-muted-foreground"
+          dateTime={new Date(ts).toISOString()}
+          title={fullDateTime(ts)}
         >
-          {current.text}
-        </p>
-        {trigger !== undefined && trigger !== '' ? (
-          <p className="text-muted-foreground mt-2 text-xs leading-relaxed wrap-anywhere">
-            Amended after you said <span className="text-foreground/80">“{quote(trigger)}”</span>
-          </p>
-        ) : null}
-      </section>
-      {earlier.length > 0 ? (
-        <section>
-          <h3 className="text-muted-foreground mb-3 text-[11px] font-medium">Earlier versions</h3>
-          <ol className="ml-1 flex flex-col gap-4 border-l pl-4">
-            {earlier.map((revision) => (
-              <li key={revision.version}>
-                <RevisionMeta
-                  revision={revision}
-                  label={revision.version === 1 ? 'Original goal' : 'Amended'}
-                  now={now}
-                />
-                <p
-                  dir="auto"
-                  className="text-muted-foreground mt-1 line-clamp-4 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap"
-                  title={revision.text}
-                >
-                  {revision.text}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
-    </div>
-  )
-}
-
-function RevisionMeta({
-  revision,
-  label,
-  now,
-  emphasis = false,
-}: {
-  revision: BriefRevision
-  label: string
-  now: number
-  emphasis?: boolean
-}) {
-  return (
-    <div className="flex items-center gap-1.5 text-[11px]">
-      <span className={cn('font-medium', emphasis ? 'text-foreground' : 'text-muted-foreground')}>
-        {label}
-      </span>
-      <span className="text-muted-foreground font-mono tabular-nums">v{revision.version}</span>
-      <span className="text-muted-foreground/60">·</span>
-      <time
-        className="text-muted-foreground"
-        dateTime={new Date(revision.ts).toISOString()}
-        title={fullDateTime(revision.ts)}
+          {relativeTime(ts, now)}
+        </time>
+      </div>
+      <p
+        dir="auto"
+        className="bg-card mt-2 rounded-xl border p-4 text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap"
       >
-        {relativeTime(revision.ts, now)}
-      </time>
-    </div>
+        {text}
+      </p>
+    </section>
   )
 }
 

@@ -6,12 +6,10 @@ import { effectiveTeam } from './team'
 
 function team(overrides: Partial<Team> = {}): Team {
   return {
-    workers: true,
     codex: false,
     claudeCode: false,
     cursor: false,
     antigravity: false,
-    preset: 'none',
     ...overrides,
   }
 }
@@ -47,25 +45,13 @@ function connections(codex: boolean, claudeCode: boolean, cursor = false): Conne
 
 describe('effectiveTeam', () => {
   test('keeps a vendor agent whose subscription is connected', () => {
-    const saved = team({ codex: true, claudeCode: true, preset: 'codex-builds-claude-reviews' })
+    const saved = team({ codex: true, claudeCode: true })
 
     expect(effectiveTeam(saved, connections(true, true))).toEqual(saved)
   })
 
   test('leaves out a vendor agent that is not connected', () => {
     expect(effectiveTeam(team({ codex: true }), connections(false, true))).toEqual(team())
-  })
-
-  test('drops a preset that names an agent that is not connected', () => {
-    const saved = team({ codex: true, claudeCode: true, preset: 'claude-builds-codex-reviews' })
-
-    expect(effectiveTeam(saved, connections(false, true))).toEqual(team({ claudeCode: true }))
-  })
-
-  test('falls back to Shuttle workers when no one else is left', () => {
-    const saved = team({ workers: false, codex: true })
-
-    expect(effectiveTeam(saved, connections(false, false))).toEqual(team())
   })
 
   test('keeps Cursor when its subscription is connected', () => {

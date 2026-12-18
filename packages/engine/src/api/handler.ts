@@ -4,16 +4,17 @@ import { ORPCError, type AnyRouter } from '@orpc/server'
 import { MAX_ASSET_BYTES, formatBytes } from '../assets/store'
 import type { ApiContext } from './base'
 import { sandboxRouter } from './sandbox'
-import { playbookRouter, sessionsRouter } from './sessions'
+import { playbookRouter, sessionsRouter, teamsRouter } from './sessions'
 
 /**
- * The part of the API contract the engine answers by itself: a session, its playbook and its
- * sandbox. A host serves these as they are (`serve.ts`), or puts them in a router of its own
+ * The part of the API contract the engine answers by itself: a session, its playbook, its
+ * sandbox and the teams a session can run on. A host serves these as they are (`serve.ts`), or puts them in a router of its own
  * beside routes it adds, as Shuttle's own app does.
  */
 export const engineRouter = {
   sessions: sessionsRouter,
   playbook: playbookRouter,
+  teams: teamsRouter,
   sandbox: sandboxRouter,
 }
 

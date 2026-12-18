@@ -132,8 +132,8 @@ function appApi(env: ShuttleEnv): ApiModule {
   return {
     name: 'app',
     claims: () => true,
-    handle: async ({ actor, request, ctx, ports, trustedOrigins }) =>
-      (await handleApi({ env, actor, request, ctx, ports, trustedOrigins })) ??
+    handle: async ({ actor, request, ctx, ports, teams, trustedOrigins }) =>
+      (await handleApi({ env, actor, request, ctx, ports, teams, trustedOrigins })) ??
       handleGithubRoutes(request, env, actor),
   }
 }

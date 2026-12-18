@@ -5,7 +5,7 @@ import { forbidden } from '../api/base'
 import { personalWorkspaceRunId, workspaceRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
-import { BRIEF_CHARS, clip, REPLY_CHARS, type DigestSource } from '../session/digest-source'
+import { ASKED_CHARS, clip, REPLY_CHARS, type DigestSource } from '../session/digest-source'
 import type { MessageReference } from '../session/scope'
 import { canOpenSession, type Actor } from '../tenancy/access'
 import { readListedSessions, type ListedSession } from '../workspace/listings'
@@ -13,7 +13,7 @@ import { readListedSessions, type ListedSession } from '../workspace/listings'
 /**
  * Turns what the message box picked after `@` into what the session records. A file keeps its
  * path. A session is checked (same organization, and one the sender may open) and read: its
- * title, goal and brief, and the last things its agents said, so the agents reading the message
+ * title, goal, what people asked of it since, and the last things its agents said, so the agents reading the message
  * know what it points at without being able to open it.
  *
  * Sending waits for this, so it reads as little as it can: the workspaces' listings once for the
@@ -83,7 +83,7 @@ export async function resolveReferences(
 
       const [access, source] = await Promise.all([
         run.getAccess(),
-        run.getDigestSource().catch((): DigestSource => ({ brief: '', replies: [] })),
+        run.getDigestSource().catch((): DigestSource => ({ asked: [], replies: [] })),
       ])
 
       if (!canOpenSession(access, actor)) {
@@ -97,7 +97,7 @@ export async function resolveReferences(
         digest: sessionDigest({
           goal: listing.goal,
           status: listing.status,
-          brief: source.brief,
+          asked: source.asked,
           replies: source.replies,
         }),
       }
@@ -114,17 +114,19 @@ export async function resolveReferences(
 export function sessionDigest(input: {
   readonly goal: string
   readonly status: string | null
-  readonly brief: string
+  readonly asked: readonly string[]
   readonly replies: readonly string[]
 }): string {
   const goal = input.goal.trim()
-  const brief = input.brief.trim()
+  const asked = input.asked.map((text) => text.trim()).filter((text) => text !== '')
   const replies = input.replies.map((reply) => reply.trim()).filter((reply) => reply !== '')
 
   return [
     goal !== '' ? `Goal: ${goal}` : '',
     input.status !== null ? `Status: ${input.status}` : '',
-    brief !== '' && brief !== goal ? `Brief:\n${clip(brief, BRIEF_CHARS)}` : '',
+    asked.length > 0
+      ? `Asked since:\n${asked.map((text) => `- ${clip(text, ASKED_CHARS)}`).join('\n')}`
+      : '',
     replies.length > 0
       ? `Latest from its agents:\n${replies.map((reply) => clip(reply, REPLY_CHARS)).join('\n---\n')}`
       : '',

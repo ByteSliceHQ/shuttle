@@ -27,13 +27,13 @@ import {
   unlinkRepo,
   unlistSession,
 } from './signals'
-import { createWorkspaceThread } from './thread'
+import { createWorkspaceThread, type WorkspaceThreadOptions } from './thread'
 
-export function workspace() {
+export function workspace(options: WorkspaceThreadOptions = {}) {
   return defineModule(workspaceModule, () => ({
     definitions: [workspaceDefinition],
     threads: {
-      'shuttle-workspace': createWorkspaceThread(),
+      'shuttle-workspace': createWorkspaceThread(options),
     },
     projections: {
       workspaceTree,

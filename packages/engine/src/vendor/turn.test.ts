@@ -117,10 +117,10 @@ function connected(payload: CredentialPayload | null): VendorTurnDeps['credentia
 
 function args(overrides: Partial<LlmCompleteArgs> = {}): LlmCompleteArgs {
   return {
-    agent: { name: 'conductor', version: '1' },
+    agent: { name: 'lead', version: '1' },
     turn: 1,
     input: 'Add a README',
-    instructions: 'You are the conductor.',
+    instructions: 'You are the lead.',
     messages: [
       { role: 'user', content: 'first task' },
       { role: 'assistant', content: 'ok' },
@@ -426,21 +426,21 @@ describe('runVendorTurn', () => {
 
     const page: BridgeEventBody[][] = [
       [
-        { type: 'thread', vendorThreadId: 'thr_conductor' },
+        { type: 'thread', vendorThreadId: 'thr_lead' },
         { type: 'turn_done', status: 'completed', text: 'x' },
       ],
     ]
 
     await runVendorTurn(deps(fakeSandbox(page).sandbox, { storage }), args())
 
-    const narrator = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'y' }]])
+    const aside = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'y' }]])
 
     await runVendorTurn(
-      deps(narrator.sandbox, { storage }),
-      args({ instructions: 'You are the narrator.' }),
+      deps(aside.sandbox, { storage }),
+      args({ instructions: 'You are the aside.' }),
     )
 
-    expect(narrator.started[0]?.request).not.toHaveProperty('vendorThreadId')
+    expect(aside.started[0]?.request).not.toHaveProperty('vendorThreadId')
   })
 
   test('a team member keeps one conversation across tasks from different threads', async () => {
@@ -1121,6 +1121,27 @@ describe('pull requests from a vendor agent', () => {
     expect(request?.instructions).not.toContain('propose_pull_request')
   })
 
+  test('an agent a team declared by its instructions is given them, ahead of the standing ones', async () => {
+    const declared = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const wrapped = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+    const own = 'You are the engineer of this session.'
+
+    await runVendorTurn(
+      { ...deps(declared.sandbox), agentInstructions: own },
+      args({ instructions: own }),
+    )
+
+    await runVendorTurn(deps(wrapped.sandbox), args({ instructions: own }))
+
+    const told = declared.started[0]?.mode === 'turn' ? declared.started[0].request : undefined
+    const untold = wrapped.started[0]?.mode === 'turn' ? wrapped.started[0].request : undefined
+
+    expect(told?.instructions).toStartWith(`${own}\n${SANDBOX_INSTRUCTIONS}`)
+    // An agent built from a ready definition is sent what it always was.
+    expect(untold?.instructions).toStartWith(SANDBOX_INSTRUCTIONS)
+    expect(untold?.instructions).not.toContain(own)
+  })
+
   test('a host without a Browser tab gives the agent no browser tool to call', async () => {
     const { sandbox, started } = fakeSandbox([
       [{ type: 'turn_done', status: 'completed', text: 'ok' }],
@@ -1134,7 +1155,7 @@ describe('pull requests from a vendor agent', () => {
     expect(request?.instructions).not.toContain('inspect_browser')
   })
 
-  test("a proposal becomes the conductor's own propose_pull_request call", async () => {
+  test("a proposal becomes the lead's own propose_pull_request call", async () => {
     const { sandbox } = fakeSandbox(proposed)
     const result = await runVendorTurn(deps(sandbox), args({ tools: [proposeTool] }))
 
@@ -1155,7 +1176,7 @@ describe('pull requests from a vendor agent', () => {
     expect(result.message.toolCalls).toEqual(result.toolCalls)
   })
 
-  test("a team member's proposal is not handed on: the conductor proposes for the team", async () => {
+  test("a team member's proposal is not handed on: the lead proposes for the team", async () => {
     const { sandbox } = fakeSandbox(proposed)
 
     const result = await runVendorTurn(

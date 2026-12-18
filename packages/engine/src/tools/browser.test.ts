@@ -268,8 +268,8 @@ describe('a Looms agent in a Shuttle session', () => {
     const call = { id: 'tc_inspect', name: 'inspect_browser', arguments: { what: 'summary' } }
     const { promise: heard, resolve: hear } = Promise.withResolvers<string>()
 
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       input: z.object({ text: z.string().optional() }),
       instructions: 'Look at the page.',
       tools: [createInspectBrowserTool({ waitMs: 5_000 })],
@@ -290,10 +290,10 @@ describe('a Looms agent in a Shuttle session', () => {
     })
 
     looms = createLooms({
-      modules: [agent({ definitions: [conductor] }), shuttleSession({ env })],
+      modules: [agent({ definitions: [lead] }), shuttleSession({ env })],
     })
 
-    const { runId } = await looms.launch(conductor, { text: 'What is on the page?' })
+    const { runId } = await looms.launch(lead, { text: 'What is on the page?' })
     const asked = await eventWhen(looms, runId, 'shuttle.browser.requested')
     const question = RequestedSchema.parse(asked.payload)
 

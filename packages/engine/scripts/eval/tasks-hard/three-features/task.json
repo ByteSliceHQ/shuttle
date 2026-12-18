@@ -1,0 +1,22 @@
+{
+  "goal": "Three additions to the task tracker, each in its own file. They do not depend on one another. (A) Search, in src/query.js. `tag:NAME` matches a task that has exactly that tag, whatever the case, so `tag:shop` does not match the tag `shopping`. `-tag:NAME` matches a task that does not have it. A `-` in front of a plain word matches a task whose title does not contain the word. `due:before:YYYY-MM-DD` matches a task due strictly before that day, and never a task with no due date. All the terms of a search must still hold together, and what works now keeps working. (B) Archiving, in src/store.js. Add `archive(id)` and `restore(id)`. Each returns true when it changed something and false when the id is unknown or the task is already that way. `list()` leaves archived tasks out, `list({ archived: true })` returns only the archived ones, and `get(id)` still finds an archived task. Archiving is the store's own bookkeeping: a task read back has exactly the fields it had before. (C) Markdown, in src/render.js. Add `renderMarkdown(tasks)`, a table. Its first line is `| Done | Title | Tags | Due |`, its second `| --- | --- | --- | --- |`, then a row per task: `x` or nothing, the title, the tags joined with a comma and a space, the due date or nothing. Every row is its four cells joined with ` | `, with `| ` in front and ` |` behind, so an empty cell leaves two spaces between its bars. A `|` inside a title is written `\\|`. Lines are joined with a newline, with none at the end, and no tasks gives the two heading lines alone. Add tests for all three beside the ones that are there.",
+  "timeLimitMinutes": 20,
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/query.js",
+      "name": "search (hidden tests)"
+    },
+    {
+      "run": "node --test checks/store.js",
+      "name": "archiving (hidden tests)"
+    },
+    {
+      "run": "node --test checks/render.js",
+      "name": "Markdown (hidden tests)"
+    }
+  ]
+}

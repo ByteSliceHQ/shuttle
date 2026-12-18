@@ -27,12 +27,14 @@ import {
   SignInGate,
   StartAttachments,
   startWorkspaceSession,
+  TeamPicker,
   useAgentGate,
   useDefaultHarness,
   usePullInbox,
   useSeenSessions,
   useStartAttachments,
   useStartPlace,
+  useStartTeam,
   useTenant,
   useWorkspace,
   type WorkspaceFolder,
@@ -92,6 +94,10 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
   const attachments = useStartAttachments()
   const [linkOpen, setLinkOpen] = useState(false)
   const agent = useDefaultHarness()
+  const startTeam = useStartTeam()
+  // The agent picker's team section says who the lead may hand work to, which a team whose lead
+  // has nobody to hand it to has no use for.
+  const handsOn = startTeam.team?.agents.some((member) => member.role === 'member') ?? true
   const startPlace = useStartPlace()
   const gate = useAgentGate(agent.harness, startPlace)
   const [showAllRepos, setShowAllRepos] = useState(false)
@@ -120,6 +126,7 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
       return startWorkspaceSession(host, {
         folderId: folder.folderId,
         goal: trimmed,
+        team: startTeam.name,
         files: attachments.files,
       })
     },
@@ -249,28 +256,34 @@ function FolderWorkspace({ tree, folder }: { tree: WorkspaceTree; folder: Worksp
                 placeholder="Describe the change you want…"
                 className="max-h-80 min-h-24 resize-none border-0 bg-transparent text-sm focus-visible:ring-0"
               />
-              <div className="flex items-center gap-2 px-1.5 pb-0.5">
-                <HarnessSwitcher
-                  value={agent.harness}
-                  onChange={agent.setHarness}
-                  team={agent.team}
-                  onTeamChange={agent.setTeam}
-                  disabled={busy}
-                  side="bottom"
-                  place={startPlace}
-                />
-                <span className="text-muted-foreground ml-auto hidden items-center gap-1 text-[11px] sm:inline-flex">
-                  <Kbd>⌘</Kbd>
-                  <Kbd>↵</Kbd>
-                </span>
-                <Button
-                  variant="brand"
-                  onClick={start}
-                  disabled={busy || goal.trim() === '' || gate.blocked}
-                >
-                  {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
-                  {busy ? 'Starting' : 'Start session'}
-                </Button>
+              {/* The pickers wrap among themselves; the button keeps its place beside them. */}
+              <div className="flex items-end gap-2 px-1.5 pb-0.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <TeamPicker start={startTeam} disabled={busy} />
+                  <HarnessSwitcher
+                    value={agent.harness}
+                    onChange={agent.setHarness}
+                    team={handsOn ? agent.team : undefined}
+                    onTeamChange={handsOn ? agent.setTeam : undefined}
+                    disabled={busy}
+                    side="bottom"
+                    place={startPlace}
+                  />
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-muted-foreground hidden items-center gap-1 text-[11px] sm:inline-flex">
+                    <Kbd>⌘</Kbd>
+                    <Kbd>↵</Kbd>
+                  </span>
+                  <Button
+                    variant="brand"
+                    onClick={start}
+                    disabled={busy || goal.trim() === '' || gate.blocked}
+                  >
+                    {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
+                    {busy ? 'Starting' : 'Start session'}
+                  </Button>
+                </div>
               </div>
             </div>
             {attachments.error !== null ? (

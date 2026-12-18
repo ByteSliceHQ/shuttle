@@ -27,26 +27,12 @@ export type VendorHarnessId = Exclude<HarnessId, 'shuttle'>
 export const SessionHarness = z.object({ harness: HarnessId })
 export type SessionHarness = z.infer<typeof SessionHarness>
 
-export const TEAM_PRESETS = [
-  'none',
-  'codex-builds-claude-reviews',
-  'claude-builds-codex-reviews',
-  'claude-plans-codex-implements',
-] as const
-
-export const TeamPreset = z.enum(TEAM_PRESETS)
-export type TeamPreset = z.infer<typeof TeamPreset>
-
-/** Who Shuttle's conductor may hand work to in a session. */
+/** Which vendor agents a session's lead may hand work to, each on the person's own subscription. */
 export const Team = z.object({
-  /** Shuttle's own workers, on OpenRouter. */
-  workers: z.boolean(),
   codex: z.boolean(),
   claudeCode: z.boolean(),
   cursor: z.boolean(),
   antigravity: z.boolean(),
-  /** Standing roles for the agents, or `none` to let the conductor decide. */
-  preset: TeamPreset,
 })
 export type Team = z.infer<typeof Team>
 

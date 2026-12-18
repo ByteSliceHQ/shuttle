@@ -62,7 +62,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           reviewDecision: 'review_required',
           checkRollup: 'failing',
           updatedAt: now - 3 * 60_000,
-          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_lead' }],
         }),
         pull({
           fullName: 'acme/web',
@@ -73,7 +73,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           reviewDecision: 'review_required',
           checkRollup: 'passing',
           updatedAt: now - 4 * 60_000,
-          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_lead' }],
         }),
         pull({
           fullName: 'acme/infra',
@@ -85,7 +85,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           reviewDecision: 'review_required',
           checkRollup: 'pending',
           updatedAt: now - 5 * 60_000,
-          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: sessionA, role: 'author', threadId: 'thr_lead' }],
         }),
         pull({
           fullName: 'acme/api',
@@ -154,7 +154,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           additions: 80,
           deletions: 2,
           updatedAt: now - 20 * 60_000,
-          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_lead' }],
         }),
         pull({
           fullName: 'acme/api',
@@ -167,7 +167,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           additions: 120,
           deletions: 10,
           updatedAt: now - 18 * 60_000,
-          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_lead' }],
         }),
         pull({
           fullName: 'acme/api',
@@ -181,7 +181,7 @@ export function worstCasePullInbox(now = Date.now()): PullInboxState {
           reviewDecision: 'review_required',
           checkRollup: 'passing',
           updatedAt: now - 15 * 60_000,
-          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_conductor' }],
+          linkedSessions: [{ runId: 'fx-stack', role: 'author', threadId: 'thr_lead' }],
         }),
         // Chained but non-native stack (baseRef→headRef only).
         pull({

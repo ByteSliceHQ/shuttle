@@ -1,0 +1,15 @@
+{
+  "goal": "Write src/query.js to do everything docs/sql.md describes: `query(sql, tables)`, a small SQL engine over tables in memory. src/query.js is only a stub now. Split it into as many files under src/ as you like, but use nothing but what Node brings: no packages. The tests in test/ must pass, but they cover very little of the document, so add your own for the rest. Every rule in the document matters.",
+  "timeLimitMinutes": 30,
+  "checks": [
+    { "run": "node --test test/*.js", "name": "the repository's tests pass" },
+    { "run": "node --test checks/expressions.js", "name": "expressions" },
+    { "run": "node --test checks/nulls.js", "name": "NULL" },
+    { "run": "node --test checks/like.js", "name": "LIKE" },
+    { "run": "node --test checks/joins.js", "name": "joins" },
+    { "run": "node --test checks/groups.js", "name": "groups" },
+    { "run": "node --test checks/order.js", "name": "order, DISTINCT and LIMIT" },
+    { "run": "node --test checks/errors.js", "name": "errors" },
+    { "unchanged": "docs/sql.md" }
+  ]
+}

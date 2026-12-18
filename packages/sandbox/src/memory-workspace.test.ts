@@ -40,4 +40,17 @@ describe('memory workspace overlays', () => {
       'a + b + 0',
     )
   })
+
+  test('edits of one file asked for together all land', async () => {
+    const workspace = new MemoryWorkspace()
+    await workspace.writeFile('/workspace/a.ts', 'one two three')
+
+    await Promise.all([
+      workspace.editFile('a.ts', 'one', '1', '/workspace'),
+      workspace.editFile('/workspace/a.ts', 'two', '2'),
+      workspace.editFile('a.ts', 'three', '3', '/workspace'),
+    ])
+
+    expect(await workspace.readFile('/workspace/a.ts')).toBe('1 2 3')
+  })
 })

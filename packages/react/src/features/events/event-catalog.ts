@@ -178,26 +178,37 @@ function summarizeShuttle(event: SessionEvent): EventSummary | undefined {
         title: `routed → ${jsonText(payload.kind) ?? '?'}`,
         detail: jsonText(payload.summary),
       }
-    case 'shuttle.brief.amended':
-      return {
-        title: `brief v${jsonNumber(payload.version) ?? '?'}`,
-        detail: jsonText(payload.text),
-      }
     case 'shuttle.playbook.loaded':
       return {
         title: `playbook v${jsonNumber(payload.version) ?? 0} loaded`,
         detail: `${Array.isArray(payload.lessons) ? payload.lessons.length : 0} lessons`,
       }
-    case 'shuttle.intake.started':
-      return { title: 'intake started', detail: jsonText(payload.messageId) }
-    case 'shuttle.conductor.spawned':
-      return { title: 'conductor spawned', detail: jsonText(payload.childThreadId) }
-    case 'shuttle.narrator.spawned':
-      return { title: 'narrator spawned', detail: jsonText(payload.childThreadId) }
-    case 'shuttle.reroute':
+    case 'shuttle.agent.spawned':
       return {
-        title: `reroute → ${jsonText(payload.kind) ?? '?'}`,
-        detail: jsonText(payload.messageId),
+        title: `${jsonText(payload.agent) ?? 'agent'} spawned`,
+        detail: jsonText(payload.childThreadId),
+      }
+    case 'shuttle.agent.replied':
+      return {
+        title: `replied (${jsonText(payload.status) ?? '?'})`,
+        detail: jsonText(payload.replyTo),
+      }
+    case 'shuttle.helper.requested':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} requested`,
+        detail: jsonText(payload.task),
+      }
+    case 'shuttle.helper.refused':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} refused`,
+        detail: jsonText(payload.error),
+      }
+    case 'shuttle.turn.stop.requested':
+      return { title: 'stop requested', detail: jsonText(payload.threadId) }
+    case 'shuttle.helper.reported':
+      return {
+        title: `${jsonText(payload.agent) ?? 'helper'} reported (${jsonText(payload.status) ?? '?'})`,
+        detail: jsonText(payload.childThreadId),
       }
     case 'shuttle.reflection.launched':
       return { title: 'reflection launched', detail: jsonText(payload.runId) }

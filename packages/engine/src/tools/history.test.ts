@@ -15,7 +15,7 @@ describe('session_status read helpers', () => {
           {
             threadId: 'thr_worker',
             label: 'worker 1',
-            role: 'worker',
+            role: 'member',
             status: {
               kind: 'tool',
               name: 'bash',

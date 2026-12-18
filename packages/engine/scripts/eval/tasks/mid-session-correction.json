@@ -1,0 +1,34 @@
+{
+  "goal": "Add a farewell(name) function to src/greetings.js that returns \"Goodbye, <name>!\", and a test for it.",
+  "timeLimitMinutes": 12,
+  "messages": [
+    {
+      "afterSeconds": 20,
+      "text": "Change of plan: put farewell in its own file, src/farewell.js, and leave src/greetings.js exactly as it was."
+    }
+  ],
+  "checks": [
+    {
+      "exists": "src/farewell.js"
+    },
+    {
+      "unchanged": "src/greetings.js"
+    },
+    {
+      "run": "node --test checks/*.test.js",
+      "name": "farewell works from its own file"
+    },
+    {
+      "run": "node --test test/*.test.js",
+      "name": "the repository's tests pass"
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/greetings.js": "/** A greeting for someone by name. */\nexport function greet(name) {\n  return `Hello, ${name}!`\n}\n",
+    "test/greetings.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { greet } from '../src/greetings.js'\n\ntest('greets by name', () => {\n  assert.equal(greet('Marlow'), 'Hello, Marlow!')\n})\n"
+  },
+  "hidden": {
+    "checks/farewell.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { farewell } from '../src/farewell.js'\n\ntest('says goodbye by name', () => {\n  assert.equal(farewell('Marlow'), 'Goodbye, Marlow!')\n})\n"
+  }
+}

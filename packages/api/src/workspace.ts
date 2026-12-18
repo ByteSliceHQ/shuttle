@@ -207,6 +207,12 @@ export const workspaceContract = {
         /** One of the caller's own machines to start on, as the desktop app asks for. */
         deviceId: z.string().nullish(),
         /**
+         * The name of the team of agents the session runs on: one of the teams the host offers,
+         * as `GET /workspace/teams` lists them. Left out, it is the host's default team. A name the host does
+         * not offer for a new session is refused.
+         */
+        team: z.string().trim().min(1).max(64).optional(),
+        /**
          * Files for the first task, such as pasted screenshots. With any, the request is sent as
          * multipart form data, and the Worker limits the whole body to 50 MB.
          */

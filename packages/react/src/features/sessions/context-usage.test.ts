@@ -111,6 +111,6 @@ describe('buildContextUsageReport', () => {
 
     expect(report.estimated).toBe(true)
     expect(report.used).toBe(estimateTokens(text))
-    expect(report.segments.some((segment) => segment.id === 'brief')).toBe(true)
+    expect(report.segments.some((segment) => segment.id === 'goal')).toBe(true)
   })
 })
