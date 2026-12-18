@@ -84,6 +84,8 @@ export type VendorStep =
       readonly requestId: string
       readonly query: string
     }
+  /** The agent took a person's message while it worked. Passed on live, never kept. */
+  | { readonly type: 'steer_delivered'; readonly messageId: string }
 
 export interface TurnStepObserver {
   onStep(step: VendorStep): void | Promise<void>

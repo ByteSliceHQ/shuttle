@@ -69,6 +69,7 @@ describe('describeTeam', () => {
       description: 'Does the work itself, and recruits help when the work calls for it',
       role: 'lead',
       harness: 'shuttle',
+      midRunSteer: true,
     })
   })
 
@@ -84,6 +85,7 @@ describe('describeTeam', () => {
           description: 'Maps the code before anything changes',
           role: 'lead',
           harness: 'shuttle',
+          midRunSteer: true,
         },
       ],
     })

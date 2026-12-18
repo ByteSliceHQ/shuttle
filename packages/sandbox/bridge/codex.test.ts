@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { listCodexModels, runCodexLogin, runCodexTurn, unwrapShell } from './codex'
-import type { BridgeEventBody, BridgeTurnRequest } from './protocol'
+import { codexSteerInput, listCodexModels, runCodexLogin, runCodexTurn, unwrapShell } from './codex'
+import type {
+  BridgeDeliverSteer,
+  BridgeEventBody,
+  BridgeSteer,
+  BridgeSteerInbox,
+  BridgeTurnRequest,
+} from './protocol'
 
 const fake = [process.execPath, join(import.meta.dir, 'testing/fake-codex.ts')]
 
@@ -172,5 +178,82 @@ describe('codex login', () => {
       success: false,
       error: 'sign-in was cancelled',
     })
+  })
+})
+
+/** An inbox that hands `steers` to the harness as soon as it can take them, and records how each went. */
+function steerInbox(steers: readonly BridgeSteer[]) {
+  const outcomes: boolean[] = []
+  let released = 0
+
+  const inbox: BridgeSteerInbox = {
+    accept: (deliver: BridgeDeliverSteer) => {
+      for (const steer of steers) {
+        void deliver(steer).then((taken) => outcomes.push(taken))
+      }
+
+      return () => {
+        released += 1
+      }
+    },
+  }
+
+  return { inbox, outcomes, released: () => released }
+}
+
+describe('codex steering', () => {
+  test('passes a message into the running turn with turn/steer', async () => {
+    const { inbox, outcomes, released } = steerInbox([{ messageId: 'msg_1', text: 'Use bun' }])
+    const events: BridgeEventBody[] = []
+
+    await withMode('steer', () =>
+      runCodexTurn(request, (event) => events.push(event), new AbortController().signal, {
+        command: fake,
+        interruptGraceMs: 2_000,
+        steers: inbox,
+      }),
+    )
+
+    expect(outcomes).toEqual([true])
+    expect(released()).toBe(1)
+
+    expect(events.at(-1)).toEqual({
+      type: 'turn_done',
+      status: 'completed',
+      text: 'Heard: Use bun (msg_1)',
+    })
+  })
+
+  test('reports a message it could not deliver, so the engine keeps it for the next turn', async () => {
+    const { inbox, outcomes } = steerInbox([{ messageId: 'msg_late', text: 'Too late' }])
+
+    // The default fake turn ends straight away: the steer that follows has no turn to join.
+    await withMode('turn', () =>
+      runCodexTurn(request, () => {}, new AbortController().signal, {
+        command: fake,
+        interruptGraceMs: 2_000,
+        steers: inbox,
+      }),
+    )
+
+    await Bun.sleep(50)
+
+    expect(outcomes).toEqual([false])
+  })
+
+  test('sends images as local files beside the text', () => {
+    expect(
+      codexSteerInput({
+        messageId: 'msg_2',
+        text: 'Look at this',
+        attachments: [
+          { path: '/tmp/a.png', mediaType: 'image/png' },
+          { path: '/tmp/notes.txt', mediaType: 'text/plain', name: 'notes.txt' },
+        ],
+      }),
+    ).toEqual([
+      { type: 'text', text: 'Look at this', text_elements: [] },
+      { type: 'localImage', path: '/tmp/a.png' },
+    ])
   })
 })

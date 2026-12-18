@@ -1,4 +1,12 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,19 +16,33 @@ import { listCodexModels, runCodexLogin, runCodexTurn } from './codex'
 import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor'
 import { collectHomeFiles, decodeHomeFiles, seedHomeFiles } from './home'
 import { parseJson } from './json'
-import { serveMcp, shuttleMcpCommand, takeBrowserQueries, takeProposals } from './mcp'
+import {
+  serveMcp,
+  shuttleMcpCommand,
+  takeBrowserQueries,
+  takeProposals,
+  takeQuestions,
+} from './mcp'
 import {
   BRIDGE_EVENTS_FILE,
   BRIDGE_INPUT_FILE,
   BRIDGE_PID_FILE,
   BRIDGE_REQUEST_FILE,
+  BRIDGE_STEER_DIR,
+  BRIDGE_STOPPED_FILE,
   decodeLoginRequest,
+  decodeSteer,
   decodeTurnRequest,
+  isSteerId,
   isTerminalBridgeEvent,
+  STEER_MAX_BYTES,
+  type BridgeDeliverSteer,
   type BridgeEmit,
   type BridgeEventBody,
   type BridgeLoginRequest,
   type BridgeReadInput,
+  type BridgeSteer,
+  type BridgeSteerInbox,
   type BridgeTurnRequest,
 } from './protocol'
 
@@ -112,6 +134,10 @@ export function withProposals(dir: string, emit: BridgeEmit): ProposalReporter {
     for (const question of takeBrowserQueries(dir)) {
       emit({ type: 'browser_query', ...question })
     }
+
+    for (const asked of takeQuestions(dir)) {
+      emit({ type: 'user_question', ...asked })
+    }
   }
 
   const timer = setInterval(flush, 200)
@@ -128,6 +154,143 @@ export function withProposals(dir: string, emit: BridgeEmit): ProposalReporter {
   }
 }
 
+export interface SteerWatcher {
+  readonly inbox: BridgeSteerInbox
+  /** Passes on events, adding the messages the agent took to its `turn_done`. */
+  readonly emit: BridgeEmit
+  readonly stop: () => void
+}
+
+/** Messages the Worker left that have not been taken yet, oldest first. Each is returned once. */
+export function takeSteers(dir: string): BridgeSteer[] {
+  const folder = join(dir, BRIDGE_STEER_DIR)
+
+  if (!existsSync(folder)) {
+    return []
+  }
+
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.steer.json'))
+    .map((name) => {
+      const path = join(folder, name)
+
+      try {
+        return { name, path, at: statSync(path).mtimeMs }
+      } catch {
+        return { name, path, at: Number.POSITIVE_INFINITY }
+      }
+    })
+    .toSorted((left, right) => left.at - right.at || left.name.localeCompare(right.name))
+    .flatMap(({ name, path }) => {
+      const id = name.slice(0, -'.steer.json'.length)
+
+      try {
+        // Taken before it is read, so a message is passed on once even if this runs twice.
+        renameSync(path, `${path}.taken`)
+
+        const text = readFileSync(`${path}.taken`, 'utf8')
+
+        const steer =
+          isSteerId(id) && text.length <= STEER_MAX_BYTES ? decodeSteer(parseJson(text)) : undefined
+
+        return steer !== undefined && steer.messageId === id ? [steer] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+/**
+ * Follows the messages the Worker leaves for the agent while it works and hands them to the
+ * harness, one at a time and in order, once it can take them. A message the agent cannot take is
+ * reported as held; it waits for the next turn, which Shuttle starts with it. Whatever is still
+ * waiting when the turn ends is held too.
+ */
+export function watchSteers(dir: string, emitEvent: BridgeEmit, intervalMs = 200): SteerWatcher {
+  const queue: BridgeSteer[] = []
+  const delivered: string[] = []
+  let deliver: BridgeDeliverSteer | undefined
+  let stopped = false
+
+  const settle = (steer: BridgeSteer, taken: boolean) => {
+    if (taken) {
+      delivered.push(steer.messageId)
+      emitEvent({ type: 'steer_delivered', messageId: steer.messageId })
+    } else {
+      emitEvent({
+        type: 'steer_held',
+        messageId: steer.messageId,
+        reason: stopped
+          ? 'the run ended before the agent could take it'
+          : 'the agent could not take it while it worked',
+      })
+    }
+  }
+
+  // Each message is handed on as soon as it is seen, in order. The harness says later whether
+  // the agent took it: Claude Code, say, only at the agent's next step.
+  const pump = () => {
+    if (stopped) {
+      return
+    }
+
+    queue.push(...takeSteers(dir))
+
+    const handOn = deliver
+
+    if (handOn === undefined) {
+      return
+    }
+
+    for (const steer of queue.splice(0)) {
+      handOn(steer).then(
+        (taken) => settle(steer, taken),
+        () => settle(steer, false),
+      )
+    }
+  }
+
+  const timer = setInterval(pump, intervalMs)
+
+  const stop = () => {
+    if (stopped) {
+      return
+    }
+
+    stopped = true
+    clearInterval(timer)
+
+    for (const steer of [...queue.splice(0), ...takeSteers(dir)]) {
+      settle(steer, false)
+    }
+  }
+
+  return {
+    inbox: {
+      accept: (next) => {
+        deliver = next
+        pump()
+
+        return () => {
+          if (deliver === next) {
+            deliver = undefined
+          }
+        }
+      },
+    },
+    emit: (event) => {
+      if (event.type !== 'turn_done') {
+        emitEvent(event)
+        return
+      }
+
+      stop()
+      emitEvent(delivered.length === 0 ? event : { ...event, deliveredMessageIds: [...delivered] })
+    },
+    stop,
+  }
+}
+
 async function runTurn(
   request: BridgeTurnRequest,
   dir: string,
@@ -137,19 +300,21 @@ async function runTurn(
   const tools = request.shuttleTools
 
   const mcp =
-    tools?.proposePullRequest === true || tools?.browser === true
+    tools?.proposePullRequest === true || tools?.browser === true || tools?.askUser === true
       ? shuttleMcpCommand(dir)
       : undefined
 
-  const { emit, stop } = withProposals(dir, emitEvent)
+  const steering = watchSteers(dir, emitEvent)
+  const { emit, stop } = withProposals(dir, steering.emit)
+  const options = mcp ? { mcp, steers: steering.inbox } : { steers: steering.inbox }
 
   try {
     if (request.harness === 'codex') {
-      return await runCodexTurn(request, emit, signal, mcp ? { mcp } : {})
+      return await runCodexTurn(request, emit, signal, options)
     }
 
     if (request.harness === 'claude-code') {
-      return await runClaudeTurn(request, emit, signal, mcp ? { mcp } : {})
+      return await runClaudeTurn(request, emit, signal, options)
     }
 
     if (request.harness === 'cursor') {
@@ -161,6 +326,7 @@ async function runTurn(
     }
   } finally {
     stop()
+    steering.stop()
   }
 
   emit({
@@ -264,8 +430,19 @@ async function main(): Promise<void> {
   const { emit, ended } = createEventWriter(dir)
   const controller = new AbortController()
 
-  process.on('SIGTERM', () => controller.abort())
-  process.on('SIGINT', () => controller.abort())
+  // A tool call waiting on the person (a question) sees this and gives up, so the agent stops.
+  const stopRun = () => {
+    try {
+      writeFileSync(join(dir, BRIDGE_STOPPED_FILE), String(Date.now()))
+    } catch {
+      // The run directory is gone; nothing waits in it.
+    }
+
+    controller.abort()
+  }
+
+  process.on('SIGTERM', stopRun)
+  process.on('SIGINT', stopRun)
   writeFileSync(join(dir, BRIDGE_PID_FILE), String(process.pid))
 
   const failure = (message: string): BridgeEventBody =>

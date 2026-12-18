@@ -81,6 +81,18 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
           return
         }
 
+        // Says the agent read a message, for the message box. The turn's result records it.
+        if (step.type === 'steer_delivered') {
+          await ctx.emit({
+            type: 'shuttle.steer.delivered',
+            payload: { turn, messageId: step.messageId },
+            threadId: ctx.threadId,
+            ephemeral: true,
+          })
+
+          return
+        }
+
         const event = vendorStepEvent(step, turn, ctx.threadId)
 
         steps.push(event)
@@ -181,7 +193,7 @@ function insertBeforeMessage<T extends { readonly type: string }>(
 }
 
 export function vendorStepEvent(
-  step: Exclude<VendorStep, { type: 'browser_query' }>,
+  step: Exclude<VendorStep, { type: 'browser_query' | 'steer_delivered' }>,
   turn: number,
   threadId: string,
 ): EventInput {

@@ -1,0 +1,7 @@
+---
+'@swirls/shuttle': minor
+---
+
+Vendor agents now take a person's message while they work. A message sent without interrupting reaches a Codex or Claude Code agent at its next step, inside the turn that is running, and the session records `shuttle.steer.delivered` (ephemeral, with the `turn` and the `messageId`) when the agent takes it. Cursor and Antigravity cannot take a message mid-run: theirs waits, and the agent's next turn starts with it. `GET /sessions/{id}/agents` says which agents can, as `midRunSteer` on each agent (`TeamAgent.midRunSteer`), so a message box can say that a message will wait and offer to interrupt instead. Interrupting a vendor agent to send a message stops its run and resumes the same vendor conversation with the message.
+
+Vendor agents can ask the person questions. Each agent gets `ask_user` from Shuttle's MCP server: one to four questions, each with a short header, two to four options and whether several may be chosen, and the person may always answer in their own words. The session raises the same approval gate Shuttle's own agents raise, and the agent waits for the answer; stopping the run ends the wait. The question's shape is defined once in `@swirls/shuttle/api`: `AskUserInput`, `AskUserAnswers`, `askUserGate` (the gate for a set of questions), `AskUserGateQuestions` and `ASK_USER_SCHEMA_KEY` (to read the questions back from a gate's form schema) and `describeAskUserDecision`.

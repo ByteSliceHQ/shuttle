@@ -46,6 +46,7 @@ import { shuttleTraits, type AgentTraitsOf } from './team/traits'
 import { runNames } from './tenancy/run-names'
 import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
 import { readVendorModelChoice } from './vendor/models'
+import { createVendorRelayProjector } from './vendor/relay'
 import { runVendorTurn } from './vendor/turn'
 import { createWorkspaceActivityProjector } from './workspace/activity'
 
@@ -410,6 +411,10 @@ export function resolveLlm(
               sharedBy: getTurnThread(args.signal) ?? harness,
             }),
           credentials: turn,
+          // The gate that asks the person the agent's questions goes on the session's own log.
+          signalRun: async (events) => {
+            await loomsStub(env.LOOMS_RUN, runId).signal(events, { wake: 'schedule' })
+          },
         },
         args,
       )
@@ -614,6 +619,8 @@ export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): P
   if (context) {
     projectors.push(createFirehoseProjector(env, context.runId, context.storage))
     projectors.push(createWorkspaceActivityProjector(env, context.runId, context.storage))
+    // Hands a vendor agent the messages and answers meant for it while it works.
+    projectors.push(createVendorRelayProjector(context.runId))
   }
 
   return projectors

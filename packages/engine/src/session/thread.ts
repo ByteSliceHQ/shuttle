@@ -1287,6 +1287,7 @@ export function createSessionThread(
         case 'shuttle.pr.discarded':
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':
+        case 'shuttle.steer.delivered':
         case 'shuttle.team.changed':
         case 'shuttle.turn.billed':
         case 'shuttle.turn.thinking_delta':

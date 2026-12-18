@@ -529,6 +529,15 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** The agent's question as JSON, unchecked: whoever answers decodes it. */
     query: Schema.String,
   }),
+  /**
+   * A vendor agent took a person's message while it worked, at its next step, instead of the
+   * message waiting for its next turn. Sent live, for the message box to show the message read.
+   */
+  'steer.delivered': Schema.Struct({
+    turn: Schema.Finite,
+    /** The id the message was sent with (`agent.steered`'s `messageId`). */
+    messageId: Schema.String,
+  }),
 })
 
 export const shuttleModule = createModuleScope({

@@ -15,7 +15,7 @@ import {
 function agent(name: string, role: TeamAgent['role'], harness = 'shuttle'): TeamAgent {
   const label = `${name.charAt(0).toUpperCase()}${name.slice(1)}`
 
-  return { name, label, description: `${label} of the team`, role, harness }
+  return { name, label, description: `${label} of the team`, role, harness, midRunSteer: true }
 }
 
 /** A lead that hands work to members, one of them on Shuttle's loop, with an aside. */

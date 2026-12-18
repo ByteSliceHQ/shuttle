@@ -1,25 +1,30 @@
 import { z } from 'zod'
 
+import { askUserGate, AskUserInput } from '@shuttle/api'
 import {
+  SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
   SHUTTLE_PROPOSE_PULL_REQUEST,
   type BridgeEvent,
+  type BridgeQuestion,
   type BridgeTurnRequest,
   type BridgePullProposal,
   type BridgeToolKind,
 } from '@shuttle/sandbox/bridge/protocol'
 import { skillBundles, skillsInstructions, type PlacedSkill } from '@shuttle/sandbox/skills'
 import type { AgentTurnResult, LlmCompleteArgs } from '@swirls/looms/agent'
+import type { EventInput } from '@swirls/looms/core'
 
 import type { ShareResult } from '../assets/sandbox'
 import type { CredentialPayload } from '../credentials/store'
 import type { SessionSandboxStub } from '../env'
 import type { VendorHarnessId } from '../harness'
-import { getStepObserver, getThinkingObserver, type VendorStep } from '../llm'
+import { getStepObserver, getThinkingObserver, getTurnThread, type VendorStep } from '../llm'
 import { present } from '../present'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
 import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
+import { registerLiveVendorRun, vendorAskApprovalId, type LiveRunHandle } from './relay'
 import { runKeyPrefix } from './run-key'
 
 /**
@@ -37,6 +42,8 @@ type SandboxForTurn = Pick<
   | 'collectAgentFiles'
   | 'removeAgentHome'
   | 'sweepAgentHomes'
+  | 'sendAgentSteer'
+  | 'sendAskAnswer'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -110,12 +117,49 @@ export interface VendorTurnDeps {
    * win on a clash, and are kept nowhere.
    */
   readonly environmentValues?: () => Promise<Readonly<Record<string, string>>>
+  /**
+   * Commits events to the session's own log while the turn runs, where an event the turn emits
+   * would only go out live: the approval gate that asks the person the agent's questions. Without
+   * it the agent is not given `ask_user`.
+   */
+  readonly signalRun?: (events: readonly EventInput[]) => Promise<void>
+}
+
+/**
+ * A vendor turn's result: what Looms takes, and the people's messages the agent took while it
+ * worked (`steer_delivered`). Looms will carry these on `AgentTurnResult.deliveredMessageIds`; until
+ * it does they ride here, and `withDeliveredMessages` is the one place that sets them.
+ */
+export type VendorTurnResult = AgentTurnResult & {
+  readonly vendorDeliveredMessageIds?: readonly string[]
+}
+
+/**
+ * Says which people's messages the agent took mid-run. When Looms' `AgentTurnResult` gains
+ * `deliveredMessageIds`, set it here as well, so Looms counts those messages as answered by this
+ * turn instead of waking the agent again for them.
+ */
+export function withDeliveredMessages(
+  result: AgentTurnResult,
+  messageIds: readonly string[],
+): VendorTurnResult {
+  return messageIds.length === 0
+    ? result
+    : { ...result, vendorDeliveredMessageIds: [...new Set(messageIds)] }
 }
 
 /** What a conversation remembers between turns, and across a restart in the middle of one. */
 interface VendorConversation {
   /** The vendor's own conversation id, so the next turn continues it. */
   readonly vendorThreadId?: string
+  /**
+   * A fingerprint of the last person's message the agent was prompted with. The next prompt is
+   * what came after it: a message that arrived while the agent worked sits before the agent's
+   * reply in the Looms history, so "after the last reply" would miss it.
+   */
+  readonly promptedThrough?: string
+  /** Fingerprints of the messages the agent took while it worked, which it is not sent again. */
+  readonly deliveredMidRun?: readonly string[]
   /** What Shuttle has to tell the agent at the start of its next turn, such as a PR's fate. */
   readonly notes?: readonly string[]
   /** A turn that has started but whose result has not been returned yet. */
@@ -126,6 +170,8 @@ interface VendorConversation {
     readonly owner?: string
     /** When the run was started, so a run that can no longer be asked about stops holding. */
     readonly startedAt?: number
+    /** The questions the agent asked the person in this run and that are not answered yet. */
+    readonly questions?: readonly string[]
   }
 }
 
@@ -157,6 +203,13 @@ export const SANDBOX_INSTRUCTIONS = [
   'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
 ].join('\n')
 
+/** Added to the standing instructions when the agent may ask the person. */
+export const ASK_USER_INSTRUCTIONS = `When you cannot go on without the person's decision (a choice between approaches with real trade-offs, an unclear requirement, something only they know), call ${SHUTTLE_ASK_USER} from the shuttle MCP server instead of guessing or stopping. Ask one to four short questions, each with two to four options. It waits for their answer. Never use it for status updates or routine permission.`
+
+/** Added to the standing instructions of an agent that takes messages while it works. */
+export const MID_RUN_MESSAGES_INSTRUCTIONS =
+  'People may send you messages while you work. They arrive as a new user message, or beside a tool result. Read each one and take it into account straight away.'
+
 const POLL_MS = 400
 /** Consecutive reads with no events from a dead process before the turn is given up. */
 const DEAD_READS = 3
@@ -170,18 +223,87 @@ async function shortHash(text: string): Promise<string> {
     .join('')
 }
 
-/**
- * What the agent has not read yet: every message sent since its last reply. Messages that arrive
- * while a turn runs wait for the next one, so a turn often has several.
- */
-function unreadUserText(args: LlmCompleteArgs): string {
-  const lastReply = args.messages.findLastIndex((message) => message.role === 'assistant')
+/** What a person's message is known by in a conversation's memory. */
+async function fingerprint(content: string): Promise<string> {
+  return shortHash(content)
+}
 
-  return args.messages
-    .slice(lastReply + 1)
-    .filter((message) => message.role === 'user')
-    .map((message) => message.content)
-    .join('\n\n')
+/**
+ * What the agent has not read yet, and the fingerprint of the last of it. That is every person's
+ * message after the last one it was prompted with, less those it took while it worked. Messages
+ * that arrive while a turn runs wait for the next one, so a turn often has several. With no
+ * record of the last prompt (a conversation from before one was kept, or one compacted away),
+ * it is every message since the agent's last reply.
+ */
+export async function unreadUserText(
+  messages: LlmCompleteArgs['messages'],
+  heard: Pick<VendorConversation, 'promptedThrough' | 'deliveredMidRun'> = {},
+): Promise<{ readonly text: string; readonly through?: string }> {
+  const prints = await Promise.all(
+    messages.map(async (message) =>
+      message.role === 'user' ? fingerprint(message.content) : undefined,
+    ),
+  )
+
+  const prompted =
+    heard.promptedThrough === undefined ? -1 : prints.lastIndexOf(heard.promptedThrough)
+
+  const start =
+    prompted >= 0
+      ? prompted + 1
+      : messages.findLastIndex((message) => message.role === 'assistant') + 1
+
+  const skip = [...(heard.deliveredMidRun ?? [])]
+  const unread: { readonly content: string; readonly print: string }[] = []
+
+  for (const [index, message] of messages.entries()) {
+    const print = prints[index]
+
+    if (index < start || message.role !== 'user' || print === undefined) {
+      continue
+    }
+
+    const taken = skip.indexOf(print)
+
+    if (taken >= 0) {
+      skip.splice(taken, 1)
+      continue
+    }
+
+    unread.push({ content: message.content, print })
+  }
+
+  const text = unread.map((message) => message.content).join('\n\n')
+  const through = unread.at(-1)?.print
+
+  return through === undefined ? { text } : { text, through }
+}
+
+/**
+ * Turns of this isolate still following a run, by conversation. A person who interrupts a run and
+ * sends a message ends the turn's model call at once, and Looms makes the next call while the old
+ * turn is still stopping its run. The new turn waits for that, so it starts a run with the new
+ * message instead of rejoining the one being stopped.
+ */
+const following = new Map<string, { readonly signal?: AbortSignal; readonly over: Promise<void> }>()
+
+/** The most a turn waits for an interrupted turn of its conversation to stop. */
+const INTERRUPTED_WAIT_MS = 20_000
+
+/** Waits for `done`, or `ms` at most. A real timer: polling's `sleep` may be stubbed in tests. */
+async function waitAtMost(done: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    await Promise.race([
+      done,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export interface VendorToolCall {
@@ -228,7 +350,7 @@ function sameFiles(
 export async function runVendorTurn(
   deps: VendorTurnDeps,
   args: LlmCompleteArgs,
-): Promise<AgentTurnResult> {
+): Promise<VendorTurnResult> {
   const { harness, sandbox, storage } = deps
   const info = vendorHarnessInfo(harness)
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -263,6 +385,16 @@ export async function runVendorTurn(
     }
   }
 
+  // A turn of this conversation that was interrupted may still be stopping its run. Wait for it,
+  // then go on from what it left: its run is over, and this turn starts one of its own.
+  const followKey = `${deps.runId}\n${conversationKey}`
+  const before = following.get(followKey)
+
+  if (before !== undefined && before.signal?.aborted === true) {
+    await waitAtMost(before.over, INTERRUPTED_WAIT_MS)
+    conversation = (await storage.get<VendorConversation>(conversationKey)) ?? {}
+  }
+
   const save = async (next: VendorConversation) => {
     conversation = next
     await storage.put(conversationKey, next)
@@ -289,6 +421,9 @@ export async function runVendorTurn(
     !deps.member && args.tools.some((tool) => tool.name === SHUTTLE_PROPOSE_PULL_REQUEST)
 
   const inspects = deps.browser !== false
+  // The agent asks through a gate on the session's log, which only a turn that can write to it
+  // raises.
+  const asks = deps.signalRun !== undefined
   const stored = await deps.credentials.get(harness)
   const ownSandbox = deps.signInStaysInSandbox === true
 
@@ -336,22 +471,50 @@ export async function runVendorTurn(
   let ended = false
   /** The agent could not be started, after its sign-in may have been placed. */
   let startFailed = false
+  /** The run this turn follows, where the session's messages and answers find it. */
+  let live: LiveRunHandle | undefined
+  const { promise: over, resolve: markOver } = Promise.withResolvers<void>()
+
+  following.set(followKey, { signal: args.signal, over })
 
   try {
     if (!pending) {
+      const unread = await unreadUserText(args.messages, conversation)
+
+      // Everything new was taken while the agent worked, so it has answered it already. Looms
+      // wakes the agent again for such messages until it reads `deliveredMessageIds`.
+      if (unread.text.trim() === '' && (conversation.deliveredMidRun ?? []).length > 0) {
+        ended = true
+        await save({ ...conversation, deliveredMidRun: [] })
+
+        return { message: { role: 'assistant', content: '' }, usage: { input: 0, output: 0 } }
+      }
+
       const runKey = runKeyPrefix(deps.runId) + (deps.newRunKey?.() ?? crypto.randomUUID())
 
       // Recorded before the agent starts, so a restart mid-turn rejoins this run and never
       // starts a second agent on the same prompt.
       pending = { runKey, offset: 0, owner: present(owner), startedAt: Date.now() }
       // Shuttle's notes go out with this prompt, once.
-      const prompt = withNotes(conversation.notes, unreadUserText(args))
+      const prompt = withNotes(conversation.notes, unread.text)
       const shared = present(deps.shareInstructions)
       const declared = present(deps.agentInstructions)
       const placed = deps.skills ?? []
       const loadsPlugins = harness === 'claude-code'
       const skills = present(skillsInstructions(placed, { loaded: loadsPlugins }))
-      await save({ ...withoutNotes(conversation), pending })
+      const through = unread.through ?? present(conversation.promptedThrough)
+
+      const prompted: Writable<VendorConversation> = {
+        ...withoutNotes(conversation),
+        pending,
+        deliveredMidRun: [],
+      }
+
+      if (through !== undefined) {
+        prompted.promptedThrough = through
+      }
+
+      await save(prompted)
 
       const request: Writable<BridgeTurnRequest> = {
         harness,
@@ -362,6 +525,8 @@ export async function runVendorTurn(
           SANDBOX_INSTRUCTIONS,
           ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
           ...(inspects ? [BROWSER_INSTRUCTIONS] : []),
+          ...(asks ? [ASK_USER_INSTRUCTIONS] : []),
+          ...(info.midRunSteer ? [MID_RUN_MESSAGES_INSTRUCTIONS] : []),
           ...(shared === undefined ? [] : [shared]),
           ...(skills === undefined ? [] : [skills]),
         ].join('\n'),
@@ -371,8 +536,17 @@ export async function runVendorTurn(
       const effort = present(deps.choice?.effort)
       const vendorThreadId = present(conversation.vendorThreadId)
 
-      if (canPropose || inspects) {
-        request.shuttleTools = { proposePullRequest: canPropose, browser: inspects }
+      if (canPropose || inspects || asks) {
+        const tools: Writable<NonNullable<BridgeTurnRequest['shuttleTools']>> = {
+          proposePullRequest: canPropose,
+          browser: inspects,
+        }
+
+        if (asks) {
+          tools.askUser = true
+        }
+
+        request.shuttleTools = tools
       }
 
       if (loadsPlugins && placed.length > 0) {
@@ -418,8 +592,75 @@ export async function runVendorTurn(
     }
 
     const { runKey } = pending
+    const followed = pending
     let offset = pending.offset
     const signal = args.signal
+    const threadId = getTurnThread(signal)
+    /** The text of each message handed to the agent, by its id, to remember once it is taken. */
+    const handed = new Map<string, string>()
+    /** The messages the agent took while it worked, in order. */
+    const delivered: string[] = []
+    let questions = [...(followed.questions ?? [])]
+
+    // The session's messages for this thread, and the answers to the agent's questions, reach
+    // the run while this turn follows it.
+    if (threadId !== undefined) {
+      live = registerLiveVendorRun(deps.runId, threadId, {
+        runKey,
+        midRunSteer: info.midRunSteer,
+        since: followed.startedAt ?? Date.now(),
+        steer: async (steer) => {
+          handed.set(steer.messageId, steer.text)
+          return (await sandbox.sendAgentSteer(runKey, steer)).written
+        },
+        answer: async (questionId, answer) =>
+          (await sandbox.sendAskAnswer(runKey, questionId, answer)).delivered,
+      })
+
+      for (const questionId of questions) {
+        live.asked(questionId, [])
+      }
+    }
+
+    /** Raises the gate that asks the person the agent's questions, on the session's log. */
+    const ask = async (questionId: string, asked: readonly BridgeQuestion[]): Promise<boolean> => {
+      const input = AskUserInput.safeParse({ questions: asked })
+
+      if (deps.signalRun === undefined || threadId === undefined || !input.success) {
+        return false
+      }
+
+      const gate = askUserGate(input.data)
+
+      // The gate is the one Shuttle's own agents raise; only its id is the vendor agent's.
+      const payload = { approvalId: vendorAskApprovalId(questionId), ...gate }
+
+      return deps
+        .signalRun([{ type: 'approval.requested', payload, threadId }])
+        .then(() => true)
+        .catch(() => false)
+    }
+
+    /**
+     * Closes the gates of questions nobody answered before the run ended: the agent no longer
+     * waits on them, so an answer would reach no one.
+     */
+    const closeQuestions = async (open: readonly string[]) => {
+      if (deps.signalRun === undefined || threadId === undefined || open.length === 0) {
+        return
+      }
+
+      await deps
+        .signalRun(
+          open.map((questionId) => ({
+            type: 'approval.timed_out',
+            payload: { approvalId: vendorAskApprovalId(questionId) },
+            threadId,
+          })),
+        )
+        .catch(() => {})
+    }
+
     const thinking = signal ? getThinkingObserver(signal) : undefined
     const steps = signal ? getStepObserver(signal) : undefined
     /**
@@ -537,6 +778,44 @@ export async function runVendorTurn(
           break
         }
 
+        case 'steer_delivered': {
+          delivered.push(event.messageId)
+
+          const text = handed.get(event.messageId)
+
+          if (text !== undefined) {
+            await save({
+              ...conversation,
+              deliveredMidRun: [...(conversation.deliveredMidRun ?? []), await fingerprint(text)],
+            })
+          }
+
+          await steps?.onStep({ type: 'steer_delivered', messageId: event.messageId })
+          break
+        }
+
+        // The message waits: Looms keeps it for the thread's next turn, which prompts with it.
+        case 'steer_held':
+          break
+
+        // The agent waits on the person's answer, which the session's gate collects.
+        case 'user_question': {
+          if (await ask(event.id, event.questions)) {
+            questions = [...questions, event.id]
+            live?.asked(event.id, event.questions)
+            await save({ ...conversation, pending: { ...followed, offset, questions } })
+          } else {
+            await sandbox
+              .sendAskAnswer(runKey, event.id, {
+                kind: 'cancelled',
+                reason: 'nobody can be asked in this session',
+              })
+              .catch(() => {})
+          }
+
+          break
+        }
+
         // The agent is waiting on an answer from a browser that has the page open.
         case 'browser_query': {
           await steps?.onStep({
@@ -558,6 +837,7 @@ export async function runVendorTurn(
 
         case 'turn_done': {
           done = event
+          delivered.push(...(event.deliveredMessageIds ?? []))
           break
         }
 
@@ -582,7 +862,7 @@ export async function runVendorTurn(
       if (page.offset !== offset) {
         offset = page.offset
         quietReads = 0
-        await save({ ...conversation, pending: { ...pending, offset } })
+        await save({ ...conversation, pending: { ...followed, offset, questions } })
         continue
       }
 
@@ -610,6 +890,8 @@ export async function runVendorTurn(
       await sleep(POLL_MS)
     }
 
+    live?.release()
+    await closeQuestions(live?.openQuestions() ?? [])
     await save(resumable(conversation))
     ended = true
 
@@ -668,10 +950,16 @@ export async function runVendorTurn(
 
       const failure = `${info.label} could not finish this turn: ${reason}.${hint}`
 
-      return {
-        message: { role: 'assistant', content: text === '' ? failure : `${text}\n\n${failure}` },
-        usage,
-      }
+      return withDeliveredMessages(
+        {
+          message: {
+            role: 'assistant',
+            content: text === '' ? failure : `${text}\n\n${failure}`,
+          },
+          usage,
+        },
+        delivered,
+      )
     }
 
     const content = text === '' ? `${info.label} finished without a message.` : text
@@ -690,17 +978,22 @@ export async function runVendorTurn(
         },
       ]
 
-      return { message: { role: 'assistant', content, toolCalls }, toolCalls, usage }
+      return withDeliveredMessages(
+        { message: { role: 'assistant', content, toolCalls }, toolCalls, usage },
+        delivered,
+      )
     }
 
-    return { message: { role: 'assistant', content }, usage }
+    return withDeliveredMessages({ message: { role: 'assistant', content }, usage }, delivered)
   } finally {
+    live?.release()
+
     // The turn is over when its run was followed to the end, could not start, or was asked to
     // stop. A read that failed part way is not: the agent keeps working, and the call Looms
     // retries rejoins it, its home included, through the conversation's pending run.
-    const over = ended || startFailed || args.signal?.aborted === true
+    const turnOver = ended || startFailed || args.signal?.aborted === true
 
-    if (over && !ended) {
+    if (turnOver && !ended) {
       if (pending !== undefined && done === undefined) {
         await sandbox.stopAgentRun(pending.runKey).catch(() => {})
       }
@@ -710,17 +1003,42 @@ export async function runVendorTurn(
     }
 
     // A shared sandbox keeps no one's sign-in once their turn is over.
-    if (over && homeOf !== undefined) {
+    if (turnOver && homeOf !== undefined) {
       await sandbox.removeAgentHome(homeOf).catch(() => {})
+    }
+
+    markOver()
+
+    if (following.get(followKey)?.over === over) {
+      following.delete(followKey)
     }
   }
 }
 
-/** What a conversation keeps when its turn is over: the agent's thread, and nothing else. */
+/**
+ * What a conversation keeps when its turn is over: the agent's thread, and what it has heard of
+ * the session's messages.
+ */
 function resumable(conversation: VendorConversation): VendorConversation {
   const vendorThreadId = present(conversation.vendorThreadId)
+  const promptedThrough = present(conversation.promptedThrough)
+  const deliveredMidRun = conversation.deliveredMidRun ?? []
 
-  return vendorThreadId === undefined ? {} : { vendorThreadId }
+  const kept: Writable<VendorConversation> = {}
+
+  if (vendorThreadId !== undefined) {
+    kept.vendorThreadId = vendorThreadId
+  }
+
+  if (promptedThrough !== undefined) {
+    kept.promptedThrough = promptedThrough
+  }
+
+  if (deliveredMidRun.length > 0) {
+    kept.deliveredMidRun = deliveredMidRun
+  }
+
+  return kept
 }
 
 function withoutNotes(conversation: VendorConversation): VendorConversation {
