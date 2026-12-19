@@ -23,15 +23,23 @@ import {
   type JsonValue,
 } from './json'
 import {
+  ASK_ANSWER_MAX_BYTES,
+  BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
   BRIDGE_PROPOSALS_DIR,
   BRIDGE_REQUEST_FILE,
+  BRIDGE_STOPPED_FILE,
+  decodeAskAnswer,
   decodePullProposal,
+  decodeQuestions,
   isBrowserRequestId,
+  SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
   SHUTTLE_PROPOSE_PULL_REQUEST,
+  type BridgeAskAnswer,
   type BridgeBrowserQuery,
   type BridgePullProposal,
+  type BridgeQuestion,
 } from './protocol'
 
 /**
@@ -132,6 +140,56 @@ export const INSPECT_BROWSER_TOOL = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 } as const
 
+const ASK_DESCRIPTION = [
+  'Ask the person you are working for one to four questions and wait for their answers. Use it only when you cannot go on without their decision: a choice between approaches with real trade-offs, a requirement that is unclear, or something only they know. Do not use it for status updates or to ask permission for routine work.',
+  'Each question has a short header, the question itself, and two to four options, each with a label and what choosing it means. Set multiSelect when more than one option may be picked. The person can always answer with text of their own instead of an option, so do not add an "Other" option.',
+  'The call waits until the person answers, which may take a while. The answer comes back as text. If they leave it to you, use your own judgment.',
+].join(' ')
+
+const QUESTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    header: {
+      type: 'string',
+      description:
+        'A very short label for the question, at most 30 characters, such as "Database".',
+    },
+    question: { type: 'string', description: 'The whole question, ending with a question mark.' },
+    options: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 4,
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: 'The choice, in a few words.' },
+          description: { type: 'string', description: 'What choosing it means.' },
+        },
+        required: ['label', 'description'],
+        additionalProperties: false,
+      },
+    },
+    multiSelect: { type: 'boolean', description: 'Whether more than one option may be picked.' },
+  },
+  required: ['header', 'question', 'options', 'multiSelect'],
+  additionalProperties: false,
+} as const
+
+export const ASK_USER_TOOL = {
+  name: SHUTTLE_ASK_USER,
+  title: 'Ask the person',
+  description: ASK_DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      questions: { type: 'array', minItems: 1, maxItems: 4, items: QUESTION_SCHEMA },
+    },
+    required: ['questions'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+} as const
+
 /** How long a browser question waits for its answer. */
 export const BROWSER_WAIT_MS = 20_000
 
@@ -218,7 +276,7 @@ export function takeProposals(dir: string): BridgePullProposal[] {
 }
 
 /** Whether the Worker gave this turn one of Shuttle's tools, as it said in its request. */
-function allowed(dir: string, tool: 'proposePullRequest' | 'browser'): boolean {
+function allowed(dir: string, tool: 'proposePullRequest' | 'browser' | 'askUser'): boolean {
   if (!dir) {
     return false
   }
@@ -267,6 +325,130 @@ export function takeBrowserQueries(dir: string): BridgeBrowserQuery[] {
         return []
       }
     })
+}
+
+/** A set of questions the agent asked, as the MCP server leaves them for the bridge. */
+export interface AskedQuestions {
+  readonly id: string
+  readonly questions: readonly BridgeQuestion[]
+}
+
+/** Leaves the agent's questions for the bridge, whole. */
+export function writeQuestions(dir: string, asked: AskedQuestions): void {
+  const folder = join(dir, BRIDGE_ASK_DIR)
+  const path = join(folder, `${asked.id}.question.json`)
+
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(`${path}.tmp`, JSON.stringify({ questions: asked.questions }))
+  renameSync(`${path}.tmp`, path)
+}
+
+/** Questions written since the last call, oldest first. Each set is returned once. */
+export function takeQuestions(dir: string): AskedQuestions[] {
+  const folder = join(dir, BRIDGE_ASK_DIR)
+
+  if (!existsSync(folder)) {
+    return []
+  }
+
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.question.json'))
+    .toSorted()
+    .flatMap((name) => {
+      const id = name.slice(0, -'.question.json'.length)
+      const path = join(folder, name)
+
+      try {
+        const questions = decodeQuestions(parseJson(readFileSync(path, 'utf8')))
+        renameSync(path, `${path}.taken`)
+
+        return isBrowserRequestId(id) && questions !== undefined ? [{ id, questions }] : []
+      } catch {
+        return []
+      }
+    })
+}
+
+export interface AskWait {
+  readonly intervalMs: number
+}
+
+/** Waits for the answer the Worker writes, or for the run to be stopped (undefined). */
+async function awaitAskAnswer(
+  dir: string,
+  id: string,
+  wait: AskWait,
+): Promise<BridgeAskAnswer | undefined> {
+  const path = join(dir, BRIDGE_ASK_DIR, `${id}.answer.json`)
+
+  for (;;) {
+    if (existsSync(join(dir, BRIDGE_STOPPED_FILE))) {
+      return undefined
+    }
+
+    try {
+      const written = await readFile(path, 'utf8')
+
+      return written.length > ASK_ANSWER_MAX_BYTES
+        ? { kind: 'cancelled', reason: 'the answer was too large to pass on' }
+        : (decodeAskAnswer(parseJson(written)) ?? {
+            kind: 'cancelled',
+            reason: 'the answer could not be read',
+          })
+    } catch {
+      await new Promise((done) => setTimeout(done, wait.intervalMs))
+    }
+  }
+}
+
+/** The person's answers as the agent reads them. */
+export function describeAskAnswer(
+  answer: BridgeAskAnswer,
+  questions: readonly BridgeQuestion[],
+): string {
+  if (answer.kind === 'deferred') {
+    return 'The person left these decisions to you. Use your own judgment and go on.'
+  }
+
+  if (answer.kind === 'cancelled') {
+    return `Nobody answered: ${answer.reason}. Use your own judgment, or ask again later.`
+  }
+
+  return questions
+    .map((question) => {
+      const given = answer.answers.find((entry) => entry.question === question.question)
+      const chosen = [...(given?.selected ?? [])]
+      const other = given?.other?.trim() ?? ''
+
+      if (other !== '') {
+        chosen.push(other)
+      }
+
+      return `${question.header}: ${question.question}\nAnswer: ${chosen.length === 0 ? '(no answer)' : chosen.join('; ')}`
+    })
+    .join('\n\n')
+}
+
+const BAD_QUESTIONS =
+  'Ask one to four questions. Each needs a header of at most 30 characters, the question, two to four options with a label and a description each, and multiSelect.'
+
+async function askUser(dir: string, args: JsonObject, wait: AskWait): Promise<ToolResult> {
+  const questions = decodeQuestions(args)
+
+  if (questions === undefined) {
+    return errorResult(BAD_QUESTIONS)
+  }
+
+  const id = crypto.randomUUID()
+
+  writeQuestions(dir, { id, questions })
+  const answer = await awaitAskAnswer(dir, id, wait)
+
+  if (answer === undefined) {
+    return errorResult('The run was stopped before the person answered. Stop working.')
+  }
+
+  return { content: [{ type: 'text', text: describeAskAnswer(answer, questions) }] }
 }
 
 interface BrowserAnswer {
@@ -375,6 +557,7 @@ export async function handleMcpMessage(
   dir: string,
   message: JsonRpcMessage,
   wait: BrowserWait = { timeoutMs: BROWSER_WAIT_MS, intervalMs: 200 },
+  askWait: AskWait = { intervalMs: 500 },
 ): Promise<McpResponse | null> {
   const reply = (result: JsonValue): McpResponse => ({
     jsonrpc: '2.0',
@@ -401,7 +584,7 @@ export async function handleMcpMessage(
         capabilities: { tools: {} },
         serverInfo: { name: SHUTTLE_MCP_SERVER, title: 'Shuttle', version: '1.0.0' },
         instructions:
-          "Shuttle runs this session. To ship the work as a GitHub pull request, call propose_pull_request; never push or use gh yourself. To see the page a person has open in Shuttle's Browser tab, call inspect_browser.",
+          "Shuttle runs this session. To ship the work as a GitHub pull request, call propose_pull_request; never push or use gh yourself. To see the page a person has open in Shuttle's Browser tab, call inspect_browser. To ask the person a question you cannot go on without, call ask_user.",
       })
     }
 
@@ -414,6 +597,7 @@ export async function handleMcpMessage(
         tools: [
           ...(allowed(dir, 'proposePullRequest') ? [PROPOSE_PULL_REQUEST_TOOL] : []),
           ...(allowed(dir, 'browser') ? [INSPECT_BROWSER_TOOL] : []),
+          ...(allowed(dir, 'askUser') ? [ASK_USER_TOOL] : []),
         ],
       })
     }
@@ -428,6 +612,14 @@ export async function handleMcpMessage(
           allowed(dir, 'browser')
             ? await inspectBrowser(dir, args, wait)
             : errorResult('This session has no browser preview to inspect.'),
+        )
+      }
+
+      if (name === SHUTTLE_ASK_USER) {
+        return reply(
+          allowed(dir, 'askUser')
+            ? await askUser(dir, args, askWait)
+            : errorResult('Nobody can answer questions in this session. Use your own judgment.'),
         )
       }
 

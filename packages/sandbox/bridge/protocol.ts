@@ -45,6 +45,8 @@ export interface BridgeTurnRequest {
     readonly proposePullRequest?: boolean
     /** The agent may ask the page a person has open in Shuttle's Browser tab about itself. */
     readonly browser?: boolean
+    /** The agent may ask the person questions and wait for their answers. */
+    readonly askUser?: boolean
   }
 }
 
@@ -78,6 +80,99 @@ export function isBrowserRequestId(value: string): boolean {
 
 /** The most an answer to a browser question may be, a screenshot included. */
 export const BROWSER_ANSWER_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * Where the Worker leaves a person's message for an agent that is working, in the run directory:
+ * `<id>.steer.json`, with the message's id as `<id>`. The bridge takes each once, passes it to the
+ * agent where the agent can take it at its next step, and reports whether it did
+ * (`steer_delivered`) or the message waits for the next turn (`steer_held`).
+ */
+export const BRIDGE_STEER_DIR = 'steer'
+
+/** A message's id as it names a steer file: what Shuttle's ids are made of, nothing a path reads. */
+export function isSteerId(value: string): boolean {
+  return /^[A-Za-z0-9_-]{1,120}$/.test(value)
+}
+
+/** The most a steer file may be. */
+export const STEER_MAX_BYTES = 256 * 1024
+
+/** A file that goes with a message, already in the sandbox. */
+export interface BridgeSteerAttachment {
+  readonly path: string
+  readonly mediaType: string
+  readonly name?: string
+}
+
+/** A message for an agent that is working. */
+export interface BridgeSteer {
+  /** The session's id for the message, reported back once the agent took it. */
+  readonly messageId: string
+  readonly text: string
+  readonly attachments?: readonly BridgeSteerAttachment[]
+}
+
+/** Takes a message for the agent at its next step. Resolves false when it cannot right now. */
+export type BridgeDeliverSteer = (steer: BridgeSteer) => Promise<boolean>
+
+/**
+ * Where a harness says it can take a person's message mid-run. It calls `accept` once the agent
+ * can take one at its next step (a Codex turn has started, say), and the function `accept`
+ * returns once it no longer can.
+ */
+export interface BridgeSteerInbox {
+  readonly accept: (deliver: BridgeDeliverSteer) => () => void
+}
+
+/**
+ * Where an agent's questions for the person (`ask_user` on Shuttle's MCP server) and their
+ * answers are left, in the run directory. A question is `<id>.question.json`; the Worker writes
+ * the answer, once, as `<id>.answer.json`. The ids are UUIDs, as a browser question's are.
+ */
+export const BRIDGE_ASK_DIR = 'ask'
+
+/**
+ * Written into the run directory once the run is asked to stop, so a tool call that waits on the
+ * person (a question) gives up instead of holding the agent.
+ */
+export const BRIDGE_STOPPED_FILE = 'stopped'
+
+/** The name of Shuttle's tool for asking the person, as the agent sees it. */
+export const SHUTTLE_ASK_USER = 'ask_user'
+
+/** One choice for a question. The person may always answer with text of their own instead. */
+export interface BridgeQuestionOption {
+  readonly label: string
+  readonly description: string
+}
+
+/** A question the agent asked, in the shape `ask_user` takes everywhere in Shuttle. */
+export interface BridgeQuestion {
+  readonly header: string
+  readonly question: string
+  readonly options: readonly BridgeQuestionOption[]
+  readonly multiSelect: boolean
+}
+
+/** The person's answer to one question. */
+export interface BridgeQuestionAnswer {
+  readonly question: string
+  readonly selected: readonly string[]
+  readonly other?: string
+}
+
+/**
+ * What the Worker writes back for a set of questions: the person's answers, or that they left the
+ * decision to the agent (`deferred`), or that nobody will answer because the question was given
+ * up on (`cancelled`, with why).
+ */
+export type BridgeAskAnswer =
+  | { readonly kind: 'answered'; readonly answers: readonly BridgeQuestionAnswer[] }
+  | { readonly kind: 'deferred' }
+  | { readonly kind: 'cancelled'; readonly reason: string }
+
+/** The most an answer to the agent's questions may be. */
+export const ASK_ANSWER_MAX_BYTES = 64 * 1024
 
 /** A question the agent put to the page, as the MCP server left it for the bridge. */
 export interface BridgeBrowserQuery {
@@ -154,6 +249,16 @@ export type BridgeEventBody =
   | ({ readonly type: 'pr_proposed' } & BridgePullProposal)
   /** The agent asked about the page a person has open. The Worker passes it to their browser. */
   | ({ readonly type: 'browser_query' } & BridgeBrowserQuery)
+  /** The agent took a person's message at its next step, while it went on working. */
+  | { readonly type: 'steer_delivered'; readonly messageId: string }
+  /** The agent could not take a person's message now. It waits for the agent's next turn. */
+  | { readonly type: 'steer_held'; readonly messageId: string; readonly reason: string }
+  /** The agent asked the person, and waits for their answer (`BRIDGE_ASK_DIR`). */
+  | {
+      readonly type: 'user_question'
+      readonly id: string
+      readonly questions: readonly BridgeQuestion[]
+    }
   | {
       readonly type: 'usage'
       readonly input: number
@@ -175,6 +280,8 @@ export type BridgeEventBody =
       /** The agent's final message for the turn. */
       readonly text: string
       readonly error?: string
+      /** The people's messages the agent took while it worked, in the order it took them. */
+      readonly deliveredMessageIds?: readonly string[]
     }
 
 /** An event as it appears in the events file. `seq` starts at 1 and has no gaps. */
@@ -253,6 +360,160 @@ export function decodePullProposal(value: JsonValue | undefined): BridgePullProp
   return { id, title, body, draft, repo: stringField(value, 'repo') }
 }
 
+function decodeSteerAttachment(value: JsonValue): BridgeSteerAttachment | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const path = stringField(value, 'path')
+  const mediaType = stringField(value, 'mediaType')
+  const name = stringField(value, 'name')
+
+  if (path === undefined || mediaType === undefined) {
+    return undefined
+  }
+
+  return name === undefined ? { path, mediaType } : { path, mediaType, name }
+}
+
+/** A message from a steer file, or undefined when it is not one. */
+export function decodeSteer(value: JsonValue | undefined): BridgeSteer | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const messageId = stringField(value, 'messageId')
+  const text = stringField(value, 'text')
+
+  if (messageId === undefined || !isSteerId(messageId) || text === undefined) {
+    return undefined
+  }
+
+  const attachments = arrayField(value, 'attachments')
+
+  return attachments === undefined
+    ? { messageId, text }
+    : {
+        messageId,
+        text,
+        attachments: attachments.flatMap((item) => decodeSteerAttachment(item) ?? []),
+      }
+}
+
+function decodeQuestionOption(value: JsonValue): BridgeQuestionOption | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const label = stringField(value, 'label')?.trim()
+
+  return label === undefined || label === ''
+    ? undefined
+    : {
+        label: label.slice(0, 80),
+        description: (stringField(value, 'description') ?? '').slice(0, 500),
+      }
+}
+
+function decodeQuestion(value: JsonValue): BridgeQuestion | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const header = stringField(value, 'header')?.trim()
+  const question = stringField(value, 'question')?.trim()
+
+  const options = (arrayField(value, 'options') ?? []).flatMap(
+    (item) => decodeQuestionOption(item) ?? [],
+  )
+
+  if (
+    header === undefined ||
+    header === '' ||
+    question === undefined ||
+    question === '' ||
+    options.length < 2 ||
+    options.length > 4
+  ) {
+    return undefined
+  }
+
+  return {
+    header: header.slice(0, 30),
+    question: question.slice(0, 1_000),
+    options,
+    multiSelect: booleanField(value, 'multiSelect') === true,
+  }
+}
+
+/**
+ * The questions of an `ask_user` call: one to four, each with two to four options. Undefined when
+ * any of them is not a question, so the agent is told to ask again rather than half its questions
+ * reaching the person.
+ */
+export function decodeQuestions(value: JsonValue | undefined): BridgeQuestion[] | undefined {
+  const items = isJsonObject(value) ? arrayField(value, 'questions') : undefined
+
+  if (items === undefined || items.length === 0 || items.length > 4) {
+    return undefined
+  }
+
+  const questions = items.flatMap((item) => decodeQuestion(item) ?? [])
+
+  return questions.length === items.length ? questions : undefined
+}
+
+function decodeQuestionAnswer(value: JsonValue): BridgeQuestionAnswer | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const question = stringField(value, 'question')
+  const selected = (arrayField(value, 'selected') ?? []).filter(isString)
+  const other = stringField(value, 'other')
+
+  if (question === undefined) {
+    return undefined
+  }
+
+  return other === undefined ? { question, selected } : { question, selected, other }
+}
+
+/** The answer the Worker wrote for a set of questions, or undefined when it is not one. */
+export function decodeAskAnswer(value: JsonValue | undefined): BridgeAskAnswer | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  switch (stringField(value, 'kind')) {
+    case 'answered': {
+      return {
+        kind: 'answered',
+        answers: (arrayField(value, 'answers') ?? []).flatMap(
+          (item) => decodeQuestionAnswer(item) ?? [],
+        ),
+      }
+    }
+
+    case 'deferred': {
+      return { kind: 'deferred' }
+    }
+
+    case 'cancelled': {
+      return {
+        kind: 'cancelled',
+        reason: stringField(value, 'reason') ?? 'the question was cancelled',
+      }
+    }
+
+    case undefined:
+
+    default: {
+      return undefined
+    }
+  }
+}
+
 function decodeEventBody(object: JsonObject): BridgeEventBody | undefined {
   const type = stringField(object, 'type')
   const text = stringField(object, 'text')
@@ -317,6 +578,28 @@ function decodeEventBody(object: JsonObject): BridgeEventBody | undefined {
         : undefined
     }
 
+    case 'steer_delivered': {
+      const messageId = stringField(object, 'messageId')
+
+      return messageId !== undefined && isSteerId(messageId) ? { type, messageId } : undefined
+    }
+
+    case 'steer_held': {
+      const messageId = stringField(object, 'messageId')
+
+      return messageId !== undefined && isSteerId(messageId)
+        ? { type, messageId, reason: stringField(object, 'reason') ?? '' }
+        : undefined
+    }
+
+    case 'user_question': {
+      const questions = decodeQuestions(object)
+
+      return id !== undefined && isBrowserRequestId(id) && questions !== undefined
+        ? { type, id, questions }
+        : undefined
+    }
+
     case 'usage': {
       const input = numberField(object, 'input')
       const output = numberField(object, 'output')
@@ -344,8 +627,18 @@ function decodeEventBody(object: JsonObject): BridgeEventBody | undefined {
     }
 
     case 'turn_done': {
+      const delivered = arrayField(object, 'deliveredMessageIds')
+        ?.filter(isString)
+        .filter(isSteerId)
+
       return isTurnStatus(status)
-        ? { type, status, text: text ?? '', error: stringField(object, 'error') }
+        ? {
+            type,
+            status,
+            text: text ?? '',
+            error: stringField(object, 'error'),
+            deliveredMessageIds: delivered,
+          }
         : undefined
     }
 
@@ -406,6 +699,7 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
         : {
             proposePullRequest: booleanField(tools, 'proposePullRequest'),
             browser: booleanField(tools, 'browser'),
+            askUser: booleanField(tools, 'askUser'),
           },
   }
 }

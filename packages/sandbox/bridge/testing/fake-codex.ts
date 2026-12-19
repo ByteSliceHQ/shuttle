@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 
 import {
   definedFields,
+  isJsonArray,
   isJsonObject,
   numberField,
   objectField,
@@ -15,7 +16,8 @@ import {
 /**
  * A stand-in for `codex app-server` that speaks just enough of the protocol for the bridge tests.
  * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `stubborn` (a `hang` that
- * ignores SIGTERM and SIGINT and outlives its input), `crash` or `login`. With
+ * ignores SIGTERM and SIGINT and outlives its input), `crash`, `login` or `steer` (a turn that
+ * waits for one `turn/steer`, then answers with the steered text). With
  * FAKE_CODEX_ENV_FILE set, it writes the home it ran in there when a turn starts; with
  * FAKE_CODEX_PID_FILE, its pid when it starts.
  */
@@ -37,6 +39,14 @@ const send = (message: JsonValue) => process.stdout.write(`${JSON.stringify(mess
 const note = (method: string, params: JsonValue) => send({ method, params })
 
 const turn = (status: string) => ({ id: 'turn_1', status, error: null, items: [] })
+
+/** Whether turn_1 is running: Codex refuses `turn/steer` for a turn that has ended. */
+let active = false
+
+function complete(status: string): void {
+  active = false
+  note('turn/completed', { turn: turn(status) })
+}
 
 function playTurn(): void {
   note('item/reasoning/summaryTextDelta', { delta: 'Checking the tests.' })
@@ -80,7 +90,7 @@ function playTurn(): void {
     tokenUsage: { last: { inputTokens: 120, outputTokens: 30 }, modelContextWindow: 400_000 },
   })
 
-  note('turn/completed', { turn: turn('completed') })
+  complete('completed')
 }
 
 createInterface({ input: process.stdin }).on('line', (line) => {
@@ -119,6 +129,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         writeFileSync(envFile, JSON.stringify({ HOME, CODEX_HOME }))
       }
 
+      active = true
       reply({ turn: turn('inProgress') })
 
       if (mode === 'crash') {
@@ -155,9 +166,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       break
     }
 
+    case 'turn/steer': {
+      if (!active || stringField(params, 'expectedTurnId') !== 'turn_1') {
+        send(definedFields({ id, error: { code: -32600, message: 'no active turn to steer' } }))
+        break
+      }
+
+      reply({ turnId: 'turn_1' })
+
+      const input = params.input
+      const first = isJsonArray(input) ? input[0] : undefined
+      const text = isJsonObject(first) ? (stringField(first, 'text') ?? '') : ''
+      const said = `Heard: ${text} (${stringField(params, 'clientUserMessageId') ?? 'no id'})`
+
+      note('item/completed', { item: { type: 'agentMessage', id: 'item_steer', text: said } })
+      complete('completed')
+      break
+    }
+
     case 'turn/interrupt': {
       reply({})
-      note('turn/completed', { turn: turn('interrupted') })
+      complete('interrupted')
       break
     }
 

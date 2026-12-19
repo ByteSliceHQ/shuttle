@@ -6,7 +6,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 
 import type { AgentRunInput } from '@shuttle/sandbox/agent-runs'
-import type { BridgeEventBody } from '@shuttle/sandbox/bridge/protocol'
+import type {
+  BridgeAskAnswer,
+  BridgeEventBody,
+  BridgeSteer,
+} from '@shuttle/sandbox/bridge/protocol'
 import {
   defineSkillBundle,
   resolveSkills,
@@ -21,6 +25,7 @@ import { bindStepObserver, bindThinkingObserver } from '../llm'
 import { memoryStorage } from '../testing/memory-storage'
 import {
   BROWSER_INSTRUCTIONS,
+  MID_RUN_MESSAGES_INSTRUCTIONS,
   describeProposalOutcome,
   PULL_REQUEST_INSTRUCTIONS,
   runVendorTurn,
@@ -34,6 +39,8 @@ const QUESTION_ID = '1f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
 function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, string> = {}) {
   const started: AgentRunInput[] = []
   const stopped: string[] = []
+  const steers: { runKey: string; steer: BridgeSteer }[] = []
+  const answers: { runKey: string; questionId: string; answer: BridgeAskAnswer }[] = []
   let seq = 0
   let cursor = 0
   let stopAfterRead = false
@@ -74,9 +81,17 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
       swept += 1
       return { ok: true }
     },
+    sendAgentSteer: async (runKey, steer) => {
+      steers.push({ runKey, steer })
+      return { written: true }
+    },
+    sendAskAnswer: async (runKey, questionId, answer) => {
+      answers.push({ runKey, questionId, answer })
+      return { delivered: true }
+    },
   }
 
-  return { sandbox, started, stopped, swept: () => swept }
+  return { sandbox, started, stopped, steers, answers, swept: () => swept }
 }
 
 const SKILLS = resolveSkills('run 1', [
@@ -252,7 +267,11 @@ describe('runVendorTurn', () => {
           harness: 'codex',
           prompt: 'Add a README',
           cwd: '/workspace/.wt/run 1/demo',
-          instructions: [SANDBOX_INSTRUCTIONS, BROWSER_INSTRUCTIONS].join('\n'),
+          instructions: [
+            SANDBOX_INSTRUCTIONS,
+            BROWSER_INSTRUCTIONS,
+            MID_RUN_MESSAGES_INSTRUCTIONS,
+          ].join('\n'),
           shuttleTools: { proposePullRequest: false, browser: true },
         },
         files: { '.codex/auth.json': 'b2xk' },

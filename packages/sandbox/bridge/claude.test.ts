@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { claudeSignedIn, runClaudeLogin, runClaudeTurn } from './claude'
-import type { BridgeEventBody, BridgeTurnRequest } from './protocol'
+import { claudeSignedIn, claudeSteerText, runClaudeLogin, runClaudeTurn } from './claude'
+import type {
+  BridgeDeliverSteer,
+  BridgeEventBody,
+  BridgeSteerInbox,
+  BridgeTurnRequest,
+} from './protocol'
 
 const bin = join(import.meta.dir, 'testing/fake-claude.ts')
 const request: BridgeTurnRequest = { harness: 'claude-code', prompt: 'Fix it', cwd: tmpdir() }
@@ -192,5 +197,110 @@ describe('claude login', () => {
       success: false,
       error: 'sign-in was cancelled',
     })
+  })
+})
+
+/** An inbox that keeps the harness's delivery function, for a test to call when it likes. */
+function heldInbox() {
+  let deliver: BridgeDeliverSteer | undefined
+  let released = false
+
+  const inbox: BridgeSteerInbox = {
+    accept: (next) => {
+      deliver = next
+
+      return () => {
+        released = true
+      }
+    },
+  }
+
+  return {
+    inbox,
+    send: (messageId: string, text: string) =>
+      deliver === undefined ? Promise.resolve(false) : deliver({ messageId, text }),
+    released: () => released,
+  }
+}
+
+describe('claude steering', () => {
+  test('writes a message to the running agent and knows it landed from its replay', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shuttle-claude-steer-'))
+    const inputFile = join(dir, 'input.json')
+    const held = heldInbox()
+    const events: BridgeEventBody[] = []
+    let taken: Promise<boolean> | undefined
+
+    await withEnv({ FAKE_CLAUDE_MODE: 'steer', FAKE_CLAUDE_INPUT_FILE: inputFile }, () =>
+      runClaudeTurn(
+        request,
+        (event) => {
+          events.push(event)
+
+          // The person writes while the agent's first tool runs.
+          if (event.type === 'tool_started') {
+            taken = held.send('msg_1', 'Use bun')
+          }
+        },
+        new AbortController().signal,
+        { bin, steers: held.inbox },
+      ),
+    )
+
+    expect(await taken).toBe(true)
+    expect(held.released()).toBe(true)
+    expect(JSON.parse(readFileSync(inputFile, 'utf8'))).toEqual(['Fix it', 'Use bun'])
+
+    expect(events.at(-1)).toEqual({
+      type: 'turn_done',
+      status: 'completed',
+      text: 'Heard: Use bun',
+    })
+  })
+
+  test('puts the prompt first even when a message was already waiting', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shuttle-claude-steer-'))
+    const inputFile = join(dir, 'input.json')
+    const outcomes: boolean[] = []
+
+    const inbox: BridgeSteerInbox = {
+      accept: (deliver) => {
+        void deliver({ messageId: 'msg_early', text: 'Early' }).then((taken) =>
+          outcomes.push(taken),
+        )
+
+        return () => {}
+      },
+    }
+
+    await withEnv({ FAKE_CLAUDE_MODE: 'steer', FAKE_CLAUDE_INPUT_FILE: inputFile }, () =>
+      runClaudeTurn(request, () => {}, new AbortController().signal, { bin, steers: inbox }),
+    )
+
+    expect(outcomes).toEqual([true])
+    expect(JSON.parse(readFileSync(inputFile, 'utf8'))).toEqual(['Fix it', 'Early'])
+  })
+
+  test('refuses a message once the run is over, so it waits for the next turn', async () => {
+    const held = heldInbox()
+
+    await withEnv({ FAKE_CLAUDE_MODE: 'turn' }, () =>
+      runClaudeTurn(request, () => {}, new AbortController().signal, { bin, steers: held.inbox }),
+    )
+
+    expect(await held.send('msg_late', 'Too late')).toBe(false)
+  })
+
+  test('names attached files the text does not already mention', () => {
+    expect(
+      claudeSteerText({
+        messageId: 'msg_2',
+        text: 'See /tmp/a.png',
+        attachments: [
+          { path: '/tmp/a.png', mediaType: 'image/png' },
+          { path: '/tmp/b.txt', mediaType: 'text/plain' },
+        ],
+      }),
+    ).toBe('See /tmp/a.png\n\nAttached: /tmp/b.txt')
   })
 })

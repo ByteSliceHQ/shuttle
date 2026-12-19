@@ -36,6 +36,7 @@ const agents: AgentTeam = {
       description: 'Does the work itself, and recruits help when the work calls for it',
       role: 'lead',
       harness: 'shuttle',
+      midRunSteer: true,
     },
     {
       name: 'aside',
@@ -43,6 +44,7 @@ const agents: AgentTeam = {
       description: 'Answers a question about the session without interrupting the work',
       role: 'aside',
       harness: 'shuttle',
+      midRunSteer: true,
     },
   ],
 }

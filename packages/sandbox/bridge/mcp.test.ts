@@ -18,6 +18,7 @@ import {
 import { withProposals } from './main'
 import {
   handleMcpMessage,
+  takeQuestions,
   type McpResponse,
   PROPOSAL_RECEIVED,
   PROPOSE_PULL_REQUEST,
@@ -27,14 +28,19 @@ import {
   writeProposal,
 } from './mcp'
 import {
+  BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
   BRIDGE_REQUEST_FILE,
+  BRIDGE_STOPPED_FILE,
+  SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
+  type BridgeAskAnswer,
   type BridgeEventBody,
 } from './protocol'
 
-function runDir(proposePullRequest: boolean, browser = false): string {
+function runDir(proposePullRequest: boolean, browser = false, askUser = false): string {
   const dir = mkdtempSync(join(tmpdir(), 'shuttle-mcp-'))
+  const tools = askUser ? { proposePullRequest, browser, askUser } : { proposePullRequest, browser }
 
   writeFileSync(
     join(dir, BRIDGE_REQUEST_FILE),
@@ -42,7 +48,7 @@ function runDir(proposePullRequest: boolean, browser = false): string {
       harness: 'codex',
       prompt: 'p',
       cwd: '/w',
-      shuttleTools: proposePullRequest || browser ? { proposePullRequest, browser } : undefined,
+      shuttleTools: proposePullRequest || browser || askUser ? tools : undefined,
     }),
   )
 
@@ -320,5 +326,140 @@ describe('giving each agent the server', () => {
         shuttle: { command: '/usr/bin/node', args: ['/opt/shuttle-bridge/main.ts', 'mcp'] },
       },
     })
+  })
+})
+
+const ask = (dir: string, args: JsonObject) =>
+  handleMcpMessage(
+    dir,
+    {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: SHUTTLE_ASK_USER, arguments: args },
+    },
+    quick,
+    { intervalMs: 10 },
+  ).then(resultOf)
+
+/** Waits for the agent's questions to be left, then answers them as the Worker does. */
+async function answer(dir: string, given: BridgeAskAnswer) {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const [asked] = takeQuestions(dir)
+
+    if (asked !== undefined) {
+      writeFileSync(join(dir, BRIDGE_ASK_DIR, `${asked.id}.answer.json`), JSON.stringify(given))
+      return asked
+    }
+
+    await Bun.sleep(10)
+  }
+
+  throw new Error('the agent asked nothing')
+}
+
+describe('ask_user', () => {
+  const database = {
+    header: 'Database',
+    question: 'Which database should the cache use?',
+    options: [
+      { label: 'Redis', description: 'Fast, one more service.' },
+      { label: 'Postgres', description: 'Already running.' },
+    ],
+    multiSelect: false,
+  }
+
+  const checks = {
+    header: 'Checks',
+    question: 'Which checks should run?',
+    options: [
+      { label: 'Lint', description: '' },
+      { label: 'Tests', description: '' },
+    ],
+    multiSelect: true,
+  }
+
+  const questions = [database, checks]
+
+  test('is offered only to a turn whose session has someone to ask', async () => {
+    expect(await listTools(runDir(false, false, true))).toEqual([SHUTTLE_ASK_USER])
+    expect(await listTools(runDir(true, true))).not.toContain(SHUTTLE_ASK_USER)
+
+    const refused = await ask(runDir(true), { questions })
+
+    expect(refused.isError).toBe(true)
+    expect(firstText(refused)).toContain('Use your own judgment')
+  })
+
+  test('waits until the person answers, choices and free text both', async () => {
+    const dir = runDir(false, false, true)
+    const pending = ask(dir, { questions })
+
+    const asked = await answer(dir, {
+      kind: 'answered',
+      answers: [
+        { question: 'Which database should the cache use?', selected: ['Postgres'] },
+        { question: 'Which checks should run?', selected: ['Lint'], other: 'Typecheck too' },
+      ],
+    })
+
+    expect(asked.questions).toEqual(questions)
+
+    const reply = await pending
+
+    expect(reply.isError).toBeUndefined()
+
+    expect(firstText(reply)).toBe(
+      [
+        'Database: Which database should the cache use?\nAnswer: Postgres',
+        'Checks: Which checks should run?\nAnswer: Lint; Typecheck too',
+      ].join('\n\n'),
+    )
+  })
+
+  test('tells the agent to use its judgment when the person leaves it to them', async () => {
+    const dir = runDir(false, false, true)
+    const pending = ask(dir, { questions })
+
+    await answer(dir, { kind: 'deferred' })
+
+    expect(firstText(await pending)).toContain('left these decisions to you')
+  })
+
+  test('gives up when the run is stopped', async () => {
+    const dir = runDir(false, false, true)
+    const pending = ask(dir, { questions })
+
+    await Bun.sleep(30)
+    writeFileSync(join(dir, BRIDGE_STOPPED_FILE), '')
+
+    const reply = await pending
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('stopped before the person answered')
+  })
+
+  test('refuses questions that are not one to four with two to four options each', async () => {
+    const reply = await ask(runDir(false, false, true), {
+      questions: [{ ...database, options: [{ label: 'Only one', description: '' }] }],
+    })
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('one to four questions')
+  })
+
+  test('are reported to the Worker as soon as they are asked', async () => {
+    const dir = runDir(false, false, true)
+    const events: BridgeEventBody[] = []
+    const { stop } = withProposals(dir, (event) => events.push(event))
+    const pending = ask(dir, { questions: [database] })
+
+    await Bun.sleep(450)
+    stop()
+    writeFileSync(join(dir, BRIDGE_STOPPED_FILE), '')
+    await pending
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ type: 'user_question', questions: [database] })
   })
 })

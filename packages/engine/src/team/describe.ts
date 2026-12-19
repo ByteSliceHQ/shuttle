@@ -1,5 +1,6 @@
 import type { AgentTeam, OfferedTeams, TeamAgent, TeamAgentRole } from '@shuttle/api'
 
+import { takesMessagesMidRun } from '../vendor/harnesses'
 import type { ShuttleAgent } from './agent'
 import { teamNamed, type SessionTeams, type ShuttleTeam } from './team'
 
@@ -10,6 +11,7 @@ function describeAgent(agent: ShuttleAgent, role: TeamAgentRole): TeamAgent {
     description: agent.description,
     role,
     harness: agent.harness,
+    midRunSteer: takesMessagesMidRun(agent.harness),
   }
 }
 

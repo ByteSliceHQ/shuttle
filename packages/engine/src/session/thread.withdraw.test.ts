@@ -183,6 +183,36 @@ describe('a message a person takes back', () => {
     ])
   })
 
+  test('is refused once the agent it was handed to has read it', () => {
+    const state = fold(started(), [
+      leadStarted(),
+      said('m1'),
+      recorded('shuttle.message.dequeued', {
+        messageId: 'm1',
+        kind: 'task',
+        targetThreadId: null,
+        text: 'Use zod',
+      }),
+      recorded('shuttle.routed', {
+        messageId: 'm1',
+        kind: 'task',
+        targetThreadId: null,
+        summary: 'steered engineer',
+        queued: false,
+        lead: true,
+        steeredThreadId: 'thr_lead',
+      }),
+      recorded('shuttle.steer.delivered', { messageId: 'm1' }),
+      withdrew('m1'),
+    ])
+
+    expect(emittedOf(state, 'agent.steer.withdraw.requested')).toEqual([])
+
+    expect(emittedOf(state, 'shuttle.message.withdraw.handled')).toMatchObject([
+      { payload: { messageId: 'm1', outcome: 'refused' } },
+    ])
+  })
+
   test('is refused when the session never had it', () => {
     const state = fold(started(), [leadStarted(), withdrew('m9')])
 
