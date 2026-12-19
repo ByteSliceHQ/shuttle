@@ -7,29 +7,20 @@ import {
   AskUserGateQuestions,
   type AskUserInput,
 } from '@shuttle/api'
-import { readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
+import type { RepoRef } from '@shuttle/core/repo-ref'
+import { decodeSessionInput } from '@shuttle/core/session'
 import {
   decodeSessionEvent,
   type SessionEvent as DecodedSessionEvent,
+  type SessionEventOf,
 } from '@shuttle/core/session-events'
-import {
-  isJsonObject,
-  type JsonObject,
-  type JsonValue,
-  type ProjectionDefinition,
-} from '@swirls/looms/core'
+import { type JsonValue, type ProjectionDefinition } from '@swirls/looms/core'
 import type { LiveFoldDefinition } from '@swirls/looms/react'
 
-import { jsonFields, jsonNumber, jsonText } from '../../lib/json'
 import { hasText } from '../../lib/text'
 import type { SessionEvent } from '../events/event-catalog'
 import { mediaAssetsOf, sharedAssetOf, type MediaAsset, type SessionMedia } from './media'
-import { mentionReferencesOf, type MentionReference } from './mentions/tokens'
-
-/** The fields of an event's payload, or no fields when the payload is not a JSON object. */
-export function eventFields(event: SessionEvent): JsonObject {
-  return isJsonObject(event.payload) ? event.payload : {}
-}
+import type { MentionReference } from './mentions/tokens'
 
 export const interjectionKinds = [
   'question',
@@ -274,11 +265,6 @@ export interface PublishedBranch {
   readonly stack?: PullStackPosition
 }
 
-/** The recorded outcome of publishing a pull request; anything else counts as not recorded. */
-function publishOutcome(value: string | undefined): PublishedPull['outcome'] {
-  return value === 'opened' || value === 'updated' || value === 'unchanged' ? value : undefined
-}
-
 export interface PullStackPosition {
   /** Independent stack within the repo; a one-layer stack is a standalone PR. */
   readonly id: number
@@ -286,12 +272,6 @@ export interface PullStackPosition {
 }
 
 export type ReviewVerdict = 'approve' | 'request_changes' | 'comment'
-
-function reviewVerdict(value: JsonValue | undefined): ReviewVerdict | undefined {
-  return value === 'approve' || value === 'request_changes' || value === 'comment'
-    ? value
-    : undefined
-}
 
 export interface DraftReviewComment {
   readonly commentId: string
@@ -386,15 +366,6 @@ export interface MessageAuthor {
   readonly name: string
 }
 
-const MessageAuthorSchema = z.object({ id: z.string(), name: z.string() })
-
-/** Who sent a message, when the payload says. */
-function messageAuthor(value: JsonValue | undefined): MessageAuthor | undefined {
-  const author = MessageAuthorSchema.safeParse(value)
-
-  return author.success ? { id: author.data.id, name: author.data.name } : undefined
-}
-
 export interface PlaybookLessonRef {
   readonly id: string
   readonly text: string
@@ -433,19 +404,54 @@ function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record
 
 type PublishOutcome = NonNullable<Extract<FeedItem, { kind: 'question' }>['publish']>
 
-function schemaDefaults(schema: JsonValue | undefined): JsonObject {
-  const properties = jsonFields(jsonFields(schema).properties)
-  const defaults: Record<string, JsonValue> = {}
+/** An approval's form, as JSON Schema: the defaults its fields start with. */
+const FormDefaults = z.object({
+  properties: z.record(z.string(), z.looseObject({ default: z.json().optional() })),
+})
 
-  for (const [key, property] of Object.entries(properties)) {
-    const value = jsonFields(property).default
+const ReviewDefaults = z.object({
+  summary: z.string().optional().catch(undefined),
+  verdict: z.enum(['approve', 'request_changes', 'comment']).optional().catch(undefined),
+})
 
-    if (value !== undefined) {
-      defaults[key] = value
-    }
+interface SchemaDefaults {
+  readonly values: Readonly<Record<string, JsonValue>>
+  /** A review's proposed summary and verdict, for the gate a reviewer opens. */
+  readonly summary?: string
+  readonly verdict?: ReviewVerdict
+}
+
+/** The defaults an approval's form starts with. A form with none, or no form, has none. */
+function schemaDefaults(schema: JsonValue | undefined): SchemaDefaults {
+  const form = FormDefaults.safeParse(schema)
+
+  const values = form.success
+    ? Object.fromEntries(
+        Object.entries(form.data.properties).flatMap(([key, property]) =>
+          property.default === undefined ? [] : [[key, property.default] as const],
+        ),
+      )
+    : {}
+
+  const review = ReviewDefaults.safeParse(values)
+
+  return review.success ? { values, ...review.data } : { values }
+}
+
+/** A plain approval's answer: the text it was given, when it was given one. */
+const PlainAnswer = z.object({ answer: z.string() })
+
+/** What a person answered an approved gate with, in words. */
+function approvalAnswerText(payload: JsonValue | undefined): string {
+  const asked = AskUserAnswers.safeParse(payload)
+
+  if (asked.success) {
+    return askUserAnswerText(asked.data)
   }
 
-  return defaults
+  const plain = PlainAnswer.safeParse(payload)
+
+  return plain.success ? plain.data.answer : 'Approved'
 }
 
 function withPublishOutcome(
@@ -489,9 +495,12 @@ function spokenName(agent: string | undefined): string {
 }
 
 /** The line for a lead that was started again, and after what. */
-function restartNotice(name: string, generation: number, reason: JsonValue | undefined): string {
-  const why = jsonText(reason)
-  const after = hasText(why) && why !== 'initial' ? ` after ${why}` : ''
+function restartNotice(
+  name: string,
+  generation: number,
+  reason: SessionEventOf<'shuttle.agent.spawned'>['payload']['reason'],
+): string {
+  const after = reason === undefined || reason === 'initial' ? '' : ` after ${reason}`
 
   return `${name} restarted (generation ${generation})${after}.`
 }
@@ -514,19 +523,11 @@ function quoted(text: string): string {
  * each, in the agent's own "Stopped" notice when it is there. The messages stay in the agent's
  * conversation, so its next turn takes them up.
  */
-function onStoppedReply(feed: SessionFeed, event: SessionEvent): SessionFeed {
-  const payload = eventFields(event)
-  const answered = Array.isArray(payload.answered) ? payload.answered : []
-
-  const waiting = answered.flatMap((entry) => {
-    const messageId = jsonText(entry)
-
-    return hasText(messageId) &&
-      feed.messageText[messageId] !== undefined &&
-      feed.unanswered[messageId] === undefined
-      ? [messageId]
-      : []
-  })
+function onStoppedReply(feed: SessionFeed, event: SessionEventOf<'agent.reply'>): SessionFeed {
+  const waiting = event.payload.answered.filter(
+    (messageId) =>
+      feed.messageText[messageId] !== undefined && feed.unanswered[messageId] === undefined,
+  )
 
   const [first] = waiting
 
@@ -724,13 +725,14 @@ function stopOpenCalls(
   return { ...feed, items }
 }
 
-function onToolCall(feed: SessionFeed, event: SessionEvent): SessionFeed {
-  const payload = eventFields(event)
-  const call = jsonFields(payload.toolCall)
-  const toolCallId = jsonText(call.id)
+function onToolCall(
+  feed: SessionFeed,
+  event: SessionEventOf<'agent.tool_call.requested' | 'shuttle.vendor.tool_started'>,
+): SessionFeed {
+  const call = event.payload.toolCall
+  const toolCallId = call.id
   const threadId = event.threadId
-
-  const name = jsonText(call.name) ?? 'tool'
+  const name = hasText(call.name) ? call.name : 'tool'
 
   // `ask_user` surfaces as a question card from its approval gate instead.
   if (
@@ -742,15 +744,14 @@ function onToolCall(feed: SessionFeed, event: SessionEvent): SessionFeed {
     return feed
   }
 
-  const turn = jsonNumber(payload.turn)
-  const taken = takePendingThought(feed, threadId, turn)
+  const taken = takePendingThought(feed, threadId, event.payload.turn)
   const baseFeed = taken.feed
   const thought = taken.thought
 
   const item: ToolCallItem = {
     toolCallId,
     name,
-    args: call.arguments ?? null,
+    args: call.arguments,
     seq: event.seq,
     status: 'running',
     startedAt: event.ts,
@@ -824,15 +825,26 @@ function withCall(
   return { ...feed, items }
 }
 
+/** The events that say a thread ended. */
+type ThreadEnded = SessionEventOf<
+  'runtime.thread.completed' | 'runtime.thread.cancelled' | 'runtime.thread.failed'
+>
+
 /** How an agent someone recruited ended, from the event that says its thread did. */
-function endedState(type: string): RecruitedAgent['state'] {
+function endedState(type: ThreadEnded['type']): RecruitedAgent['state'] {
   switch (type) {
     case 'runtime.thread.completed':
       return 'finished'
     case 'runtime.thread.cancelled':
       return 'cancelled'
-    default:
+    case 'runtime.thread.failed':
       return 'failed'
+
+    default: {
+      const exhaustive: never = type
+
+      return exhaustive
+    }
   }
 }
 
@@ -840,7 +852,7 @@ function endedState(type: string): RecruitedAgent['state'] {
  * Records, on the call that asked for it, how an agent the session started for another ended.
  * The end of any other thread changes nothing here.
  */
-function onRecruitEnded(feed: SessionFeed, event: SessionEvent): SessionFeed {
+function onRecruitEnded(feed: SessionFeed, event: ThreadEnded): SessionFeed {
   const toolCallId = hasText(event.threadId) ? feed.recruits[event.threadId] : undefined
 
   return withCall(feed, toolCallId, (call) =>
@@ -868,21 +880,20 @@ function readReport(text: string) {
   }
 }
 
-function reportStatus(value: JsonValue | undefined): 'completed' | 'failed' | 'stopped' {
-  return value === 'failed' || value === 'stopped' ? value : 'completed'
-}
-
-function onToolResult(feed: SessionFeed, event: SessionEvent): SessionFeed {
-  const payload = eventFields(event)
-  const toolCallId = jsonText(payload.toolCallId)
-  const index = hasText(toolCallId) ? feed.toolIndex[toolCallId] : undefined
+function onToolResult(
+  feed: SessionFeed,
+  event: SessionEventOf<'agent.tool.result' | 'shuttle.vendor.tool_finished'>,
+): SessionFeed {
+  const { payload } = event
+  const { toolCallId } = payload
+  const index = feed.toolIndex[toolCallId]
   const group = index === undefined ? undefined : feed.items[index]
 
   if (index === undefined || group?.kind !== 'tools') {
     return feed
   }
 
-  const error = jsonText(payload.error) ?? undefined
+  const error = payload.error ?? undefined
 
   const { items } = withCall(feed, toolCallId, (answered) => ({
     ...answered,
@@ -908,7 +919,7 @@ const SHARE_FILE_TOOL = 'share_file'
 /** Shows a file an agent shared. Files shared one after another by one agent share a row. */
 function withSharedMedia(
   feed: SessionFeed,
-  event: SessionEvent,
+  event: Pick<DecodedSessionEvent, 'id' | 'seq' | 'ts'>,
   threadId: string,
   asset: MediaAsset,
 ): SessionFeed {
@@ -946,20 +957,6 @@ function withSharedMedia(
     }),
     media,
   }
-}
-
-/**
- * The repositories a session's start names, as `RepoRef`s: a start an earlier release recorded
- * names them in the shape it used. A start that names none, or one it cannot read, has none.
- */
-function startingReposOf(value: JsonValue | undefined): readonly RepoRef[] {
-  if (!Array.isArray(value)) {
-    return []
-  }
-
-  const repos = value.map((entry) => readRepoRef(entry))
-
-  return repos.every((repo) => repo !== null) ? repos : []
 }
 
 /** Marks people's messages read: an agent was asked to read them, so they stay. */
@@ -1003,46 +1000,25 @@ function removeMessage(feed: SessionFeed, messageId: string): SessionFeed {
   }
 }
 
-/**
- * The events the feed reads typed, decoded by their catalogs. Undefined for any other: the
- * untyped reducer below takes those, until each moves here.
- */
-function reduceDecoded(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed | undefined {
-  if (event.type === 'agent.steer.sent') {
-    return markRead(feed, event.payload.messageIds)
-  }
+/** What became of a message a person took back, as the session says. */
+function onWithdrawHandled(
+  feed: SessionFeed,
+  event: SessionEventOf<'shuttle.message.withdraw.handled'>,
+): SessionFeed {
+  switch (event.payload.outcome) {
+    case 'withdrawn':
+      return removeMessage(feed, event.payload.messageId)
+    case 'refused':
+      return markRead(feed, [event.payload.messageId])
+    case 'forwarded':
+      return feed
 
-  if (event.type === 'agent.steer.withdraw_refused') {
-    return markRead(feed, [event.payload.messageId])
-  }
+    default: {
+      const exhaustive: never = event.payload.outcome
 
-  // A vendor agent took the message while it worked, before Looms counts it sent at the turn's end.
-  if (event.type === 'shuttle.steer.delivered') {
-    return markRead(feed, [event.payload.messageId])
-  }
-
-  if (event.type === 'agent.steer.withdrawn') {
-    return removeMessage(feed, event.payload.messageId)
-  }
-
-  if (event.type === 'shuttle.message.withdraw.handled') {
-    switch (event.payload.outcome) {
-      case 'withdrawn':
-        return removeMessage(feed, event.payload.messageId)
-      case 'refused':
-        return markRead(feed, [event.payload.messageId])
-      case 'forwarded':
-        return feed
-
-      default: {
-        const exhaustive: never = event.payload.outcome
-
-        return exhaustive
-      }
+      return exhaustive
     }
   }
-
-  return undefined
 }
 
 /** Messages the session held for its next lead: a lead that starts is given them to read. */
@@ -1052,746 +1028,785 @@ function heldMessages(feed: SessionFeed): string[] {
   )
 }
 
+type FeedEvent<TType extends DecodedSessionEvent['type']> = SessionEventOf<TType>
+
+function onSessionStarted(
+  feed: SessionFeed,
+  event: FeedEvent<'runtime.thread.started'>,
+): SessionFeed {
+  if (hasText(feed.rootThreadId) || hasText(event.parentThreadId)) {
+    return feed
+  }
+
+  const input = decodeSessionInput(event.payload.input)
+  const repos = input?.repos ?? []
+  const goal = input?.goal
+
+  if (!hasText(goal) || !hasText(event.threadId)) {
+    return { ...feed, repos, rootThreadId: event.threadId ?? undefined }
+  }
+
+  const attachments = mediaAssetsOf(input?.attachments ?? [])
+
+  return {
+    ...appendItem(feed, {
+      kind: 'user',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      messageId: `goal_${event.id}`,
+      text: goal,
+      goal: true,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    }),
+    media: [
+      ...feed.media,
+      ...attachments.map((asset) => ({
+        asset,
+        source: 'upload' as const,
+        seq: event.seq,
+        ts: event.ts,
+      })),
+    ],
+    repos,
+    rootThreadId: event.threadId,
+    goal: { text: goal, ts: event.ts },
+  }
+}
+
+function onUserSaid(feed: SessionFeed, event: FeedEvent<'shuttle.user.said'>): SessionFeed {
+  const { messageId, text, forceKind, author } = event.payload
+  const attachments = mediaAssetsOf(event.payload.attachments ?? [])
+  const references = event.payload.references ?? []
+
+  // A message may be files alone.
+  if (!hasText(messageId) || (!hasText(text) && attachments.length === 0)) {
+    return feed
+  }
+
+  return {
+    ...appendItem(feed, {
+      kind: 'user',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      messageId,
+      text,
+      goal: false,
+      forced: forceKind,
+      author,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      references: references.length > 0 ? references : undefined,
+    }),
+    messageText: { ...feed.messageText, [messageId]: text },
+    media: [
+      ...feed.media,
+      ...attachments.map((asset) => ({
+        asset,
+        source: 'upload' as const,
+        seq: event.seq,
+        ts: event.ts,
+        authorName: author?.name,
+      })),
+    ],
+  }
+}
+
+function onRouted(feed: SessionFeed, event: FeedEvent<'shuttle.routed'>): SessionFeed {
+  const { messageId, kind, summary, targetThreadId, steeredThreadId, queued } = event.payload
+
+  const route: RouteInfo = {
+    kind,
+    summary,
+    targetThreadId,
+    steeredThreadId: hasText(steeredThreadId) ? steeredThreadId : undefined,
+    held: queued === true,
+  }
+
+  return { ...feed, routes: { ...feed.routes, [messageId]: route } }
+}
+
+function onAgentSpawned(feed: SessionFeed, event: FeedEvent<'shuttle.agent.spawned'>): SessionFeed {
+  const { childThreadId, role, agent, messageId, toolCallId, recruiter } = event.payload
+
+  // Whoever answers a question beside the work is tied to the message it answers.
+  if (role === 'aside') {
+    if (!hasText(messageId)) {
+      return feed
+    }
+
+    return {
+      ...feed,
+      asides: { ...feed.asides, [childThreadId]: messageId },
+      asideFor: { ...feed.asideFor, [messageId]: childThreadId },
+    }
+  }
+
+  // One the session started for an agent that asked: the call that asked shows how it does.
+  if (role === 'helper' || role === 'member') {
+    if (!hasText(toolCallId) || !hasText(recruiter)) {
+      return feed
+    }
+
+    const helper: RecruitedAgent = { threadId: childThreadId, agent, state: 'working' }
+
+    return withCall(
+      {
+        ...feed,
+        recruits: { ...feed.recruits, [childThreadId]: toolCallId },
+        recruiters: { ...feed.recruiters, [childThreadId]: recruiter },
+      },
+      toolCallId,
+      (call) => ({ ...call, helper }),
+    )
+  }
+
+  const generation = event.payload.generation ?? 0
+
+  // A lead started again is worth a line; its first start, and anyone else's, is not.
+  if (role !== 'lead' || generation <= 0) {
+    return feed
+  }
+
+  return appendItem(feed, {
+    kind: 'notice',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    tone: 'info',
+    text: restartNotice(spokenName(agent), generation, event.payload.reason),
+  })
+}
+
+function onPlaybookLoaded(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.playbook.loaded'>,
+): SessionFeed {
+  return {
+    ...feed,
+    playbook: {
+      version: event.payload.version,
+      lessons: event.payload.lessons.flatMap(({ id, text, scope }) =>
+        hasText(id) && hasText(text) ? [{ id, text, scope }] : [],
+      ),
+    },
+  }
+}
+
+function onReflectionLaunched(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.reflection.launched'>,
+): SessionFeed {
+  const { runId } = event.payload
+
+  if (!hasText(runId)) {
+    return feed
+  }
+
+  return {
+    ...appendItem(feed, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'info',
+      text: 'Session idle. Reflection run launched to mine lessons from this history.',
+      runId,
+    }),
+    reflectionRunId: runId,
+  }
+}
+
+function onSteered(feed: SessionFeed, event: FeedEvent<'agent.steered'>): SessionFeed {
+  const { messageId } = event.payload
+
+  if (!hasText(messageId) || !hasText(event.threadId)) {
+    return feed
+  }
+
+  // A message no person wrote is the session's own: a report, as the event after it says.
+  if (feed.messageText[messageId] === undefined) {
+    const { content } = event.payload.message
+
+    return hasText(content)
+      ? { ...feed, unclaimedSteers: { ...feed.unclaimedSteers, [messageId]: content } }
+      : feed
+  }
+
+  const delivery: RouteDelivery = {
+    threadId: event.threadId,
+    interrupt: event.payload.interrupt === true,
+  }
+
+  const waits = !delivery.interrupt && feed.openTurns[event.threadId] === true
+
+  // An interruption abandons the turn: the calls it had out are not waited for.
+  const current = delivery.interrupt ? stopOpenCalls(feed, event.threadId, event.ts) : feed
+
+  return {
+    ...current,
+    deliveries: {
+      ...feed.deliveries,
+      [messageId]: [...(feed.deliveries[messageId] ?? []), delivery],
+    },
+    queued:
+      waits && feed.queued[messageId] === undefined
+        ? { ...feed.queued, [messageId]: event.threadId }
+        : feed.queued,
+  }
+}
+
+function onAttemptStarted(
+  feed: SessionFeed,
+  event: FeedEvent<'runtime.effect.attempt.started'>,
+): SessionFeed {
+  const threadId = MODEL_TURN_EFFECT.exec(event.payload.effectId)?.[1]
+
+  return hasText(threadId) && feed.openTurns[threadId] === undefined
+    ? { ...feed, openTurns: { ...feed.openTurns, [threadId]: true } }
+    : feed
+}
+
+function onThought(feed: SessionFeed, event: FeedEvent<'shuttle.turn.thought'>): SessionFeed {
+  const text = event.payload.text.trim()
+
+  if (!hasText(text) || !hasText(event.threadId)) {
+    return feed
+  }
+
+  const flushed = flushPendingThought(feed, event.threadId)
+
+  return {
+    ...flushed,
+    pendingThoughts: {
+      ...flushed.pendingThoughts,
+      [event.threadId]: {
+        id: event.id,
+        text,
+        durationMs: event.payload.durationMs,
+        seq: event.seq,
+        ts: event.ts,
+        turn: event.payload.turn,
+      },
+    },
+  }
+}
+
+function onSandboxMoved(feed: SessionFeed, event: FeedEvent<'shuttle.sandbox.moved'>): SessionFeed {
+  const { from, to, fromSave } = event.payload
+  const machine = event.payload.device ?? 'a local machine'
+  const place = (end: 'local' | 'cloud') => (end === 'local' ? machine : 'the cloud')
+
+  return appendItem(feed, {
+    kind: 'notice',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    tone: 'info',
+    text: fromSave
+      ? `Moved from ${place(from)} to ${place(to)} using its last save, because ${machine} was not connected. Anything changed there since is still on it.`
+      : `Moved from ${place(from)} to ${place(to)}, with its branches and uncommitted files.`,
+  })
+}
+
+function onTeamChanged(feed: SessionFeed, event: FeedEvent<'shuttle.team.changed'>): SessionFeed {
+  const { codex, claudeCode, cursor, antigravity } = event.payload
+
+  const members = [
+    codex ? 'Codex' : null,
+    claudeCode ? 'Claude Code' : null,
+    cursor ? 'Cursor' : null,
+    antigravity ? 'Antigravity' : null,
+  ].filter(Boolean)
+
+  return appendItem(feed, {
+    kind: 'notice',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    tone: 'info',
+    text:
+      members.length > 0
+        ? `Team is now ${members.join(', ')}. This applies from the lead's next turn.`
+        : `No vendor agents on the team now. This applies from the lead's next turn.`,
+  })
+}
+
+function onVendorTurnStarted(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.vendor.turn_started'>,
+): SessionFeed {
+  const { label, harness, model, billedTo } = event.payload
+
+  if (!hasText(label) || !hasText(harness) || !hasText(event.threadId)) {
+    return feed
+  }
+
+  return {
+    ...feed,
+    vendorAgents: {
+      ...feed.vendorAgents,
+      [event.threadId]: {
+        harness,
+        label,
+        model: hasText(model) ? model : undefined,
+        billedTo: hasText(billedTo) ? billedTo : undefined,
+      },
+    },
+  }
+}
+
+/** What an agent said, as its own message in the feed. */
+function onAgentSaid(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.vendor.message' | 'agent.message'>,
+  said: string,
+): SessionFeed {
+  const text = said.trim()
+
+  if (!hasText(text) || !hasText(event.threadId)) {
+    return feed
+  }
+
+  const taken = takePendingThought(feed, event.threadId, event.payload.turn)
+
+  return appendItem(taken.feed, {
+    kind: 'agent',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    threadId: event.threadId,
+    text,
+    replyTo: taken.feed.asides[event.threadId],
+    thought: taken.thought,
+  })
+}
+
+function onApprovalRequested(
+  feed: SessionFeed,
+  event: FeedEvent<'approval.requested'>,
+): SessionFeed {
+  const { approvalId, title, schema } = event.payload
+
+  if (
+    !hasText(approvalId) ||
+    !hasText(event.threadId) ||
+    feed.questionIndex[approvalId] !== undefined
+  ) {
+    return feed
+  }
+
+  const taken = takePendingThought(feed, event.threadId)
+  const defaults = schemaDefaults(schema)
+  const asks = AskUserGateQuestions.safeParse(schema)
+
+  const asked: SessionFeed = {
+    ...appendItem(taken.feed, {
+      kind: 'question',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      threadId: event.threadId,
+      approvalId,
+      title: hasText(title) ? title : 'The agent needs your input',
+      asks: asks.success ? asks.data[ASK_USER_SCHEMA_KEY] : undefined,
+      defaults: Object.keys(defaults.values).length > 0 ? defaults.values : undefined,
+      thought: taken.thought,
+    }),
+    questionIndex: { ...taken.feed.questionIndex, [approvalId]: taken.feed.items.length },
+  }
+
+  if (!approvalId.startsWith('pr_review_')) {
+    return asked
+  }
+
+  return {
+    ...asked,
+    pendingReviewApprovalId: approvalId,
+    reviewOutcome: undefined,
+    reviewProposal: {
+      summary: hasText(defaults.summary) ? defaults.summary : undefined,
+      verdict: defaults.verdict,
+    },
+  }
+}
+
+function onApprovalDecided(feed: SessionFeed, event: FeedEvent<'approval.decided'>): SessionFeed {
+  const { approvalId, outcome, payload } = event.payload
+  const index = feed.questionIndex[approvalId]
+  const question = index === undefined ? undefined : feed.items[index]
+
+  if (index === undefined || question?.kind !== 'question') {
+    return feed
+  }
+
+  const answer = outcome === 'approve' ? approvalAnswerText(payload) : null
+  const items = [...feed.items]
+
+  items[index] = { ...question, decision: { answer, ts: event.ts } }
+
+  return {
+    ...feed,
+    items,
+    pendingReviewApprovalId:
+      approvalId === feed.pendingReviewApprovalId ? undefined : feed.pendingReviewApprovalId,
+  }
+}
+
+function onPullsPublished(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.pr.published'>,
+): SessionFeed {
+  const { approvalId, pulls, layers, repo: repoId } = event.payload
+  const index = feed.questionIndex[approvalId]
+  const question = index === undefined ? undefined : feed.items[index]
+  const proposedBy = question?.kind === 'question' ? question.threadId : undefined
+  const threadId = event.payload.threadId ?? proposedBy
+  const stackId = event.payload.stackId ?? 1
+
+  const repoLabel =
+    event.payload.repoLabel ??
+    (hasText(repoId)
+      ? (feed.repos.find((repo) => repo.id === repoId || repo.dir === repoId)?.label ?? repoId)
+      : undefined)
+
+  const published = pulls.flatMap((pull): PublishedPull[] =>
+    hasText(pull.fullName) && hasText(pull.url)
+      ? [
+          {
+            fullName: pull.fullName,
+            number: pull.number,
+            url: pull.url,
+            draft: pull.draft,
+            outcome: pull.outcome,
+            openedBy: hasText(pull.openedBy) ? pull.openedBy : undefined,
+            threadId: hasText(threadId) ? threadId : undefined,
+            stack: pull.layer === undefined ? undefined : { id: stackId, layer: pull.layer },
+          },
+        ]
+      : [],
+  )
+
+  const publishedBranches = (layers ?? []).flatMap((layer): PublishedBranch[] =>
+    layer.review?.kind === 'branch' && hasText(layer.branch)
+      ? [
+          {
+            label: hasText(repoLabel) ? repoLabel : layer.branch,
+            branch: layer.branch,
+            parentBranch: layer.parentBranch,
+            remoteSha: layer.remoteSha,
+            outcome: layer.outcome,
+            threadId: hasText(threadId) ? threadId : undefined,
+            stack: { id: stackId, layer: layer.layer },
+          },
+        ]
+      : [],
+  )
+
+  if (published.length === 0 && publishedBranches.length === 0) {
+    return feed
+  }
+
+  return {
+    ...withPublishOutcome(
+      feed,
+      index,
+      publishedBranches.length > 0
+        ? { status: 'published', pulls: published, branches: publishedBranches }
+        : { status: 'published', pulls: published },
+    ),
+    publishedPulls: [...feed.publishedPulls, ...published],
+    publishedBranches: [...feed.publishedBranches, ...publishedBranches],
+  }
+}
+
+function onCommentDrafted(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.review.comment.drafted'>,
+): SessionFeed {
+  const { commentId, path, line, body, side, severity, suggestion } = event.payload
+
+  if (!hasText(commentId) || !hasText(path) || !hasText(body)) {
+    return feed
+  }
+
+  return {
+    ...feed,
+    draftReviewComments: [
+      ...feed.draftReviewComments.filter((comment) => comment.commentId !== commentId),
+      {
+        commentId,
+        path,
+        line,
+        side,
+        severity,
+        body,
+        suggestion: hasText(suggestion) ? suggestion : undefined,
+      },
+    ],
+  }
+}
+
+function onHelperReported(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.helper.reported'>,
+): SessionFeed {
+  const { messageId, childThreadId, recruiter, agent, toolCallId, status } = event.payload
+  const report = readReport(feed.unclaimedSteers[messageId] ?? '')
+
+  return appendItem(
+    { ...feed, unclaimedSteers: withoutKey(feed.unclaimedSteers, messageId) },
+    {
+      kind: 'report',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      threadId: recruiter,
+      helperThreadId: childThreadId,
+      agent,
+      toolCallId,
+      status,
+      task: report.task,
+      text: report.body,
+    },
+  )
+}
+
+/** A thread that ended: its turn ends, and the calls it had out with it. */
+function onThreadEnded(
+  feed: SessionFeed,
+  event: FeedEvent<
+    'runtime.thread.completed' | 'runtime.thread.cancelled' | 'runtime.thread.failed'
+  >,
+): SessionFeed {
+  const stopped = stopOpenCalls(
+    flushPendingThought(onRecruitEnded(feed, event), event.threadId),
+    event.threadId,
+    event.ts,
+  )
+
+  if (event.type !== 'runtime.thread.failed') {
+    return endTurn(stopped, event.threadId)
+  }
+
+  return endTurn(
+    appendItem(stopped, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'error',
+      text: hasText(event.payload.error) ? event.payload.error : 'Thread failed',
+      threadId: event.threadId ?? undefined,
+    }),
+    event.threadId,
+  )
+}
+
+function onTurnStopped(feed: SessionFeed, event: FeedEvent<'agent.turn.stopped'>): SessionFeed {
+  return endTurn(
+    appendItem(stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts), {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'info',
+      text: STOPPED,
+      threadId: event.threadId ?? undefined,
+    }),
+    event.threadId,
+  )
+}
+
+/**
+ * The feed after one typed event. An if-chain rather than a switch: the union holds every event
+ * of the session's catalogs, and the feed reads a few dozen of them.
+ */
+function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed {
+  if (event.type === 'runtime.thread.started') {
+    return onSessionStarted(feed, event)
+  }
+
+  if (event.type === 'shuttle.user.said') {
+    return onUserSaid(feed, event)
+  }
+
+  if (event.type === 'shuttle.routed') {
+    return onRouted(feed, event)
+  }
+
+  if (event.type === 'shuttle.agent.spawned') {
+    return onAgentSpawned(feed, event)
+  }
+
+  if (event.type === 'shuttle.playbook.loaded') {
+    return onPlaybookLoaded(feed, event)
+  }
+
+  if (event.type === 'shuttle.reflection.launched') {
+    return onReflectionLaunched(feed, event)
+  }
+
+  if (event.type === 'agent.steered') {
+    return onSteered(feed, event)
+  }
+
+  if (event.type === 'agent.steer.sent') {
+    return markRead(feed, event.payload.messageIds)
+  }
+
+  // A vendor agent took the message while it worked, before Looms counts it sent at the turn's end.
+  if (event.type === 'agent.steer.withdraw_refused' || event.type === 'shuttle.steer.delivered') {
+    return markRead(feed, [event.payload.messageId])
+  }
+
+  if (event.type === 'agent.steer.withdrawn') {
+    return removeMessage(feed, event.payload.messageId)
+  }
+
+  if (event.type === 'shuttle.message.withdraw.handled') {
+    return onWithdrawHandled(feed, event)
+  }
+
+  if (event.type === 'runtime.effect.attempt.started') {
+    return onAttemptStarted(feed, event)
+  }
+
+  if (event.type === 'shuttle.turn.thought') {
+    return onThought(feed, event)
+  }
+
+  if (event.type === 'shuttle.sandbox.moved') {
+    return onSandboxMoved(feed, event)
+  }
+
+  if (event.type === 'shuttle.team.changed') {
+    return onTeamChanged(feed, event)
+  }
+
+  if (event.type === 'shuttle.vendor.turn_started') {
+    return onVendorTurnStarted(feed, event)
+  }
+
+  // A vendor agent says several things in one turn. Each is its own message in the feed.
+  if (event.type === 'shuttle.vendor.message') {
+    return onAgentSaid(feed, event, event.payload.text)
+  }
+
+  if (event.type === 'agent.message') {
+    return event.payload.message.role === 'assistant'
+      ? onAgentSaid(feed, event, event.payload.message.content)
+      : feed
+  }
+
+  // A vendor agent's own tools are recorded in the same shape as Shuttle's.
+  if (event.type === 'agent.tool_call.requested' || event.type === 'shuttle.vendor.tool_started') {
+    return onToolCall(feed, event)
+  }
+
+  if (event.type === 'agent.tool.result' || event.type === 'shuttle.vendor.tool_finished') {
+    return onToolResult(feed, event)
+  }
+
+  if (event.type === 'approval.requested') {
+    return onApprovalRequested(feed, event)
+  }
+
+  if (event.type === 'approval.decided') {
+    return onApprovalDecided(feed, event)
+  }
+
+  if (event.type === 'shuttle.review.submitted') {
+    return {
+      ...feed,
+      reviewOutcome: {
+        status: 'submitted',
+        verdict: event.payload.verdict,
+        commentCount: event.payload.commentCount,
+        unanchoredCount: event.payload.unanchoredCount ?? 0,
+      },
+    }
+  }
+
+  if (event.type === 'shuttle.review.submit_failed') {
+    return {
+      ...feed,
+      reviewOutcome: {
+        status: 'failed',
+        error: hasText(event.payload.error) ? event.payload.error : 'The review could not be sent.',
+      },
+    }
+  }
+
+  if (event.type === 'shuttle.pr.published') {
+    return onPullsPublished(feed, event)
+  }
+
+  if (event.type === 'shuttle.pr.publish_failed') {
+    return withPublishOutcome(feed, feed.questionIndex[event.payload.approvalId], {
+      status: 'failed',
+      error: hasText(event.payload.error) ? event.payload.error : 'Publishing failed',
+    })
+  }
+
+  if (event.type === 'shuttle.review.comment.drafted') {
+    return onCommentDrafted(feed, event)
+  }
+
+  // The session would not start what a call asked for. The call's own result says so too.
+  if (event.type === 'shuttle.helper.refused') {
+    const error = hasText(event.payload.error)
+      ? event.payload.error
+      : 'The session did not start it'
+
+    return withCall(feed, event.payload.toolCallId, (call) => ({
+      ...call,
+      status: 'error',
+      finishedAt: event.ts,
+      error,
+    }))
+  }
+
+  if (event.type === 'shuttle.helper.reported') {
+    return onHelperReported(feed, event)
+  }
+
+  if (event.type === 'agent.turn.settled') {
+    return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
+  }
+
+  if (
+    event.type === 'runtime.thread.completed' ||
+    event.type === 'runtime.thread.cancelled' ||
+    event.type === 'runtime.thread.failed'
+  ) {
+    return onThreadEnded(feed, event)
+  }
+
+  if (event.type === 'agent.reply') {
+    return event.payload.status === 'stopped' ? onStoppedReply(feed, event) : feed
+  }
+
+  if (event.type === 'agent.turn.stopped') {
+    return onTurnStopped(feed, event)
+  }
+
+  return feed
+}
+
 function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
   const decoded = decodeSessionEvent(event)
 
+  if (decoded === undefined) {
+    return before
+  }
+
   const feed =
-    decoded?.type === 'shuttle.agent.spawned' && decoded.payload.role === 'lead'
+    decoded.type === 'shuttle.agent.spawned' && decoded.payload.role === 'lead'
       ? markRead(before, heldMessages(before))
       : before
 
-  const typed = decoded === undefined ? undefined : reduceDecoded(feed, decoded)
-
-  if (typed !== undefined) {
-    return typed
-  }
-
-  const payload = eventFields(event)
-
-  switch (event.type) {
-    case 'runtime.thread.started': {
-      if (hasText(feed.rootThreadId) || hasText(event.parentThreadId)) {
-        return feed
-      }
-
-      const goal = jsonText(jsonFields(payload.input).goal)
-      const attachments = mediaAssetsOf(jsonFields(payload.input).attachments)
-      const repos = startingReposOf(jsonFields(payload.input).repos)
-
-      if (!hasText(goal) || !hasText(event.threadId)) {
-        return { ...feed, repos, rootThreadId: event.threadId ?? undefined }
-      }
-
-      return {
-        ...appendItem(feed, {
-          kind: 'user',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          messageId: `goal_${event.id}`,
-          text: goal,
-          goal: true,
-          attachments: attachments.length > 0 ? attachments : undefined,
-        }),
-        media: [
-          ...feed.media,
-          ...attachments.map((asset) => ({
-            asset,
-            source: 'upload' as const,
-            seq: event.seq,
-            ts: event.ts,
-          })),
-        ],
-        repos,
-        rootThreadId: event.threadId,
-        goal: { text: goal, ts: event.ts },
-      }
-    }
-
-    case 'shuttle.user.said': {
-      const messageId = jsonText(payload.messageId)
-      const text = jsonText(payload.text) ?? ''
-      const attachments = mediaAssetsOf(payload.attachments)
-      const references = mentionReferencesOf(payload.references)
-
-      // A message may be files alone.
-      if (!hasText(messageId) || (!hasText(text) && attachments.length === 0)) {
-        return feed
-      }
-
-      const forced = jsonText(payload.forceKind)
-      const author = messageAuthor(payload.author)
-
-      return {
-        ...appendItem(feed, {
-          kind: 'user',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          messageId,
-          text,
-          goal: false,
-          forced: isInterjectionKind(forced) ? forced : undefined,
-          author,
-          attachments: attachments.length > 0 ? attachments : undefined,
-          references: references.length > 0 ? references : undefined,
-        }),
-        messageText: { ...feed.messageText, [messageId]: text },
-        media: [
-          ...feed.media,
-          ...attachments.map((asset) => ({
-            asset,
-            source: 'upload' as const,
-            seq: event.seq,
-            ts: event.ts,
-            authorName: author?.name,
-          })),
-        ],
-      }
-    }
-
-    case 'shuttle.routed': {
-      const messageId = jsonText(payload.messageId)
-      const kind = jsonText(payload.kind)
-
-      if (!hasText(messageId) || !isInterjectionKind(kind)) {
-        return feed
-      }
-
-      const steeredThreadId = jsonText(payload.steeredThreadId)
-
-      const route: RouteInfo = {
-        kind,
-        summary: jsonText(payload.summary) ?? '',
-        targetThreadId: jsonText(payload.targetThreadId) ?? null,
-        steeredThreadId: hasText(steeredThreadId) ? steeredThreadId : undefined,
-        held: payload.queued === true,
-      }
-
-      return { ...feed, routes: { ...feed.routes, [messageId]: route } }
-    }
-
-    case 'shuttle.agent.spawned': {
-      const childThreadId = jsonText(payload.childThreadId)
-      const role = jsonText(payload.role)
-
-      // Whoever answers a question beside the work is tied to the message it answers.
-      if (role === 'aside') {
-        const messageId = jsonText(payload.messageId)
-
-        if (!hasText(messageId) || !hasText(childThreadId)) {
-          return feed
-        }
-
-        return {
-          ...feed,
-          asides: { ...feed.asides, [childThreadId]: messageId },
-          asideFor: { ...feed.asideFor, [messageId]: childThreadId },
-        }
-      }
-
-      // One the session started for an agent that asked: the call that asked shows how it does.
-      if (role === 'helper' || role === 'member') {
-        const toolCallId = jsonText(payload.toolCallId)
-        const recruiter = jsonText(payload.recruiter)
-
-        if (!hasText(childThreadId) || !hasText(toolCallId) || !hasText(recruiter)) {
-          return feed
-        }
-
-        const helper: RecruitedAgent = {
-          threadId: childThreadId,
-          agent: jsonText(payload.agent) ?? '',
-          state: 'working',
-        }
-
-        return withCall(
-          {
-            ...feed,
-            recruits: { ...feed.recruits, [childThreadId]: toolCallId },
-            recruiters: { ...feed.recruiters, [childThreadId]: recruiter },
-          },
-          toolCallId,
-          (call) => ({ ...call, helper }),
-        )
-      }
-
-      const generation = jsonNumber(payload.generation) ?? 0
-
-      // A lead started again is worth a line; its first start, and anyone else's, is not.
-      if (role !== 'lead' || generation <= 0) {
-        return feed
-      }
-
-      return appendItem(feed, {
-        kind: 'notice',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        tone: 'info',
-        text: restartNotice(spokenName(jsonText(payload.agent)), generation, payload.reason),
-      })
-    }
-
-    case 'shuttle.playbook.loaded': {
-      const lessons = Array.isArray(payload.lessons) ? payload.lessons : []
-      return {
-        ...feed,
-        playbook: {
-          version: jsonNumber(payload.version) ?? 0,
-          lessons: lessons.flatMap((lesson) => {
-            const fields = jsonFields(lesson)
-            const id = jsonText(fields.id)
-            const text = jsonText(fields.text)
-            return hasText(id) && hasText(text) ? [{ id, text, scope: jsonText(fields.scope) }] : []
-          }),
-        },
-      }
-    }
-
-    case 'shuttle.reflection.launched': {
-      const runId = jsonText(payload.runId)
-
-      if (!hasText(runId)) {
-        return feed
-      }
-
-      return {
-        ...appendItem(feed, {
-          kind: 'notice',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          tone: 'info',
-          text: 'Session idle. Reflection run launched to mine lessons from this history.',
-          runId,
-        }),
-        reflectionRunId: runId,
-      }
-    }
-
-    case 'agent.steered': {
-      const messageId = jsonText(payload.messageId)
-
-      if (!hasText(messageId) || !hasText(event.threadId)) {
-        return feed
-      }
-
-      // A message no person wrote is the session's own: a report, as the event after it says.
-      if (feed.messageText[messageId] === undefined) {
-        const content = jsonText(jsonFields(payload.message).content)
-
-        return hasText(content)
-          ? { ...feed, unclaimedSteers: { ...feed.unclaimedSteers, [messageId]: content } }
-          : feed
-      }
-
-      const delivery: RouteDelivery = {
-        threadId: event.threadId,
-        interrupt: payload.interrupt === true,
-      }
-
-      const waits = !delivery.interrupt && feed.openTurns[event.threadId] === true
-
-      // An interruption abandons the turn: the calls it had out are not waited for.
-      const current = delivery.interrupt ? stopOpenCalls(feed, event.threadId, event.ts) : feed
-
-      return {
-        ...current,
-        deliveries: {
-          ...feed.deliveries,
-          [messageId]: [...(feed.deliveries[messageId] ?? []), delivery],
-        },
-        queued:
-          waits && feed.queued[messageId] === undefined
-            ? { ...feed.queued, [messageId]: event.threadId }
-            : feed.queued,
-      }
-    }
-
-    case 'runtime.effect.attempt.started': {
-      const threadId = MODEL_TURN_EFFECT.exec(jsonText(payload.effectId) ?? '')?.[1]
-
-      return hasText(threadId) && feed.openTurns[threadId] === undefined
-        ? { ...feed, openTurns: { ...feed.openTurns, [threadId]: true } }
-        : feed
-    }
-
-    case 'shuttle.turn.thought': {
-      const text = jsonText(payload.text)?.trim()
-      const turn = jsonNumber(payload.turn)
-
-      if (!hasText(text) || turn === undefined || !hasText(event.threadId)) {
-        return feed
-      }
-
-      const flushed = flushPendingThought(feed, event.threadId)
-
-      return {
-        ...flushed,
-        pendingThoughts: {
-          ...flushed.pendingThoughts,
-          [event.threadId]: {
-            id: event.id,
-            text,
-            durationMs: jsonNumber(payload.durationMs),
-            seq: event.seq,
-            ts: event.ts,
-            turn,
-          },
-        },
-      }
-    }
-
-    case 'shuttle.sandbox.moved': {
-      const machine = jsonText(payload.device) ?? 'a local machine'
-      const place = (end: JsonValue | undefined) => (end === 'local' ? machine : 'the cloud')
-
-      return appendItem(feed, {
-        kind: 'notice',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        tone: 'info',
-        text:
-          payload.fromSave === true
-            ? `Moved from ${place(payload.from)} to ${place(payload.to)} using its last save, because ${machine} was not connected. Anything changed there since is still on it.`
-            : `Moved from ${place(payload.from)} to ${place(payload.to)}, with its branches and uncommitted files.`,
-      })
-    }
-
-    case 'shuttle.team.changed': {
-      const members = [
-        payload.codex === true ? 'Codex' : null,
-        payload.claudeCode === true ? 'Claude Code' : null,
-        payload.cursor === true ? 'Cursor' : null,
-        payload.antigravity === true ? 'Antigravity' : null,
-      ].filter(Boolean)
-
-      return appendItem(feed, {
-        kind: 'notice',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        tone: 'info',
-        text:
-          members.length > 0
-            ? `Team is now ${members.join(', ')}. This applies from the lead's next turn.`
-            : `No vendor agents on the team now. This applies from the lead's next turn.`,
-      })
-    }
-
-    case 'shuttle.vendor.turn_started': {
-      const label = jsonText(payload.label)
-      const harness = jsonText(payload.harness)
-
-      if (!hasText(label) || !hasText(harness) || !hasText(event.threadId)) {
-        return feed
-      }
-
-      const model = jsonText(payload.model)
-      const billedTo = jsonText(payload.billedTo)
-
-      return {
-        ...feed,
-        vendorAgents: {
-          ...feed.vendorAgents,
-          [event.threadId]: {
-            harness,
-            label,
-            model: hasText(model) ? model : undefined,
-            billedTo: hasText(billedTo) ? billedTo : undefined,
-          },
-        },
-      }
-    }
-
-    // A vendor agent says several things in one turn. Each is its own message in the feed.
-    case 'shuttle.vendor.message': {
-      const text = jsonText(payload.text)?.trim()
-
-      if (!hasText(text) || !hasText(event.threadId)) {
-        return feed
-      }
-
-      const taken = takePendingThought(feed, event.threadId, jsonNumber(payload.turn))
-
-      return appendItem(taken.feed, {
-        kind: 'agent',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        threadId: event.threadId,
-        text,
-        replyTo: taken.feed.asides[event.threadId],
-        thought: taken.thought,
-      })
-    }
-
-    case 'agent.message': {
-      const message = jsonFields(payload.message)
-      const text = jsonText(message.content)?.trim()
-
-      if (message.role !== 'assistant' || !hasText(text) || !hasText(event.threadId)) {
-        return feed
-      }
-
-      const turn = jsonNumber(payload.turn)
-      const taken = takePendingThought(feed, event.threadId, turn)
-
-      return appendItem(taken.feed, {
-        kind: 'agent',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        threadId: event.threadId,
-        text,
-        replyTo: taken.feed.asides[event.threadId],
-        thought: taken.thought,
-      })
-    }
-
-    case 'agent.tool_call.requested':
-    // A vendor agent's own tools are recorded in the same shape as Shuttle's.
-    case 'shuttle.vendor.tool_started':
-      return onToolCall(feed, event)
-
-    case 'approval.requested': {
-      const approvalId = jsonText(payload.approvalId)
-
-      if (
-        !hasText(approvalId) ||
-        !hasText(event.threadId) ||
-        feed.questionIndex[approvalId] !== undefined
-      ) {
-        return feed
-      }
-
-      const taken = takePendingThought(feed, event.threadId)
-      const defaults = schemaDefaults(payload.schema)
-      const asks = AskUserGateQuestions.safeParse(payload.schema)
-
-      const asked: SessionFeed = {
-        ...appendItem(taken.feed, {
-          kind: 'question',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          threadId: event.threadId,
-          approvalId,
-          title: jsonText(payload.title) ?? 'The agent needs your input',
-          asks: asks.success ? asks.data[ASK_USER_SCHEMA_KEY] : undefined,
-          defaults: Object.keys(defaults).length > 0 ? defaults : undefined,
-          thought: taken.thought,
-        }),
-        questionIndex: { ...taken.feed.questionIndex, [approvalId]: taken.feed.items.length },
-      }
-
-      if (!approvalId.startsWith('pr_review_')) {
-        return asked
-      }
-
-      const summary = jsonText(defaults.summary)
-
-      return {
-        ...asked,
-        pendingReviewApprovalId: approvalId,
-        reviewOutcome: undefined,
-        reviewProposal: {
-          summary: hasText(summary) ? summary : undefined,
-          verdict: reviewVerdict(defaults.verdict),
-        },
-      }
-    }
-
-    case 'shuttle.review.submitted': {
-      return {
-        ...feed,
-        reviewOutcome: {
-          status: 'submitted',
-          verdict: reviewVerdict(payload.verdict) ?? 'comment',
-          commentCount: jsonNumber(payload.commentCount) ?? 0,
-          unanchoredCount: jsonNumber(payload.unanchoredCount) ?? 0,
-        },
-      }
-    }
-
-    case 'shuttle.review.submit_failed': {
-      return {
-        ...feed,
-        reviewOutcome: {
-          status: 'failed',
-          error: jsonText(payload.error) ?? 'The review could not be sent.',
-        },
-      }
-    }
-
-    case 'approval.decided': {
-      const approvalId = jsonText(payload.approvalId)
-      const index = hasText(approvalId) ? feed.questionIndex[approvalId] : undefined
-      const question = index === undefined ? undefined : feed.items[index]
-
-      if (index === undefined || question?.kind !== 'question') {
-        return feed
-      }
-
-      const answers = AskUserAnswers.safeParse(payload.payload)
-
-      const answer =
-        payload.outcome !== 'approve'
-          ? null
-          : answers.success
-            ? askUserAnswerText(answers.data)
-            : (jsonText(jsonFields(payload.payload).answer) ?? 'Approved')
-
-      const items = [...feed.items]
-      items[index] = { ...question, decision: { answer, ts: event.ts } }
-
-      return {
-        ...feed,
-        items,
-        pendingReviewApprovalId:
-          hasText(approvalId) && approvalId === feed.pendingReviewApprovalId
-            ? undefined
-            : feed.pendingReviewApprovalId,
-      }
-    }
-
-    case 'shuttle.pr.published': {
-      const pullsRaw = Array.isArray(payload.pulls) ? payload.pulls : []
-      const layersRaw = Array.isArray(payload.layers) ? payload.layers : []
-      const approvalId = jsonText(payload.approvalId)
-      const index = hasText(approvalId) ? feed.questionIndex[approvalId] : undefined
-      const question = index === undefined ? undefined : feed.items[index]
-      const proposedBy = question?.kind === 'question' ? question.threadId : undefined
-      const threadId = jsonText(payload.threadId) ?? proposedBy
-      const stackId = jsonNumber(payload.stackId) ?? 1
-      const repoId = jsonText(payload.repo)
-
-      const repoLabel =
-        jsonText(payload.repoLabel) ??
-        (hasText(repoId)
-          ? (feed.repos.find((repo) => repo.id === repoId || repo.dir === repoId)?.label ?? repoId)
-          : undefined)
-
-      const published = pullsRaw.flatMap((entry) => {
-        const pull = jsonFields(entry)
-        const fullName = jsonText(pull.fullName)
-        const number = jsonNumber(pull.number)
-        const url = jsonText(pull.url)
-        const layer = jsonNumber(pull.layer)
-        const outcome = jsonText(pull.outcome)
-        const openedBy = jsonText(pull.openedBy)
-
-        if (!hasText(fullName) || number === undefined || !hasText(url)) {
-          return []
-        }
-
-        return [
-          {
-            fullName,
-            number,
-            url,
-            draft: pull.draft === true,
-            outcome: publishOutcome(outcome),
-            openedBy: hasText(openedBy) ? openedBy : undefined,
-            threadId: hasText(threadId) ? threadId : undefined,
-            stack: layer === undefined ? undefined : { id: stackId, layer },
-          } satisfies PublishedPull,
-        ]
-      })
-
-      const publishedBranches = layersRaw.flatMap((entry) => {
-        const layerObj = jsonFields(entry)
-        const review = jsonFields(layerObj.review)
-        const branch = jsonText(layerObj.branch)
-        const parentBranch = jsonText(layerObj.parentBranch) ?? ''
-        const remoteSha = jsonText(layerObj.remoteSha) ?? ''
-        const layer = jsonNumber(layerObj.layer)
-        const outcome = jsonText(layerObj.outcome)
-
-        if (jsonText(review.kind) !== 'branch' || !hasText(branch)) {
-          return []
-        }
-
-        return [
-          {
-            label: hasText(repoLabel) ? repoLabel : branch,
-            branch,
-            parentBranch,
-            remoteSha,
-            outcome: publishOutcome(outcome),
-            threadId: hasText(threadId) ? threadId : undefined,
-            stack: layer === undefined ? undefined : { id: stackId, layer },
-          } satisfies PublishedBranch,
-        ]
-      })
-
-      if (published.length === 0 && publishedBranches.length === 0) {
-        return feed
-      }
-
-      return {
-        ...withPublishOutcome(
-          feed,
-          index,
-          publishedBranches.length > 0
-            ? { status: 'published', pulls: published, branches: publishedBranches }
-            : { status: 'published', pulls: published },
-        ),
-        publishedPulls: [...feed.publishedPulls, ...published],
-        publishedBranches: [...feed.publishedBranches, ...publishedBranches],
-      }
-    }
-
-    case 'shuttle.pr.publish_failed': {
-      const approvalId = jsonText(payload.approvalId)
-      const index = hasText(approvalId) ? feed.questionIndex[approvalId] : undefined
-
-      return withPublishOutcome(feed, index, {
-        status: 'failed',
-        error: jsonText(payload.error) ?? 'Publishing failed',
-      })
-    }
-
-    case 'shuttle.review.comment.drafted': {
-      const commentId = jsonText(payload.commentId)
-      const path = jsonText(payload.path)
-      const line = jsonNumber(payload.line)
-      const body = jsonText(payload.body)
-
-      if (!hasText(commentId) || !hasText(path) || line === undefined || !hasText(body)) {
-        return feed
-      }
-
-      const severityRaw = jsonText(payload.severity)
-
-      const severity =
-        severityRaw === 'warning' || severityRaw === 'error' ? severityRaw : ('info' as const)
-
-      const side = payload.side === 'LEFT' ? ('LEFT' as const) : ('RIGHT' as const)
-      const suggestion = jsonText(payload.suggestion)
-
-      return {
-        ...feed,
-        draftReviewComments: [
-          ...feed.draftReviewComments.filter((comment) => comment.commentId !== commentId),
-          {
-            commentId,
-            path,
-            line,
-            side,
-            severity,
-            body,
-            suggestion: hasText(suggestion) ? suggestion : undefined,
-          },
-        ],
-      }
-    }
-
-    case 'agent.tool.result':
-    case 'shuttle.vendor.tool_finished':
-      return onToolResult(feed, event)
-
-    // The session would not start what a call asked for. The call's own result says so too.
-    case 'shuttle.helper.refused': {
-      const error = jsonText(payload.error) ?? 'The session did not start it'
-
-      return withCall(feed, jsonText(payload.toolCallId), (call) => ({
-        ...call,
-        status: 'error',
-        finishedAt: event.ts,
-        error,
-      }))
-    }
-
-    case 'shuttle.helper.reported': {
-      const messageId = jsonText(payload.messageId)
-      const helperThreadId = jsonText(payload.childThreadId)
-      const threadId = jsonText(payload.recruiter)
-
-      if (!hasText(messageId) || !hasText(helperThreadId) || !hasText(threadId)) {
-        return feed
-      }
-
-      const report = readReport(feed.unclaimedSteers[messageId] ?? '')
-
-      return appendItem(
-        { ...feed, unclaimedSteers: withoutKey(feed.unclaimedSteers, messageId) },
-        {
-          kind: 'report',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          threadId,
-          helperThreadId,
-          agent: jsonText(payload.agent) ?? '',
-          toolCallId: jsonText(payload.toolCallId) ?? '',
-          status: reportStatus(payload.status),
-          task: report.task,
-          text: report.body,
-        },
-      )
-    }
-
-    case 'agent.turn.settled':
-      return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
-
-    case 'runtime.thread.completed':
-    case 'runtime.thread.cancelled':
-      return endTurn(
-        stopOpenCalls(
-          flushPendingThought(onRecruitEnded(feed, event), event.threadId),
-          event.threadId,
-          event.ts,
-        ),
-        event.threadId,
-      )
-
-    case 'runtime.thread.failed':
-      return endTurn(
-        appendItem(
-          stopOpenCalls(
-            flushPendingThought(onRecruitEnded(feed, event), event.threadId),
-            event.threadId,
-            event.ts,
-          ),
-          {
-            kind: 'notice',
-            id: event.id,
-            seq: event.seq,
-            ts: event.ts,
-            tone: 'error',
-            text: jsonText(payload.error) ?? 'Thread failed',
-            threadId: event.threadId ?? undefined,
-          },
-        ),
-        event.threadId,
-      )
-
-    case 'agent.reply':
-      return payload.status === 'stopped' ? onStoppedReply(feed, event) : feed
-
-    case 'agent.turn.stopped':
-      return endTurn(
-        appendItem(
-          stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts),
-          {
-            kind: 'notice',
-            id: event.id,
-            seq: event.seq,
-            ts: event.ts,
-            tone: 'info',
-            text: STOPPED,
-            threadId: event.threadId ?? undefined,
-          },
-        ),
-        event.threadId,
-      )
-
-    default:
-      return feed
-  }
+  return reduceTyped(feed, decoded)
 }
 
 export const sessionFeed: ProjectionDefinition<SessionFeed> = {
@@ -1898,10 +1913,11 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
   kind: 'liveFold',
   name: 'shuttleStreamingTurns',
   initialState: {},
-  reduce(state, event): StreamingTurns {
-    const threadId = event.threadId
+  reduce(state, envelope): StreamingTurns {
+    const event = decodeSessionEvent(envelope)
+    const threadId = event?.threadId
 
-    if (!hasText(threadId)) {
+    if (event === undefined || !hasText(threadId)) {
       return state
     }
 
@@ -1916,8 +1932,6 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
       return clearStreamingTurn(state, threadId)
     }
 
-    const payload = eventFields(event)
-    const turn = jsonNumber(payload.turn) ?? state[threadId]?.turn ?? 0
     const current = state[threadId]
 
     // A vendor agent's turn has several messages and thoughts. Once one is recorded as a step,
@@ -1930,23 +1944,17 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
       return { ...state, [threadId]: { turn: current.turn, thinking: '', text: current.text } }
     }
 
-    const base: StreamingTurn = current ?? {
-      turn,
-      thinking: '',
-      text: '',
-    }
-
     if (event.type === 'shuttle.turn.thinking_delta') {
-      const delta = jsonText(payload.delta)
+      const { turn, delta } = event.payload
 
       if (!hasText(delta)) {
         return state
       }
 
-      const nextTurn =
-        current && current.turn !== turn
+      const nextTurn: StreamingTurn =
+        current === undefined || current.turn !== turn
           ? { turn, thinking: '', text: '', thinkingStartedAt: event.ts }
-          : base
+          : current
 
       return {
         ...state,
@@ -1961,13 +1969,14 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
     }
 
     if (event.type === 'agent.turn.text_delta') {
-      const delta = jsonText(payload.delta)
+      const { turn, delta } = event.payload
 
       if (!hasText(delta)) {
         return state
       }
 
-      const nextTurn = current && current.turn !== turn ? { turn, thinking: '', text: '' } : base
+      const nextTurn: StreamingTurn =
+        current === undefined || current.turn !== turn ? { turn, thinking: '', text: '' } : current
 
       return {
         ...state,

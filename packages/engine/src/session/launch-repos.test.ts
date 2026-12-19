@@ -6,7 +6,7 @@ import type { JsonValue } from '@swirls/looms/core'
 
 import { githubRepo } from '../testing/repos'
 import { repoRefJson } from './json-object'
-import { createSessionThread, readLaunchRepos } from './thread'
+import { createSessionThread } from './thread'
 
 const shop = githubRepo('acme', 'shop', { id: 'r1' })
 
@@ -26,23 +26,6 @@ function start(input: JsonValue) {
 describe("a session's repositories at launch", () => {
   test('are read as the launch named them', () => {
     expect(start({ goal: 'Fix it', repos: [repoRefJson(shop)] }).repos).toEqual([shop])
-  })
-
-  test('a launch an earlier release persisted is read as a GitHub repository', () => {
-    const repos = readLaunchRepos([
-      {
-        installationId: 42,
-        owner: 'acme',
-        name: 'shop',
-        fullName: 'acme/shop',
-        defaultBranch: 'main',
-        private: true,
-      },
-    ])
-
-    expect(repos.map((repo) => [repo.id, repo.dir, repo.label])).toEqual([
-      ['github-acme--shop', 'shop', 'acme/shop'],
-    ])
   })
 
   test('the contract reads a record of an earlier release as the core does', () => {
@@ -73,10 +56,10 @@ describe("a session's repositories at launch", () => {
 
   test('a repository that cannot be read fails the session, and nothing falls back to the demo one', () => {
     expect(() => start({ goal: 'Fix it', repos: [repoRefJson(shop), { fullName: 'x' }] })).toThrow(
-      'repository 2 is not a repository',
+      '["repos"][1]',
     )
 
-    expect(() => start({ goal: 'Fix it', repos: 'acme/shop' })).toThrow('not a list')
+    expect(() => start({ goal: 'Fix it', repos: 'acme/shop' })).toThrow('["repos"]')
   })
 
   test('two repositories with one directory fail the session', () => {

@@ -16,7 +16,7 @@ import { solo } from '../testing/teams'
 import {
   deriveSessionActivity,
   initialSessionActivityState,
-  reduceSessionActivity,
+  reduceRecordedEvent,
 } from '../workspace/activity-state'
 import { defineShuttleAgent } from './agent'
 import { defineTeam, type ShuttleTeam } from './team'
@@ -179,20 +179,7 @@ async function typesOf(looms: Looms, runId: string) {
 async function activityOf(looms: Looms, runId: string) {
   const events = await looms.getEvents(runId)
 
-  return deriveSessionActivity(
-    events.reduce(
-      (state, event) =>
-        reduceSessionActivity(state, {
-          seq: event.seq,
-          type: event.type,
-          payload: event.payload,
-          threadId: event.threadId,
-          effectId: event.effectId,
-          id: event.id,
-        }),
-      initialSessionActivityState,
-    ),
-  )
+  return deriveSessionActivity(events.reduce(reduceRecordedEvent, initialSessionActivityState))
 }
 
 /** The threads of a run that ended, by how. */

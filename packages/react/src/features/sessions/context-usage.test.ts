@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
+import type {
+  SessionEvent as TypedSessionEvent,
+  SessionEventOf,
+} from '@shuttle/core/session-events'
 import type { JsonValue } from '@swirls/looms/core'
 
+import { sessionEvent, threadStarted } from '../../testing/session-event'
 import type { SessionEvent } from '../events/event-catalog'
 import {
   buildContextUsageReport,
@@ -15,22 +20,20 @@ import { sessionFeed, type SessionFeed } from './session-feed'
 
 let seq = 0
 
-function event(
-  type: string,
-  payload: JsonValue,
+function event<TType extends TypedSessionEvent['type']>(
+  type: TType,
+  payload: SessionEventOf<TType>['payload'],
   threadId: string | null = 'thr_root',
 ): SessionEvent {
   seq += 1
-  return {
-    id: `evt_${seq}`,
-    runId: 'run_test',
-    seq,
-    ts: 1_000 + seq,
-    type,
-    payload,
-    threadId,
-    origin: { type: 'system' },
-  }
+
+  return sessionEvent(type, payload, { seq, threadId })
+}
+
+function started(input: JsonValue) {
+  seq += 1
+
+  return threadStarted(input, { seq })
 }
 
 function foldUsage(events: readonly SessionEvent[]): ContextUsageState {
@@ -74,7 +77,7 @@ describe('formatTokenCount', () => {
 describe('buildContextUsageReport', () => {
   test('uses billed last-turn input and attributes remainder to system & tools', () => {
     const feed = foldFeed([
-      event('runtime.thread.started', { input: { goal: 'Ship dark mode' } }),
+      started({ goal: 'Ship dark mode' }),
       event('shuttle.user.said', { messageId: 'm1', text: 'Prefer CSS variables' }),
       event('shuttle.playbook.loaded', {
         version: 1,
@@ -103,7 +106,7 @@ describe('buildContextUsageReport', () => {
   test('falls back to feed estimates when billed input is zero', () => {
     const text = 'x'.repeat(400)
 
-    const feed = foldFeed([event('runtime.thread.started', { input: { goal: text } })])
+    const feed = foldFeed([started({ goal: text })])
 
     const usage = foldUsage([event('agent.turn.usage', { turn: 1, input: 0, output: 50 })])
 

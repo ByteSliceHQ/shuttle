@@ -38,7 +38,6 @@ import { Button } from '../../components/ui/button'
 import { EmptyState } from '../../components/ui/panel'
 import { Textarea } from '../../components/ui/textarea'
 import { cn, compactJson } from '../../lib/cn'
-import { jsonFields, jsonText } from '../../lib/json'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useApi, useShuttleHost, useTenant } from '../../shuttle'
@@ -78,6 +77,7 @@ import {
   type DelegationRow,
   type TimelineRow,
 } from './timeline'
+import { shownToolArgs } from './tool-args'
 import { runningSummary, toolSummary, toolsDuration } from './tool-summary'
 
 type Row =
@@ -1384,12 +1384,17 @@ function ThoughtWhisper({
 }
 
 function toolArgsPreview(call: ToolCallItem): string {
-  const fields = jsonFields(call.args)
+  const shown = shownToolArgs(call.args)
 
-  const primary =
-    fields.path ?? fields.command ?? fields.pattern ?? fields.text ?? fields.goal ?? fields.task
-
-  return jsonText(primary) ?? compactJson(call.args, 80)
+  return (
+    shown.path ??
+    shown.command ??
+    shown.pattern ??
+    shown.text ??
+    shown.goal ??
+    shown.task ??
+    compactJson(call.args, 80)
+  )
 }
 
 function ToolStatusIcon({ status }: { status: ToolCallItem['status'] }) {
