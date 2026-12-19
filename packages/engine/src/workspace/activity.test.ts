@@ -741,3 +741,81 @@ describe('a session whose lead recruited a helper', () => {
     expect(deriveSessionActivity(outlived)).toBe('idle')
   })
 })
+
+describe('a session whose lead was interrupted mid-command', () => {
+  const sleepCall = { id: 'call_sleep', name: 'bash', arguments: { command: 'sleep 30' } }
+
+  const interrupted: readonly Unplaced[] = [
+    {
+      type: 'runtime.thread.started',
+      threadId: 'thr_lead',
+      payload: started('thr_lead', 'agent', 'engineer'),
+    },
+    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1, messageCount: 1 } },
+    {
+      type: 'agent.message',
+      threadId: 'thr_lead',
+      payload: { turn: 1, message: { role: 'assistant', content: '', toolCalls: [sleepCall] } },
+    },
+    {
+      type: 'agent.tool_call.requested',
+      threadId: 'thr_lead',
+      payload: { turn: 1, toolCall: sleepCall },
+    },
+    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
+    {
+      type: 'agent.steered',
+      threadId: 'thr_lead',
+      payload: { turn: 1, interrupt: true, message: { role: 'user', content: 'Skip the sleep.' } },
+    },
+    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 2, messageCount: 3 } },
+    {
+      type: 'agent.message',
+      threadId: 'thr_lead',
+      payload: { turn: 2, message: { role: 'assistant', content: 'Skipped it.' } },
+    },
+    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 2 } },
+  ]
+
+  const lateResult: Unplaced = {
+    type: 'agent.tool.result',
+    threadId: 'thr_lead',
+    payload: {
+      turn: 1,
+      toolCallId: 'call_sleep',
+      name: 'bash',
+      result: { stdout: '', stderr: '', exitCode: 0 },
+      error: null,
+    },
+  }
+
+  const nextQuestion: readonly Unplaced[] = [
+    {
+      type: 'agent.steered',
+      threadId: 'thr_lead',
+      payload: { turn: 2, message: { role: 'user', content: 'Which files are there?' } },
+    },
+    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 3, messageCount: 5 } },
+    {
+      type: 'agent.message',
+      threadId: 'thr_lead',
+      payload: { turn: 3, message: { role: 'assistant', content: 'Two.' } },
+    },
+    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 3 } },
+  ]
+
+  function replay(events: readonly Unplaced[]) {
+    return events.reduce(
+      (state, event, index) => reduceSessionActivity(state, { seq: index + 1, ...event }),
+      initialSessionActivityState,
+    )
+  }
+
+  test('is idle once the command it skipped finishes after all, and after its next reply', () => {
+    expect(deriveSessionActivity(replay([...interrupted, lateResult]))).toBe('idle')
+
+    expect(deriveSessionActivity(replay([...interrupted, lateResult, ...nextQuestion]))).toBe(
+      'idle',
+    )
+  })
+})

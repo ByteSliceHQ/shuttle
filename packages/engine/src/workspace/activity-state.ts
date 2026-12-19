@@ -782,8 +782,15 @@ function reduceAgentEvent(state: SessionActivityState, event: ActivityEvent): Se
 
   if (event.type === 'agent.tool.result') {
     const { threadId, thread } = agentOf(state, event)
-    const toolCallId = present(event.payload.toolCallId)
-    const openToolCalls = toolCallId === null ? {} : withoutKey(thread.openToolCalls, toolCallId)
+    const toolCallId = event.payload.toolCallId
+
+    // A result for a call an interruption or a stop already closed comes too late: Looms leaves
+    // it out of the conversation, so it adds no line and wakes nothing.
+    if (thread.openToolCalls[toolCallId] === undefined) {
+      return state
+    }
+
+    const openToolCalls = withoutKey(thread.openToolCalls, toolCallId)
 
     return putThread(state, threadId, {
       ...thread,

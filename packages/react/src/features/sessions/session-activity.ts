@@ -713,6 +713,13 @@ function onToolEvent(
   if (event.type === 'agent.tool.result') {
     const threadId = agentThreadOf(event)
     const thread = ensureAgentThread(state.threads, threadId)
+
+    // A result for a call an interruption or a stop already closed comes too late: Looms leaves
+    // it out of the conversation, so it adds no line and wakes nothing.
+    if (thread.openToolCalls[event.payload.toolCallId] === undefined) {
+      return state
+    }
+
     const openToolCalls = withoutKey(thread.openToolCalls, event.payload.toolCallId)
 
     return putThread(state, threadId, {

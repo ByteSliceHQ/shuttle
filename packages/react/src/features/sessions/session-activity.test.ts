@@ -267,6 +267,98 @@ describe('sessionActivity reducer and thread tones', () => {
 
     expect(state.activity).toBe('idle')
   })
+
+  test('is idle after a result comes in for a call an interruption already closed', () => {
+    const lead = 'thr_lead'
+
+    const events: ActivityEvent[] = [
+      threadStarted(1, lead, 'agent', 'engineer'),
+      { seq: 2, type: 'agent.turn.started', threadId: lead, payload: { turn: 1, messageCount: 1 } },
+      {
+        seq: 3,
+        type: 'agent.message',
+        threadId: lead,
+        payload: {
+          turn: 1,
+          message: {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'call_sleep', name: 'bash', arguments: { command: 'sleep 30' } }],
+          },
+        },
+      },
+      {
+        seq: 4,
+        type: 'agent.tool_call.requested',
+        threadId: lead,
+        payload: {
+          turn: 1,
+          toolCall: { id: 'call_sleep', name: 'bash', arguments: { command: 'sleep 30' } },
+        },
+      },
+      { seq: 5, type: 'agent.turn.settled', threadId: lead, payload: { turn: 1 } },
+      {
+        seq: 6,
+        type: 'agent.steered',
+        threadId: lead,
+        payload: {
+          turn: 1,
+          interrupt: true,
+          message: { role: 'user', content: 'Skip the sleep.' },
+        },
+      },
+      { seq: 7, type: 'agent.turn.started', threadId: lead, payload: { turn: 2, messageCount: 3 } },
+      {
+        seq: 8,
+        type: 'agent.message',
+        threadId: lead,
+        payload: { turn: 2, message: { role: 'assistant', content: 'Skipped it.' } },
+      },
+      { seq: 9, type: 'agent.turn.settled', threadId: lead, payload: { turn: 2 } },
+      {
+        seq: 10,
+        type: 'agent.tool.result',
+        threadId: lead,
+        payload: {
+          turn: 1,
+          toolCallId: 'call_sleep',
+          name: 'bash',
+          result: { stdout: '', stderr: '', exitCode: 0 },
+          error: null,
+        },
+      },
+    ]
+
+    let state = events.reduce(reduceSessionActivity, initialSessionActivityState)
+
+    expect(state.activity).toBe('idle')
+
+    const nextQuestion: ActivityEvent[] = [
+      {
+        seq: 11,
+        type: 'agent.steered',
+        threadId: lead,
+        payload: { turn: 2, message: { role: 'user', content: 'Which files are there?' } },
+      },
+      {
+        seq: 12,
+        type: 'agent.turn.started',
+        threadId: lead,
+        payload: { turn: 3, messageCount: 5 },
+      },
+      {
+        seq: 13,
+        type: 'agent.message',
+        threadId: lead,
+        payload: { turn: 3, message: { role: 'assistant', content: 'Two.' } },
+      },
+      { seq: 14, type: 'agent.turn.settled', threadId: lead, payload: { turn: 3 } },
+    ]
+
+    state = nextQuestion.reduce(reduceSessionActivity, state)
+
+    expect(state.activity).toBe('idle')
+  })
 })
 
 describe('session and folder indicator resolution', () => {
