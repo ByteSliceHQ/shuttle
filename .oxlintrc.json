@@ -91,6 +91,32 @@
         "typescript/prefer-nullish-coalescing": "off",
         "typescript/no-unnecessary-condition": "off"
       }
+    },
+    {
+      "files": ["packages/react/src/**", "packages/engine/src/session/thread.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@swirls/looms/core",
+                "importNames": ["isJsonObject", "isJsonString", "isJsonNumber"],
+                "message": "Decode instead of digging: switch on decodeSessionEvent(event) for an event, or parse a payload's own JSON (tool arguments, an approval's answer) with a schema in a decode module."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/react/src/lib/json.ts",
+        "packages/react/src/features/events/global-events.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
     }
   ],
   "rules": {
