@@ -18,7 +18,9 @@ import {
   deriveActivityFromRunState,
   deriveSessionActivity,
   initialSessionActivityState,
+  reduceRecordedEvent,
   reduceSessionActivity,
+  type ActivityEvent,
 } from './activity-state'
 
 interface RecordedSignal {
@@ -62,6 +64,18 @@ function createMemoryStorage(): DurableObjectStorage {
   } as DurableObjectStorage
 }
 
+/** What a thread's `runtime.thread.started` carries, with the fields these tests do not read. */
+function started(threadId: string, kind: string, definitionName: string) {
+  return {
+    threadId,
+    kind,
+    definitionName,
+    definitionVersion: 'v1',
+    input: {},
+    parentThreadId: null,
+  }
+}
+
 /** A run event as the log holds it, with the fields these tests do not look at filled in. */
 function envelope(
   fields: Pick<EventEnvelope, 'type' | 'seq' | 'ts' | 'payload'> & Partial<EventEnvelope>,
@@ -82,6 +96,10 @@ function launchedEvent(seq = 1, ts = 5): EventEnvelope {
     ts,
     payload: {
       rootThreadId: 'thr_session',
+      kind: 'shuttle-session',
+      definitionName: 'coding',
+      definitionVersion: 'v1',
+      input: null,
       launchedBy: {
         runId: 'shuttle-workspace',
         threadId: 'root',
@@ -105,7 +123,7 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 1,
         ts: 10,
-        payload: {},
+        payload: { turn: 1 },
       }),
     ])
 
@@ -115,7 +133,7 @@ describe('workspace activity projector', () => {
 
     await playbook.project([
       envelope({ type: 'runtime.run.started', seq: 1, ts: 5, payload: {} }),
-      envelope({ type: 'agent.turn.started', seq: 2, ts: 10, payload: {} }),
+      envelope({ type: 'agent.turn.started', seq: 2, ts: 10, payload: { turn: 1 } }),
     ])
 
     expect(signals).toHaveLength(0)
@@ -128,13 +146,13 @@ describe('workspace activity projector', () => {
         type: 'agent.turn.started',
         seq: 1,
         ts: 10,
-        payload: {},
+        payload: { turn: 1 },
       }),
       envelope({
         type: 'approval.requested',
         seq: 2,
         ts: 20,
-        payload: {},
+        payload: { approvalId: 'gate_1', title: 'Ship it?', actions: [] },
       }),
     ])
 
@@ -158,7 +176,7 @@ describe('workspace activity projector', () => {
         seq: 2,
         ts: 101,
         threadId: 'thr_session',
-        payload: { threadId: 'thr_session', kind: 'shuttle-session', definitionName: 'coding' },
+        payload: started('thr_session', 'shuttle-session', 'coding'),
       }),
       envelope({
         type: 'shuttle.agent.spawned',
@@ -172,14 +190,18 @@ describe('workspace activity projector', () => {
         seq: 4,
         ts: 103,
         threadId: 'thr_lead',
-        payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'lead' },
+        payload: started('thr_lead', 'agent', 'lead'),
       }),
       envelope({
         type: 'runtime.wait.registered',
         seq: 5,
         ts: 104,
         threadId: 'thr_session',
-        payload: { waitId: 'w_mail', tag: { kind: 'shuttle-mailbox' } },
+        payload: {
+          waitId: 'w_mail',
+          on: { type: 'shuttle.user.said' },
+          tag: { kind: 'shuttle-mailbox' },
+        },
       }),
       envelope({
         type: 'agent.turn.started',
@@ -214,28 +236,40 @@ describe('workspace activity projector', () => {
         seq: 10,
         ts: 118,
         threadId: 'thr_lead',
-        payload: { toolCallId: 'del_1', childThreadId: 'thr_worker_1' },
+        payload: {
+          toolCallId: 'del_1',
+          childThreadId: 'thr_worker_1',
+          kind: 'agent',
+          definitionName: 'worker',
+          input: {},
+        },
       }),
       envelope({
         type: 'agent.spawn.requested',
         seq: 11,
         ts: 119,
         threadId: 'thr_lead',
-        payload: { toolCallId: 'del_2', childThreadId: 'thr_worker_2' },
+        payload: {
+          toolCallId: 'del_2',
+          childThreadId: 'thr_worker_2',
+          kind: 'agent',
+          definitionName: 'worker',
+          input: {},
+        },
       }),
       envelope({
         type: 'runtime.thread.started',
         seq: 12,
         ts: 120,
         threadId: 'thr_worker_1',
-        payload: { threadId: 'thr_worker_1', kind: 'agent', definitionName: 'worker' },
+        payload: started('thr_worker_1', 'agent', 'worker'),
       }),
       envelope({
         type: 'runtime.thread.started',
         seq: 13,
         ts: 121,
         threadId: 'thr_worker_2',
-        payload: { threadId: 'thr_worker_2', kind: 'agent', definitionName: 'worker' },
+        payload: started('thr_worker_2', 'agent', 'worker'),
       }),
     ])
 
@@ -429,7 +463,7 @@ describe('workspace activity projector', () => {
 
     const foldAll = async (runId: string) => {
       const events = await looms.getEvents(runId)
-      const state = events.reduce(reduceSessionActivity, initialSessionActivityState)
+      const state = events.reduce(reduceRecordedEvent, initialSessionActivityState)
       return deriveSessionActivity(state)
     }
 
@@ -523,32 +557,21 @@ const sessionRun = (recorded: readonly string[], read: readonly string[]) => {
 }
 
 /** The thread the reducer takes for the lead after one spawn event on a new session. */
-function spawned(type: string, payload: { childThreadId: string; role?: string }) {
+function spawned(childThreadId: string, role: 'lead' | 'reviewer' | 'aside' | 'helper') {
   return reduceSessionActivity(initialSessionActivityState, {
     seq: 1,
-    type,
+    type: 'shuttle.agent.spawned',
     threadId: 'thr_session',
-    payload,
+    payload: { childThreadId, agent: 'engineer', role },
   }).leadThreadId
 }
 
 describe('the lead a session started', () => {
   test('is followed from `agent.spawned`, and nobody else takes its place', () => {
-    expect(spawned('shuttle.agent.spawned', { childThreadId: 'thr_lead', role: 'lead' })).toBe(
-      'thr_lead',
-    )
-
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_reviewer', role: 'reviewer' }),
-    ).toBe('thr_reviewer')
-
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_aside', role: 'aside' }),
-    ).toBeNull()
-
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_helper', role: 'helper' }),
-    ).toBeNull()
+    expect(spawned('thr_lead', 'lead')).toBe('thr_lead')
+    expect(spawned('thr_reviewer', 'reviewer')).toBe('thr_reviewer')
+    expect(spawned('thr_aside', 'aside')).toBeNull()
+    expect(spawned('thr_helper', 'helper')).toBeNull()
   })
 })
 
@@ -559,23 +582,39 @@ describe('a session sent a message it has not read yet', () => {
   })
 })
 
+/** A decoded event before it has its place in the log. */
+type Unplaced = ActivityEvent extends infer TEvent
+  ? TEvent extends ActivityEvent
+    ? Omit<TEvent, 'seq'>
+    : never
+  : never
+
 /** A session whose lead has gone quiet while a helper the session started for it works. */
 function helping() {
-  const events: readonly {
-    readonly type: string
-    readonly threadId?: string
-    readonly payload: { readonly [key: string]: string | number | { readonly kind: string } }
-  }[] = [
-    { type: 'runtime.run.started', payload: { rootThreadId: 'thr_root' } },
+  const events: readonly Unplaced[] = [
+    {
+      type: 'runtime.run.started',
+      payload: {
+        rootThreadId: 'thr_root',
+        kind: 'shuttle-session',
+        definitionName: 'coding',
+        definitionVersion: 'v1',
+        input: null,
+      },
+    },
     {
       type: 'runtime.thread.started',
       threadId: 'thr_root',
-      payload: { threadId: 'thr_root', kind: 'shuttle-session', definitionName: 'coding' },
+      payload: started('thr_root', 'shuttle-session', 'coding'),
     },
     {
       type: 'runtime.wait.registered',
       threadId: 'thr_root',
-      payload: { waitId: 'wait_mailbox', tag: { kind: 'shuttle-mailbox' } },
+      payload: {
+        waitId: 'wait_mailbox',
+        on: { type: 'shuttle.user.said' },
+        tag: { kind: 'shuttle-mailbox' },
+      },
     },
     {
       type: 'shuttle.agent.spawned',
@@ -585,7 +624,7 @@ function helping() {
     {
       type: 'runtime.thread.started',
       threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
+      payload: started('thr_lead', 'agent', 'engineer'),
     },
     { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1 } },
     { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
@@ -603,7 +642,7 @@ function helping() {
     {
       type: 'runtime.thread.started',
       threadId: 'thr_helper',
-      payload: { threadId: 'thr_helper', kind: 'agent', definitionName: 'engineer-helper' },
+      payload: started('thr_helper', 'agent', 'engineer-helper'),
     },
   ]
 
@@ -613,15 +652,39 @@ function helping() {
   )
 }
 
-function helperEnded(type: string) {
-  return { seq: 20, type, threadId: 'thr_helper', payload: { threadId: 'thr_helper' } }
+type Ended = 'runtime.thread.completed' | 'runtime.thread.failed' | 'runtime.thread.cancelled'
+
+/** The end of `threadId`'s thread, `how` it ended. */
+function threadEnded(how: Ended, threadId: string, seq: number): ActivityEvent {
+  const place = { seq, threadId }
+
+  if (how === 'runtime.thread.completed') {
+    return { ...place, type: how, payload: { threadId, output: null } }
+  }
+
+  if (how === 'runtime.thread.failed') {
+    return { ...place, type: how, payload: { threadId, error: 'failed' } }
+  }
+
+  return { ...place, type: how, payload: { threadId } }
 }
 
-const REPORTED = {
+function helperEnded(how: Ended): ActivityEvent {
+  return threadEnded(how, 'thr_helper', 20)
+}
+
+const REPORTED: ActivityEvent = {
   seq: 21,
   type: 'shuttle.helper.reported',
   threadId: 'thr_root',
-  payload: { childThreadId: 'thr_helper', recruiter: 'thr_lead', messageId: 'helper_report_1' },
+  payload: {
+    childThreadId: 'thr_helper',
+    recruiter: 'thr_lead',
+    agent: 'engineer-helper',
+    toolCallId: 'call_1',
+    status: 'completed',
+    messageId: 'helper_report_1',
+  },
 }
 
 describe('a session whose lead recruited a helper', () => {
@@ -630,7 +693,7 @@ describe('a session whose lead recruited a helper', () => {
   })
 
   test('is still working from the helper’s end until its report has been passed on', () => {
-    for (const type of ['runtime.thread.completed', 'runtime.thread.failed']) {
+    for (const type of ['runtime.thread.completed', 'runtime.thread.failed'] as const) {
       const ended = reduceSessionActivity(helping(), helperEnded(type))
 
       expect(deriveSessionActivity(ended)).toBe('working')
@@ -651,29 +714,28 @@ describe('a session whose lead recruited a helper', () => {
       seq: 21,
       type: 'shuttle.routed',
       threadId: 'thr_root',
-      payload: { messageId: 'm1', kind: 'stop', queued: false },
+      payload: {
+        messageId: 'm1',
+        kind: 'stop',
+        targetThreadId: null,
+        summary: 'stop',
+        queued: false,
+      },
     })
 
     expect(deriveSessionActivity(stopped)).toBe('idle')
 
-    const leaderless = reduceSessionActivity(ended, {
-      seq: 21,
-      type: 'runtime.thread.completed',
-      threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead' },
-    })
+    const leaderless = reduceSessionActivity(
+      ended,
+      threadEnded('runtime.thread.completed', 'thr_lead', 21),
+    )
 
     expect(deriveSessionActivity(leaderless)).toBe('idle')
 
     // A helper that outlives its lead ends with a report that waits for the next lead.
     const outlived = reduceSessionActivity(
-      reduceSessionActivity(helping(), {
-        seq: 20,
-        type: 'runtime.thread.completed',
-        threadId: 'thr_lead',
-        payload: { threadId: 'thr_lead' },
-      }),
-      { ...helperEnded('runtime.thread.completed'), seq: 21 },
+      reduceSessionActivity(helping(), threadEnded('runtime.thread.completed', 'thr_lead', 20)),
+      threadEnded('runtime.thread.completed', 'thr_helper', 21),
     )
 
     expect(deriveSessionActivity(outlived)).toBe('idle')

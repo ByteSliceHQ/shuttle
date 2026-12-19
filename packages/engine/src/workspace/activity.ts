@@ -1,11 +1,11 @@
 import { orgOfRun } from '@shuttle/api'
-import { readRunLaunchSource, type EventEnvelope } from '@swirls/looms/core'
+import { decodeSessionEvent } from '@shuttle/core/session-events'
+import type { EventEnvelope } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
 import { workspaceRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { runKindFor } from '../firehose/run-kind'
-import { jsonObject } from '../json'
 import { loomsStub } from '../looms-stub'
 import { readSandboxBinding } from '../session/bind-sandbox'
 import { applyPendingPlacement, saveSessionWork } from '../session/handoff'
@@ -14,7 +14,7 @@ import { listingRunIds } from '../tenancy/listings'
 import {
   deriveSessionActivity,
   initialSessionActivityState,
-  reduceSessionActivity,
+  reduceRecordedEvent,
   type SessionActivityState,
 } from './activity-state'
 import { reportActivity, type SessionActivity } from './module'
@@ -63,12 +63,13 @@ export function createWorkspaceActivityProjector(
   let cachedCheckpoint: ActivityCheckpoint | undefined
 
   async function launchedByWorkspace(events: ReadonlyArray<EventEnvelope>): Promise<boolean> {
-    const started = events.find((event) => event.type === 'runtime.run.started')
+    const started = events
+      .map(decodeSessionEvent)
+      .find((event) => event?.type === 'runtime.run.started')
 
-    if (started) {
-      const { launchedBy } = jsonObject(started.payload)
+    if (started?.type === 'runtime.run.started') {
       // An organization's workspace or a person's own may have launched it.
-      const launcher = readRunLaunchSource(launchedBy)?.runId
+      const launcher = started.payload.launchedBy?.runId
 
       member =
         launcher !== undefined &&
@@ -132,7 +133,7 @@ export function createWorkspaceActivityProjector(
           continue
         }
 
-        const nextState = reduceSessionActivity(checkpoint.state, event)
+        const nextState = reduceRecordedEvent(checkpoint.state, event)
         const nextActivity = deriveSessionActivity(nextState)
         const ts = eventTimestamp(event)
         const transitioned = prevActivity === null || nextActivity !== prevActivity
