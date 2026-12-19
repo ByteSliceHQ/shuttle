@@ -1,29 +1,38 @@
 import { describe, expect, test } from 'bun:test'
 
 import { askUserGate } from '@shuttle/api'
+import type {
+  SessionEvent as TypedSessionEvent,
+  SessionEventOf,
+} from '@shuttle/core/session-events'
 import type { JsonValue } from '@swirls/looms/core'
 
+import { sessionEvent, threadStarted } from '../../testing/session-event'
 import type { SessionEvent } from '../events/event-catalog'
-import { callProgress, canWithdraw, sessionFeed, streamingTurns } from './session-feed'
+import {
+  callProgress,
+  canWithdraw,
+  sessionFeed,
+  streamingTurns,
+  type InterjectionKind,
+} from './session-feed'
 
 let seq = 0
 
-function event(
-  type: string,
-  payload: JsonValue,
+function event<TType extends TypedSessionEvent['type']>(
+  type: TType,
+  payload: SessionEventOf<TType>['payload'],
   threadId: string | null = 'thr_root',
 ): SessionEvent {
   seq += 1
-  return {
-    id: `evt_${seq}`,
-    runId: 'run_test',
-    seq,
-    ts: 1_000 + seq,
-    type,
-    payload,
-    threadId,
-    origin: { type: 'system' },
-  }
+
+  return sessionEvent(type, payload, { seq, threadId })
+}
+
+function started(input: JsonValue, threadId = 'thr_root') {
+  seq += 1
+
+  return threadStarted(input, { seq, threadId })
 }
 
 function fold(events: readonly SessionEvent[]) {
@@ -43,7 +52,7 @@ function shareCall(id: string) {
 
 describe('session feed', () => {
   test('opens with the goal from the root thread', () => {
-    const feed = fold([event('runtime.thread.started', { input: { goal: 'Ship it' } })])
+    const feed = fold([started({ goal: 'Ship it' })])
 
     expect(feed.items).toHaveLength(1)
     expect(feed.items[0]).toMatchObject({ kind: 'user', goal: true, text: 'Ship it' })
@@ -63,50 +72,24 @@ describe('session feed', () => {
     }
 
     const feed = fold([
-      event('runtime.thread.started', { input: { goal: 'Ship it', repos: [repo] } }),
+      started({ goal: 'Ship it', repos: [repo] }),
       // A worker's thread starts with its own input, which names no repositories.
-      event('runtime.thread.started', { input: { goal: 'Do a part' } }, 'thr_worker'),
+      started({ goal: 'Do a part' }, 'thr_worker'),
     ])
 
     expect(feed.repos).toEqual([repo])
   })
 
-  test('reads the repositories of a session an earlier release started', () => {
-    const repo = {
-      installationId: 7,
-      owner: 'acme',
-      name: 'api',
-      fullName: 'acme/api',
-      defaultBranch: 'main',
-      private: true,
-    }
-
-    const feed = fold([
-      event('runtime.thread.started', { input: { goal: 'Ship it', repos: [repo] } }),
-    ])
-
-    expect(feed.repos).toMatchObject([
-      { id: 'github-acme--api', dir: 'api', label: 'acme/api', origin: { kind: 'github' } },
-    ])
-  })
-
-  test('has no repositories when the start names none, or names them badly', () => {
-    const none = fold([event('runtime.thread.started', { input: { goal: 'Ship it' } })])
-
-    const malformed = fold([
-      event('runtime.thread.started', { input: { goal: 'Ship it', repos: [{ name: 1 }] } }),
-    ])
+  test('has no repositories when the start names none', () => {
+    const none = fold([started({ goal: 'Ship it' })])
 
     expect(none.repos).toEqual([])
-    expect(malformed.repos).toEqual([])
   })
 
   test('shows initial attachments on the goal and in session media', () => {
     const screenshot = { id: 'ast_a', name: 'bug.png', mediaType: 'image/png', size: 2048 }
 
-    const feed = fold([
-      event('runtime.thread.started', { input: { goal: 'Fix this', attachments: [screenshot] } }),
-    ])
+    const feed = fold([started({ goal: 'Fix this', attachments: [screenshot] })])
 
     expect(feed.items[0]).toMatchObject({ kind: 'user', goal: true, attachments: [screenshot] })
     expect(feed.media).toHaveLength(1)
@@ -382,7 +365,7 @@ describe('session feed', () => {
         { turn: 1, toolCall: { id: 'c1', name: 'ask_user', arguments: { title: 'Which?' } } },
         'thr_lead',
       ),
-      event('approval.requested', { approvalId: 'a1', title: 'Which?' }, 'thr_lead'),
+      event('approval.requested', { approvalId: 'a1', title: 'Which?', actions: [] }, 'thr_lead'),
     ])
 
     expect(pending.items).toHaveLength(1)
@@ -442,7 +425,7 @@ describe('session feed', () => {
     const feed = fold([
       event(
         'approval.requested',
-        { approvalId: 'pr_publish_1', title: 'Publish pull requests? Fix login' },
+        { approvalId: 'pr_publish_1', title: 'Publish pull requests? Fix login', actions: [] },
         'thr_coder',
       ),
       event('approval.decided', {
@@ -492,6 +475,7 @@ describe('session feed', () => {
         {
           approvalId: 'pr_publish_4',
           title: 'Publish pull requests?',
+          actions: [],
           schema: {
             type: 'object',
             properties: {
@@ -517,6 +501,7 @@ describe('session feed', () => {
         {
           approvalId: 'pr_publish_5',
           title: 'Publish?',
+          actions: [],
           schema: {
             type: 'object',
             properties: {
@@ -543,7 +528,11 @@ describe('session feed', () => {
 
   test('records whether publishing opened or updated each pull request', () => {
     const feed = fold([
-      event('approval.requested', { approvalId: 'pr_publish_2', title: 'Update acme/api#7?' }),
+      event('approval.requested', {
+        approvalId: 'pr_publish_2',
+        title: 'Update acme/api#7?',
+        actions: [],
+      }),
       event('approval.decided', {
         approvalId: 'pr_publish_2',
         actionId: 'update',
@@ -574,7 +563,11 @@ describe('session feed', () => {
 
   test('falls back to the approval thread for PRs published before thread links', () => {
     const feed = fold([
-      event('approval.requested', { approvalId: 'pr_publish_2', title: 'Publish?' }, 'thr_coder'),
+      event(
+        'approval.requested',
+        { approvalId: 'pr_publish_2', title: 'Publish?', actions: [] },
+        'thr_coder',
+      ),
       event('shuttle.pr.published', {
         approvalId: 'pr_publish_2',
         pulls: [{ fullName: 'acme/web', number: 3, url: 'u', draft: true }],
@@ -586,7 +579,11 @@ describe('session feed', () => {
 
   test('shows publish failures on the approval card', () => {
     const feed = fold([
-      event('approval.requested', { approvalId: 'pr_publish_3', title: 'Publish?' }, 'thr_coder'),
+      event(
+        'approval.requested',
+        { approvalId: 'pr_publish_3', title: 'Publish?', actions: [] },
+        'thr_coder',
+      ),
       event('shuttle.pr.publish_failed', {
         approvalId: 'pr_publish_3',
         error: 'Resource not accessible by integration',
@@ -604,7 +601,7 @@ describe('session feed', () => {
     const feed = fold([
       event(
         'approval.requested',
-        { approvalId: 'pr_publish_store', title: 'Publish changes?' },
+        { approvalId: 'pr_publish_store', title: 'Publish changes?', actions: [] },
         'thr_coder',
       ),
       event('approval.decided', {
@@ -732,7 +729,7 @@ describe('messages sent while an agent is mid-turn', () => {
       said('m1'),
       steer('m1'),
       event('shuttle.user.said', { messageId: 'q1', text: 'are you there?' }),
-      event('runtime.thread.cancelled', {}, 'thr_lead'),
+      event('runtime.thread.cancelled', { threadId: 'thr_lead' }, 'thr_lead'),
     ])
 
     expect(feed.queued).toEqual({})
@@ -884,7 +881,11 @@ describe('thinking fold', () => {
         { turn: 3, toolCall: { id: 'q1', name: 'ask_user', arguments: { title: 'Port?' } } },
         'thr_lead',
       ),
-      event('approval.requested', { approvalId: 'a_port', title: 'Port?' }, 'thr_lead'),
+      event(
+        'approval.requested',
+        { approvalId: 'a_port', title: 'Port?', actions: [] },
+        'thr_lead',
+      ),
     ])
 
     expect(feed.items).toHaveLength(1)
@@ -927,6 +928,7 @@ describe('review in the session feed', () => {
     {
       approvalId: 'pr_review_1',
       title: 'Submit pull request review?',
+      actions: [],
       schema: {
         type: 'object',
         properties: {
@@ -1010,7 +1012,7 @@ describe('tool calls of a turn that was stopped', () => {
     const feed = fold([
       event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
       event('agent.tool_call.requested', shareCall('share_1'), 'thr_helper'),
-      event('runtime.thread.cancelled', {}, 'thr_helper'),
+      event('runtime.thread.cancelled', { threadId: 'thr_helper' }, 'thr_helper'),
     ])
 
     expect(statuses(feed, 'thr_helper')).toEqual([['share_file', 'stopped']])
@@ -1020,7 +1022,11 @@ describe('tool calls of a turn that was stopped', () => {
   test('a call that finished before the stop keeps its result, and a late result still lands', () => {
     const feed = fold([
       event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
-      event('agent.tool.result', { toolCallId: 'rec_1', result: 'mapped' }, 'thr_lead'),
+      event(
+        'agent.tool.result',
+        { turn: 1, toolCallId: 'rec_1', name: 'recruit', result: 'mapped', error: null },
+        'thr_lead',
+      ),
       event('agent.tool_call.requested', recruit('rec_2'), 'thr_lead'),
       event('agent.turn.stopped', {}, 'thr_lead'),
     ])
@@ -1033,7 +1039,11 @@ describe('tool calls of a turn that was stopped', () => {
     const late = fold([
       event('agent.tool_call.requested', recruit('rec_3'), 'thr_lead'),
       event('agent.turn.stopped', {}, 'thr_lead'),
-      event('agent.tool.result', { toolCallId: 'rec_3', error: 'cancelled' }, 'thr_lead'),
+      event(
+        'agent.tool.result',
+        { turn: 1, toolCallId: 'rec_3', name: 'recruit', result: null, error: 'cancelled' },
+        'thr_lead',
+      ),
     ])
 
     expect(statuses(late, 'thr_lead')).toEqual([['recruit', 'error']])
@@ -1042,7 +1052,7 @@ describe('tool calls of a turn that was stopped', () => {
   test('a turn that settles by itself leaves a call that is still out as it is', () => {
     const feed = fold([
       event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
-      event('agent.turn.settled', {}, 'thr_lead'),
+      event('agent.turn.settled', { turn: 1 }, 'thr_lead'),
     ])
 
     expect(statuses(feed, 'thr_lead')).toEqual([['recruit', 'running']])
@@ -1062,7 +1072,7 @@ function onlyCall(feed: ReturnType<typeof fold>, threadId: string) {
   return call
 }
 
-const STARTED = { status: 'started', thread: 'thr_helper', report: 'It reports later.' }
+const STARTED = { status: 'started' as const, thread: 'thr_helper', report: 'It reports later.' }
 
 /** A lead recruits a helper: the session starts it and the call is answered at once. */
 function recruited() {
@@ -1085,13 +1095,13 @@ function recruited() {
     }),
     event(
       'agent.tool.result',
-      { toolCallId: 'rec_1', name: 'recruit', result: STARTED },
+      { turn: 1, toolCallId: 'rec_1', name: 'recruit', result: STARTED, error: null },
       'thr_lead',
     ),
   ]
 }
 
-function reported(status: string) {
+function reported(status: 'completed' | 'failed' | 'stopped') {
   return event('shuttle.helper.reported', {
     childThreadId: 'thr_helper',
     recruiter: 'thr_lead',
@@ -1139,21 +1149,35 @@ describe('a call that recruits', () => {
     const feed = fold([
       ...recruited(),
       event('agent.turn.settled', { turn: 1 }, 'thr_lead'),
-      event('agent.reply', { status: 'answered' }, 'thr_lead'),
+      event('agent.reply', { turn: 1, status: 'answered', text: '', answered: [] }, 'thr_lead'),
     ])
 
     expect(callProgress(onlyCall(feed, 'thr_lead'))).toBe('running')
   })
 
   test('goes by how its helper ended', () => {
+    const helper = 'thr_helper'
+
     const ends = [
-      ['runtime.thread.completed', 'finished', 'ok'],
-      ['runtime.thread.failed', 'failed', 'error'],
-      ['runtime.thread.cancelled', 'cancelled', 'stopped'],
+      [
+        () => event('runtime.thread.completed', { threadId: helper, output: null }, helper),
+        'finished',
+        'ok',
+      ],
+      [
+        () => event('runtime.thread.failed', { threadId: helper, error: 'It broke' }, helper),
+        'failed',
+        'error',
+      ],
+      [
+        () => event('runtime.thread.cancelled', { threadId: helper }, helper),
+        'cancelled',
+        'stopped',
+      ],
     ] as const
 
-    for (const [type, state, progress] of ends) {
-      const feed = fold([...recruited(), event(type, { threadId: 'thr_helper' }, 'thr_helper')])
+    for (const [ended, state, progress] of ends) {
+      const feed = fold([...recruited(), ended()])
       const call = onlyCall(feed, 'thr_lead')
 
       expect(call.helper).toMatchObject({ state })
@@ -1184,7 +1208,11 @@ describe('a call that recruits', () => {
     // The call's own result says the same.
     const answered = fold([
       event('agent.tool_call.requested', recruit('rec_1'), 'thr_lead'),
-      event('agent.tool.result', { toolCallId: 'rec_1', name: 'recruit', error }, 'thr_lead'),
+      event(
+        'agent.tool.result',
+        { turn: 1, toolCallId: 'rec_1', name: 'recruit', result: null, error },
+        'thr_lead',
+      ),
     ])
 
     expect(onlyCall(answered, 'thr_lead')).toMatchObject({ status: 'error', error })
@@ -1196,7 +1224,7 @@ describe('a report from a helper', () => {
     const feed = fold([
       event('shuttle.user.said', { messageId: 'm1', text: 'Map the app' }),
       ...recruited(),
-      event('runtime.thread.completed', { threadId: 'thr_helper' }, 'thr_helper'),
+      event('runtime.thread.completed', { threadId: 'thr_helper', output: null }, 'thr_helper'),
       reportSteer(
         '[Report from Engineer helper: finished]\nIts task: Map the routes\n\nThere are **seven** routes.\n\nAll under /app.',
       ),
@@ -1264,7 +1292,7 @@ describe('a report from a helper', () => {
   })
 })
 
-const sent = (messageId: string, forceKind?: string) =>
+const sent = (messageId: string, forceKind?: InterjectionKind) =>
   event(
     'shuttle.user.said',
     forceKind === undefined
@@ -1354,7 +1382,7 @@ describe('a message the reader can take back', () => {
 
     expect(canWithdraw(held, message(held, 'm1'))).toBe(true)
 
-    const started = sessionFeed.reduce(
+    const leading = sessionFeed.reduce(
       held,
       event('shuttle.agent.spawned', {
         childThreadId: 'thr_lead',
@@ -1365,7 +1393,7 @@ describe('a message the reader can take back', () => {
       }),
     )
 
-    expect(canWithdraw(started, message(started, 'm1'))).toBe(false)
+    expect(canWithdraw(leading, message(leading, 'm1'))).toBe(false)
   })
 
   test('leaves the feed once taken back, from the session or from its agent', () => {

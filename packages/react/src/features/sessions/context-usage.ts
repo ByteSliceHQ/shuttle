@@ -1,9 +1,8 @@
+import { decodeSessionEvent } from '@shuttle/core/session-events'
 import type { ProjectionDefinition } from '@swirls/looms/core'
 
-import { jsonNumber } from '../../lib/json'
 import type { SessionEvent } from '../events/event-catalog'
 import type { SessionFeed } from './session-feed'
-import { eventFields } from './session-feed'
 
 export interface TurnUsage {
   readonly threadId: string | null
@@ -279,15 +278,14 @@ export function buildContextUsageReport(
   }
 }
 
-function reduceUsage(state: ContextUsageState, event: SessionEvent): ContextUsageState {
-  if (event.type !== 'agent.turn.usage') {
+function reduceUsage(state: ContextUsageState, envelope: SessionEvent): ContextUsageState {
+  const event = decodeSessionEvent(envelope)
+
+  if (event?.type !== 'agent.turn.usage') {
     return state
   }
 
-  const payload = eventFields(event)
-  const input = jsonNumber(payload.input) ?? 0
-  const output = jsonNumber(payload.output) ?? 0
-  const turn = jsonNumber(payload.turn) ?? 0
+  const { input, output, turn } = event.payload
 
   const lastTurn: TurnUsage = {
     threadId: event.threadId,
