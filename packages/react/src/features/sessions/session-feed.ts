@@ -1667,7 +1667,7 @@ export const sessionFeed: ProjectionDefinition<SessionFeed> = {
   initialState: initialFeed,
   // Live copies of a vendor agent's steps are folded by `vendorLiveFeed`; the durable copies
   // that arrive with the turn's result are the ones that belong here.
-  reduce: (feed, event) => (event.ephemeral === true ? feed : reduceFeed(feed, event)),
+  reduce: (feed, event): SessionFeed => (event.ephemeral === true ? feed : reduceFeed(feed, event)),
 }
 
 const VENDOR_STEP_TYPES = new Set([
@@ -1692,14 +1692,14 @@ const TURN_ENDED_TYPES = new Set([
  * thread. A vendor turn's steps only become durable when the turn ends, so this is what shows
  * the agent working in the meantime. It empties for a thread once that turn's result lands.
  */
-export const vendorLiveFeed: LiveFoldDefinition<
-  Readonly<Record<string, SessionFeed>>,
-  SessionEvent
-> = {
+/** The live feed of each vendor agent's run in progress, by thread. */
+export type VendorLiveFeeds = Readonly<Record<string, SessionFeed>>
+
+export const vendorLiveFeed: LiveFoldDefinition<VendorLiveFeeds, SessionEvent> = {
   kind: 'liveFold',
   name: 'shuttleVendorLiveFeed',
   initialState: {},
-  reduce(state, event) {
+  reduce(state, event): VendorLiveFeeds {
     const threadId = event.threadId
 
     if (!hasText(threadId)) {
@@ -1759,14 +1759,14 @@ function clearStreamingTurn(
 }
 
 /** Live thinking + reply text each agent has streamed since its last durable message. */
-export const streamingTurns: LiveFoldDefinition<
-  Readonly<Record<string, StreamingTurn>>,
-  SessionEvent
-> = {
+/** The reply each agent is streaming, by thread. */
+export type StreamingTurns = Readonly<Record<string, StreamingTurn>>
+
+export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = {
   kind: 'liveFold',
   name: 'shuttleStreamingTurns',
   initialState: {},
-  reduce(state, event) {
+  reduce(state, event): StreamingTurns {
     const threadId = event.threadId
 
     if (!hasText(threadId)) {

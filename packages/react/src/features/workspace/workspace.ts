@@ -100,7 +100,7 @@ function activityEventAt(
 export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
   name: 'workspaceTree',
   initialState: emptyWorkspaceTree,
-  reduce(state, event) {
+  reduce(state, event): WorkspaceTree {
     if (event.type === 'runtime.child.settled') {
       const payload = event.payload
 
@@ -462,7 +462,7 @@ export const workspaceTree = defineProjection<WorkspaceTree, WorkspaceEvent>({
 export const sessionTabs = defineProjection<SessionTabsState, WorkspaceEvent>({
   name: 'sessionTabs',
   initialState: emptySessionTabs,
-  reduce(state, event) {
+  reduce(state, event): SessionTabsState {
     if (!isNamespaceEvent(event, 'workspace')) {
       return state
     }

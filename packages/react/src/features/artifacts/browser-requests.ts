@@ -26,7 +26,7 @@ export const browserRequests: LiveFoldDefinition<readonly BrowserRequest[], Sess
   kind: 'liveFold',
   name: 'shuttleBrowserRequests',
   initialState: [],
-  reduce(state, event) {
+  reduce(state, event): readonly BrowserRequest[] {
     if (event.type !== 'shuttle.browser.requested' || event.ephemeral !== true) {
       return state
     }

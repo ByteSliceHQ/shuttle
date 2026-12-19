@@ -16,6 +16,7 @@ import { noUnknownTypeAliasesRule } from './rules/no-unknown-type-aliases.ts'
 import { noUnsafeDictionaryTypeRule } from './rules/no-unsafe-dictionary-type.ts'
 import { noWidenThenAssertRule } from './rules/no-widen-then-assert.ts'
 import { requireDisableReasonRule } from './rules/require-disable-reason.ts'
+import { requireReducerReturnTypeRule } from './rules/require-reducer-return-type.ts'
 import { requireSafetyCommentForTypeAssertionRule } from './rules/require-safety-comment-for-type-assertion.ts'
 
 /** Generic Oxlint rules that reject low-evidence and low-signal implementation patterns. */
@@ -38,6 +39,7 @@ const antiSlopPlugin = eslintCompatPlugin({
     'no-unknown-type-aliases': noUnknownTypeAliasesRule,
     'no-widen-then-assert': noWidenThenAssertRule,
     'require-disable-reason': requireDisableReasonRule,
+    'require-reducer-return-type': requireReducerReturnTypeRule,
     'require-safety-comment-for-type-assertion': requireSafetyCommentForTypeAssertionRule,
   },
 })

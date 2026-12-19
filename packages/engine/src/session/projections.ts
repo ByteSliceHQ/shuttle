@@ -8,20 +8,24 @@ const LessonSchema = Schema.Struct({
   scope: Schema.optional(Schema.String),
 })
 
+const RoutingShape = Schema.Struct({
+  chips: Schema.Array(
+    Schema.Struct({
+      messageId: Schema.String,
+      kind: Schema.String,
+      summary: Schema.String,
+      targetThreadId: Schema.NullOr(Schema.String),
+    }),
+  ),
+})
+
+export type RoutingState = typeof RoutingShape.Type
+
 export const routing = shuttleModule.projection({
   name: 'routing',
-  shape: Schema.Struct({
-    chips: Schema.Array(
-      Schema.Struct({
-        messageId: Schema.String,
-        kind: Schema.String,
-        summary: Schema.String,
-        targetThreadId: Schema.NullOr(Schema.String),
-      }),
-    ),
-  }),
+  shape: RoutingShape,
   initialState: { chips: [] },
-  reduce(state, event) {
+  reduce(state, event): RoutingState {
     if (event.type !== 'shuttle.routed') {
       return state
     }
@@ -40,26 +44,30 @@ export const routing = shuttleModule.projection({
   },
 })
 
+const TranscriptShape = Schema.Struct({
+  messages: Schema.Array(
+    Schema.Struct({
+      messageId: Schema.String,
+      role: Schema.Union([
+        Schema.Literal('user'),
+        Schema.Literal('assistant'),
+        Schema.Literal('system'),
+      ]),
+      text: Schema.String,
+      threadId: Schema.optional(Schema.String),
+    }),
+  ),
+  playbookVersion: Schema.Finite,
+  lessons: Schema.Array(LessonSchema),
+})
+
+export type TranscriptState = typeof TranscriptShape.Type
+
 export const transcript = shuttleModule.projection({
   name: 'transcript',
-  shape: Schema.Struct({
-    messages: Schema.Array(
-      Schema.Struct({
-        messageId: Schema.String,
-        role: Schema.Union([
-          Schema.Literal('user'),
-          Schema.Literal('assistant'),
-          Schema.Literal('system'),
-        ]),
-        text: Schema.String,
-        threadId: Schema.optional(Schema.String),
-      }),
-    ),
-    playbookVersion: Schema.Finite,
-    lessons: Schema.Array(LessonSchema),
-  }),
+  shape: TranscriptShape,
   initialState: { messages: [], playbookVersion: 0, lessons: [] },
-  reduce(state, event) {
+  reduce(state, event): TranscriptState {
     if (event.type === 'shuttle.user.said') {
       return {
         ...state,

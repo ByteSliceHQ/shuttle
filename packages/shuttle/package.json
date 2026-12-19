@@ -28,6 +28,10 @@
       "types": "./dist/api/index.d.ts",
       "import": "./dist/api/index.js"
     },
+    "./core/reflect": {
+      "types": "./dist/core/reflect.d.ts",
+      "import": "./dist/core/reflect.js"
+    },
     "./core/pulls": {
       "types": "./dist/core/pulls.d.ts",
       "import": "./dist/core/pulls.js"
@@ -35,6 +39,14 @@
     "./core/repo-ref": {
       "types": "./dist/core/repo-ref.d.ts",
       "import": "./dist/core/repo-ref.js"
+    },
+    "./core/session": {
+      "types": "./dist/core/session.d.ts",
+      "import": "./dist/core/session.js"
+    },
+    "./core/session-events": {
+      "types": "./dist/core/session-events.d.ts",
+      "import": "./dist/core/session-events.js"
     },
     "./core/workspace": {
       "types": "./dist/core/workspace.d.ts",

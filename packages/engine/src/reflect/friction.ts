@@ -2,21 +2,25 @@ import { Predicate, Schema } from 'effect'
 
 import { reflectModule } from './scope'
 
+const FrictionShape = Schema.Struct({
+  entries: Schema.Array(
+    Schema.Struct({
+      kind: Schema.String,
+      summary: Schema.String,
+      runId: Schema.String,
+      seq: Schema.Finite,
+      threadId: Schema.optional(Schema.String),
+    }),
+  ),
+})
+
+export type FrictionState = typeof FrictionShape.Type
+
 export const friction = reflectModule.projection({
   name: 'friction',
-  shape: Schema.Struct({
-    entries: Schema.Array(
-      Schema.Struct({
-        kind: Schema.String,
-        summary: Schema.String,
-        runId: Schema.String,
-        seq: Schema.Finite,
-        threadId: Schema.optional(Schema.String),
-      }),
-    ),
-  }),
+  shape: FrictionShape,
   initialState: { entries: [] },
-  reduce(state, event) {
+  reduce(state, event): FrictionState {
     if (event.type === 'reflect.friction.recorded') {
       return { entries: [...state.entries, event.payload] }
     }

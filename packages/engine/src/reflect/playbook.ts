@@ -46,7 +46,7 @@ export interface PlaybookState {
 export function createPlaybookThread(): ThreadDefinition<PlaybookState> {
   return reflectModule.thread<PlaybookState>({
     kind: 'reflect-playbook',
-    initialState: (ctx) => {
+    initialState: (ctx): PlaybookState => {
       const input = Predicate.isObject(ctx.input) ? ctx.input : {}
       return {
         title: Predicate.isString(input.title) ? input.title : 'Shuttle playbook',
@@ -55,7 +55,7 @@ export function createPlaybookThread(): ThreadDefinition<PlaybookState> {
         version: 0,
       }
     },
-    step(state, event) {
+    step(state, event): PlaybookState {
       switch (event.type) {
         case 'reflect.lesson.proposed': {
           if (state.lessons.some((lesson) => lesson.id === event.payload.lessonId)) {
@@ -274,15 +274,19 @@ const ActiveLessonSchema = Schema.Struct({
   sourceRunId: Schema.String,
 })
 
+const ActivePlaybookShape = Schema.Struct({
+  version: Schema.Finite,
+  lessons: Schema.Array(ActiveLessonSchema),
+  proposed: Schema.Record(Schema.String, ProposedLessonSchema),
+})
+
+export type ActivePlaybookState = typeof ActivePlaybookShape.Type
+
 export const activePlaybook = reflectModule.projection({
   name: 'activePlaybook',
-  shape: Schema.Struct({
-    version: Schema.Finite,
-    lessons: Schema.Array(ActiveLessonSchema),
-    proposed: Schema.Record(Schema.String, ProposedLessonSchema),
-  }),
+  shape: ActivePlaybookShape,
   initialState: { version: 0, lessons: [], proposed: {} },
-  reduce(state, event) {
+  reduce(state, event): ActivePlaybookState {
     if (event.type === 'reflect.lesson.proposed') {
       return {
         version: state.version,

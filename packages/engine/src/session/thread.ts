@@ -509,7 +509,7 @@ export function createSessionThread(
 
   return shuttleModule.thread<SessionState>({
     kind: 'shuttle-session',
-    initialState: (ctx) => {
+    initialState: (ctx): SessionState => {
       const input = asObject(ctx.input)
       const lessonsRaw = Array.isArray(input.lessons) ? input.lessons : []
 
@@ -599,7 +599,7 @@ export function createSessionThread(
         mailboxEpoch: 0,
       }
     },
-    step(state, event) {
+    step(state, event): SessionState {
       switch (event.type) {
         case 'runtime.thread.started': {
           return state
