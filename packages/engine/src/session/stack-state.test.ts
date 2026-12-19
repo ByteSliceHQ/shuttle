@@ -164,6 +164,8 @@ describe('withStackPublished', () => {
 
   test('stores each stack under its own key and leaves stack 1 untouched', () => {
     const next = withStackPublished(baseState, {
+      approvalId: 'pr_publish_1',
+      pulls: [],
       repo: 'glue',
       stackId: 2,
       layers: [standaloneLayer],
@@ -176,6 +178,8 @@ describe('withStackPublished', () => {
 
   test('events without stackId update stack 1', () => {
     const next = withStackPublished(baseState, {
+      approvalId: 'pr_publish_1',
+      pulls: [],
       repo: 'glue',
       layers: [{ ...standaloneLayer, branch: 'shuttle/run/glue' }],
       stack: { number: 7, url: 'https://example/stack/7' },

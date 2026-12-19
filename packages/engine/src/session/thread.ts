@@ -1,12 +1,9 @@
-import { Predicate } from 'effect'
+import { Option, Predicate, Schema } from 'effect'
 
 import { reflectionRunId } from '@shuttle/api'
-import {
-  decodeRepoRefsSync,
-  readRepoRef,
-  RepoRefInvalid,
-  type RepoRef,
-} from '@shuttle/core/repo-ref'
+import { decodeRepoRefsSync, type RepoRef } from '@shuttle/core/repo-ref'
+import { decodeSessionWaitTag, SessionInputSchema, type SessionInput } from '@shuttle/core/session'
+import { decodeSessionEventInput, type SessionEventInput } from '@shuttle/core/session-events'
 import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import {
   cancel,
@@ -17,21 +14,17 @@ import {
   spawn,
   wait,
   asJson,
-  type EventEnvelope,
   type JsonValue,
   type RuntimeEffect,
   type ThreadDefinition,
-  isJsonObject,
 } from '@swirls/looms/core'
 
-import { AttachmentInputSchema } from '../agents/attachment-input'
 import { withAttachmentManifest } from '../assets/sandbox'
 import { teamOfLaunch } from '../team/describe'
 import { SHUTTLE_TEAMS } from '../team/offered'
 import { startedAnswer } from '../team/recruit'
 import { workingMembers, type SessionTeams, type ShuttleTeam } from '../team/team'
 import { attributed } from './attribution'
-import { ChangeBranchesZ, SessionEnvironmentZ } from './definitions'
 import { isHardStop } from './hard-stop'
 import {
   labelOf,
@@ -310,10 +303,6 @@ export interface SessionState {
   } | null
 }
 
-function asObject(value: JsonValue | undefined): { [key: string]: JsonValue } {
-  return isJsonObject(value) ? value : {}
-}
-
 /** What a message carries besides its text, from one record of it to the next. */
 type Carried = {
   author?: MessageAuthor
@@ -361,33 +350,39 @@ function settlePrRequest(state: SessionState, approvalId: JsonValue | undefined)
     : state
 }
 
-function objectPayload(event: EventEnvelope): { [key: string]: JsonValue } {
-  return asObject(event.payload)
+/** A person's answer to a review gate: the review to send, as its form wrote it. */
+const ReviewAnswerSchema = Schema.Struct({
+  summary: Schema.optional(Schema.String),
+  verdict: Schema.optional(Schema.Literals(['approve', 'request_changes', 'comment'])),
+  comments: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        line: Schema.Finite,
+        side: Schema.optional(Schema.Literals(['LEFT', 'RIGHT'])),
+        body: Schema.String,
+      }),
+    ),
+  ),
+  fullName: Schema.optional(Schema.String),
+  number: Schema.optional(Schema.Finite),
+  commitId: Schema.optional(Schema.String),
+})
+
+type ReviewAnswer = Schema.Schema.Type<typeof ReviewAnswerSchema>
+
+/** A review gate's answer, or an empty one for an answer that is not a review. */
+function readReviewAnswer(value: JsonValue | undefined): ReviewAnswer {
+  return Option.getOrElse(Schema.decodeUnknownOption(ReviewAnswerSchema)(value), () => ({}))
 }
 
-function asString(value: JsonValue | undefined): string | null {
-  return Predicate.isString(value) ? value : null
-}
-
-type EventLike = {
-  readonly type: string | undefined
-  readonly payload: JsonValue | undefined
-  readonly threadId: string | undefined
-}
-
-/** The checked fields of an event embedded in a wait wake-up, or null when it is not an object. */
-function asEventLike(value: JsonValue | undefined): EventLike | null {
-  if (!isJsonObject(value)) {
-    return null
-  }
-
-  const { type, payload, threadId } = value
-
-  return {
-    type: Predicate.isString(type) ? type : undefined,
-    payload,
-    threadId: Predicate.isString(threadId) ? threadId : undefined,
-  }
+/** True for an event that ends a thread. */
+function isThreadEnd(event: SessionEventInput | undefined): event is ThreadEnd {
+  return (
+    event?.type === 'runtime.thread.completed' ||
+    event?.type === 'runtime.thread.failed' ||
+    event?.type === 'runtime.thread.cancelled'
+  )
 }
 
 /** How many of the latest messages to the work the session keeps for its aside. */
@@ -426,7 +421,22 @@ function applyChildTerminal(
 }
 
 /** Why an agent's thread ended, from the event that says it did. */
-function endedAs(type: string | undefined): ReportStatus {
+/** The events that end a thread, as a wait's wake-up carries them. */
+type ThreadEnd = Extract<
+  SessionEventInput,
+  { type: 'runtime.thread.completed' | 'runtime.thread.failed' | 'runtime.thread.cancelled' }
+>
+
+/** What a helper ended with: its output, or why it failed. */
+function endedText(ended: ThreadEnd | undefined): string {
+  if (ended?.type === 'runtime.thread.completed') {
+    return outputText(ended.payload.output)
+  }
+
+  return ended?.type === 'runtime.thread.failed' ? ended.payload.error : ''
+}
+
+function endedAs(type: ThreadEnd['type'] | undefined): ReportStatus {
   if (type === 'runtime.thread.completed') {
     return 'completed'
   }
@@ -465,7 +475,7 @@ function withLeadStopped(state: SessionState): SessionState {
 function settleHelper(
   state: SessionState,
   threadId: string,
-  ended: EventLike | null,
+  ended: ThreadEnd | undefined,
 ): SessionState {
   const record = state.helpers[threadId]
 
@@ -483,8 +493,6 @@ function settleHelper(
 
   const status = endedAs(ended?.type)
 
-  const payload = asObject(ended?.payload)
-
   const report: HelperReport = {
     childThreadId: threadId,
     recruiter: record.recruiter,
@@ -492,7 +500,7 @@ function settleHelper(
     agent: record.agent,
     task: record.task,
     status,
-    text: status === 'completed' ? outputText(payload.output) : (asString(payload.error) ?? ''),
+    text: endedText(ended),
   }
 
   return { ...state, helpers, pendingReports: [...state.pendingReports, report] }
@@ -510,60 +518,22 @@ function leadReplyWait(sessionThreadId: string, leadThreadId: string, messageId:
   })
 }
 
-function readHostMetadata(
-  value: JsonValue | undefined,
-): Readonly<Record<string, string>> | undefined {
-  if (!isJsonObject(value)) {
-    return undefined
-  }
-
-  const entries = Object.entries(value).flatMap(([key, entry]) =>
-    Predicate.isString(entry) ? [[key, entry] as const] : [],
-  )
-
-  return entries.length === 0 ? undefined : Object.fromEntries(entries)
-}
-
-/** A launch input's environment, when it has one that can be read. */
-function readEnvironment(value: JsonValue | undefined): SessionEnvironment | undefined {
-  const parsed = SessionEnvironmentZ.safeParse(value)
-
-  return parsed.success ? parsed.data : undefined
-}
-
-/** A launch input's branch naming, when it has one that can be read. */
-function readChangeBranches(value: JsonValue | undefined): { prefix: string } | undefined {
-  const parsed = ChangeBranchesZ.safeParse(value)
-
-  return parsed.success ? parsed.data : undefined
-}
-
 /**
- * The repositories a launch input names, each a `RepoRef` or the record an earlier release wrote.
- * Throws when one cannot be read or two share an id or a directory.
+ * The input a session was started with. Looms checks a launch against `SessionInputSchema`
+ * before the session starts, so one that does not hold never gets here; a repository list that
+ * names one directory twice fails the session here, loudly.
  */
-export function readLaunchRepos(value: JsonValue | undefined): readonly RepoRef[] {
-  if (value === undefined || value === null) {
-    return []
-  }
+/** A record with entries in it, or undefined for an empty or absent one. */
+function nonEmpty(
+  record: Readonly<Record<string, string>> | undefined,
+): Readonly<Record<string, string>> | undefined {
+  return record === undefined || Object.keys(record).length === 0 ? undefined : record
+}
 
-  if (!Array.isArray(value)) {
-    throw new RepoRefInvalid({ reason: "the session's repositories are not a list" })
-  }
+export function readSessionInput(value: JsonValue): SessionInput {
+  const input = Schema.decodeUnknownSync(SessionInputSchema)(value)
 
-  return decodeRepoRefsSync(
-    value.map((entry, index) => {
-      const repo = readRepoRef(entry)
-
-      if (repo === null) {
-        throw new RepoRefInvalid({
-          reason: `the session's repository ${index + 1} is not a repository`,
-        })
-      }
-
-      return repo
-    }),
-  )
+  return { ...input, repos: decodeRepoRefsSync(input.repos ?? []) }
 }
 
 /**
@@ -589,67 +559,26 @@ export function createSessionThread(
   return shuttleModule.thread<SessionState>({
     kind: 'shuttle-session',
     initialState: (ctx): SessionState => {
-      const input = asObject(ctx.input)
-      const lessonsRaw = Array.isArray(input.lessons) ? input.lessons : []
-
-      const lessons = lessonsRaw.flatMap((lesson) => {
-        const item = asObject(lesson)
-
-        if (!Predicate.isString(item.id) || !Predicate.isString(item.text)) {
-          return []
-        }
-
-        return [
-          {
-            id: item.id,
-            text: item.text,
-            scope: Predicate.isString(item.scope) ? item.scope : undefined,
-          },
-        ]
-      })
-
-      // A repository that cannot be read fails the session here, loudly: it never quietly works
-      // in the demo repository instead.
-      const repos = readLaunchRepos(input.repos)
-      const baseShas = readHostMetadata(input.baseShas)
-      const environment = readEnvironment(input.environment)
-      const changeBranches = readChangeBranches(input.changeBranches)
-
-      const pullRaw = asObject(input.pull)
-
-      const pull =
-        Predicate.isString(pullRaw.fullName) &&
-        Predicate.isNumber(pullRaw.number) &&
-        Predicate.isString(pullRaw.headSha) &&
-        Predicate.isString(pullRaw.baseSha)
-          ? {
-              repo: Predicate.isString(pullRaw.repo) ? pullRaw.repo : undefined,
-              fullName: pullRaw.fullName,
-              number: pullRaw.number,
-              headSha: pullRaw.headSha,
-              baseSha: pullRaw.baseSha,
-            }
-          : null
-
-      const ownerId = asString(input.ownerId)
+      const input = readSessionInput(ctx.input)
+      const ownerId = input.ownerId ?? undefined
 
       return {
         speakerIds: isPresent(ownerId) ? [ownerId] : [],
-        initialAttachments: AttachmentInputSchema.array().parse(input.attachments ?? []),
-        goal: asString(input.goal) ?? 'Improve the repository',
-        repoUrl: asString(input.repoUrl),
-        folderId: asString(input.folderId),
-        hostMetadata: readHostMetadata(input.hostMetadata),
-        workspaceRunId: asString(input.workspaceRunId),
-        sandboxName: asString(input.sandboxName),
-        repos,
-        baseShas,
-        environment,
-        changeBranches,
-        lessons,
-        playbookVersion: Predicate.isNumber(input.playbookVersion) ? input.playbookVersion : 0,
-        playbookRunId: asString(input.playbookRunId),
-        team: asString(input.team),
+        initialAttachments: input.attachments ?? [],
+        goal: input.goal,
+        repoUrl: input.repoUrl ?? null,
+        folderId: input.folderId ?? null,
+        hostMetadata: nonEmpty(input.hostMetadata),
+        workspaceRunId: input.workspaceRunId ?? null,
+        sandboxName: input.sandboxName ?? null,
+        repos: input.repos ?? [],
+        baseShas: nonEmpty(input.baseShas),
+        environment: input.environment,
+        changeBranches: input.changeBranches,
+        lessons: input.lessons ?? [],
+        playbookVersion: input.playbookVersion ?? 0,
+        playbookRunId: input.playbookRunId ?? null,
+        team: input.team ?? null,
         lead: initialLead(),
         pendingMessages: [],
         pendingRoute: null,
@@ -670,7 +599,7 @@ export function createSessionThread(
         processedMessageIds: [],
         reflectionLaunched: false,
         sandboxBound: false,
-        pull,
+        pull: input.pull ?? null,
         reviewerSpawned: false,
         pendingPrPublish: null,
         stacks: {},
@@ -703,7 +632,7 @@ export function createSessionThread(
           return settlePrRequest(
             withPrProposal(
               state,
-              asObject(asJson(event.payload)),
+              event.payload,
               event.payload.proposedBy ?? event.threadId ?? null,
             ),
             event.payload.approvalId,
@@ -748,44 +677,20 @@ export function createSessionThread(
               return { ...state, pendingReviewSubmit: null }
             }
 
-            const payload = asObject(event.payload.payload)
-            const verdictRaw = Predicate.isString(payload.verdict) ? payload.verdict : 'comment'
+            const answer = readReviewAnswer(event.payload.payload)
+            const verdict = answer.verdict ?? 'comment'
 
-            const verdict =
-              verdictRaw === 'approve' ||
-              verdictRaw === 'request_changes' ||
-              verdictRaw === 'comment'
-                ? verdictRaw
-                : 'comment'
-
-            const commentsRaw = Array.isArray(payload.comments) ? payload.comments : []
-
-            const comments = commentsRaw.flatMap((item) => {
-              const comment = asObject(item)
-
-              if (
-                !Predicate.isString(comment.path) ||
-                !Predicate.isNumber(comment.line) ||
-                !Predicate.isString(comment.body)
-              ) {
-                return []
-              }
-
-              const side = comment.side === 'LEFT' ? ('LEFT' as const) : ('RIGHT' as const)
-              return [
-                {
-                  path: comment.path,
-                  line: comment.line,
-                  side,
-                  body: comment.body,
-                },
-              ]
-            })
+            const comments = (answer.comments ?? []).map((comment) => ({
+              path: comment.path,
+              line: comment.line,
+              side: comment.side ?? 'RIGHT',
+              body: comment.body,
+            }))
 
             const pull = state.pull
-            const gateFullName = Predicate.isString(payload.fullName) ? payload.fullName : ''
-            const gateNumber = Predicate.isNumber(payload.number) ? payload.number : 0
-            const gateCommitId = Predicate.isString(payload.commitId) ? payload.commitId : ''
+            const gateFullName = answer.fullName ?? ''
+            const gateNumber = answer.number ?? 0
+            const gateCommitId = answer.commitId ?? ''
 
             return {
               ...state,
@@ -796,7 +701,7 @@ export function createSessionThread(
                 fullName: pull !== null && pull.fullName !== '' ? pull.fullName : gateFullName,
                 number: pull !== null && pull.number !== 0 ? pull.number : gateNumber,
                 commitId: gateCommitId !== '' ? gateCommitId : (pull?.headSha ?? ''),
-                summary: Predicate.isString(payload.summary) ? payload.summary : 'Shuttle review',
+                summary: answer.summary ?? 'Shuttle review',
                 verdict,
                 comments,
                 status: 'submitting',
@@ -810,7 +715,7 @@ export function createSessionThread(
         case 'shuttle.pr.published': {
           return withStackPublished(
             withPrPublishSettled(state, event.payload.approvalId),
-            asObject(asJson(event.payload)),
+            event.payload,
           )
         }
 
@@ -1057,15 +962,14 @@ export function createSessionThread(
         }
 
         case 'runtime.wait.satisfied': {
-          const payload = objectPayload(event)
-          const tag = asObject(payload.tag)
-          const embedded = asEventLike(payload.event)
-          const embeddedPayload = asObject(embedded?.payload)
+          const tag = decodeSessionWaitTag(event.payload.tag)
+          const embedded = decodeSessionEventInput(event.payload.event)
+          const ended = isThreadEnd(embedded) ? embedded : undefined
           // Stable wait ids stay completed forever unless we bump the epoch.
           const base = { ...state, mailboxEpoch: state.mailboxEpoch + 1 }
 
           // The lead answered the latest message it was handed: its exchange is over.
-          if (tag.kind === 'shuttle-lead-reply') {
+          if (tag?.kind === 'shuttle-lead-reply') {
             if (!isPresent(base.leadReplyTo) || tag.messageId !== base.leadReplyTo) {
               return base
             }
@@ -1079,28 +983,19 @@ export function createSessionThread(
             }
           }
 
-          if (tag.kind === 'shuttle-aside' || tag.kind === 'shuttle-worker') {
-            const childThreadId = asString(tag.childThreadId)
-
-            const ended = isPresent(childThreadId)
-              ? settleHelper(base, childThreadId, embedded)
-              : base
+          if (tag?.kind === 'shuttle-aside' || tag?.kind === 'shuttle-worker') {
+            const { childThreadId } = tag
+            const settled = settleHelper(base, childThreadId, ended)
 
             return {
-              ...ended,
-              workerThreadIds: ended.workerThreadIds.filter((id) => id !== childThreadId),
-              asides: ended.asides.filter((id) => id !== childThreadId),
+              ...settled,
+              workerThreadIds: settled.workerThreadIds.filter((id) => id !== childThreadId),
+              asides: settled.asides.filter((id) => id !== childThreadId),
             }
           }
 
-          if (tag.kind === 'shuttle-lead') {
-            const childThreadId = asString(tag.childThreadId)
-
-            if (!isPresent(childThreadId)) {
-              return base
-            }
-
-            return applyChildTerminal(base, childThreadId, leadEndReason(embedded?.type))
+          if (tag?.kind === 'shuttle-lead') {
+            return applyChildTerminal(base, tag.childThreadId, leadEndReason(ended?.type))
           }
 
           // The lead's proposal reaches the root only through this mailbox wake, and the
@@ -1109,16 +1004,15 @@ export function createSessionThread(
             return settlePrRequest(
               withPrProposal(
                 base,
-                embeddedPayload,
-                embedded.threadId ?? liveLeadThreadId(base.lead),
+                embedded.payload,
+                embedded.payload.proposedBy ?? liveLeadThreadId(base.lead),
               ),
-              embeddedPayload.approvalId,
+              embedded.payload.approvalId,
             )
           }
 
           if (embedded?.type === 'agent.spawn.requested') {
-            const definitionName = asString(embeddedPayload.definitionName)
-            const childThreadId = asString(embeddedPayload.childThreadId)
+            const { definitionName, childThreadId } = embedded.payload
 
             if (
               isWorkingMember(base, definitionName) &&
@@ -1132,21 +1026,13 @@ export function createSessionThread(
             }
           }
 
-          if (
-            embedded?.type === 'runtime.thread.completed' ||
-            embedded?.type === 'runtime.thread.failed' ||
-            embedded?.type === 'runtime.thread.cancelled'
-          ) {
-            const threadId = asString(embeddedPayload.threadId) ?? embedded.threadId
-
-            if (!isPresent(threadId)) {
-              return base
-            }
+          if (ended !== undefined) {
+            const { threadId } = ended.payload
 
             return applyChildTerminal(
-              settleHelper(base, threadId, embedded),
+              settleHelper(base, threadId, ended),
               threadId,
-              leadEndReason(embedded.type),
+              leadEndReason(ended.type),
             )
           }
 
