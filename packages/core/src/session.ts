@@ -117,6 +117,30 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     queued: Schema.optional(Schema.Boolean),
     /** True when the message was handed to the live lead, which owes it a reply. */
     lead: Schema.optional(Schema.Boolean),
+    /**
+     * The agent the message waits for, to be read at its next step. Set only where the message
+     * can still be withdrawn from that agent: not for a question, an interruption or a stop.
+     */
+    steeredThreadId: Schema.optional(Schema.String),
+  }),
+  /** A person takes back a message the agents have not read yet, to drop or edit it. */
+  'user.withdrew': Schema.Struct({
+    messageId: Schema.String,
+  }),
+  /**
+   * What became of a message a person took back: `withdrawn` while the session still held it,
+   * `forwarded` to the agent it waits for (whose `agent.steer.withdrawn` or
+   * `agent.steer.withdraw_refused` says the rest), or `refused` once it was read or for an id
+   * the session never had.
+   */
+  'message.withdraw.handled': Schema.Struct({
+    messageId: Schema.String,
+    outcome: Schema.Union([
+      Schema.Literal('withdrawn'),
+      Schema.Literal('forwarded'),
+      Schema.Literal('refused'),
+    ]),
+    threadId: Schema.optional(Schema.String),
   }),
   'playbook.loaded': Schema.Struct({
     version: Schema.Finite,

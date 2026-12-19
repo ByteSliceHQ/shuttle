@@ -1,6 +1,6 @@
 import { agentCatalog } from '@swirls/looms/agent'
 import { approvalCatalog } from '@swirls/looms/approval'
-import { protocolCatalog, type EventsOfCatalog } from '@swirls/looms/core'
+import { eventDecoder, protocolCatalog, type EventsOfCatalog } from '@swirls/looms/core'
 import { evaluatorCatalog } from '@swirls/looms/evaluator'
 
 import { reflectCatalog } from './reflect'
@@ -24,3 +24,9 @@ export type SessionEventOf<TType extends SessionEvent['type']> = Extract<
   SessionEvent,
   { type: TType }
 >
+
+/**
+ * Decodes an event a session's run recorded into its typed `SessionEvent`, or undefined for one
+ * its catalogs do not declare or whose payload they reject. It remembers each envelope.
+ */
+export const decodeSessionEvent = eventDecoder(sessionCatalogs)

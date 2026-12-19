@@ -146,6 +146,10 @@ export function createPlaybookThread(): ThreadDefinition<PlaybookState> {
         case 'agent.tool.progress':
         case 'agent.tool_call.requested':
         case 'agent.turn.retrying':
+        case 'agent.steer.sent':
+        case 'agent.steer.withdraw.requested':
+        case 'agent.steer.withdrawn':
+        case 'agent.steer.withdraw_refused':
         case 'agent.turn.cut_off':
         case 'agent.turn.settled':
         case 'agent.turn.started':

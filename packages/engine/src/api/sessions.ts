@@ -12,7 +12,7 @@ import { loomsStub } from '../looms-stub'
 import { noPeople } from '../ports/people'
 import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
-import { requestPullRequest, say, stopRequested } from '../session/signals'
+import { requestPullRequest, say, stopRequested, withdraw } from '../session/signals'
 import { parseTeam, teamOffered } from '../team'
 import { describeOffered } from '../team/describe'
 import { SHUTTLE_TEAMS } from '../team/offered'
@@ -243,6 +243,17 @@ export const sessionsRouter = {
     await signalListings(env, actor.orgId, access, [restoreSession({ runId: input.id })])
 
     return { runId: input.id, archived: false as const }
+  }),
+
+  withdraw: sessions.withdraw.handler(async ({ input, context: { env, actor } }) => {
+    await loomsStub(env.LOOMS_RUN, input.id).signal([
+      {
+        ...withdraw({ messageId: input.messageId }),
+        origin: { type: 'external', actorId: actor.userId },
+      },
+    ])
+
+    return { messageId: input.messageId }
   }),
 
   stop: sessions.stop.handler(async ({ input, context: { env } }) => {

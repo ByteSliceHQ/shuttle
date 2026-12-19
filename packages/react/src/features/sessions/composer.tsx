@@ -10,6 +10,7 @@ import {
   Square,
   Target,
   X,
+  Zap,
 } from 'lucide-react'
 import {
   useEffect,
@@ -52,7 +53,7 @@ import { cn, errorMessage } from '../../lib/cn'
 import { useApi, useShuttleHost, useTenant } from '../../shuttle'
 import { SignInGate, useAgentGate, useSessionRunsAt } from '../connections/agent-sign-in'
 import { connectionsQuery, sessionDefaultsLocked } from '../connections/queries'
-import type { AgentIdentity } from './agents'
+import { harnessName, type AgentIdentity } from './agents'
 import { AttachmentTray, releaseAttachments, useComposerAttachments } from './composer-attachments'
 import { readDraft, writeDraft } from './composer-drafts'
 import { ContextUsage } from './context-usage-meter'
@@ -201,6 +202,18 @@ export function Composer(props: ComposerProps) {
 }
 
 const NO_HISTORY: readonly string[] = []
+
+/** The key that with Enter interrupts and sends: Cmd on a Mac, Ctrl elsewhere. */
+const MOD_KEY =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+
+/**
+ * Whether an agent reads a message only when its run ends. Shuttle's own agents read one at
+ * their next step; an agent CLI runs a whole run as one turn.
+ */
+function holdsUntilRunEnds(harness: HarnessId): boolean {
+  return harness !== 'shuttle'
+}
 
 function ComposerBox({
   draftRef,
@@ -386,7 +399,10 @@ function ComposerBox({
   // Agents never block the composer: a message can always be written and sent, even while the
   // one before it is still on its way. The one exception is an agent that is not signed in where
   // the session runs, which could only answer with an error.
-  function submit(event?: SubmitEvent) {
+  //
+  // An interrupting message stops what the agent is doing and is read at once. Any other is read
+  // at the agent's next step, and can be changed or taken back until then.
+  function submit(event?: SubmitEvent, interrupt = false) {
     event?.preventDefault()
 
     if (disabled || gate.blocked) {
@@ -416,10 +432,11 @@ function ComposerBox({
     // A message addressed to an agent is work for it, so it must not be answered as a question.
     const addressed = activeMention !== null || (hybrid && isAddressed(typed, sessionTeam))
 
-    const forceKind = forcedKindOf(sessionTeam, { asking, addressed })
+    const forceKind = interrupt ? 'correction' : forcedKindOf(sessionTeam, { asking, addressed })
+    const aside = asking && !interrupt
 
     // A question asked beside the work goes to whoever answers those, not to an agent picked.
-    const targetThread = asking || effectiveTarget === AUTO ? undefined : effectiveTarget
+    const targetThread = aside || effectiveTarget === AUTO ? undefined : effectiveTarget
     setError(null)
     // Asking beside the work is for the one message.
     setAsking(false)
@@ -527,7 +544,8 @@ function ComposerBox({
 
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      submit()
+      // Cmd or Ctrl with Enter interrupts the agent and sends.
+      submit(undefined, event.metaKey || event.ctrlKey)
 
       return
     }
@@ -859,6 +877,28 @@ function ComposerBox({
                   </TooltipContent>
                 </Tooltip>
               ) : null}
+              {working && !disabled && !gate.blocked ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      onClick={() => submit(undefined, true)}
+                      aria-label="Interrupt and send"
+                      className="rounded-lg"
+                    >
+                      <Zap />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="end">
+                    <span className="inline-flex items-center gap-1">
+                      Interrupt and send <Kbd>{MOD_KEY}</Kbd>
+                      <Kbd>↵</Kbd>
+                    </span>
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -874,13 +914,24 @@ function ComposerBox({
                 </TooltipTrigger>
                 <TooltipContent side="top" align="end">
                   <span className="inline-flex items-center gap-1">
-                    Send <Kbd>↵</Kbd>
+                    {working
+                      ? holdsUntilRunEnds(harness)
+                        ? 'Send for when the run ends'
+                        : 'Send for its next step'
+                      : 'Send'}{' '}
+                    <Kbd>↵</Kbd>
                   </span>
                 </TooltipContent>
               </Tooltip>
             </div>
           </div>
         </form>
+        {working && holdsUntilRunEnds(harness) && text.trim() !== '' ? (
+          <p className="text-muted-foreground mt-2 px-1.5 text-xs">
+            {harnessName(harness)} reads a message when its run ends. To have it read now, interrupt
+            and send ({MOD_KEY}↵): the run stops and goes on with your message.
+          </p>
+        ) : null}
         {error !== null || files.rejection !== null ? (
           <p role="alert" className="text-status-failed mt-2 text-xs">
             {error ?? files.rejection}
