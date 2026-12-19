@@ -1,6 +1,5 @@
-import type { JsonValue } from '@swirls/looms/core'
+import type { MessageReference } from '@shuttle/core/session'
 
-import { jsonFields, jsonText } from '../../../lib/json'
 import { hasText } from '../../../lib/text'
 
 /**
@@ -58,35 +57,26 @@ export function uniqueMentionLabel(
   return label
 }
 
-/** The references recorded on a message, leaving out any that are not in a shape this knows. */
-export function mentionReferencesOf(value: JsonValue | undefined): MentionReference[] {
-  if (!Array.isArray(value)) {
-    return []
-  }
-
-  return value.flatMap((item): MentionReference[] => {
-    const fields = jsonFields(item)
-    const kind = jsonText(fields.kind)
-
-    if (kind === 'file') {
-      const path = jsonText(fields.path)
-
-      return hasText(path) ? [{ kind, path }] : []
+/** The references recorded on a message (`shuttle.user.said`), leaving out any that name nothing. */
+export function mentionReferencesOf(
+  references: readonly MessageReference[] | undefined,
+): MentionReference[] {
+  return (references ?? []).flatMap((reference): MentionReference[] => {
+    if (reference.kind === 'file') {
+      return hasText(reference.path) ? [{ kind: 'file', path: reference.path }] : []
     }
 
-    if (kind === 'session') {
-      const sessionId = jsonText(fields.sessionId)
-      const title = jsonText(fields.title)
-      const label = jsonText(fields.label)
+    const { sessionId, title, label } = reference
 
-      if (!hasText(sessionId) || !hasText(title)) {
-        return []
-      }
-
-      return [hasText(label) ? { kind, sessionId, title, label } : { kind, sessionId, title }]
+    if (!hasText(sessionId) || !hasText(title)) {
+      return []
     }
 
-    return []
+    return [
+      hasText(label)
+        ? { kind: 'session', sessionId, title, label }
+        : { kind: 'session', sessionId, title },
+    ]
   })
 }
 

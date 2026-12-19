@@ -7,55 +7,111 @@ import {
   resolveFolderIndicator,
   resolveSessionIndicator,
   resolveThreadActivityTone,
+  sessionActivity,
+  type ActivityEvent,
 } from './session-activity'
 
-/** The thread the reducer takes for the lead after one spawn event on a new session. */
-function spawned(type: string, payload: { childThreadId: string; role?: string }) {
-  return reduceSessionActivity(initialSessionActivityState, {
-    seq: 1,
-    type,
+type Role = 'lead' | 'reviewer' | 'aside' | 'helper' | 'member'
+
+function runStarted(seq: number, rootThreadId: string): ActivityEvent {
+  return {
+    seq,
+    type: 'runtime.run.started',
+    payload: {
+      rootThreadId,
+      kind: 'shuttle-session',
+      definitionName: 'coding',
+      definitionVersion: '1',
+      input: null,
+    },
+  }
+}
+
+/** A thread's start. An agent starts with a message to read; the session starts with no sandbox. */
+function threadStarted(
+  seq: number,
+  threadId: string,
+  kind: string,
+  definitionName: string,
+): ActivityEvent {
+  return {
+    seq,
+    type: 'runtime.thread.started',
+    threadId,
+    payload: {
+      threadId,
+      kind,
+      definitionName,
+      definitionVersion: '1',
+      input: kind === 'agent' ? 'Start.' : {},
+      parentThreadId: null,
+    },
+  }
+}
+
+type ThreadEnding =
+  | 'runtime.thread.completed'
+  | 'runtime.thread.failed'
+  | 'runtime.thread.cancelled'
+
+function threadEnded(seq: number, type: ThreadEnding, threadId: string): ActivityEvent {
+  if (type === 'runtime.thread.completed') {
+    return { seq, type, threadId, payload: { threadId, output: {} } }
+  }
+
+  if (type === 'runtime.thread.failed') {
+    return { seq, type, threadId, payload: { threadId, error: 'It broke.' } }
+  }
+
+  return { seq, type, threadId, payload: { threadId } }
+}
+
+function mailboxWait(seq: number, threadId: string): ActivityEvent {
+  return {
+    seq,
+    type: 'runtime.wait.registered',
+    threadId,
+    payload: {
+      waitId: 'wait_mailbox',
+      on: { type: 'shuttle.user.said' },
+      tag: { kind: 'shuttle-mailbox' },
+    },
+  }
+}
+
+function agentSpawned(
+  seq: number,
+  childThreadId: string,
+  role: Role,
+  recruit?: { readonly toolCallId: string; readonly recruiter: string },
+): ActivityEvent {
+  return {
+    seq,
+    type: 'shuttle.agent.spawned',
     threadId: 'thr_root',
-    payload,
-  }).leadThreadId
+    payload: { childThreadId, agent: 'engineer', role, ...recruit },
+  }
+}
+
+/** The thread the reducer takes for the lead after one spawn event on a new session. */
+function spawned(childThreadId: string, role: Role) {
+  return reduceSessionActivity(initialSessionActivityState, agentSpawned(1, childThreadId, role))
+    .leadThreadId
 }
 
 describe('sessionActivity reducer and thread tones', () => {
   test('distinguishes working, delegating, needs_input, error, and idle across threads', () => {
     let state = initialSessionActivityState
 
-    state = reduceSessionActivity(state, {
-      seq: 1,
-      type: 'runtime.run.started',
-      payload: { rootThreadId: 'thr_root' },
-    })
+    state = reduceSessionActivity(state, runStarted(1, 'thr_root'))
 
-    state = reduceSessionActivity(state, {
-      seq: 2,
-      type: 'runtime.thread.started',
-      threadId: 'thr_root',
-      payload: { threadId: 'thr_root', kind: 'shuttle-session', definitionName: 'coding' },
-    })
+    state = reduceSessionActivity(state, threadStarted(2, 'thr_root', 'shuttle-session', 'coding'))
 
-    state = reduceSessionActivity(state, {
-      seq: 3,
-      type: 'shuttle.agent.spawned',
-      threadId: 'thr_root',
-      payload: { childThreadId: 'thr_lead', agent: 'engineer', role: 'lead' },
-    })
+    state = reduceSessionActivity(state, agentSpawned(3, 'thr_lead', 'lead'))
 
-    state = reduceSessionActivity(state, {
-      seq: 4,
-      type: 'runtime.thread.started',
-      threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
-    })
+    state = reduceSessionActivity(state, threadStarted(4, 'thr_lead', 'agent', 'engineer'))
 
-    state = reduceSessionActivity(state, {
-      seq: 5,
-      type: 'runtime.wait.registered',
-      threadId: 'thr_root',
-      payload: { waitId: 'w_mail', tag: { kind: 'shuttle-mailbox' } },
-    })
+    state = reduceSessionActivity(state, mailboxWait(5, 'thr_root'))
 
     expect(state.activity).toBe('working')
 
@@ -93,15 +149,17 @@ describe('sessionActivity reducer and thread tones', () => {
       seq: 9,
       type: 'agent.spawn.requested',
       threadId: 'thr_lead',
-      payload: { toolCallId: 'c_del', childThreadId: 'thr_worker' },
+      payload: {
+        toolCallId: 'c_del',
+        childThreadId: 'thr_worker',
+        kind: 'agent',
+        definitionName: 'worker',
+        definitionVersion: '1',
+        input: 'Do the part.',
+      },
     })
 
-    state = reduceSessionActivity(state, {
-      seq: 10,
-      type: 'runtime.thread.started',
-      threadId: 'thr_worker',
-      payload: { threadId: 'thr_worker', kind: 'agent', definitionName: 'worker' },
-    })
+    state = reduceSessionActivity(state, threadStarted(10, 'thr_worker', 'agent', 'worker'))
 
     expect(state.activity).toBe('working')
 
@@ -122,12 +180,7 @@ describe('sessionActivity reducer and thread tones', () => {
     ).toBe('working')
 
     // The worker completes and the lead settles its summary turn: both the session and the lead go 'idle'.
-    state = reduceSessionActivity(state, {
-      seq: 11,
-      type: 'runtime.thread.completed',
-      threadId: 'thr_worker',
-      payload: { threadId: 'thr_worker', output: {} },
-    })
+    state = reduceSessionActivity(state, threadEnded(11, 'runtime.thread.completed', 'thr_worker'))
 
     state = reduceSessionActivity(state, {
       seq: 12,
@@ -187,12 +240,7 @@ describe('sessionActivity reducer and thread tones', () => {
   test('settles legacy turns that end at agent.message without agent.turn.settled', () => {
     let state = initialSessionActivityState
 
-    state = reduceSessionActivity(state, {
-      seq: 1,
-      type: 'runtime.thread.started',
-      threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
-    })
+    state = reduceSessionActivity(state, threadStarted(1, 'thr_lead', 'agent', 'engineer'))
 
     state = reduceSessionActivity(state, {
       seq: 2,
@@ -268,22 +316,12 @@ describe('session and folder indicator resolution', () => {
   })
 
   test('follows the lead a session started, in a log written before or after `agent.spawned`', () => {
-    expect(spawned('shuttle.agent.spawned', { childThreadId: 'thr_lead', role: 'lead' })).toBe(
-      'thr_lead',
-    )
-
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_reviewer', role: 'reviewer' }),
-    ).toBe('thr_reviewer')
+    expect(spawned('thr_lead', 'lead')).toBe('thr_lead')
+    expect(spawned('thr_reviewer', 'reviewer')).toBe('thr_reviewer')
 
     // Nobody else the session starts takes the lead's place.
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_aside', role: 'aside' }),
-    ).toBeNull()
-
-    expect(
-      spawned('shuttle.agent.spawned', { childThreadId: 'thr_helper', role: 'helper' }),
-    ).toBeNull()
+    expect(spawned('thr_aside', 'aside')).toBeNull()
+    expect(spawned('thr_helper', 'helper')).toBeNull()
   })
 
   test('computes unread completion against baseline and active route', () => {
@@ -310,67 +348,37 @@ describe('session and folder indicator resolution', () => {
 
 /** A session whose lead has gone quiet while a helper the session started for it works. */
 function helping() {
-  const events: readonly {
-    readonly type: string
-    readonly threadId?: string
-    readonly payload: { readonly [key: string]: string | number | { readonly kind: string } }
-  }[] = [
-    { type: 'runtime.run.started', payload: { rootThreadId: 'thr_root' } },
-    {
-      type: 'runtime.thread.started',
-      threadId: 'thr_root',
-      payload: { threadId: 'thr_root', kind: 'shuttle-session', definitionName: 'coding' },
-    },
-    {
-      type: 'runtime.wait.registered',
-      threadId: 'thr_root',
-      payload: { waitId: 'wait_mailbox', tag: { kind: 'shuttle-mailbox' } },
-    },
-    {
-      type: 'shuttle.agent.spawned',
-      threadId: 'thr_root',
-      payload: { childThreadId: 'thr_lead', agent: 'engineer', role: 'lead' },
-    },
-    {
-      type: 'runtime.thread.started',
-      threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead', kind: 'agent', definitionName: 'engineer' },
-    },
-    { type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1 } },
-    { type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
-    {
-      type: 'shuttle.agent.spawned',
-      threadId: 'thr_root',
-      payload: {
-        childThreadId: 'thr_helper',
-        agent: 'engineer-helper',
-        role: 'helper',
-        toolCallId: 'call_1',
-        recruiter: 'thr_lead',
-      },
-    },
-    {
-      type: 'runtime.thread.started',
-      threadId: 'thr_helper',
-      payload: { threadId: 'thr_helper', kind: 'agent', definitionName: 'engineer-helper' },
-    },
+  const events: readonly ActivityEvent[] = [
+    runStarted(1, 'thr_root'),
+    threadStarted(2, 'thr_root', 'shuttle-session', 'coding'),
+    mailboxWait(3, 'thr_root'),
+    agentSpawned(4, 'thr_lead', 'lead'),
+    threadStarted(5, 'thr_lead', 'agent', 'engineer'),
+    { seq: 6, type: 'agent.turn.started', threadId: 'thr_lead', payload: { turn: 1 } },
+    { seq: 7, type: 'agent.turn.settled', threadId: 'thr_lead', payload: { turn: 1 } },
+    agentSpawned(8, 'thr_helper', 'helper', { toolCallId: 'call_1', recruiter: 'thr_lead' }),
+    threadStarted(9, 'thr_helper', 'agent', 'engineer-helper'),
   ]
 
-  return events.reduce(
-    (state, event, index) => reduceSessionActivity(state, { seq: index + 1, ...event }),
-    initialSessionActivityState,
-  )
+  return events.reduce(reduceSessionActivity, initialSessionActivityState)
 }
 
-function helperEnded(type: string) {
-  return { seq: 20, type, threadId: 'thr_helper', payload: { threadId: 'thr_helper' } }
+function helperEnded(type: ThreadEnding, seq = 20): ActivityEvent {
+  return threadEnded(seq, type, 'thr_helper')
 }
 
-const REPORTED = {
+const REPORTED: ActivityEvent = {
   seq: 21,
   type: 'shuttle.helper.reported',
   threadId: 'thr_root',
-  payload: { childThreadId: 'thr_helper', recruiter: 'thr_lead', messageId: 'helper_report_1' },
+  payload: {
+    childThreadId: 'thr_helper',
+    recruiter: 'thr_lead',
+    agent: 'engineer-helper',
+    toolCallId: 'call_1',
+    status: 'completed',
+    messageId: 'helper_report_1',
+  },
 }
 
 describe('a session whose lead recruited a helper', () => {
@@ -379,7 +387,7 @@ describe('a session whose lead recruited a helper', () => {
   })
 
   test('is still working from the helper’s end until its report has been passed on', () => {
-    for (const type of ['runtime.thread.completed', 'runtime.thread.failed']) {
+    for (const type of ['runtime.thread.completed', 'runtime.thread.failed'] as const) {
       const ended = reduceSessionActivity(helping(), helperEnded(type))
 
       expect(ended.activity).toBe('working')
@@ -400,31 +408,63 @@ describe('a session whose lead recruited a helper', () => {
       seq: 21,
       type: 'shuttle.routed',
       threadId: 'thr_root',
-      payload: { messageId: 'm1', kind: 'stop', queued: false },
+      payload: {
+        messageId: 'm1',
+        kind: 'stop',
+        targetThreadId: null,
+        summary: 'Stop.',
+        queued: false,
+      },
     })
 
     expect(stopped.activity).toBe('idle')
 
-    const leaderless = reduceSessionActivity(ended, {
-      seq: 21,
-      type: 'runtime.thread.completed',
-      threadId: 'thr_lead',
-      payload: { threadId: 'thr_lead' },
-    })
+    const leaderless = reduceSessionActivity(
+      ended,
+      threadEnded(21, 'runtime.thread.completed', 'thr_lead'),
+    )
 
     expect(leaderless.activity).toBe('idle')
 
     // A helper that outlives its lead ends with a report that waits for the next lead.
     const outlived = reduceSessionActivity(
-      reduceSessionActivity(helping(), {
-        seq: 20,
-        type: 'runtime.thread.completed',
-        threadId: 'thr_lead',
-        payload: { threadId: 'thr_lead' },
-      }),
-      { ...helperEnded('runtime.thread.completed'), seq: 21 },
+      reduceSessionActivity(helping(), threadEnded(20, 'runtime.thread.completed', 'thr_lead')),
+      helperEnded('runtime.thread.completed', 21),
     )
 
     expect(outlived.activity).toBe('idle')
+  })
+})
+
+/** A `shuttle.user.said` as a run's log holds it, before its catalog has read it. */
+function saidEnvelope(seq: number, payload: { readonly [key: string]: string }) {
+  return {
+    id: `evt_${seq}`,
+    runId: 'run_test',
+    seq,
+    ts: 1_000 + seq,
+    type: 'shuttle.user.said',
+    payload,
+    threadId: 'thr_root',
+    origin: { type: 'system' as const },
+  }
+}
+
+describe('the session activity projection', () => {
+  test('reads an event its catalog declares, and passes over one whose payload it rejects', () => {
+    const said = sessionActivity.reduce(
+      initialSessionActivityState,
+      saidEnvelope(1, { messageId: 'm1', text: 'Hello' }),
+    )
+
+    expect(said.pendingUserMessages).toEqual(['m1'])
+
+    // No message id: not a `shuttle.user.said` the catalog accepts, so nothing is pending.
+    const rejected = sessionActivity.reduce(
+      initialSessionActivityState,
+      saidEnvelope(2, { text: 'Hi' }),
+    )
+
+    expect(rejected).toBe(initialSessionActivityState)
   })
 })

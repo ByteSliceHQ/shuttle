@@ -1,5 +1,5 @@
-import { jsonFields, jsonText } from '../../lib/json'
 import type { ToolCallItem } from './session-feed'
+import { toolPathOf } from './tool-args'
 
 /** What a tool call does, as far as its name says. */
 type ToolKind = 'read' | 'edit' | 'run' | 'search' | 'other'
@@ -37,9 +37,7 @@ function kindOf(call: ToolCallItem): ToolKind {
 }
 
 function pathOf(call: ToolCallItem): string | undefined {
-  const fields = jsonFields(call.args)
-
-  return jsonText(fields.path ?? fields.file_path ?? fields.filePath) ?? undefined
+  return toolPathOf(call.args)
 }
 
 function counted(count: number, one: string, many: string): string {

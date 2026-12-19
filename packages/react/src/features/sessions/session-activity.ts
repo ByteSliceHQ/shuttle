@@ -1,3 +1,9 @@
+import { decodeSessionInput, decodeSessionWaitTag } from '@shuttle/core/session'
+import {
+  decodeSessionEvent,
+  type SessionEvent as DecodedSessionEvent,
+  type SessionEventOf,
+} from '@shuttle/core/session-events'
 import type {
   AnyEventEnvelope,
   JsonValue,
@@ -5,7 +11,7 @@ import type {
   ThreadNode,
 } from '@swirls/looms/core'
 
-import { jsonFields, jsonNumber, jsonText } from '../../lib/json'
+import { hasText } from '../../lib/text'
 import type { SessionFeed, ToolCallItem } from './session-feed'
 
 export type SessionActivity = 'working' | 'needs_input' | 'idle' | 'error'
@@ -100,18 +106,6 @@ export const initialSessionActivityState: SessionActivityState = {
   pendingApprovals: {},
   threads: {},
   activity: 'idle',
-}
-
-function asString(value: JsonValue | undefined): string | null {
-  const text = jsonText(value)
-
-  return text !== undefined && text.length > 0 ? text : null
-}
-
-function asNumber(value: JsonValue | undefined): number | null {
-  const number = jsonNumber(value)
-
-  return number !== undefined && Number.isFinite(number) ? number : null
 }
 
 function withoutKey<T>(
@@ -299,523 +293,470 @@ function putThread(
   })
 }
 
-/** Pure session activity fold — keep transitions in sync with apps/worker/src/workspace/activity-state.ts. */
-export function reduceSessionActivity(
+/** A session event as the activity fold reads it: its type and typed payload, thread and place. */
+type ActivityEventOf<TEvent> = TEvent extends DecodedSessionEvent
+  ? Pick<TEvent, 'seq' | 'type' | 'payload'> & { readonly threadId?: string | null }
+  : never
+
+export type ActivityEvent = ActivityEventOf<DecodedSessionEvent>
+
+/** A thread's wait on its mailbox: the session's own thread parks there between messages. */
+function isMailboxWait(tag: JsonValue | undefined): boolean {
+  return decodeSessionWaitTag(tag)?.kind === 'shuttle-mailbox'
+}
+
+/** The thread an agent event is on, or the one the fold keeps for events with none. */
+function agentThreadOf(event: { readonly threadId?: string | null }): string {
+  return hasText(event.threadId) ? event.threadId : DEFAULT_THREAD_ID
+}
+
+function onRunEvent(
   state: SessionActivityState,
-  event: {
-    readonly seq: number
-    readonly type: string
-    readonly payload: JsonValue
-    readonly threadId?: string | null
-  },
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'runtime.run.started') {
+    const { rootThreadId } = event.payload
+
+    return withDerivedActivity({
+      ...state,
+      runStatus: 'running',
+      rootThreadId: hasText(rootThreadId) ? rootThreadId : state.rootThreadId,
+    })
+  }
+
+  if (event.type === 'runtime.run.completed') {
+    const failed = hasText(event.payload.error)
+
+    return withDerivedActivity({
+      ...state,
+      runStatus: failed ? 'failed' : 'completed',
+      bindingSandbox: false,
+      queuedForLead: false,
+      sessionError: failed,
+      pendingUserMessages: [],
+      pendingApprovals: {},
+      threads: {},
+    })
+  }
+
+  if (event.type === 'runtime.run.cancelled') {
+    return withDerivedActivity({
+      ...state,
+      runStatus: 'cancelled',
+      bindingSandbox: false,
+      queuedForLead: false,
+      pendingUserMessages: [],
+      pendingApprovals: {},
+      threads: {},
+    })
+  }
+
+  return undefined
+}
+
+function onThreadStarted(
+  state: SessionActivityState,
+  payload: SessionEventOf<'runtime.thread.started'>['payload'],
 ): SessionActivityState {
-  const payload = jsonFields(event.payload)
+  const { threadId, kind, definitionName } = payload
 
-  switch (event.type) {
-    case 'runtime.run.started':
-      return withDerivedActivity({
-        ...state,
-        runStatus: 'running',
-        rootThreadId: asString(payload.rootThreadId) ?? state.rootThreadId,
-      })
+  if (kind === 'shuttle-session') {
+    return withDerivedActivity({
+      ...state,
+      rootThreadId: state.rootThreadId ?? threadId,
+      bindingSandbox: hasText(decodeSessionInput(payload.input)?.sandboxName),
+      threads: {
+        ...state.threads,
+        [threadId]: { kind: 'shuttle-session', definitionName, parkedOnMailbox: false },
+      },
+    })
+  }
 
-    case 'runtime.run.completed': {
-      const failed = Boolean(asString(payload.error))
-      return withDerivedActivity({
-        ...state,
-        runStatus: failed ? 'failed' : 'completed',
-        bindingSandbox: false,
-        queuedForLead: false,
-        sessionError: failed,
-        pendingUserMessages: [],
-        pendingApprovals: {},
-        threads: {},
-      })
-    }
+  if (kind === 'agent') {
+    return putThread(state, threadId, {
+      kind: 'agent',
+      definitionName,
+      lineCount: payload.input === null ? 0 : 1,
+      midCallLines: 0,
+      inTurn: false,
+      needsLlmCall: true,
+      deferWake: false,
+      openToolCalls: {},
+    })
+  }
 
-    case 'runtime.run.cancelled':
-      return withDerivedActivity({
-        ...state,
-        runStatus: 'cancelled',
-        bindingSandbox: false,
-        queuedForLead: false,
-        pendingUserMessages: [],
-        pendingApprovals: {},
-        threads: {},
-      })
+  if (kind === 'evaluator') {
+    return putThread(state, threadId, { kind: 'evaluator', definitionName })
+  }
 
-    case 'runtime.thread.started': {
-      const threadId = asString(payload.threadId) ?? asString(event.threadId)
+  return putThread(state, threadId, { kind: 'other', definitionName, activeWaits: [] })
+}
 
-      if (threadId === null) {
-        return state
-      }
+function onThreadEnded(
+  state: SessionActivityState,
+  threadId: string,
+  ending: 'runtime.thread.completed' | 'runtime.thread.failed' | 'runtime.thread.cancelled',
+): SessionActivityState {
+  const nextThreads = withoutKey(state.threads, threadId)
+  const nextApprovals = withoutApprovalsForThread(state.pendingApprovals, threadId)
 
-      const kind = asString(payload.kind) ?? 'other'
-      const definitionName = asString(payload.definitionName) ?? ''
+  const isPrimaryThread =
+    threadId === state.rootThreadId ||
+    threadId === state.leadThreadId ||
+    (state.leadThreadId === null && Object.keys(nextThreads).length === 0)
 
-      if (kind === 'shuttle-session') {
-        const input = jsonFields(payload.input)
-        return withDerivedActivity({
-          ...state,
-          rootThreadId: state.rootThreadId ?? threadId,
-          bindingSandbox: Boolean(asString(input.sandboxName)),
-          threads: {
-            ...state.threads,
-            [threadId]: {
-              kind: 'shuttle-session',
-              definitionName,
-              parkedOnMailbox: false,
-            },
-          },
-        })
-      }
+  const recruited = state.recruited
+  const awaited = state.awaitingReports
 
-      if (kind === 'agent') {
-        const hasInput = payload.input !== null
-        return putThread(state, threadId, {
-          kind: 'agent',
-          definitionName,
-          lineCount: hasInput ? 1 : 0,
-          midCallLines: 0,
-          inTurn: false,
-          needsLlmCall: true,
-          deferWake: false,
-          openToolCalls: {},
-        })
-      }
+  // A lead that is still there is woken by what an agent it asked for ended with. One the
+  // session stopped ends with nothing to say.
+  const reports =
+    recruited.includes(threadId) &&
+    ending !== 'runtime.thread.cancelled' &&
+    state.leadThreadId !== null &&
+    nextThreads[state.leadThreadId] !== undefined
 
-      if (kind === 'evaluator') {
-        return putThread(state, threadId, {
-          kind: 'evaluator',
-          definitionName,
-        })
-      }
+  // With the lead gone, a report waits for the next one, and the session is not working.
+  const awaitingReports =
+    threadId === state.leadThreadId || threadId === state.rootThreadId
+      ? []
+      : reports
+        ? uniqueAppend(awaited, threadId)
+        : awaited
 
-      return putThread(state, threadId, {
-        kind: 'other',
-        definitionName,
-        activeWaits: [],
-      })
-    }
+  return withDerivedActivity({
+    ...state,
+    bindingSandbox: threadId === state.rootThreadId ? false : state.bindingSandbox,
+    sessionError: ending === 'runtime.thread.failed' && isPrimaryThread ? true : state.sessionError,
+    pendingApprovals: nextApprovals,
+    threads: nextThreads,
+    recruited: recruited.filter((id) => id !== threadId),
+    awaitingReports,
+  })
+}
 
-    case 'runtime.thread.completed':
-    case 'runtime.thread.failed':
+function onWait(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'runtime.wait.registered') {
+    const threadId = hasText(event.threadId) ? event.threadId : event.payload.threadId
+    const existing = threadId === undefined ? undefined : state.threads[threadId]
 
-    case 'runtime.thread.cancelled': {
-      const threadId = asString(payload.threadId) ?? asString(event.threadId)
-
-      if (threadId === null) {
-        return withDerivedActivity({
-          ...state,
-          bindingSandbox: false,
-          sessionError: event.type === 'runtime.thread.failed' ? true : state.sessionError,
-          pendingApprovals: {},
-          threads: {},
-          recruited: [],
-          awaitingReports: [],
-        })
-      }
-
-      const nextThreads = withoutKey(state.threads, threadId)
-      const nextApprovals = withoutApprovalsForThread(state.pendingApprovals, threadId)
-
-      const isPrimaryThread =
-        threadId === state.rootThreadId ||
-        threadId === state.leadThreadId ||
-        (state.leadThreadId === null && Object.keys(nextThreads).length === 0)
-
-      const recruited = state.recruited
-      const awaited = state.awaitingReports
-
-      // A lead that is still there is woken by what an agent it asked for ended with. One the
-      // session stopped ends with nothing to say.
-      const reports =
-        recruited.includes(threadId) &&
-        event.type !== 'runtime.thread.cancelled' &&
-        state.leadThreadId !== null &&
-        nextThreads[state.leadThreadId] !== undefined
-
-      // With the lead gone, a report waits for the next one, and the session is not working.
-      const awaitingReports =
-        threadId === state.leadThreadId || threadId === state.rootThreadId
-          ? []
-          : reports
-            ? uniqueAppend(awaited, threadId)
-            : awaited
-
-      return withDerivedActivity({
-        ...state,
-        bindingSandbox: threadId === state.rootThreadId ? false : state.bindingSandbox,
-        sessionError:
-          event.type === 'runtime.thread.failed' && isPrimaryThread ? true : state.sessionError,
-        pendingApprovals: nextApprovals,
-        threads: nextThreads,
-        recruited: recruited.filter((id) => id !== threadId),
-        awaitingReports,
-      })
-    }
-
-    case 'runtime.wait.registered': {
-      const threadId = asString(event.threadId) ?? asString(payload.threadId)
-      const waitId = asString(payload.waitId)
-
-      if (threadId === null || waitId === null) {
-        return state
-      }
-
-      const existing = state.threads[threadId]
-
-      if (!existing) {
-        return state
-      }
-
-      if (existing.kind === 'shuttle-session') {
-        const tag = jsonFields(payload.tag)
-        return tag.kind === 'shuttle-mailbox'
-          ? putThread(state, threadId, { ...existing, parkedOnMailbox: true })
-          : state
-      }
-
-      if (existing.kind === 'other') {
-        return putThread(state, threadId, {
-          ...existing,
-          activeWaits: uniqueAppend(existing.activeWaits, waitId),
-        })
-      }
-
+    if (threadId === undefined || existing === undefined) {
       return state
     }
 
-    case 'runtime.wait.satisfied': {
-      const threadId = asString(event.threadId) ?? asString(payload.threadId)
-      const waitId = asString(payload.waitId)
-
-      if (threadId === null) {
-        return state
-      }
-
-      const existing = state.threads[threadId]
-
-      if (!existing) {
-        return state
-      }
-
-      if (existing.kind === 'shuttle-session') {
-        const tag = jsonFields(payload.tag)
-        return tag.kind === 'shuttle-mailbox'
-          ? putThread(state, threadId, { ...existing, parkedOnMailbox: false })
-          : state
-      }
-
-      if (existing.kind === 'other') {
-        return putThread(state, threadId, {
-          ...existing,
-          activeWaits: waitId !== null ? existing.activeWaits.filter((id) => id !== waitId) : [],
-        })
-      }
-
-      return state
-    }
-
-    case 'runtime.effect.completed':
-
-    case 'runtime.effect.failed': {
-      const threadId = asString(event.threadId)
-      const effectId = asString(payload.effectId)
-
-      if (
-        (threadId !== null && threadId === state.rootThreadId) ||
-        (effectId !== null && effectId.endsWith(':bind_sandbox'))
-      ) {
-        return withDerivedActivity({ ...state, bindingSandbox: false })
-      }
-
-      return state
-    }
-
-    case 'shuttle.sandbox.bound':
-      return withDerivedActivity({ ...state, bindingSandbox: false })
-
-    case 'shuttle.agent.spawned': {
-      const childThreadId = asString(payload.childThreadId)
-
-      // One the session started for an agent that asked for it reports back when it ends.
-      if (payload.role === 'helper' || payload.role === 'member') {
-        return childThreadId !== null && asString(payload.recruiter) !== null
-          ? { ...state, recruited: uniqueAppend(state.recruited, childThreadId) }
-          : state
-      }
-
-      // Only the session's lead, or the lead of its review, takes the lead's place here.
-      if (payload.role !== 'lead' && payload.role !== 'reviewer') {
-        return state
-      }
-
-      return withDerivedActivity({
-        ...state,
-        leadThreadId: childThreadId ?? state.leadThreadId,
-        queuedForLead: false,
-        sessionError: false,
-      })
-    }
-
-    case 'shuttle.user.said': {
-      const messageId = asString(payload.messageId) ?? `msg_${event.seq}`
-      return withDerivedActivity({
-        ...state,
-        pendingUserMessages: uniqueAppend(state.pendingUserMessages, messageId),
-        sessionError: false,
-      })
-    }
-
-    case 'shuttle.routed': {
-      const messageId = asString(payload.messageId)
-      return withDerivedActivity({
-        ...state,
-        pendingUserMessages:
-          messageId !== null ? state.pendingUserMessages.filter((id) => id !== messageId) : [],
-        queuedForLead: payload.queued === true,
-        // A stop drops what ended agents had still to report.
-        awaitingReports: payload.kind === 'stop' ? [] : state.awaitingReports,
-      })
-    }
-
-    // A stop of the lead from outside the conversation drops them too: its helpers are cancelled
-    // and say nothing. One aimed at another agent leaves them be.
-    case 'shuttle.turn.stop.requested': {
-      const stopped = asString(payload.threadId)
-
-      return stopped === null || stopped === state.leadThreadId
-        ? withDerivedActivity({ ...state, awaitingReports: [] })
+    if (existing.kind === 'shuttle-session') {
+      return isMailboxWait(event.payload.tag)
+        ? putThread(state, threadId, { ...existing, parkedOnMailbox: true })
         : state
     }
 
-    case 'shuttle.helper.reported': {
-      const childThreadId = asString(payload.childThreadId)
-
-      return withDerivedActivity({
-        ...state,
-        awaitingReports: state.awaitingReports.filter((id) => id !== childThreadId),
+    if (existing.kind === 'other') {
+      return putThread(state, threadId, {
+        ...existing,
+        activeWaits: uniqueAppend(existing.activeWaits, event.payload.waitId),
       })
     }
 
-    case 'agent.turn.started': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const messageCount = asNumber(payload.messageCount) ?? thread.lineCount
-      const arrivedMidCall = thread.lineCount > messageCount
+    return state
+  }
 
+  if (event.type === 'runtime.wait.satisfied') {
+    const existing = hasText(event.threadId) ? state.threads[event.threadId] : undefined
+
+    if (!hasText(event.threadId) || existing === undefined) {
+      return state
+    }
+
+    if (existing.kind === 'shuttle-session') {
+      return isMailboxWait(event.payload.tag)
+        ? putThread(state, event.threadId, { ...existing, parkedOnMailbox: false })
+        : state
+    }
+
+    if (existing.kind === 'other') {
+      const { waitId } = event.payload
+
+      return putThread(state, event.threadId, {
+        ...existing,
+        activeWaits: existing.activeWaits.filter((id) => id !== waitId),
+      })
+    }
+
+    return state
+  }
+
+  return undefined
+}
+
+function onSessionEvent(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'shuttle.sandbox.bound') {
+    return withDerivedActivity({ ...state, bindingSandbox: false })
+  }
+
+  if (event.type === 'shuttle.agent.spawned') {
+    const { childThreadId, role } = event.payload
+
+    // One the session started for an agent that asked for it reports back when it ends.
+    if (role === 'helper' || role === 'member') {
+      return hasText(event.payload.recruiter)
+        ? { ...state, recruited: uniqueAppend(state.recruited, childThreadId) }
+        : state
+    }
+
+    // Only the session's lead, or the lead of its review, takes the lead's place here.
+    if (role !== 'lead' && role !== 'reviewer') {
+      return state
+    }
+
+    return withDerivedActivity({
+      ...state,
+      leadThreadId: childThreadId,
+      queuedForLead: false,
+      sessionError: false,
+    })
+  }
+
+  if (event.type === 'shuttle.user.said') {
+    return withDerivedActivity({
+      ...state,
+      pendingUserMessages: uniqueAppend(state.pendingUserMessages, event.payload.messageId),
+      sessionError: false,
+    })
+  }
+
+  if (event.type === 'shuttle.routed') {
+    const { messageId } = event.payload
+
+    return withDerivedActivity({
+      ...state,
+      pendingUserMessages: state.pendingUserMessages.filter((id) => id !== messageId),
+      queuedForLead: event.payload.queued === true,
+      // A stop drops what ended agents had still to report.
+      awaitingReports: event.payload.kind === 'stop' ? [] : state.awaitingReports,
+    })
+  }
+
+  // A stop of the lead from outside the conversation drops them too: its helpers are cancelled
+  // and say nothing. One aimed at another agent leaves them be.
+  if (event.type === 'shuttle.turn.stop.requested') {
+    const stopped = event.payload.threadId
+
+    return !hasText(stopped) || stopped === state.leadThreadId
+      ? withDerivedActivity({ ...state, awaitingReports: [] })
+      : state
+  }
+
+  if (event.type === 'shuttle.helper.reported') {
+    const { childThreadId } = event.payload
+
+    return withDerivedActivity({
+      ...state,
+      awaitingReports: state.awaitingReports.filter((id) => id !== childThreadId),
+    })
+  }
+
+  return undefined
+}
+
+function withOpenCall(
+  state: SessionActivityState,
+  event: { readonly threadId?: string | null },
+  callId: string,
+  callState: OpenToolCallState,
+): SessionActivityState {
+  const threadId = agentThreadOf(event)
+  const thread = ensureAgentThread(state.threads, threadId)
+
+  return putThread(state, threadId, {
+    ...thread,
+    needsLlmCall: callState === 'executing' ? false : thread.needsLlmCall,
+    openToolCalls: { ...thread.openToolCalls, [callId]: callState },
+  })
+}
+
+function onTurnEvent(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'agent.turn.started') {
+    const threadId = agentThreadOf(event)
+    const thread = ensureAgentThread(state.threads, threadId)
+    const messageCount = event.payload.messageCount ?? thread.lineCount
+    const arrivedMidCall = thread.lineCount > messageCount
+
+    return withDerivedActivity({
+      ...state,
+      sessionError: false,
+      threads: {
+        ...state.threads,
+        [threadId]: {
+          ...thread,
+          inTurn: true,
+          needsLlmCall: false,
+          deferWake: arrivedMidCall,
+          midCallLines: arrivedMidCall ? thread.lineCount - messageCount : 0,
+        },
+      },
+    })
+  }
+
+  if (event.type === 'agent.message') {
+    const threadId = agentThreadOf(event)
+    const existing = state.threads[threadId]
+
+    if (existing?.kind !== 'agent') {
+      return state
+    }
+
+    let openToolCalls = existing.openToolCalls
+
+    for (const call of event.payload.message.toolCalls ?? []) {
+      if (openToolCalls[call.id] === undefined) {
+        openToolCalls = { ...openToolCalls, [call.id]: 'executing' }
+      }
+    }
+
+    const hasOpenTools = Object.keys(openToolCalls).length > 0
+
+    return putThread(state, threadId, {
+      ...existing,
+      lineCount: existing.lineCount + 1,
+      inTurn: false,
+      needsLlmCall: (existing.needsLlmCall || existing.deferWake) && !hasOpenTools,
+      deferWake: false,
+      midCallLines: 0,
+      openToolCalls,
+    })
+  }
+
+  if (event.type === 'agent.context.compacted') {
+    const threadId = agentThreadOf(event)
+    const existing = state.threads[threadId]
+
+    if (existing?.kind !== 'agent') {
+      return state
+    }
+
+    return putThread(state, threadId, {
+      ...existing,
+      lineCount: event.payload.compactedCount + existing.midCallLines,
+    })
+  }
+
+  if (event.type === 'agent.turn.settled') {
+    const threadId = agentThreadOf(event)
+    const thread = ensureAgentThread(state.threads, threadId)
+    const hasOpenTools = Object.keys(thread.openToolCalls).length > 0
+
+    return putThread(state, threadId, {
+      ...thread,
+      inTurn: false,
+      needsLlmCall: (thread.needsLlmCall || thread.deferWake) && !hasOpenTools,
+      deferWake: false,
+      midCallLines: 0,
+    })
+  }
+
+  if (event.type === 'agent.turn.stopped') {
+    const threadId = agentThreadOf(event)
+    const existing = state.threads[threadId]
+    const nextApprovals = withoutApprovalsForThread(state.pendingApprovals, threadId)
+
+    if (existing?.kind !== 'agent') {
+      return nextApprovals === state.pendingApprovals
+        ? state
+        : withDerivedActivity({ ...state, pendingApprovals: nextApprovals })
+    }
+
+    return withDerivedActivity({
+      ...state,
+      pendingApprovals: nextApprovals,
+      threads: {
+        ...state.threads,
+        [threadId]: {
+          ...existing,
+          midCallLines: 0,
+          inTurn: false,
+          needsLlmCall: false,
+          deferWake: false,
+          openToolCalls: {},
+        },
+      },
+    })
+  }
+
+  return undefined
+}
+
+function onToolEvent(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'agent.tool_call.requested') {
+    return withOpenCall(state, event, event.payload.toolCall.id, 'executing')
+  }
+
+  if (event.type === 'agent.spawn.requested') {
+    return withOpenCall(state, event, event.payload.toolCallId, 'spawned_child')
+  }
+
+  if (event.type === 'agent.effects.requested') {
+    return withOpenCall(state, event, event.payload.toolCallId, 'awaiting_effects')
+  }
+
+  if (event.type === 'agent.tool.result') {
+    const threadId = agentThreadOf(event)
+    const thread = ensureAgentThread(state.threads, threadId)
+    const openToolCalls = withoutKey(thread.openToolCalls, event.payload.toolCallId)
+
+    return putThread(state, threadId, {
+      ...thread,
+      lineCount: thread.lineCount + 1,
+      openToolCalls,
+      needsLlmCall: Object.keys(openToolCalls).length === 0,
+    })
+  }
+
+  return undefined
+}
+
+function onMessageEvent(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'agent.message.received') {
+    const threadId = agentThreadOf(event)
+    const thread = ensureAgentThread(state.threads, threadId)
+
+    return putThread(state, threadId, {
+      ...thread,
+      lineCount: thread.lineCount + 1,
+      needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
+    })
+  }
+
+  if (event.type === 'agent.steered') {
+    const threadId = agentThreadOf(event)
+    const thread = ensureAgentThread(state.threads, threadId)
+
+    if (event.payload.interrupt === true) {
       return withDerivedActivity({
         ...state,
-        sessionError: false,
+        pendingApprovals: withoutApprovalsForThread(state.pendingApprovals, threadId),
         threads: {
           ...state.threads,
           [threadId]: {
             ...thread,
-            inTurn: true,
-            needsLlmCall: false,
-            deferWake: arrivedMidCall,
-            midCallLines: arrivedMidCall ? thread.lineCount - messageCount : 0,
-          },
-        },
-      })
-    }
-
-    case 'agent.message': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const existing = state.threads[threadId]
-
-      if (existing?.kind !== 'agent') {
-        return state
-      }
-
-      const message = jsonFields(payload.message)
-      const toolCallsRaw = Array.isArray(message.toolCalls) ? message.toolCalls : []
-      let openToolCalls = existing.openToolCalls
-
-      for (const item of toolCallsRaw) {
-        const call = jsonFields(item)
-        const callId = asString(call.id)
-
-        if (callId !== null && openToolCalls[callId] === undefined) {
-          openToolCalls = { ...openToolCalls, [callId]: 'executing' }
-        }
-      }
-
-      const hasOpenTools = Object.keys(openToolCalls).length > 0
-
-      return putThread(state, threadId, {
-        ...existing,
-        lineCount: existing.lineCount + 1,
-        inTurn: false,
-        needsLlmCall: (existing.needsLlmCall || existing.deferWake) && !hasOpenTools,
-        deferWake: false,
-        midCallLines: 0,
-        openToolCalls,
-      })
-    }
-
-    case 'agent.context.compacted': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const existing = state.threads[threadId]
-
-      if (existing?.kind !== 'agent') {
-        return state
-      }
-
-      const compactedCount = asNumber(payload.compactedCount) ?? existing.lineCount
-      return putThread(state, threadId, {
-        ...existing,
-        lineCount: compactedCount + existing.midCallLines,
-      })
-    }
-
-    case 'agent.tool_call.requested': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const toolCall = jsonFields(payload.toolCall)
-      const callId = asString(toolCall.id) ?? `call_${event.seq}`
-
-      return putThread(state, threadId, {
-        ...thread,
-        needsLlmCall: false,
-        openToolCalls: {
-          ...thread.openToolCalls,
-          [callId]: 'executing',
-        },
-      })
-    }
-
-    case 'agent.turn.settled':
-
-    case 'agent.turn.completed': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const hasOpenTools = Object.keys(thread.openToolCalls).length > 0
-
-      return putThread(state, threadId, {
-        ...thread,
-        inTurn: false,
-        needsLlmCall: (thread.needsLlmCall || thread.deferWake) && !hasOpenTools,
-        deferWake: false,
-        midCallLines: 0,
-      })
-    }
-
-    case 'agent.spawn.requested': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const toolCallId = asString(payload.toolCallId)
-
-      if (toolCallId === null) {
-        return state
-      }
-
-      return putThread(state, threadId, {
-        ...thread,
-        openToolCalls: {
-          ...thread.openToolCalls,
-          [toolCallId]: 'spawned_child',
-        },
-      })
-    }
-
-    case 'agent.effects.requested': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const toolCallId = asString(payload.toolCallId)
-
-      if (toolCallId === null) {
-        return state
-      }
-
-      return putThread(state, threadId, {
-        ...thread,
-        openToolCalls: {
-          ...thread.openToolCalls,
-          [toolCallId]: 'awaiting_effects',
-        },
-      })
-    }
-
-    case 'agent.tool.result': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const toolCallId = asString(payload.toolCallId)
-      const openToolCalls = toolCallId !== null ? withoutKey(thread.openToolCalls, toolCallId) : {}
-
-      return putThread(state, threadId, {
-        ...thread,
-        lineCount: thread.lineCount + 1,
-        openToolCalls,
-        needsLlmCall: Object.keys(openToolCalls).length === 0,
-      })
-    }
-
-    case 'agent.message.received': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-
-      return putThread(state, threadId, {
-        ...thread,
-        lineCount: thread.lineCount + 1,
-        needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
-      })
-    }
-
-    case 'agent.steered': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const thread = ensureAgentThread(state.threads, threadId)
-      const interrupt = payload.interrupt === true
-
-      if (interrupt) {
-        return withDerivedActivity({
-          ...state,
-          pendingApprovals: withoutApprovalsForThread(state.pendingApprovals, threadId),
-          threads: {
-            ...state.threads,
-            [threadId]: {
-              ...thread,
-              lineCount: thread.lineCount + 1,
-              midCallLines: 0,
-              inTurn: false,
-              needsLlmCall: true,
-              deferWake: false,
-              openToolCalls: {},
-            },
-          },
-        })
-      }
-
-      return putThread(state, threadId, {
-        ...thread,
-        lineCount: thread.lineCount + 1,
-        needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
-      })
-    }
-
-    case 'agent.turn.stopped': {
-      const threadId = asString(event.threadId) ?? DEFAULT_THREAD_ID
-      const existing = state.threads[threadId]
-      const nextApprovals = withoutApprovalsForThread(state.pendingApprovals, threadId)
-
-      if (existing?.kind !== 'agent') {
-        return nextApprovals === state.pendingApprovals
-          ? state
-          : withDerivedActivity({ ...state, pendingApprovals: nextApprovals })
-      }
-
-      return withDerivedActivity({
-        ...state,
-        pendingApprovals: nextApprovals,
-        threads: {
-          ...state.threads,
-          [threadId]: {
-            ...existing,
+            lineCount: thread.lineCount + 1,
             midCallLines: 0,
             inTurn: false,
-            needsLlmCall: false,
+            needsLlmCall: true,
             deferWake: false,
             openToolCalls: {},
           },
@@ -823,40 +764,85 @@ export function reduceSessionActivity(
       })
     }
 
-    case 'approval.requested': {
-      const approvalId = asString(payload.approvalId) ?? `approval_${event.seq}`
-      const owner = asString(event.threadId) ?? DEFAULT_THREAD_ID
-
-      return withDerivedActivity({
-        ...state,
-        pendingApprovals: {
-          ...state.pendingApprovals,
-          [approvalId]: owner,
-        },
-      })
-    }
-
-    case 'approval.decided':
-
-    case 'approval.timed_out': {
-      const approvalId = asString(payload.approvalId)
-
-      return withDerivedActivity({
-        ...state,
-        pendingApprovals: approvalId !== null ? withoutKey(state.pendingApprovals, approvalId) : {},
-      })
-    }
-
-    default:
-      return state
+    return putThread(state, threadId, {
+      ...thread,
+      lineCount: thread.lineCount + 1,
+      needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
+    })
   }
+
+  return undefined
+}
+
+function onApprovalEvent(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState | undefined {
+  if (event.type === 'approval.requested') {
+    return withDerivedActivity({
+      ...state,
+      pendingApprovals: {
+        ...state.pendingApprovals,
+        [event.payload.approvalId]: agentThreadOf(event),
+      },
+    })
+  }
+
+  if (event.type === 'approval.decided' || event.type === 'approval.timed_out') {
+    return withDerivedActivity({
+      ...state,
+      pendingApprovals: withoutKey(state.pendingApprovals, event.payload.approvalId),
+    })
+  }
+
+  return undefined
+}
+
+/** Pure session activity fold — keep transitions in sync with packages/engine/src/workspace/activity-state.ts. */
+export function reduceSessionActivity(
+  state: SessionActivityState,
+  event: ActivityEvent,
+): SessionActivityState {
+  if (event.type === 'runtime.thread.started') {
+    return onThreadStarted(state, event.payload)
+  }
+
+  if (
+    event.type === 'runtime.thread.completed' ||
+    event.type === 'runtime.thread.failed' ||
+    event.type === 'runtime.thread.cancelled'
+  ) {
+    return onThreadEnded(state, event.payload.threadId, event.type)
+  }
+
+  if (event.type === 'runtime.effect.completed' || event.type === 'runtime.effect.failed') {
+    const { threadId } = event
+
+    return (hasText(threadId) && threadId === state.rootThreadId) ||
+      event.payload.effectId.endsWith(':bind_sandbox')
+      ? withDerivedActivity({ ...state, bindingSandbox: false })
+      : state
+  }
+
+  return (
+    onRunEvent(state, event) ??
+    onWait(state, event) ??
+    onSessionEvent(state, event) ??
+    onTurnEvent(state, event) ??
+    onToolEvent(state, event) ??
+    onMessageEvent(state, event) ??
+    onApprovalEvent(state, event) ??
+    state
+  )
 }
 
 export const sessionActivity: ProjectionDefinition<SessionActivityState> = {
   name: 'shuttleSessionActivity',
   initialState: initialSessionActivityState,
   reduce(state, event: AnyEventEnvelope): SessionActivityState {
-    return reduceSessionActivity(state, event)
+    const decoded = decodeSessionEvent(event)
+
+    return decoded === undefined ? state : reduceSessionActivity(state, decoded)
   },
 }
 
