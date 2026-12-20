@@ -333,6 +333,28 @@ const host = createShuttleHost({
   send the same event, under a run key of the session kept for them. The route hands an
   answer under that key to the session's run, where the call waits, through
   `ShuttleRun.answerBrowserQuery`; their tool cannot ask for a screenshot.
+- **A preview outside a session.** `Shuttle.PreviewFrame` shows any page on a preview origin
+  that serves the Quilt bridge, with the Browser tab's tools (inspect, comment, draw, browse,
+  screenshot) and its fit, tablet and phone widths, and needs no session, backend or
+  `Shuttle.Provider`, only a `TooltipProvider` from `@swirls/shuttle/react/ui`.
+  `onSend(text, image)` gets what the person sends: their numbered marks with each element's description and
+  comment, the page data they chose, and a PNG when the screenshot stays attached; returning
+  `false` keeps the marks. `width` controls the width (with `onWidthChange` the size buttons
+  stay), and `toolbar` puts the host's own controls above the page. A host with a protocol of
+  its own gives `messageSchema` (any [Standard Schema](https://standardschema.dev), such as a
+  zod schema) and `onMessage`, which hears only the frame's messages from `src`'s origin, and
+  posts with `post` on the `ref` handle, which reaches the page only while it is on that origin.
+
+  ```tsx
+  <Shuttle.PreviewFrame
+    ref={preview}
+    src={previewUrl}
+    onSend={(text, image) => addToMessage(text, image)}
+    messageSchema={pageMessage}
+    onMessage={(message) => setPath(message.path)}
+  />
+  ```
+
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
   answered. The parts also leave out stopping an agent, interactive terminals, changing files in
