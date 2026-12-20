@@ -1,0 +1,5 @@
+---
+'@swirls/shuttle': minor
+---
+
+Add `Shuttle.PreviewFrame` to `@swirls/shuttle/react`: the Browser tab's Quilt frame and screen sizes on their own, for a host showing a preview page outside a session. It takes a `src` on a preview origin that serves the Quilt bridge and needs no session, backend or `Shuttle.Provider`, only a `TooltipProvider`. The person inspects, comments, draws, browses and takes screenshots as in the Browser tab, and `onSend(text, image)` receives the numbered marks, element descriptions and chosen page data, with a PNG when the screenshot stays attached; return `false` to keep the marks. `width` (with `onWidthChange`) controls the width in place of the built-in fit, tablet and phone buttons, and `toolbar` and `className` fit it into the host's page. A host with its own postMessage protocol passes `messageSchema` (any Standard Schema, such as a zod schema) with `onMessage`, and posts with `post` on the `ref` handle (`PreviewFrameHandle`), both limited to `src`'s origin. Also exported: `PreviewFrameProps`, `PreviewFrameHandle`, `PreviewMessageSchema`, `PreviewSend` and `previewSizes`. The Browser tab behaves as before.

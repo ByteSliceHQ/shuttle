@@ -7,10 +7,7 @@ import {
   ExternalLink,
   FileCode2,
   Globe,
-  Monitor,
   RotateCw,
-  Smartphone,
-  Tablet,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
@@ -20,17 +17,11 @@ import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { EmptyState } from '../../components/ui/panel'
 import { capabilitiesQuery, useApi, useShuttleHost } from '../../shuttle'
+import { ScreenSizes } from '../preview/preview-frame'
 import { useSteadySession } from '../sessions/session'
 import { tabTitleForKind } from '../sessions/session-tabs'
 import { QuiltFrame } from './quilt-frame'
 import { loopbackPreviewPort, resolveBrowserTarget, workspaceFileOf } from './sandbox'
-
-/** Widths to try a page at. Fit fills the pane. */
-const sizes = [
-  { name: 'Fit', width: 0, icon: Monitor },
-  { name: 'Tablet', width: 768, icon: Tablet },
-  { name: 'Phone', width: 390, icon: Smartphone },
-] as const
 
 /** The most HTML files the empty state offers. */
 const offeredFiles = 8
@@ -173,21 +164,7 @@ export function BrowserViewer({
             className="h-7 w-full rounded-md font-mono text-[11px]"
           />
         </form>
-        <div className="flex items-center" role="group" aria-label="Screen size">
-          {sizes.map((size) => (
-            <Button
-              key={size.name}
-              size="icon-sm"
-              variant={width === size.width ? 'secondary' : 'ghost'}
-              aria-label={size.width === 0 ? size.name : `${size.name} (${size.width}px)`}
-              title={size.width === 0 ? size.name : `${size.name} · ${size.width}px`}
-              aria-pressed={width === size.width}
-              onClick={() => setWidth(size.width)}
-            >
-              <size.icon />
-            </Button>
-          ))}
-        </div>
+        <ScreenSizes width={width} onChange={setWidth} />
         {src !== '' ? (
           <Button variant="ghost" size="icon-sm" asChild aria-label="Open externally">
             <a href={src} target="_blank" rel="noreferrer">
