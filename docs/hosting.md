@@ -120,9 +120,15 @@ called for sessions only. `SessionProgress` (`version: 1`) holds:
   `status` one of `pending`, `in_progress`, `completed` or `cancelled`.
 
 The call is made only when the snapshot differs from the one the host last took, with the parts
-that differ in `changed`, and one batch of events makes one call. A call that fails does not hold
-the session up: it is made again, with the newest snapshot and everything that changed since, when
-the session next records something. The snapshot is kept in the run's own storage, so
+that differ in `changed`, and one batch of events makes one call. The host is told where the
+session stands now, never where it once stood: a session whose log is read from its start, as on
+the first deploy of a host that takes progress, makes one call, with the snapshot at the end of
+the log, and not one for each stretch of its history (a question that was answered since is not
+reported). A call that fails is made again: three more times, after waits that double from a
+second, with nothing new recorded in between. If the host is still away the call is given up, so
+the session is never held up, and it is made again, with the newest snapshot and everything that
+changed since, when the session next records something. Because a call can be repeated after a
+failure, treat it as idempotent. The snapshot is kept in the run's own storage, so
 `headlessProgress(host, runId)` reads it on demand whether or not the host takes the calls. The
 reducer is `reduceSessionProgress` in `@swirls/shuttle/core/session-progress`, with the Effect
 schemas (`SessionProgressSchema`, `PlanItemSchema`, `SessionOutcomeSchema`) for a host that stores
@@ -594,7 +600,9 @@ const host = createShuttleHost({
   `Shuttle.Provider` above it and no `Shuttle.Session`. It follows the session live: a page an
   agent opens appears as it is opened, and a file is read again when the session's progress
   changes and every few seconds while it works. A comment the person makes on the page is sent
-  to the session as a message, its screenshot uploaded and attached. `target` names the page to
+  to the session as a message, its screenshot uploaded and attached. One that does not get there
+  is kept with a "Send again" button, for the session it was made on only: given another `id`,
+  the part neither shows it nor sends it there. `target` names the page to
   show in place of the latest one (`{ port, path? }` or `{ file }`), `onTargetChange` hears the
   one the person picks when the session has opened several, `readOnly` leaves out sending, and
   `empty` is what stands there before anything is opened. `previewUrl(port, label, host, backend)`
@@ -1154,16 +1162,26 @@ agent thread to stop only that one.
 
 `plan` gives the session its steps before it starts: each has an `id` the host chose (letters,
 digits, `.`, `_` and `-`, at most 64), a `title` and a `status`, with at most 50 steps. The
-session's lead is told to keep the plan current with its `update_plan` tool, which takes the whole
-list each time. It can add steps of its own and change a step's status and detail, but a step the
-host listed cannot be removed or renamed by an agent: one it leaves out is put back where it was.
-Every write is recorded as `shuttle.plan.updated` with the whole list, who wrote it (`source:
-'host' | 'agent'`, `by`) and a `revision` that goes up by one, so the latest revision is the plan.
-`setHeadlessPlan` replaces the plan with the host's list once the session has started (a step of
-an agent's that the host leaves out is gone), and is refused with `HeadlessRequestError` for a
-plan that breaks a rule or a session that has not started yet, whose plan belongs on its start
-request. A lead on a vendor harness writes the plan through the same tool, recorded while its turn
-runs, not when it ends.
+session's lead is told those steps and their ids in what it starts with, and to keep the plan
+current with its `update_plan` tool, which takes the whole list each time. It can add steps of
+its own and change a step's status and detail, but a step the host listed cannot be removed or
+renamed by an agent: one it leaves out is put back where it was. Every answer to `update_plan` is
+the plan as it was recorded, the host's steps among them, so the lead always has the ids to write
+to. The limit of 50 is on the plan a write leaves, not only on the list written: a write that
+would pass it once the host's steps are put back is refused, the agent is told why, and
+`shuttle.plan.refused` (`by`, `reason`) is recorded in place of an update.
+Every write that is made is recorded as `shuttle.plan.updated` with the whole list, who wrote it
+(`source: 'host' | 'agent'`, `by`) and a `revision` that goes up by one, so the latest revision is
+the plan. `setHeadlessPlan` replaces the plan with the host's list once the session has started (a
+step of an agent's that the host leaves out is gone), and is refused with `HeadlessRequestError`
+for a plan that breaks a rule or a session that has not started yet, whose plan belongs on its
+start request. When the steps differ from the ones the lead was last told, the lead is sent them
+as a message that opens `[Plan from the host]`, which starts its next turn: a session that was
+idle works again for as long as the lead takes to take the new steps in. A lead on a vendor
+harness is told the same way and writes the plan through the same tool, recorded while its turn
+runs, not when it ends. Only the agent that leads the session and holds `update_plan` writes the
+plan: an agent answering a question beside the work, or one handed a task, is not given the tool
+on any harness.
 
 `headlessProgress` reads where the session stands as one typed snapshot, the same one the host's
 `progress` is called with (see "Following a session's progress"): beside what `headlessOutcome`
