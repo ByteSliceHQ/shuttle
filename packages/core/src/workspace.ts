@@ -100,6 +100,7 @@ export const TabKindSchema = Schema.Union([
   Schema.Literal('browser'),
   Schema.Literal('review'),
   Schema.Literal('media'),
+  Schema.Literal('plan'),
   // A kind the host draws itself, named `<namespace>:<name>`. See `CustomArtifactTabKind` in
   // `@shuttle/api`, which this matches. The run keeps the tab and never looks inside it.
   Schema.TemplateLiteral([Schema.String, ':', Schema.String]).check(
@@ -324,6 +325,7 @@ export type ArtifactTabKind =
   | 'browser'
   | 'review'
   | 'media'
+  | 'plan'
   | `${string}:${string}`
 
 export type ArtifactTab = {

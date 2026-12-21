@@ -265,6 +265,8 @@ export function tabTitleForKind(kind: ArtifactTabKind, target?: string): string 
       return 'Review'
     case 'media':
       return 'Media'
+    case 'plan':
+      return 'Plan'
 
     // A host's own kind: the part of its name after the namespace, until its type says better.
     default:
@@ -306,6 +308,8 @@ export function singletonTabId(kind: ArtifactTabKind): string | null {
       return 'review'
     case 'media':
       return 'media'
+    case 'plan':
+      return 'plan'
     case 'file':
     case 'terminal':
     case 'browser':

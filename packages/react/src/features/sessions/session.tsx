@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import {
   useTenant,
 } from '../../shuttle'
 import {
+  artifactTypeFor,
   defaultArtifactTypes,
   servedArtifactTypes,
   type ArtifactType,
@@ -42,6 +44,7 @@ import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
 import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
 import type { AppendDraft } from './composer'
+import { followPreview, readFollowed, writeFollowed } from './preview-tab'
 import { rememberSession } from './recent-sessions'
 import {
   sessionActivity,
@@ -57,7 +60,7 @@ import {
   type StreamingTurn,
 } from './session-feed'
 import { useAgentsOpen, useArtifactsChoice, useEventsOpen } from './session-panes'
-import { sessionProgress, type SessionProgress } from './session-progress'
+import { sessionProgress, type OpenedPreview, type SessionProgress } from './session-progress'
 import { sessionQueries } from './session-queries'
 import { threadParents, threadPath } from './timeline'
 import { useSessionTabs, type SessionTabsController } from './use-session-tabs'
@@ -233,6 +236,12 @@ function SessionLive({ runId, children }: { runId: string; children: ReactNode }
   return <LiveContext value={live}>{children}</LiveContext>
 }
 
+/** An artifact a host asks a session to bring forward. */
+export interface ArtifactFocus {
+  readonly kind: ArtifactTabKind
+  readonly target?: string
+}
+
 export interface SessionProps {
   /** The session's run. */
   readonly id: string
@@ -245,6 +254,11 @@ export interface SessionProps {
   readonly onThreadChange?: (threadId: string | undefined) => void
   /** An agent to open event history on when the session first shows, such as a link's. */
   readonly focusThread?: string | undefined
+  /**
+   * An artifact to bring forward, such as the page a link named: its kind, and what it is on. Each
+   * new object asks again, so a button of the host's own can open a tab the person has closed.
+   */
+  readonly focusArtifact?: ArtifactFocus | undefined
   /** The kinds of tab the artifacts pane can show. Shuttle's own, unless given others. */
   readonly artifactTypes?: readonly ArtifactType[]
   /**
@@ -277,6 +291,7 @@ function SessionRoot({
   thread,
   onThreadChange,
   focusThread,
+  focusArtifact,
   artifactTypes: givenArtifactTypes = defaultArtifactTypes,
   readOnly = false,
   onActivity,
@@ -352,6 +367,65 @@ function SessionRoot({
     },
     [revealArtifacts, tabSet, openTab, setActiveTabId],
   )
+
+  // The page an agent opens is the session's preview, and the Browser tab is where it shows. It
+  // opens by itself, once for each page opened: a tab the person closes stays closed until then.
+  const workspace = useOptionalWorkspace()
+  const { retargetTab } = tabs
+  const latestPreview = progress.previews.at(-1)
+  // A watcher may not change tabs the workspace keeps for everyone.
+  const follows = summary.synced && !(readOnly && workspace !== null)
+
+  const focus = useEffectEvent((asked: ArtifactFocus) => openArtifact(asked.kind, asked.target))
+
+  useEffect(() => {
+    if (focusArtifact === undefined) {
+      return
+    }
+
+    // After the session has drawn, so the tabs it already had are there to be brought forward.
+    const asked = setTimeout(() => focus(focusArtifact))
+
+    return () => clearTimeout(asked)
+  }, [focusArtifact])
+
+  const caughtUp = useRef(false)
+
+  const follow = useEffectEvent((preview: OpenedPreview) => {
+    // Someone who came for one artifact is not moved off it by a page opened before they came.
+    const arriving = !caughtUp.current && focusArtifact !== undefined
+
+    caughtUp.current = true
+
+    if (arriving || artifactTypeFor(artifactTypes, 'browser') === undefined) {
+      return
+    }
+
+    const step = followPreview(tabSet, preview.target)
+
+    switch (step.kind) {
+      case 'show':
+        setActiveTabId(step.tabId)
+        break
+      case 'retarget':
+        void retargetTab(step.tabId, step.title, step.target).catch(() => {})
+        setActiveTabId(step.tabId)
+        break
+      case 'open':
+        void openTab({ kind: 'browser', ...step.tab }).catch(() => {})
+        break
+    }
+  })
+
+  useEffect(() => {
+    if (!follows || latestPreview === undefined || latestPreview.seq <= readFollowed(runId)) {
+      caughtUp.current ||= follows
+      return
+    }
+
+    writeFollowed(runId, latestPreview.seq)
+    follow(latestPreview)
+  }, [follows, latestPreview, runId])
 
   // A review session is about its review, so that tab is open when the session first is. Once
   // per session and browser: closing the tab afterwards keeps it closed.
@@ -461,7 +535,7 @@ function SessionRoot({
   const firstMessage = feed.items.find((item) => item.kind === 'user' && item.goal)
   const goal = firstMessage?.kind === 'user' ? firstMessage.text : undefined
 
-  const workspaceTree = useOptionalWorkspace()?.tree
+  const workspaceTree = workspace?.tree
   const listed = workspaceTree?.sessions[runId]
 
   const folder =

@@ -29,6 +29,7 @@ describe('artifact types', () => {
       'files',
       'terminal',
       'browser',
+      'plan',
       'review',
       'media',
       'acme:designs',
@@ -79,7 +80,15 @@ describe('what the backend serves', () => {
       grants: false,
     })
 
-    expect(kinds(served)).toEqual(['files', 'browser', 'review', 'changes', 'file', 'events'])
+    expect(kinds(served)).toEqual([
+      'files',
+      'browser',
+      'plan',
+      'review',
+      'changes',
+      'file',
+      'events',
+    ])
   })
 
   test("a host's own type names the module of its own that it needs", () => {

@@ -114,8 +114,3 @@ export function previewAddress(target: PreviewTarget): string {
 export function previewName(target: PreviewTarget): string {
   return 'port' in target ? `port ${target.port}${target.path ?? ''}` : target.file
 }
-
-/** Whether two pages are the same one. */
-export function samePreview(left: PreviewTarget, right: PreviewTarget): boolean {
-  return previewAddress(left) === previewAddress(right)
-}

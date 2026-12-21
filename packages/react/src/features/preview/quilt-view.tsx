@@ -15,6 +15,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
@@ -100,9 +101,16 @@ interface QuiltViewProps {
   idle: string
   title: string
   onError?: () => void
+  /**
+   * Told when the person starts marking the page and when nothing of theirs is left on it, so
+   * whatever shows the page does not draw it again under their marks.
+   */
+  onMarking?: (marking: boolean) => void
   frameRef?: Ref<HTMLIFrameElement>
   /** Controls after the frame's own tools, once the page is connected. They read it with `useQuiltState`. */
   tools?: ReactNode
+  /** Controls of whatever shows the page, on the bar's far side, whether or not it is connected. */
+  controls?: ReactNode
 }
 
 const modeTools: [Mode, string, LucideIcon][] = [
@@ -145,6 +153,22 @@ export function QuiltTool({
   )
 }
 
+/** The bar over a page that Quilt is not connected to: a line about it, and the same controls. */
+export function PageBar({ children, controls }: { children?: ReactNode; controls?: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'text-muted-foreground flex shrink-0 items-center gap-0.5 border-b px-3 text-[11px]',
+        // As tall as the bar it becomes, so the page does not move when it connects.
+        controls == null ? 'py-1.5' : 'min-h-9 py-1 pr-2',
+      )}
+    >
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {controls}
+    </div>
+  )
+}
+
 /** A mark as the host keeps it, with where the comment box goes while it is being written. */
 type Held = Annotation & { client: [number, number] }
 
@@ -162,8 +186,10 @@ export function QuiltView({
   idle,
   title,
   onError,
+  onMarking,
   frameRef,
   tools,
+  controls,
 }: QuiltViewProps) {
   const channel = useRef<QuiltConnection | null>(null)
   // The connection, once the page says it is ready.
@@ -204,6 +230,11 @@ export function QuiltView({
   }, [live, width])
 
   useEffect(() => () => channel.current?.close(), [])
+
+  const marking = marks.length > 0 || report !== null
+  const tellMarking = useEffectEvent((now: boolean) => onMarking?.(now))
+
+  useEffect(() => tellMarking(marking), [marking])
 
   useEffect(() => {
     if (saved) {
@@ -374,10 +405,11 @@ export function QuiltView({
           <QuiltStateContext value={{ connection: live, marks: finished }}>
             {tools}
           </QuiltStateContext>
+          <span className="ml-auto" />
+          {controls}
           <Button
             variant={last ? 'brand' : 'secondary'}
             size="sm"
-            className="ml-auto"
             disabled={busy}
             title="Review marks, console, network and clicks"
             onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
@@ -392,9 +424,9 @@ export function QuiltView({
           </Button>
         </div>
       ) : (
-        <div className="text-muted-foreground border-b px-3 py-1.5 text-[11px]">
+        <PageBar controls={controls}>
           {strayed ? 'Browse only · The page left the file. Reload to show the file again.' : idle}
-        </div>
+        </PageBar>
       )}
       {findings.length > 0 && checked !== null && report === null ? (
         <div

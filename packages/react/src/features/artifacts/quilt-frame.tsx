@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import {
   answerBrowserQuery,
@@ -13,6 +13,7 @@ import {
 import { useLiveFold, useRunStore } from '@swirls/looms/react'
 
 import { useApi } from '../../shuttle'
+import type { PreviewSend } from '../preview/preview-context'
 import { QuiltTool, QuiltView, useQuiltState, type SendLabels } from '../preview/quilt-view'
 import { browserRequests, browserRequestTtlMs, type BrowserRequest } from './browser-requests'
 
@@ -27,8 +28,12 @@ interface QuiltProps {
   /** The page's width in CSS pixels; 0 fills the pane. */
   width: number
   canUpload: boolean
-  append?: (text: string, image?: File) => boolean
+  /** Takes what the person marked. Left out, the page can be marked and nothing can be sent. */
+  send?: PreviewSend
   onError: () => void
+  onMarking?: (marking: boolean) => void
+  /** The browser's own controls, when it has no address bar to hold them. */
+  controls?: ReactNode
 }
 
 const draftLabels: SendLabels = {
@@ -36,8 +41,8 @@ const draftLabels: SendLabels = {
   done: 'Added',
   preview: 'Preview draft',
   review: 'Check for private data before adding.',
-  failed: 'Check that the composer is editable and has room for the attachment.',
-  unavailable: 'No editable draft in this session.',
+  failed: 'Check that the message box is editable and has room for the attachment.',
+  unavailable: 'There is no message box here to add to.',
 }
 
 const agentsKey = 'shuttle.quilt.agents'
@@ -107,7 +112,16 @@ function readRequest(request: BrowserRequest) {
  * The Browser artifact's page: Quilt's frame, and the session's agents asking it questions
  * through `inspect_browser`.
  */
-export function QuiltFrame({ runId, page, width, append, canUpload, onError }: QuiltProps) {
+export function QuiltFrame({
+  runId,
+  page,
+  width,
+  send,
+  canUpload,
+  onError,
+  onMarking,
+  controls,
+}: QuiltProps) {
   // Kept across the page's reconnects, so a question is answered once by this frame.
   const [answered] = useState(() => new Set<string>())
   const port = page.kind === 'url' ? page.port : null
@@ -123,7 +137,7 @@ export function QuiltFrame({ runId, page, width, append, canUpload, onError }: Q
       where={where}
       width={width}
       canUpload={canUpload}
-      onSend={append}
+      onSend={send}
       labels={draftLabels}
       idle={
         page.kind === 'file'
@@ -134,6 +148,8 @@ export function QuiltFrame({ runId, page, width, append, canUpload, onError }: Q
       }
       title="Browser preview"
       onError={onError}
+      onMarking={onMarking}
+      controls={controls}
       tools={<AgentAccess runId={runId} port={port} where={where} answered={answered} />}
     />
   )

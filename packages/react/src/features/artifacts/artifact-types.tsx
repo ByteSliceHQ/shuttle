@@ -4,6 +4,7 @@ import {
   GitCompareArrows,
   Globe,
   Images,
+  ListChecks,
   ListTree,
   SquareTerminal,
 } from 'lucide-react'
@@ -11,11 +12,13 @@ import type { ReactNode } from 'react'
 
 import { worktreeRoot } from '../../lib/worktree'
 import type { ShuttleCapabilities } from '../../shuttle'
+import type { PreviewSend } from '../preview/preview-context'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
 import { BrowserViewer } from './browser-viewer'
 import { MediaViewer } from './media-viewer'
+import { PlanViewer } from './plan-viewer'
 import { ReviewViewer } from './review-viewer'
 import { TerminalViewer } from './terminal-viewer'
 import { WorkspaceViewer } from './workspace-viewer'
@@ -34,7 +37,24 @@ export interface ArtifactViewProps {
   readonly searchToken: number
   /** Renames the tab and points it somewhere else, as a browser does when it follows a link. */
   readonly retarget: (title: string, target: string) => void
+  /**
+   * Takes what a person marked on a page, with its screenshot: a draft in the session's message
+   * box, or the host's own where the artifact is embedded. Left out where nothing takes it.
+   */
+  readonly send?: PreviewSend
+  /** Opens another tab beside this one. Left out where the artifact is shown on its own. */
+  readonly open?: (kind: ArtifactTabKind, target?: string) => void
+  /** What the browser does with its address. Left out, a person can change it. */
+  readonly address?: ArtifactAddress
+  /** What to show while the browser has no page. Left out, a way to open one. */
+  readonly empty?: ReactNode
 }
+
+/**
+ * What a browser does with its address: `editable` is a whole address bar, `fixed` names the
+ * page and lets nobody change it, and `hidden` leaves it out.
+ */
+export type ArtifactAddress = 'editable' | 'fixed' | 'hidden'
 
 /**
  * One kind of tab in the artifacts pane: what it is called, and how it is drawn. The pane knows
@@ -133,9 +153,24 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
         'quilt preview web page html app inspect comment draw screenshot console network responsive phone tablet',
       starter: true,
     },
-    render: ({ tab, runId, retarget }) => (
-      <BrowserViewer runId={runId} target={tab.target} onRetarget={retarget} />
+    render: ({ tab, runId, retarget, readOnly, send, open, address, empty }) => (
+      <BrowserViewer
+        runId={runId}
+        target={tab.target}
+        onRetarget={retarget}
+        send={readOnly === true ? undefined : send}
+        openTab={open}
+        address={address}
+        empty={empty}
+      />
     ),
+  },
+  {
+    kind: 'plan',
+    label: 'Plan',
+    icon: <ListChecks />,
+    launcher: { keywords: 'steps progress todo tasks', starter: true },
+    render: ({ runId }) => <PlanViewer runId={runId} />,
   },
   {
     kind: 'review',

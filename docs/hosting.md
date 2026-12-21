@@ -594,26 +594,47 @@ const host = createShuttleHost({
   `src`: the file is shown in a sandboxed frame with Quilt built in, and may load only what it
   carries inline. `post` and `onMessage` are for a `src` page.
 
-- **A session's preview on a page that is not a session view.** `Shuttle.SessionPreview` shows
-  what a session's agents opened with `open_preview`: a server in the session's sandbox, or an
-  HTML file from its worktree, which needs no server and no `previews` port. It needs
-  `Shuttle.Provider` above it and no `Shuttle.Session`. It follows the session live: a page an
-  agent opens appears as it is opened, and a file is read again when the session's progress
-  changes and every few seconds while it works. A comment the person makes on the page is sent
-  to the session as a message, its screenshot uploaded and attached. One that does not get there
-  is kept with a "Send again" button, for the session it was made on only: given another `id`,
-  the part neither shows it nor sends it there. `target` names the page to
-  show in place of the latest one (`{ port, path? }` or `{ file }`), `onTargetChange` hears the
-  one the person picks when the session has opened several, `readOnly` leaves out sending, and
-  `empty` is what stands there before anything is opened. `previewUrl(port, label, host, backend)`
-  is the address of a sandbox port, for a host that frames it itself.
+- **A page an agent opens.** The Browser artifact is a session's preview. When an agent opens a
+  page with `open_preview` (a server in the sandbox, or an HTML file in the worktree), a Browser
+  tab opens on it by itself, and the same tab follows when the agent opens another. A browser tab
+  the person pointed somewhere themself is left alone, and one they close stays closed until the
+  next page. A file is read again as the session works, except under a person's marks: the page
+  stays as it is while they are marking it, and says when there is a newer one.
+- **Bringing an artifact forward.** `focusArtifact={{ kind, target? }}` on `Shuttle.Session` opens
+  that artifact in the pane: the page a link named, or a tab a button of the host's own shows.
+  Each new object asks again. A person who arrives with one stays on it, whatever pages were
+  opened before they came.
+- **One artifact on a page that is not a session view.** `Shuttle.Artifact` shows one of a
+  session's artifacts, by its `kind`, with no tabs and no session around it. It needs
+  `Shuttle.Provider` above it and no `Shuttle.Session`. A `browser` left without a `target`
+  follows the pages the session's agents open, and offers a choice between them once there are
+  several. `address` says what it does with its address: `fixed` (the default) names the page,
+  `hidden` leaves the name out, and `editable` is the whole address bar. Without an address bar the
+  browser's controls sit beside the preview tools, in one bar over the page. What a person marks on
+  the page goes to `onSend(text, image?)`, which is the host's to hand on: to a message box of its
+  own, or to an agent of its own that talks to the session. Left out, the page can be marked and
+  nothing can be sent. `empty` is what stands there before there is a page, `readOnly` leaves out
+  what would change the session, and `artifactTypes` brings the host's own kinds.
+  `previewAddress(target)` turns a page from the session's progress into a `target`, and
+  `previewUrl(port, label, host, backend)` is the address of a sandbox port, for a host that
+  frames it itself.
 
   ```tsx
   <Shuttle.Provider host={host} router={router} identity={identity}>
-    <Shuttle.SessionPreview id={runId} className="h-full" />
+    <Shuttle.Artifact
+      id={runId}
+      kind="browser"
+      address="hidden"
+      onSend={(text, image) => addToMessage(text, image)}
+      empty={<p>Your page is on its way.</p>}
+    />
   </Shuttle.Provider>
   ```
 
+- **Several of them in one pane.** Draw one `Shuttle.Artifact` for each and keep the ones out of
+  sight mounted, with `visibility: hidden` rather than `display: none`: a browser keeps its page,
+  its size and a person's marks while the plan is shown. `kind="plan"` is the session's steps, live, with
+  how many are done; `planStanding(plan.items)` gives the same count for a tab's label.
 - **Where a session stands, as one value.** `useRunProgress(runId)` gives the session's
   `SessionProgress` on any page under `Shuttle.Provider` (see "Following a session's progress"):
   its activity, open question, pull requests and changes, opened pages, agents and plan, live.
@@ -629,6 +650,11 @@ const host = createShuttleHost({
     return plan.items.map((item) => <Step key={item.id} title={item.title} status={item.status} />)
   }
   ```
+
+- **What a session is doing, a step at a time.** `useRunSteps(runId, limit?)` gives the last few
+  things the session's agents did, live and oldest first, each as an `id`, a `status` and a short
+  `label` such as "Editing index.html" or "Running a command". It is for a page that waits on a
+  session and wants to say what is going on in it, and needs only `Shuttle.Provider`.
 
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
   it: `Shuttle.Composer` draws nothing, and questions and proposals are shown and cannot be
