@@ -180,11 +180,13 @@ export {
 export {
   answerHeadlessQuestion,
   headlessOutcome,
+  headlessProgress,
   HeadlessRequestError,
   headlessSessions,
   headlessSkills,
   refreshHeadlessSkills,
   sendHeadlessMessage,
+  setHeadlessPlan,
   startHeadlessSession,
   stopHeadlessSession,
   type EnvironmentPort,
@@ -199,6 +201,22 @@ export {
 } from './headless/start'
 
 export type { SessionSkills, SkillsRefresh } from './session/place-skills'
+
+export type { ProgressReport } from './session/progress'
+
+export {
+  SESSION_PROGRESS_VERSION,
+  type PlanItem,
+  type PlanItemStatus,
+  type PreviewTarget,
+  type SessionAgent,
+  type SessionAgentState,
+  type SessionPlan,
+  type SessionPreview,
+  type SessionProgress,
+  type SessionProgressKey,
+  type SessionPullRequest,
+} from '@shuttle/core/session-progress'
 
 export {
   changesOf,

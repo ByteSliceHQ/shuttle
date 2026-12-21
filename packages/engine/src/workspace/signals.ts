@@ -1,5 +1,7 @@
 import { Schema } from 'effect'
 
+import { PlanItemSchema } from '@shuttle/core/session-progress'
+
 import { AttachmentRefSchema } from '../session/scope'
 import {
   ChangeBranchesSchema,
@@ -139,6 +141,8 @@ export const requestSession = workspaceModule.signal({
     baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     environment: Schema.optional(SessionEnvironmentSchema),
     changeBranches: Schema.optional(ChangeBranchesSchema),
+    /** The plan the host laid out for the session. Left out: none. */
+    plan: Schema.optional(Schema.Array(PlanItemSchema)),
   }),
   build: (input) =>
     workspaceModule.input('session.requested', input, {
