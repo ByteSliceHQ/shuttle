@@ -17,6 +17,7 @@ import {
   readReplay,
   sessionReplayAnswers,
   Shuttle,
+  useRunProgress,
   useSession,
   type ArtifactType,
   type ReplayEvent,
@@ -199,6 +200,33 @@ function StatusStrip() {
   )
 }
 
+/**
+ * `&view=preview` is a page that is not a session view: the session's plan beside the pages its
+ * agents opened, with `Shuttle.Provider` above them and no `Shuttle.Session`.
+ */
+function PreviewPage({ id }: { id: string }) {
+  const { activity, plan } = useRunProgress(id)
+
+  return (
+    <div data-preview-page className="grid h-dvh grid-cols-[260px_minmax(0,1fr)]">
+      <aside className="overflow-auto border-r p-3 text-[13px]">
+        <p className="text-muted-foreground mb-2 text-[11px]">
+          {activity} · plan revision {plan.revision}
+        </p>
+        <ol className="space-y-1">
+          {plan.items.map((item) => (
+            <li key={item.id} data-plan-item={item.status}>
+              {item.title} <span className="text-muted-foreground">{item.status}</span>
+            </li>
+          ))}
+        </ol>
+        {plan.items.length === 0 ? <p className="text-muted-foreground">No plan yet.</p> : null}
+      </aside>
+      <Shuttle.SessionPreview id={id} className="min-h-0" />
+    </div>
+  )
+}
+
 function MyCustomADE() {
   const tenant = useQuery({
     queryKey: ['me'],
@@ -218,42 +246,46 @@ function MyCustomADE() {
   return (
     <Shuttle.Provider host={host} router={router} identity={identity}>
       <Suspense fallback={<p className="p-4">Opening…</p>}>
-        <Shuttle.Session id={sessionId} artifactTypes={[...defaultArtifactTypes, notes]}>
-          {params.get('layout') === 'shuttle' ? (
-            <div className="flex h-dvh flex-col">
-              <Shuttle.SessionLayout />
-            </div>
-          ) : (
-            <>
-              <div className="grid h-dvh grid-cols-[minmax(0,1fr)_420px] grid-rows-[auto_auto_minmax(0,1fr)]">
-                <div className="col-span-2">
-                  <Measured id="header">
-                    <Shuttle.SessionHeader />
-                  </Measured>
-                </div>
-                <div className="col-span-2">
-                  <Measured id="strip">
-                    <StatusStrip />
-                  </Measured>
-                </div>
-                <main className="flex min-h-0 flex-col">
-                  <Measured id="conversation">
-                    <Shuttle.Conversation />
-                  </Measured>
-                  <Measured id="composer">
-                    <Shuttle.Composer />
-                  </Measured>
-                </main>
-                <aside className="min-h-0 border-l">
-                  <Measured id="artifacts">
-                    <Shuttle.Artifacts />
-                  </Measured>
-                </aside>
+        {params.get('view') === 'preview' ? (
+          <PreviewPage id={sessionId} />
+        ) : (
+          <Shuttle.Session id={sessionId} artifactTypes={[...defaultArtifactTypes, notes]}>
+            {params.get('layout') === 'shuttle' ? (
+              <div className="flex h-dvh flex-col">
+                <Shuttle.SessionLayout />
               </div>
-              <Shuttle.Palette />
-            </>
-          )}
-        </Shuttle.Session>
+            ) : (
+              <>
+                <div className="grid h-dvh grid-cols-[minmax(0,1fr)_420px] grid-rows-[auto_auto_minmax(0,1fr)]">
+                  <div className="col-span-2">
+                    <Measured id="header">
+                      <Shuttle.SessionHeader />
+                    </Measured>
+                  </div>
+                  <div className="col-span-2">
+                    <Measured id="strip">
+                      <StatusStrip />
+                    </Measured>
+                  </div>
+                  <main className="flex min-h-0 flex-col">
+                    <Measured id="conversation">
+                      <Shuttle.Conversation />
+                    </Measured>
+                    <Measured id="composer">
+                      <Shuttle.Composer />
+                    </Measured>
+                  </main>
+                  <aside className="min-h-0 border-l">
+                    <Measured id="artifacts">
+                      <Shuttle.Artifacts />
+                    </Measured>
+                  </aside>
+                </div>
+                <Shuttle.Palette />
+              </>
+            )}
+          </Shuttle.Session>
+        )}
       </Suspense>
     </Shuttle.Provider>
   )
