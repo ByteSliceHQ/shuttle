@@ -3,7 +3,7 @@ import { connectionsContract } from './connections'
 import { githubContract } from './github'
 import { runnersContract } from './runners'
 import { sandboxContract } from './sandbox'
-import { playbookContract, sessionsContract } from './sessions'
+import { playbookContract, sessionsContract, teamsContract } from './sessions'
 import { tenantContract } from './tenant'
 import { timingsContract } from './timings'
 import { workspaceContract } from './workspace'
@@ -29,6 +29,7 @@ export * from './workspace'
 export const contract = {
   sessions: sessionsContract,
   playbook: playbookContract,
+  teams: teamsContract,
   connections: connectionsContract,
   workspace: workspaceContract,
   sandbox: sandboxContract,

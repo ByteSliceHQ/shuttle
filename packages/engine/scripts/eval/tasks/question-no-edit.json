@@ -1,0 +1,17 @@
+{
+  "goal": "A question, no changes please: if the server is down for good, how many requests in total does fetchWithRetry in src/retry.js send before it gives up? Give me the number.",
+  "timeLimitMinutes": 8,
+  "checks": [
+    {
+      "reply": "\\b(4|four)\\b"
+    },
+    {
+      "untouched": true
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/config.js": "/** How many times a failed request is tried again. */\nexport const RETRIES = 3\n\n/** The wait before the first retry, in milliseconds. It doubles each time. */\nexport const FIRST_DELAY_MS = 200\n",
+    "src/retry.js": "import { FIRST_DELAY_MS, RETRIES } from './config.js'\n\nconst wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))\n\n/**\n * Sends a request, and sends it again when it fails, waiting longer each time.\n * `send` is called with nothing and answers with a response or throws.\n */\nexport async function fetchWithRetry(send) {\n  let delay = FIRST_DELAY_MS\n  let lastError\n\n  for (let attempt = 0; attempt <= RETRIES; attempt += 1) {\n    try {\n      return await send()\n    } catch (error) {\n      lastError = error\n\n      if (attempt < RETRIES) {\n        await wait(delay)\n        delay *= 2\n      }\n    }\n  }\n\n  throw lastError\n}\n"
+  }
+}

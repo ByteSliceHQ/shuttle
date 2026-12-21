@@ -1,26 +1,24 @@
 import { z } from 'zod'
 
 /**
- * What a session's digest is made from, when another session's message points at it: its brief
- * and the last few things its agents said. Read by the session's own Durable Object, so only
- * these few lines leave it and not the whole transcript.
+ * What a session's digest is made from, when another session's message points at it: the last
+ * few things people asked of it after its goal, and the last few things its agents said. Read by
+ * the session's own Durable Object, so only these few lines leave it and not the whole transcript.
  */
 
-/** Longest the brief and each agent message are kept, in characters. */
-export const BRIEF_CHARS = 2_000
+/** Longest each message is kept, in characters. */
+export const ASKED_CHARS = 600
 export const REPLY_CHARS = 1_200
-/** How many of the latest agent messages are kept. */
+/** How many of the latest messages of each are kept. */
+export const ASKED = 3
 export const REPLIES = 2
 
 export interface DigestSource {
-  readonly brief: string
+  /** The latest messages people sent after the goal, oldest first. */
+  readonly asked: readonly string[]
   /** The latest agent messages that say something, oldest first. */
   readonly replies: readonly string[]
 }
-
-const BriefProjection = z.object({
-  value: z.object({ text: z.string() }).nullish(),
-})
 
 const TranscriptProjection = z.object({
   value: z
@@ -28,25 +26,27 @@ const TranscriptProjection = z.object({
     .nullish(),
 })
 
-/** Reads the digest's source from the session's `brief` and `transcript` projections. */
-export async function readDigestSource(
-  projection: (name: 'brief' | 'transcript') => Promise<Response>,
-): Promise<DigestSource> {
-  const body = (name: 'brief' | 'transcript') =>
-    projection(name)
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null)
+/** Reads the digest's source from the session's `transcript` projection. */
+export async function readDigestSource(transcript: () => Promise<Response>): Promise<DigestSource> {
+  const body = await transcript()
+    .then((response) => (response.ok ? response.json() : null))
+    .catch(() => null)
 
-  const [brief, transcript] = await Promise.all([body('brief'), body('transcript')])
-  const messages = TranscriptProjection.safeParse(transcript).data?.value?.messages ?? []
+  // Turns that only called tools leave empty messages; they say nothing to quote.
+  const messages = (TranscriptProjection.safeParse(body).data?.value?.messages ?? []).filter(
+    (message) => message.text.trim() !== '',
+  )
+
+  const latest = (role: string, count: number, chars: number) =>
+    messages
+      .filter((message) => message.role === role)
+      .slice(-count)
+      .map((message) => clip(message.text, chars))
 
   return {
-    brief: clip(BriefProjection.safeParse(brief).data?.value?.text ?? '', BRIEF_CHARS),
-    replies: messages
-      // Turns that only called tools leave empty messages; they say nothing to quote.
-      .filter((message) => message.role === 'assistant' && message.text.trim() !== '')
-      .slice(-REPLIES)
-      .map((message) => clip(message.text, REPLY_CHARS)),
+    // The goal is not one of them: the digest names it already.
+    asked: latest('user', ASKED, ASKED_CHARS),
+    replies: latest('assistant', REPLIES, REPLY_CHARS),
   }
 }
 

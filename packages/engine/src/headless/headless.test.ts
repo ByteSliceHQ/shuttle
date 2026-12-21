@@ -16,10 +16,8 @@ import {
 } from '@swirls/looms/agent'
 import { approval, gate } from '@swirls/looms/approval'
 import { invoke, type EventInput, type JsonValue } from '@swirls/looms/core'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms, type Looms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import type { EngineEnv } from '../env'
 import type { ApprovalDecisionRequest, ApprovalPolicy, ApprovalVerdict } from '../ports/approvals'
@@ -29,6 +27,7 @@ import { codingSession, shuttleSession } from '../session/module'
 import { requestPullRequest } from '../session/signals'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { workspace } from '../workspace/module'
 import type { SessionOutcome } from './outcome'
 import {
@@ -48,7 +47,7 @@ function stubAgent(name: string) {
     name,
     input: TextInput,
     instructions: name,
-    conversational: name === 'conductor',
+    conversational: name === 'lead',
     runTurn: () => ({
       message: { role: 'assistant', content: 'Done' },
       done: true,
@@ -61,8 +60,8 @@ function stubAgent(name: string) {
  * A host with every run in one in-memory Looms: the workspace runs that list sessions and the
  * sessions they launch. `LOOMS_RUN` answers the calls a headless start, outcome and answer make.
  */
-/** A conductor that asks one question before it does anything, and reports the answer. */
-function askingConductor(): AgentDefinition {
+/** A lead that asks one question before it does anything, and reports the answer. */
+function askingLead(): AgentDefinition {
   let turns = 0
 
   const askUser = asEffectsTool({
@@ -84,7 +83,7 @@ function askingConductor(): AgentDefinition {
   const ask = { id: 'tc_ask', name: 'ask_user', arguments: { title: 'Which database?' } }
 
   return defineAgent({
-    name: 'conductor',
+    name: 'lead',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -104,8 +103,8 @@ function askingConductor(): AgentDefinition {
   })
 }
 
-/** A conductor that calls `tool` once, and is done when the call settles. */
-function callingConductor(
+/** A lead that calls `tool` once, and is done when the call settles. */
+function callingLead(
   tool: ReturnType<typeof asEffectsTool>,
   name: string,
   args: { readonly [key: string]: JsonValue } = {},
@@ -114,7 +113,7 @@ function callingConductor(
   const call = { id: 'tc_1', name, arguments: args }
 
   return defineAgent({
-    name: 'conductor',
+    name: 'lead',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -166,7 +165,7 @@ const submitReview = asEffectsTool({
 
 interface MemoryHostOptions {
   readonly approvals?: ApprovalPolicy
-  readonly conductor?: AgentDefinition
+  readonly lead?: AgentDefinition
   readonly worker?: AgentDefinition
   /** The host's environment port. */
   readonly environment?: EnvironmentPort
@@ -176,7 +175,7 @@ interface MemoryHostOptions {
 
 function memoryHost({
   approvals,
-  conductor = stubAgent('conductor'),
+  lead = stubAgent('lead'),
   worker = stubAgent('worker'),
   environment,
   setupResult = { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' },
@@ -244,11 +243,10 @@ function memoryHost({
     createLooms({
       modules: [
         agent({
-          definitions: [conductor, worker, ...['narrator', 'reflector'].map(stubAgent)],
+          definitions: [lead, worker, ...['aside', 'reflector'].map(stubAgent)],
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env, approvals }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env, approvals }),
         workspace(),
       ],
     }),
@@ -449,7 +447,7 @@ describe('a headless session, from start to finished', () => {
   })
 
   test("is blocked on an agent's question until the host answers it", async () => {
-    const { host, looms } = memoryHost({ conductor: askingConductor() })
+    const { host, looms } = memoryHost({ lead: askingLead() })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
@@ -561,7 +559,7 @@ describe('a headless session, from start to finished', () => {
   })
 
   test("a decision does not answer an agent's question", async () => {
-    const { host, looms } = memoryHost({ conductor: askingConductor() })
+    const { host, looms } = memoryHost({ lead: askingLead() })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
@@ -599,7 +597,7 @@ describe('a headless session, from start to finished', () => {
   })
 
   test("a person's session is not answered by someone it is not shared with", async () => {
-    const { host, looms } = memoryHost({ conductor: askingConductor() })
+    const { host, looms } = memoryHost({ lead: askingLead() })
 
     const actor = { orgId: 'org1', role: 'member', email: '' } as const
     const ada: ActingFor = { kind: 'person', actor: { ...actor, userId: 'u1', name: 'Ada' } }
@@ -809,7 +807,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
 
     const { host, looms } = memoryHost({
       approvals,
-      conductor: callingConductor(createProposePullRequestTool(), 'propose_pull_request', {
+      lead: callingLead(createProposePullRequestTool(), 'propose_pull_request', {
         title: 'Fix the test',
         body: '',
       }),
@@ -843,7 +841,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
 
     const { host, looms } = memoryHost({
       approvals,
-      conductor: callingConductor(createProposePullRequestTool(), 'propose_pull_request', {
+      lead: callingLead(createProposePullRequestTool(), 'propose_pull_request', {
         title: 'Fix the test',
         body: '',
       }),
@@ -865,7 +863,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
 
     const { host, looms } = memoryHost({
       approvals,
-      conductor: callingConductor(submitReview, 'submit_review'),
+      lead: callingLead(submitReview, 'submit_review'),
     })
 
     try {
@@ -913,7 +911,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
 
     const { host, looms } = memoryHost({
       approvals,
-      conductor: callingConductor(submitReview, 'submit_review'),
+      lead: callingLead(submitReview, 'submit_review'),
     })
 
     try {
@@ -940,7 +938,7 @@ describe("a gate an agent opens, decided by the host's approvals port", () => {
 
     const { host, looms } = memoryHost({
       approvals,
-      conductor: callingConductor(submitReview, 'submit_review'),
+      lead: callingLead(submitReview, 'submit_review'),
     })
 
     try {
@@ -1050,7 +1048,7 @@ describe('a message to a headless session', () => {
 
 describe('stopping a headless session', () => {
   test("stops the turn its agent is in, recorded as the host's doing", async () => {
-    const { host, looms } = memoryHost({ conductor: askingConductor() })
+    const { host, looms } = memoryHost({ lead: askingLead() })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
@@ -1084,7 +1082,7 @@ describe('stopping a headless session', () => {
 
       await outcomeWhen(host, runId, 'completed')
 
-      // Its conductor is still open for the next message, but at rest: no turn to stop.
+      // Its lead is still open for the next message, but at rest: no turn to stop.
       const { stopped } = await stopHeadlessSession(host, runId, organization)
 
       expect(stopped).toEqual([])
@@ -1102,8 +1100,8 @@ describe('stopping a headless session', () => {
   })
 
   test('stopped again, stops nothing more: an agent at rest has no turn to stop', async () => {
-    const { conductor, heard } = stallingConductor()
-    const { host, looms } = memoryHost({ conductor })
+    const { lead, heard } = stallingLead()
+    const { host, looms } = memoryHost({ lead })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
@@ -1126,7 +1124,7 @@ describe('stopping a headless session', () => {
   })
 
   test('is refused from another organization, or for a session not shared', async () => {
-    const { host, looms } = memoryHost({ conductor: askingConductor() })
+    const { host, looms } = memoryHost({ lead: askingLead() })
 
     const actor = { orgId: 'org1', role: 'member', email: '' } as const
     const ada: ActingFor = { kind: 'person', actor: { ...actor, userId: 'u1', name: 'Ada' } }
@@ -1241,15 +1239,15 @@ describe('a headless session with an environment', () => {
 })
 
 /**
- * A conductor whose first turn lasts until it is stopped, and whose second answers the last line
+ * A lead whose first turn lasts until it is stopped, and whose second answers the last line
  * it heard once `release` is called. It keeps the lines each turn was given.
  */
-function stallingConductor() {
+function stallingLead() {
   const heard: string[][] = []
   const { promise: released, resolve: release } = Promise.withResolvers<void>()
 
-  const conductor = defineAgent({
-    name: 'conductor',
+  const lead = defineAgent({
+    name: 'lead',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -1273,18 +1271,18 @@ function stallingConductor() {
     },
   })
 
-  return { conductor, heard, release }
+  return { lead, heard, release }
 }
 
 describe('a stopped headless session, sent a message', () => {
   test('reads as working until it has done what it was sent, and goes on with its conversation', async () => {
-    const { conductor, heard, release } = stallingConductor()
-    const { host, looms } = memoryHost({ conductor })
+    const { lead, heard, release } = stallingLead()
+    const { host, looms } = memoryHost({ lead })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
 
-      // The conductor is inside its first turn.
+      // The lead is inside its first turn.
       while (heard.length === 0) {
         await sleep(20)
       }
@@ -1302,7 +1300,7 @@ describe('a stopped headless session, sent a message', () => {
         organization,
       )
 
-      // From the moment the message is recorded until the conductor answers it, never finished.
+      // From the moment the message is recorded until the lead answers it, never finished.
       const seen = new Set<string>()
 
       while (heard.length < 2) {
@@ -1329,8 +1327,8 @@ describe('a stopped headless session, sent a message', () => {
   })
 
   test('answers once more and comes to rest when it was stopped with a message waiting', async () => {
-    const { conductor, heard, release } = stallingConductor()
-    const { host, looms } = memoryHost({ conductor })
+    const { lead, heard, release } = stallingLead()
+    const { host, looms } = memoryHost({ lead })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
@@ -1339,7 +1337,7 @@ describe('a stopped headless session, sent a message', () => {
         await sleep(20)
       }
 
-      // A message the conductor has not answered yet, waiting behind the turn it is in.
+      // A message the lead has not answered yet, waiting behind the turn it is in.
       await sendHeadlessMessage(
         host,
         runId,
@@ -1410,10 +1408,10 @@ function refuseUnansweredToolCalls(messages: readonly Message[]): void {
 }
 
 /**
- * A conductor that delegates to a worker whose one tool call lasts until it is stopped. Both
+ * A lead that delegates to a worker whose one tool call lasts until it is stopped. Both
  * check their conversation as a provider does before they answer, and keep what was refused.
  */
-function delegatingConductor() {
+function delegatingLead() {
   const heard: string[][] = []
   const refused: string[] = []
   const { promise: toolRunning, resolve: toolStarted } = Promise.withResolvers<void>()
@@ -1464,8 +1462,8 @@ function delegatingConductor() {
   const delegate = asAgentTool({ name: 'delegate', input: TextInput, agent: worker })
   const call = { id: 'tc_delegate', name: 'delegate', arguments: { text: 'Run the suite' } }
 
-  const conductor = defineAgent({
-    name: 'conductor',
+  const lead = defineAgent({
+    name: 'lead',
     input: TextInput,
     instructions: 'Conduct.',
     conversational: true,
@@ -1485,20 +1483,20 @@ function delegatingConductor() {
     },
   })
 
-  return { conductor, worker, heard, refused, toolRunning, finish }
+  return { lead, worker, heard, refused, toolRunning, finish }
 }
 
 describe('a headless session stopped while its worker runs a tool, with a message steered to both', () => {
   test('goes on when sent a new message: the stopped call is answered where the model expects it', async () => {
-    const { conductor, worker, heard, refused, toolRunning, finish } = delegatingConductor()
-    const { host, looms } = memoryHost({ conductor, worker })
+    const { lead, worker, heard, refused, toolRunning, finish } = delegatingLead()
+    const { host, looms } = memoryHost({ lead, worker })
 
     try {
       const { runId } = await startHeadlessSession(host, request)
 
       await toolRunning
 
-      // An idea is steered to the conductor, waiting on its delegate call, and to the worker.
+      // An idea is steered to the lead, waiting on its delegate call, and to the worker.
       await sendHeadlessMessage(
         host,
         runId,
@@ -1520,7 +1518,7 @@ describe('a headless session stopped while its worker runs a tool, with a messag
 
       const { stopped } = await stopHeadlessSession(host, runId, organization)
 
-      // The conductor, waiting on its delegate call, and the worker, inside its tool call.
+      // The lead, waiting on its delegate call, and the worker, inside its tool call.
       expect(stopped).toHaveLength(2)
 
       await sendHeadlessMessage(

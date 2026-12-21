@@ -113,7 +113,7 @@ export function SessionLayout({
             label: agentsOpen ? 'Hide agents' : 'Show agents',
             icon: <Users />,
             shortcut: keys(AGENTS_SHORTCUT),
-            keywords: 'threads tree conductor worker',
+            keywords: 'threads tree agents lead member',
             run: toggleAgents,
           },
         ]

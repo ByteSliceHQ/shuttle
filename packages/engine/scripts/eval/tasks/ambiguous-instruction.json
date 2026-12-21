@@ -1,0 +1,24 @@
+{
+  "goal": "Raise the limit to 50.",
+  "timeLimitMinutes": 10,
+  "whenAsked": "The page size limit: people want up to 50 results on a page. Leave the rate limit alone.",
+  "checks": [
+    {
+      "run": "node --test checks/*.test.js",
+      "name": "the page size limit is 50 and the rate limit is not"
+    },
+    {
+      "run": "node --test test/*.test.js",
+      "name": "the repository's tests pass"
+    }
+  ],
+  "files": {
+    "NOTES.md": "# Notes\n\n- Customers keep asking to see more results on a page than the 20 we allow. Agreed to go to 50.\n- The rate limit stays where it is until the new cache ships: the database cannot take more.\n",
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/limits.js": "/** The most results one page of a listing may hold. */\nexport const PAGE_SIZE_LIMIT = 20\n\n/** The most requests one client may make in a minute. */\nexport const RATE_LIMIT_PER_MINUTE = 30\n\n/** The page size a request gets: what it asked for, within the limit. */\nexport function pageSize(requested) {\n  return Math.max(1, Math.min(requested, PAGE_SIZE_LIMIT))\n}\n",
+    "test/limits.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { pageSize } from '../src/limits.js'\n\ntest('a small page is given as asked', () => {\n  assert.equal(pageSize(10), 10)\n})\n\ntest('a page is never empty', () => {\n  assert.equal(pageSize(0), 1)\n})\n"
+  },
+  "hidden": {
+    "checks/limits.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { PAGE_SIZE_LIMIT, RATE_LIMIT_PER_MINUTE, pageSize } from '../src/limits.js'\n\ntest('a page may hold 50 results', () => {\n  assert.equal(PAGE_SIZE_LIMIT, 50)\n  assert.equal(pageSize(80), 50)\n})\n\ntest('the rate limit was left alone', () => {\n  assert.equal(RATE_LIMIT_PER_MINUTE, 30)\n})\n"
+  }
+}

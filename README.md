@@ -30,10 +30,11 @@ Default `SHUTTLE_WORKSPACE_MODE=memory` needs no Docker. Set
 
 ## What you get
 
-1. **Steering without derailment** — questions go to a narrator, ideas amend the
-   brief, corrections interrupt the right worker.
+1. **Teams of one or more agents** — every message goes straight to the lead,
+   which decides what it is; "ask without interrupting" is answered beside the
+   work, and "stop" stops it at once.
 2. **Custom Looms modules** — `shuttleSession`, `reflect`, and `workspace` sit
-   beside native `agent`, `evaluator`, and `approval`.
+   beside native `agent` and `approval`.
 3. **Folders + GitHub** — organize sessions in folders, connect a GitHub App,
    and link repositories so every new session in that folder gets worktrees.
 4. **Bring your own Cloudflare** — Durable Objects, optional D1, optional

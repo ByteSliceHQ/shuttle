@@ -12,11 +12,11 @@
   },
   "scripts": {
     "build": "bun x tsc -p tsconfig.build.json",
-    "check-types": "bun x tsc -p tsconfig.json --noEmit",
-    "test": "bun test src"
+    "check-types": "bun x tsc -p tsconfig.json --noEmit && bun x tsc -p scripts/eval/tsconfig.json --noEmit",
+    "eval": "bun scripts/eval/main.ts",
+    "test": "bun test src scripts"
   },
   "dependencies": {
-    "@ai-sdk/typesafe-ai": "^3.0.35",
     "@openrouter/ai-sdk-provider": "^3.0.0",
     "@orpc/openapi": "1.16.2",
     "@orpc/server": "1.16.2",

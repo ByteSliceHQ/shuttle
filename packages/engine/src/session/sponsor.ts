@@ -11,7 +11,7 @@ import { readSessionAccess } from '../tenancy/access'
  * turn's messages is the person that turn is working for. Until anyone has asked for something,
  * that is the session's owner.
  *
- * The answer is remembered, because the agents a conductor delegates to see only the conductor's
+ * The answer is remembered, because the agents a lead delegates to see only the lead's
  * instructions, with nobody's name on them.
  *
  * A message a host sent as an organization (`service_<name>`, see `ports/identity.ts`) is nobody's:

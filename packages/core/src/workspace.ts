@@ -181,6 +181,8 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
     ),
     /** What the host that started the session attached to it. Shuttle carries it, never reads it. */
     hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** The name of the team the session was asked to run on. Absent: the host's default team. */
+    team: Schema.optional(Schema.String),
     /** Per `RepoRef` id, the commit the session starts from. Absent: each default branch's head. */
     baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     /** Setup commands and environment variable names. Absent: none. */

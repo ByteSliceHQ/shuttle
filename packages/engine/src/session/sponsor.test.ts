@@ -64,13 +64,13 @@ describe('resolveSponsor', () => {
     expect(await resolveSponsor(storage, [user('review this')])).toBeNull()
   })
 
-  test('the person who asked is remembered for the agents the conductor delegates to', async () => {
+  test('the person who asked is remembered for the agents the lead delegates to', async () => {
     const { storage, values, writes } = memoryStorage(owned)
 
     expect(await resolveSponsor(storage, [user('add a footer', 'bob')])).toBe('bob')
     expect(values.get(SPONSOR_STORAGE_KEY)).toBe('bob')
 
-    // A delegated agent sees only the conductor's instructions.
+    // A delegated agent sees only the lead's instructions.
     expect(await resolveSponsor(storage, [user('Implement the footer')])).toBe('bob')
     expect(await readSponsor(storage)).toBe('bob')
 

@@ -44,7 +44,20 @@ export interface RouteInfo {
   readonly kind: InterjectionKind
   readonly summary: string
   readonly targetThreadId: string | null
-  readonly briefVersion?: number
+}
+
+/**
+ * The agent a call that recruits had the session start. The call itself is answered as soon as
+ * the agent has started, so how the agent is doing is kept here, apart from the call's status.
+ */
+export interface RecruitedAgent {
+  readonly threadId: string
+  /** The name the agent is declared under. */
+  readonly agent: string
+  /** `cancelled` is one that was stopped before it finished. */
+  readonly state: 'working' | 'finished' | 'failed' | 'cancelled'
+  /** When it ended. */
+  readonly endedAt?: number
 }
 
 export interface ToolCallItem {
@@ -52,12 +65,44 @@ export interface ToolCallItem {
   readonly name: string
   readonly args: JsonValue
   readonly seq: number
-  readonly status: 'running' | 'ok' | 'error'
+  /**
+   * `stopped` is a call whose result never came because its turn was stopped or its thread
+   * ended first.
+   */
+  readonly status: 'running' | 'ok' | 'error' | 'stopped'
   readonly startedAt?: number
-  /** When its result came back. */
+  /** When its result came back, or when it was stopped. */
   readonly finishedAt?: number
   readonly result?: JsonValue
   readonly error?: string
+  /** For a call that recruits: the agent it started. Absent on one the session refused. */
+  readonly helper?: RecruitedAgent
+}
+
+/**
+ * How far along a call is. One that recruits is answered as soon as its agent has started, so
+ * it goes by how that agent is doing: it is not done while the agent works.
+ */
+export function callProgress(call: ToolCallItem): ToolCallItem['status'] {
+  if (call.helper === undefined || call.status !== 'ok') {
+    return call.status
+  }
+
+  switch (call.helper.state) {
+    case 'working':
+      return 'running'
+    case 'finished':
+      return 'ok'
+    case 'failed':
+      return 'error'
+    case 'cancelled':
+      return 'stopped'
+
+    default: {
+      const exhaustive: never = call.helper.state
+      return exhaustive
+    }
+  }
 }
 
 export interface ThoughtInfo {
@@ -152,6 +197,26 @@ export type FeedItem =
         | { readonly status: 'failed'; readonly error: string }
     }
   | {
+      /** What an agent someone recruited ended with, as it was passed to whoever asked. */
+      readonly kind: 'report'
+      readonly id: string
+      readonly seq: number
+      readonly ts: number
+      /** The thread the report went to. */
+      readonly threadId: string
+      /** The thread of the agent that reported. */
+      readonly helperThreadId: string
+      /** The name that agent is declared under. */
+      readonly agent: string
+      readonly toolCallId: string
+      /** `stopped` is one a person stopped on its own. */
+      readonly status: 'completed' | 'failed' | 'stopped'
+      /** What it was asked to do, when the report says. */
+      readonly task?: string
+      /** What it ended with. */
+      readonly text: string
+    }
+  | {
       readonly kind: 'notice'
       readonly id: string
       readonly seq: number
@@ -161,13 +226,6 @@ export type FeedItem =
       readonly threadId?: string
       readonly runId?: string
     }
-
-export interface BriefRevision {
-  readonly version: number
-  readonly text: string
-  readonly ts: number
-  readonly sourceMessageId?: string
-}
 
 export interface PublishedPull {
   readonly fullName: string
@@ -231,17 +289,28 @@ export interface DraftReviewComment {
 export interface SessionFeed {
   readonly items: readonly FeedItem[]
   readonly routes: Readonly<Record<string, RouteInfo>>
-  /** Steers and narrator spawns land before `shuttle.routed`, so they key on message id alone. */
+  /** Steers and asides land before `shuttle.routed`, so they key on message id alone. */
   readonly deliveries: Readonly<Record<string, readonly RouteDelivery[]>>
-  readonly narratorFor: Readonly<Record<string, string>>
-  readonly classifying: Readonly<Record<string, true>>
+  /** The thread answering each message beside the work, by the message's id. */
+  readonly asideFor: Readonly<Record<string, string>>
   readonly messageText: Readonly<Record<string, string>>
-  readonly brief: readonly BriefRevision[]
+  /** What the session was started to do, and when. */
+  readonly goal?: { readonly text: string; readonly ts: number }
   readonly playbook: { readonly version: number; readonly lessons: readonly PlaybookLessonRef[] }
   readonly reflectionRunId?: string
   readonly rootThreadId?: string
-  readonly narrators: Readonly<Record<string, string>>
+  /** The message each aside thread answers, by the thread's id. */
+  readonly asides: Readonly<Record<string, string>>
   readonly toolIndex: Readonly<Record<string, number>>
+  /** The call that asked for each agent the session started for another, by that agent's thread. */
+  readonly recruits: Readonly<Record<string, string>>
+  /**
+   * The thread of the agent that asked for each of them. The session starts them itself, so the
+   * run's own tree has them beside their recruiter; this is what puts them under it.
+   */
+  readonly recruiters: Readonly<Record<string, string>>
+  /** Messages an agent was sent that no person wrote, by id, until what they are is known. */
+  readonly unclaimedSteers: Readonly<Record<string, string>>
   readonly questionIndex: Readonly<Record<string, number>>
   /** Holds a turn's thought until its message, tool call, or approval arrives. */
   readonly pendingThoughts: Readonly<Record<string, ThoughtInfo>>
@@ -322,13 +391,14 @@ const initialFeed: SessionFeed = {
   items: [],
   routes: {},
   deliveries: {},
-  narratorFor: {},
-  classifying: {},
+  asideFor: {},
   messageText: {},
-  brief: [],
   playbook: { version: 0, lessons: [] },
-  narrators: {},
+  asides: {},
   toolIndex: {},
+  recruits: {},
+  recruiters: {},
+  unclaimedSteers: {},
   questionIndex: {},
   pendingThoughts: {},
   openTurns: {},
@@ -389,6 +459,21 @@ function withPublishOutcome(
 
 function appendItem(feed: SessionFeed, item: FeedItem): SessionFeed {
   return { ...feed, items: [...feed.items, item] }
+}
+
+/** An agent's declared name as a line of the feed says it: `engineer` is "Engineer". */
+function spokenName(agent: string | undefined): string {
+  const words = (agent ?? '').replaceAll(/[-_]+/g, ' ').trim()
+
+  return words === '' ? 'Lead' : `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+}
+
+/** The line for a lead that was started again, and after what. */
+function restartNotice(name: string, generation: number, reason: JsonValue | undefined): string {
+  const why = jsonText(reason)
+  const after = hasText(why) && why !== 'initial' ? ` after ${why}` : ''
+
+  return `${name} restarted (generation ${generation})${after}.`
 }
 
 /** The text of a stopped turn's own notice, which its reply then says more about. */
@@ -575,6 +660,50 @@ function endTurn(feed: SessionFeed, threadId: string | null | undefined): Sessio
   }
 }
 
+/**
+ * Closes the calls a thread still has out when its turn is stopped or the thread ends: no result
+ * is coming for them, so they are not left looking as if they ran on. A result that does arrive
+ * afterwards still replaces what is written here.
+ */
+function stopOpenCalls(
+  feed: SessionFeed,
+  threadId: string | null | undefined,
+  ts: number,
+): SessionFeed {
+  if (!hasText(threadId)) {
+    return feed
+  }
+
+  const hasOpenCall = (item: FeedItem) =>
+    item.kind === 'tools' &&
+    item.threadId === threadId &&
+    item.calls.some((call) => call.status === 'running')
+
+  // Most turns end with every call answered, and the feed is then left as it is.
+  if (!feed.items.some(hasOpenCall)) {
+    return feed
+  }
+
+  const stopCall = (call: ToolCallItem): ToolCallItem =>
+    call.status === 'running' ? { ...call, status: 'stopped', finishedAt: ts } : call
+
+  const items = feed.items.map((item): FeedItem => {
+    if (item.kind !== 'tools' || !hasOpenCall(item)) {
+      return item
+    }
+
+    return {
+      ...item,
+      calls: item.calls.map(stopCall),
+      steps: item.steps.map((step) =>
+        step.kind === 'call' ? { kind: 'call', call: stopCall(step.call) } : step,
+      ),
+    }
+  })
+
+  return { ...feed, items }
+}
+
 function onToolCall(feed: SessionFeed, event: SessionEvent): SessionFeed {
   const payload = eventFields(event)
   const call = jsonFields(payload.toolCall)
@@ -646,6 +775,83 @@ function onToolCall(feed: SessionFeed, event: SessionEvent): SessionFeed {
   }
 }
 
+/** Changes one tool call wherever the feed shows it. A call the feed does not hold changes nothing. */
+function withCall(
+  feed: SessionFeed,
+  toolCallId: string | null | undefined,
+  change: (call: ToolCallItem) => ToolCallItem,
+): SessionFeed {
+  const index = hasText(toolCallId) ? feed.toolIndex[toolCallId] : undefined
+  const group = index === undefined ? undefined : feed.items[index]
+
+  if (index === undefined || group?.kind !== 'tools') {
+    return feed
+  }
+
+  const updateCall = (call: ToolCallItem): ToolCallItem =>
+    call.toolCallId === toolCallId ? change(call) : call
+
+  const items = [...feed.items]
+
+  items[index] = {
+    ...group,
+    calls: group.calls.map(updateCall),
+    steps: group.steps.map((step) =>
+      step.kind === 'call' ? { kind: 'call', call: updateCall(step.call) } : step,
+    ),
+  }
+
+  return { ...feed, items }
+}
+
+/** How an agent someone recruited ended, from the event that says its thread did. */
+function endedState(type: string): RecruitedAgent['state'] {
+  switch (type) {
+    case 'runtime.thread.completed':
+      return 'finished'
+    case 'runtime.thread.cancelled':
+      return 'cancelled'
+    default:
+      return 'failed'
+  }
+}
+
+/**
+ * Records, on the call that asked for it, how an agent the session started for another ended.
+ * The end of any other thread changes nothing here.
+ */
+function onRecruitEnded(feed: SessionFeed, event: SessionEvent): SessionFeed {
+  const toolCallId = hasText(event.threadId) ? feed.recruits[event.threadId] : undefined
+
+  return withCall(feed, toolCallId, (call) =>
+    call.helper === undefined || call.helper.state !== 'working'
+      ? call
+      : { ...call, helper: { ...call.helper, state: endedState(event.type), endedAt: event.ts } },
+  )
+}
+
+/** The line a report opens with, and the one that says what its agent was asked. */
+const REPORT_HEADING = /^\[Report from [^\n]*\]\n/
+const REPORT_TASK = /^Its task: ([^\n]*)\n/
+
+/**
+ * A report as the session passed it on, taken apart: the first line names it for the agent that
+ * reads it, which the feed says in its own way, and the next may say what was asked.
+ */
+function readReport(text: string) {
+  const told = text.replace(REPORT_HEADING, '')
+  const task = REPORT_TASK.exec(told)?.[1]?.trim()
+
+  return {
+    task: hasText(task) ? task : undefined,
+    body: told.replace(REPORT_TASK, '').trim(),
+  }
+}
+
+function reportStatus(value: JsonValue | undefined): 'completed' | 'failed' | 'stopped' {
+  return value === 'failed' || value === 'stopped' ? value : 'completed'
+}
+
 function onToolResult(feed: SessionFeed, event: SessionEvent): SessionFeed {
   const payload = eventFields(event)
   const toolCallId = jsonText(payload.toolCallId)
@@ -657,26 +863,14 @@ function onToolResult(feed: SessionFeed, event: SessionEvent): SessionFeed {
   }
 
   const error = jsonText(payload.error) ?? undefined
-  const items = [...feed.items]
 
-  const updateCall = (call: ToolCallItem): ToolCallItem =>
-    call.toolCallId === toolCallId
-      ? {
-          ...call,
-          status: hasText(error) ? 'error' : 'ok',
-          finishedAt: event.ts,
-          result: payload.result ?? null,
-          error,
-        }
-      : call
-
-  items[index] = {
-    ...group,
-    calls: group.calls.map(updateCall),
-    steps: group.steps.map((step) =>
-      step.kind === 'call' ? { kind: 'call', call: updateCall(step.call) } : step,
-    ),
-  }
+  const { items } = withCall(feed, toolCallId, (answered) => ({
+    ...answered,
+    status: hasText(error) ? 'error' : 'ok',
+    finishedAt: event.ts,
+    result: payload.result ?? null,
+    error,
+  }))
 
   const call = group.calls.find((candidate) => candidate.toolCallId === toolCallId)
 
@@ -787,7 +981,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ],
         repos,
         rootThreadId: event.threadId,
-        brief: [{ version: 1, text: goal, ts: event.ts }],
+        goal: { text: goal, ts: event.ts },
       }
     }
 
@@ -833,13 +1027,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
       }
     }
 
-    case 'shuttle.intake.started': {
-      const messageId = jsonText(payload.messageId)
-      return hasText(messageId)
-        ? { ...feed, classifying: { ...feed.classifying, [messageId]: true } }
-        : feed
-    }
-
     case 'shuttle.routed': {
       const messageId = jsonText(payload.messageId)
       const kind = jsonText(payload.kind)
@@ -850,49 +1037,77 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
       return {
         ...feed,
-        classifying: withoutKey(feed.classifying, messageId),
         routes: {
           ...feed.routes,
           [messageId]: {
             kind,
             summary: jsonText(payload.summary) ?? '',
             targetThreadId: jsonText(payload.targetThreadId) ?? null,
-            briefVersion: jsonNumber(payload.briefVersion),
           },
         },
       }
     }
 
-    case 'shuttle.narrator.spawned': {
-      const messageId = jsonText(payload.messageId)
+    case 'shuttle.agent.spawned': {
       const childThreadId = jsonText(payload.childThreadId)
+      const role = jsonText(payload.role)
 
-      if (!hasText(messageId) || !hasText(childThreadId)) {
+      // Whoever answers a question beside the work is tied to the message it answers.
+      if (role === 'aside') {
+        const messageId = jsonText(payload.messageId)
+
+        if (!hasText(messageId) || !hasText(childThreadId)) {
+          return feed
+        }
+
+        return {
+          ...feed,
+          asides: { ...feed.asides, [childThreadId]: messageId },
+          asideFor: { ...feed.asideFor, [messageId]: childThreadId },
+        }
+      }
+
+      // One the session started for an agent that asked: the call that asked shows how it does.
+      if (role === 'helper' || role === 'member') {
+        const toolCallId = jsonText(payload.toolCallId)
+        const recruiter = jsonText(payload.recruiter)
+
+        if (!hasText(childThreadId) || !hasText(toolCallId) || !hasText(recruiter)) {
+          return feed
+        }
+
+        const helper: RecruitedAgent = {
+          threadId: childThreadId,
+          agent: jsonText(payload.agent) ?? '',
+          state: 'working',
+        }
+
+        return withCall(
+          {
+            ...feed,
+            recruits: { ...feed.recruits, [childThreadId]: toolCallId },
+            recruiters: { ...feed.recruiters, [childThreadId]: recruiter },
+          },
+          toolCallId,
+          (call) => ({ ...call, helper }),
+        )
+      }
+
+      const generation = jsonNumber(payload.generation) ?? 0
+
+      // A lead started again is worth a line; its first start, and anyone else's, is not.
+      if (role !== 'lead' || generation <= 0) {
         return feed
       }
 
-      return {
-        ...feed,
-        narrators: { ...feed.narrators, [childThreadId]: messageId },
-        narratorFor: { ...feed.narratorFor, [messageId]: childThreadId },
-      }
-    }
-
-    case 'shuttle.brief.amended': {
-      const version = jsonNumber(payload.version)
-      const text = jsonText(payload.text)
-
-      if (version === undefined || text === undefined) {
-        return feed
-      }
-
-      return {
-        ...feed,
-        brief: [
-          ...feed.brief.filter((revision) => revision.version !== version),
-          { version, text, ts: event.ts, sourceMessageId: jsonText(payload.sourceMessageId) },
-        ],
-      }
+      return appendItem(feed, {
+        kind: 'notice',
+        id: event.id,
+        seq: event.seq,
+        ts: event.ts,
+        tone: 'info',
+        text: restartNotice(spokenName(jsonText(payload.agent)), generation, payload.reason),
+      })
     }
 
     case 'shuttle.playbook.loaded': {
@@ -909,26 +1124,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
           }),
         },
       }
-    }
-
-    case 'shuttle.conductor.spawned': {
-      const generation = jsonNumber(payload.generation) ?? 0
-      const reason = jsonText(payload.reason)
-
-      if (generation <= 0) {
-        return feed
-      }
-
-      const reasonLabel = hasText(reason) && reason !== 'initial' ? ` after ${reason}` : ''
-
-      return appendItem(feed, {
-        kind: 'notice',
-        id: event.id,
-        seq: event.seq,
-        ts: event.ts,
-        tone: 'info',
-        text: `Conductor restarted (generation ${generation})${reasonLabel}.`,
-      })
     }
 
     case 'shuttle.reflection.launched': {
@@ -957,6 +1152,15 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
       if (!hasText(messageId) || !hasText(event.threadId)) {
         return feed
+      }
+
+      // A message no person wrote is the session's own: a report, as the event after it says.
+      if (feed.messageText[messageId] === undefined) {
+        const content = jsonText(jsonFields(payload.message).content)
+
+        return hasText(content)
+          ? { ...feed, unclaimedSteers: { ...feed.unclaimedSteers, [messageId]: content } }
+          : feed
       }
 
       const delivery: RouteDelivery = {
@@ -1032,7 +1236,6 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'shuttle.team.changed': {
       const members = [
-        payload.workers === true ? 'Shuttle workers' : null,
         payload.codex === true ? 'Codex' : null,
         payload.claudeCode === true ? 'Claude Code' : null,
         payload.cursor === true ? 'Cursor' : null,
@@ -1045,7 +1248,10 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         seq: event.seq,
         ts: event.ts,
         tone: 'info',
-        text: `Team is now ${members.join(', ')}. This applies from the conductor's next turn.`,
+        text:
+          members.length > 0
+            ? `Team is now ${members.join(', ')}. This applies from the lead's next turn.`
+            : `No vendor agents on the team now. This applies from the lead's next turn.`,
       })
     }
 
@@ -1091,7 +1297,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ts: event.ts,
         threadId: event.threadId,
         text,
-        replyTo: taken.feed.narrators[event.threadId],
+        replyTo: taken.feed.asides[event.threadId],
         thought: taken.thought,
       })
     }
@@ -1114,7 +1320,7 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
         ts: event.ts,
         threadId: event.threadId,
         text,
-        replyTo: taken.feed.narrators[event.threadId],
+        replyTo: taken.feed.asides[event.threadId],
         thought: taken.thought,
       })
     }
@@ -1355,22 +1561,79 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
     case 'shuttle.vendor.tool_finished':
       return onToolResult(feed, event)
 
-    case 'agent.turn.settled':
-    case 'runtime.thread.completed':
-    case 'runtime.thread.cancelled':
-      return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
+    // The session would not start what a call asked for. The call's own result says so too.
+    case 'shuttle.helper.refused': {
+      const error = jsonText(payload.error) ?? 'The session did not start it'
 
-    case 'runtime.thread.failed':
-      return endTurn(
-        appendItem(flushPendingThought(feed, event.threadId), {
-          kind: 'notice',
+      return withCall(feed, jsonText(payload.toolCallId), (call) => ({
+        ...call,
+        status: 'error',
+        finishedAt: event.ts,
+        error,
+      }))
+    }
+
+    case 'shuttle.helper.reported': {
+      const messageId = jsonText(payload.messageId)
+      const helperThreadId = jsonText(payload.childThreadId)
+      const threadId = jsonText(payload.recruiter)
+
+      if (!hasText(messageId) || !hasText(helperThreadId) || !hasText(threadId)) {
+        return feed
+      }
+
+      const report = readReport(feed.unclaimedSteers[messageId] ?? '')
+
+      return appendItem(
+        { ...feed, unclaimedSteers: withoutKey(feed.unclaimedSteers, messageId) },
+        {
+          kind: 'report',
           id: event.id,
           seq: event.seq,
           ts: event.ts,
-          tone: 'error',
-          text: jsonText(payload.error) ?? 'Thread failed',
-          threadId: event.threadId ?? undefined,
-        }),
+          threadId,
+          helperThreadId,
+          agent: jsonText(payload.agent) ?? '',
+          toolCallId: jsonText(payload.toolCallId) ?? '',
+          status: reportStatus(payload.status),
+          task: report.task,
+          text: report.body,
+        },
+      )
+    }
+
+    case 'agent.turn.settled':
+      return endTurn(flushPendingThought(feed, event.threadId), event.threadId)
+
+    case 'runtime.thread.completed':
+    case 'runtime.thread.cancelled':
+      return endTurn(
+        stopOpenCalls(
+          flushPendingThought(onRecruitEnded(feed, event), event.threadId),
+          event.threadId,
+          event.ts,
+        ),
+        event.threadId,
+      )
+
+    case 'runtime.thread.failed':
+      return endTurn(
+        appendItem(
+          stopOpenCalls(
+            flushPendingThought(onRecruitEnded(feed, event), event.threadId),
+            event.threadId,
+            event.ts,
+          ),
+          {
+            kind: 'notice',
+            id: event.id,
+            seq: event.seq,
+            ts: event.ts,
+            tone: 'error',
+            text: jsonText(payload.error) ?? 'Thread failed',
+            threadId: event.threadId ?? undefined,
+          },
+        ),
         event.threadId,
       )
 
@@ -1379,15 +1642,18 @@ function reduceFeed(feed: SessionFeed, event: SessionEvent): SessionFeed {
 
     case 'agent.turn.stopped':
       return endTurn(
-        appendItem(flushPendingThought(feed, event.threadId), {
-          kind: 'notice',
-          id: event.id,
-          seq: event.seq,
-          ts: event.ts,
-          tone: 'info',
-          text: STOPPED,
-          threadId: event.threadId ?? undefined,
-        }),
+        appendItem(
+          stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts),
+          {
+            kind: 'notice',
+            id: event.id,
+            seq: event.seq,
+            ts: event.ts,
+            tone: 'info',
+            text: STOPPED,
+            threadId: event.threadId ?? undefined,
+          },
+        ),
         event.threadId,
       )
 
@@ -1585,8 +1851,4 @@ export const streamingTurns: LiveFoldDefinition<
 
     return state
   },
-}
-
-export function currentBrief(feed: SessionFeed): BriefRevision | undefined {
-  return feed.brief.toSorted((left, right) => right.version - left.version)[0]
 }

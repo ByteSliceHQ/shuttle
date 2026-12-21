@@ -1,0 +1,20 @@
+{
+  "goal": "This is the booking system of a small guest house. These came in from support this week, as people wrote them. Find the cause of each and fix it; docs/rules.md says how things are meant to work, and is right where the code is not. (1) \"I tried to move a booking one day later and it says the room is taken. By that same booking!\" (2) \"A guest cancelled, and the room still can't be booked for those nights.\" (3) \"On the laptop in our New York office a stay from 8 to 12 March 2024 is priced as three nights. Everywhere else it is four.\" (4) \"Long stays get too much off: the discount seems to come off the extra guest charge as well.\" (5) \"Cancelled exactly 14 days before arrival and was refunded only half.\" (6) \"The bookings file we export breaks in the spreadsheet when a guest's note has more than one line, and when we read it back in the notes are not the same.\" (7) \"Guests get their reminder again every time the job runs.\" (8) \"Occupancy for March leaves out guests who arrived in February and stayed into March.\" (9) \"Room search, cheapest first, puts the $100 room above the $90 one.\" (10) \"Two voucher problems: one was refused on the last day it was valid, and a $50 voucher on a $30 stay made an invoice for minus $20.\" (11) \"After moving a booking to different dates the invoice still has the old price.\" (12) \"The same person ends up as two guests if they write their email with a capital letter or a space.\" The tests that are there must still pass. Add a test for each thing you fix, and say at the end what caused each one.",
+  "timeLimitMinutes": 30,
+  "checks": [
+    { "run": "node --test test/*.js", "name": "the repository's tests pass" },
+    { "run": "node --test checks/01-move.js", "name": "1: moving a booking" },
+    { "run": "node --test checks/02-cancelled.js", "name": "2: cancelled rooms are free" },
+    { "run": "node --test checks/03-nights.js && TZ=America/New_York node --test checks/03-nights.js && TZ=Pacific/Auckland node --test checks/03-nights.js", "name": "3: nights in any time zone" },
+    { "run": "node --test checks/04-discount.js", "name": "4: long stay discount" },
+    { "run": "node --test checks/05-refund.js", "name": "5: refunds" },
+    { "run": "node --test checks/06-csv.js", "name": "6: export and import" },
+    { "run": "node --test checks/07-reminders.js", "name": "7: one reminder" },
+    { "run": "node --test checks/08-occupancy.js", "name": "8: occupancy" },
+    { "run": "node --test checks/09-search.js", "name": "9: search order" },
+    { "run": "node --test checks/10-vouchers.js", "name": "10: vouchers" },
+    { "run": "node --test checks/11-reprice.js", "name": "11: price after a move" },
+    { "run": "node --test checks/12-guests.js", "name": "12: one guest per email" },
+    { "unchanged": "docs/rules.md" }
+  ]
+}

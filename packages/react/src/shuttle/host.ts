@@ -9,6 +9,7 @@ import type { JsonObject } from '@swirls/looms/core'
 import { preloadRunStore, type RunStoreOptions } from '@swirls/looms/react'
 
 import { eventCacheFor } from '../features/events/event-cache'
+import type { AgentLooks } from '../features/sessions/agents'
 import { hasText } from '../lib/text'
 import type { ShuttleDevice } from './device'
 
@@ -87,6 +88,12 @@ export interface ShuttleHostOptions {
   readonly fixtures?: boolean
   /** Added to how a run's event store is opened: an observer, a different cache. */
   readonly runStore?: (userId: string) => Partial<RunStoreOptions>
+  /**
+   * How the host's own agents are drawn, by the name each was declared with on the backend
+   * (`defineShuttleAgent`): `{ engineer: { icon: Wrench, tone: 'text-route-task' } }`. An agent
+   * left out is drawn by what it is on its team.
+   */
+  readonly agents?: AgentLooks
 }
 
 /** What the backend serves, as `GET /capabilities` says it. */
@@ -128,6 +135,8 @@ export interface ShuttleHost {
   readonly previewPort: string | null
   /** Whether made-up workspaces are offered in place of the real one. */
   readonly fixtures: boolean
+  /** How the host draws its own agents, by name. Empty when it said nothing. */
+  readonly agents: AgentLooks
   /** The backend's origin, such as `https://app.example.com`. */
   origin(): string
   /** The address of `path` (which starts with `/`) on the backend. */
@@ -345,6 +354,7 @@ export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost
     fetch: request,
     previewPort: options.previewPort === undefined ? null : String(options.previewPort),
     fixtures: options.fixtures ?? false,
+    agents: options.agents ?? {},
     origin,
     url: (path) => `${baseUrl}${path}`,
     socketUrl: (path) =>

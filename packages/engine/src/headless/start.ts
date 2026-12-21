@@ -23,7 +23,7 @@ import {
   type SessionSkills,
   type SkillsRefresh,
 } from '../session/place-skills'
-import { say } from '../session/signals'
+import { say, stopRequested } from '../session/signals'
 import type { InterjectionKind } from '../session/thread'
 import { canOpenSession, type Actor, type SessionAccess } from '../tenancy/access'
 import { harnessOffered } from '../vendor/harnesses'
@@ -95,6 +95,12 @@ export interface HeadlessSessionRequest {
    * vendor they are for. Left out, the session runs on the deployment's default harness.
    */
   readonly harness?: HarnessId
+  /**
+   * The name of the team of agents the session runs on: one of the teams the host offers
+   * (`ShuttleHost.teams`). A name the host does not offer is refused. Left out, the session runs
+   * on the host's default team.
+   */
+  readonly team?: string
   /** Applied before the first turn. Protected modes require an explicit native harness. */
   readonly initialPolicy?: AgentPolicy
 }
@@ -252,8 +258,12 @@ export async function startHeadlessSession(
   host: ShuttleHost,
   request: HeadlessSessionRequest,
 ): Promise<HeadlessSession> {
-  const { env, ports } = resolveHost(host)
+  const { env, ports, teams } = resolveHost(host)
   const brief = request.brief.trim()
+
+  if (request.team !== undefined && !teams.some((team) => team.name === request.team)) {
+    throw new HeadlessRequestError(`"${request.team}" is not a team this host offers`)
+  }
 
   if (request.initialPolicy !== undefined) {
     const policy = AgentPolicy.safeParse(request.initialPolicy)
@@ -370,6 +380,7 @@ export async function startHeadlessSession(
       ownerId: owner ?? undefined,
       repos,
       hostMetadata: request.metadata,
+      team: request.team,
       baseShas: request.baseShas,
       environment:
         request.environment === undefined
@@ -658,15 +669,20 @@ export async function stopHeadlessSession(
   if (stopped.length > 0) {
     const at = Date.now()
 
-    await session.signal(
-      stopped.map((id) => ({
-        type: 'agent.turn.stopped',
+    const origin = { type: 'external' as const, actorId: actor.userId }
+
+    // The session is told first, so what it started for a stopped lead ends without a report
+    // and nothing wakes the lead behind the stop.
+    await session.signal([
+      { ...stopRequested({ threadId, key: `headless:${at}` }), origin },
+      ...stopped.map((id) => ({
+        type: 'agent.turn.stopped' as const,
         threadId: id,
         payload: {},
         idempotencyKey: `headless-stop:${id}:${at}`,
-        origin: { type: 'external' as const, actorId: actor.userId },
+        origin,
       })),
-    )
+    ])
   }
 
   return { stopped }

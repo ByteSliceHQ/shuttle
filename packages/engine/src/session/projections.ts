@@ -1,40 +1,11 @@
 import { Predicate, Schema } from 'effect'
 
-import { jsonObject } from '../json'
 import { shuttleModule } from './scope'
-
-export { work } from './work-projection'
 
 const LessonSchema = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
   scope: Schema.optional(Schema.String),
-})
-
-export const brief = shuttleModule.projection({
-  name: 'brief',
-  shape: Schema.Struct({
-    version: Schema.Finite,
-    text: Schema.String,
-  }),
-  initialState: { version: 0, text: '' },
-  reduce(state, event) {
-    if (event.type === 'shuttle.brief.amended') {
-      return { version: event.payload.version, text: event.payload.text }
-    }
-
-    if (event.type === 'runtime.thread.started') {
-      const input = event.payload.input
-
-      const goal = jsonObject(input).goal
-
-      if (Predicate.isString(goal)) {
-        return { version: 1, text: goal }
-      }
-    }
-
-    return state
-  },
 })
 
 export const routing = shuttleModule.projection({
@@ -46,7 +17,6 @@ export const routing = shuttleModule.projection({
         kind: Schema.String,
         summary: Schema.String,
         targetThreadId: Schema.NullOr(Schema.String),
-        briefVersion: Schema.optional(Schema.Finite),
       }),
     ),
   }),
@@ -64,7 +34,6 @@ export const routing = shuttleModule.projection({
           kind: event.payload.kind,
           summary: event.payload.summary,
           targetThreadId: event.payload.targetThreadId,
-          briefVersion: event.payload.briefVersion,
         },
       ],
     }

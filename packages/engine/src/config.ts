@@ -1,4 +1,3 @@
-import { createTypeSafeAi } from '@ai-sdk/typesafe-ai'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 
 import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
@@ -6,16 +5,10 @@ import { environmentValues } from '@shuttle/sandbox/environment'
 import { isLocalSandbox, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
 import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
-import { vercelEvaluator, type AttachmentResolver } from '@swirls/looms/ai-vercel'
-import type {
-  EvaluatorAdapter,
-  EvaluatorEvaluateArgs,
-  StubEvaluatorPolicy,
-} from '@swirls/looms/evaluator'
+import type { AttachmentResolver } from '@swirls/looms/ai-vercel'
 import type { Projector } from '@swirls/looms/projectors'
 import { d1ReplicaDatabase, sqliteReplica } from '@swirls/looms/projectors/replica/sqlite'
 
-import { classifyHeuristic, parseIntakeMessage } from './agents/intake'
 import { vendorHarnessOfModel } from './agents/vendor-member'
 import { collectSharedFiles, shareInstructions, stageAttachments } from './assets/sandbox'
 import { getAsset } from './assets/store'
@@ -49,6 +42,7 @@ import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { askerOfTurn, rememberAsker } from './session/sponsor'
 import { onTeam, readPinnedTeam, writeStoredTeam, type Team } from './team'
+import { shuttleTraits, type AgentTraitsOf } from './team/traits'
 import { runNames } from './tenancy/run-names'
 import { harnessOffered, signInFilesPresent, vendorHarnessInfo } from './vendor/harnesses'
 import { readVendorModelChoice } from './vendor/models'
@@ -121,7 +115,6 @@ async function stageMessageAttachments(
 }
 
 export const DEFAULT_LLM_MODEL = 'anthropic/claude-sonnet-5.5'
-export const DEFAULT_JEV_MODEL = 'jev-latest'
 export const LLM_MODEL_STORAGE_KEY = 'shuttle:llmModel'
 
 function reasoningSettingsFor(modelId: string) {
@@ -169,6 +162,7 @@ export function resolveLlm(
   storage?: DurableObjectStorage,
   runId?: string,
   hostLlm?: HostLlmPort | null,
+  traitsOf: AgentTraitsOf = shuttleTraits,
 ): LlmAdapter {
   const openRouter = resolveOpenRouterLlm(env, credentialPort, storage, runId, hostLlm)
 
@@ -187,7 +181,7 @@ export function resolveLlm(
         return openRouter.complete(args)
       }
 
-      // Worked out on every turn, including the ones OpenRouter runs: a conductor on OpenRouter
+      // Worked out on every turn, including the ones OpenRouter runs: a lead on OpenRouter
       // may hand its work to a vendor agent, which then runs on this person's sign-in.
       // Remembered only once the turn goes ahead, below: a turn that is refused must not change
       // whom the session, its tools and its delegated agents work for.
@@ -210,7 +204,7 @@ export function resolveLlm(
           (await writeStoredHarness(storage, preferred.harness))
       }
 
-      // In a hybrid session the conductor delegates to vendor agents on its team. Such an agent
+      // In a hybrid session the lead delegates to vendor agents on its team. Such an agent
       // names its harness as its model, whatever the session itself runs on.
       const memberHarness = vendorHarnessOfModel(args.model)
       const harness = memberHarness ?? sessionHarness
@@ -245,7 +239,7 @@ export function resolveLlm(
         : null
 
       // Where the session works is decided by its own turns, from its own harness, and passed
-      // straight on. A turn of an agent the conductor delegated to runs where the session is.
+      // straight on. A turn of an agent the lead delegated to runs where the session is.
       const session = await sessionOwner(
         env,
         storage,
@@ -283,6 +277,7 @@ export function resolveLlm(
         args.input,
         args.turn,
         isVendorHarness(harness),
+        traitsOf,
       )
 
       if (restricted !== null) {
@@ -298,7 +293,9 @@ export function resolveLlm(
         if (
           mode !== 'build' &&
           (args.toolSpecs?.length ?? args.tools.length) > 0 &&
-          (args.agent.name === 'conductor' || args.agent.name === 'worker')
+          // An agent declared to build is told to build: outside a build it gets a brief that
+          // matches the tools it has left. One that only ever reads keeps its own.
+          traitsOf(args.agent.name)?.readOnly === false
         ) {
           const task =
             mode === 'plan'
@@ -400,6 +397,9 @@ export function resolveLlm(
             (await sandbox.exec(signInFilesPresent(vendorHarnessInfo(harness).credentialFiles)))
               .exitCode === 0,
           onMachine: isLocalSandbox(sandboxName),
+          // An agent a team declared by its instructions is that on a vendor agent too.
+          agentInstructions:
+            traitsOf(args.agent.name)?.instructsVendor === true ? args.instructions : undefined,
           shareInstructions: shareInstructions(runId),
           skills: await sessionSkills(storage, runId, sandboxName),
           collectShared: () =>
@@ -568,48 +568,6 @@ function openRouterLlm(
         }).complete(args)
       }
     },
-  }
-}
-
-export interface ResolvedEvaluator {
-  readonly evaluator?: EvaluatorAdapter
-  readonly evaluatorPolicy?: StubEvaluatorPolicy
-}
-
-/**
- * Prefer TypeSafe Jev when `TYPESAFE_AI_API_KEY` is set.
- * Without a key, fall back to local intake heuristics (no network).
- */
-export function resolveEvaluator(env: EngineEnv): ResolvedEvaluator {
-  const apiKey = present(env.TYPESAFE_AI_API_KEY?.trim())
-
-  if (apiKey === undefined) {
-    return {
-      evaluatorPolicy: {
-        evaluate: heuristicIntakeEvaluate,
-      },
-    }
-  }
-
-  const model = present(env.JEV_MODEL?.trim()) ?? DEFAULT_JEV_MODEL
-
-  return {
-    evaluator: vercelEvaluator({
-      model,
-      provider: createTypeSafeAi({ apiKey }),
-    }),
-  }
-}
-
-/** Offline intake fallback when TYPESAFE_AI_API_KEY is unset. */
-async function heuristicIntakeEvaluate(args: EvaluatorEvaluateArgs) {
-  const kind = classifyHeuristic(parseIntakeMessage(args.state))
-
-  return {
-    answers: {
-      kind: { type: 'choice' as const, value: kind },
-    },
-    usage: { input: 0, output: 0 },
   }
 }
 

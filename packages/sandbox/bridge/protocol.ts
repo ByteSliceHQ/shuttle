@@ -59,7 +59,7 @@ export const ANTIGRAVITY_COMPANION_FILES: readonly string[] = [
   '.config/antigravity/credential-user-scope',
 ]
 
-/** The name of Shuttle's tool, for the agent and for the Looms conductor alike. */
+/** The name of Shuttle's tool, for the vendor agent and for the session's lead alike. */
 export const SHUTTLE_PROPOSE_PULL_REQUEST = 'propose_pull_request'
 
 /** The name of Shuttle's tool for asking the page a person has open. */

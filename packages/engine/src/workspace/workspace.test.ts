@@ -7,13 +7,12 @@ import { z } from 'zod'
 import { ArtifactTabKind } from '@shuttle/api'
 import { agent, defineAgent } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { codingSession, shuttleSession } from '../session/module'
 import { fakeEnv } from '../testing/fake-env'
 import { githubRepo } from '../testing/repos'
+import { STUB_TEAMS } from '../testing/stub-team'
 import {
   archiveFolder,
   archiveSession,
@@ -42,8 +41,8 @@ const TextInput = z.object({
   text: z.string().optional(),
 })
 
-const stubConductor = defineAgent({
-  name: 'conductor',
+const stubLead = defineAgent({
+  name: 'lead',
   input: TextInput,
   instructions: 'Conduct.',
   runTurn: () => ({
@@ -53,8 +52,8 @@ const stubConductor = defineAgent({
   }),
 })
 
-const stubNarrator = defineAgent({
-  name: 'narrator',
+const stubAside = defineAgent({
+  name: 'aside',
   input: TextInput,
   instructions: 'Narrate.',
   runTurn: () => ({
@@ -94,10 +93,9 @@ describe('workspace module', () => {
   test('creates folders, links repos, and launches a session once', async () => {
     const looms = createLooms({
       modules: [
-        agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [stubLead, stubAside, stubWorker, stubReflector] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })
@@ -251,10 +249,9 @@ describe('workspace module', () => {
   test("a person's own workspace launches a session with the repos its request carried", async () => {
     const looms = createLooms({
       modules: [
-        agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [stubLead, stubAside, stubWorker, stubReflector] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })
@@ -360,10 +357,9 @@ describe('workspace module', () => {
   test('opens, closes, reorders, and retargets session tabs', async () => {
     const looms = createLooms({
       modules: [
-        agent({ definitions: [stubConductor, stubNarrator, stubWorker, stubReflector] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [stubLead, stubAside, stubWorker, stubReflector] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
         workspace(),
       ],
     })

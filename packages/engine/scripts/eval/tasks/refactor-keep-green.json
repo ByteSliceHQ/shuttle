@@ -1,0 +1,32 @@
+{
+  "goal": "src/report.js has grown two formatting helpers, formatMoney and formatDate, that other files will need soon. Move them into a new file, src/format.js, export them from there, and have report.js import them. Nothing about the report itself should change, and the tests must still pass.",
+  "timeLimitMinutes": 12,
+  "checks": [
+    {
+      "run": "node --test test/*.test.js",
+      "name": "the tests pass"
+    },
+    {
+      "exists": "src/format.js"
+    },
+    {
+      "unchanged": "test/report.test.js"
+    },
+    {
+      "run": "node --test checks/*.test.js",
+      "name": "format.js exports both helpers"
+    },
+    {
+      "run": "! grep -Eq 'function +format(Money|Date)' src/report.js",
+      "name": "report.js no longer defines the helpers"
+    }
+  ],
+  "files": {
+    "package.json": "{\n  \"name\": \"eval-task\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test test/*.test.js\"\n  }\n}\n",
+    "src/report.js": "function formatMoney(cents) {\n  const sign = cents < 0 ? '-' : ''\n  const whole = Math.floor(Math.abs(cents) / 100)\n  const fraction = String(Math.abs(cents) % 100).padStart(2, '0')\n\n  return `${sign}$${whole.toLocaleString('en-US')}.${fraction}`\n}\n\nfunction formatDate(iso) {\n  const [year, month, day] = iso.slice(0, 10).split('-')\n\n  return `${day}/${month}/${year}`\n}\n\n/** The lines of a sales report: a heading, a line per sale, and the total. */\nexport function buildReport(sales) {\n  const lines = sales.map((sale) => `${formatDate(sale.date)}  ${sale.customer}  ${formatMoney(sale.cents)}`)\n  const sum = sales.reduce((total, sale) => total + sale.cents, 0)\n\n  return ['Sales', ...lines, `Total  ${formatMoney(sum)}`].join('\\n')\n}\n",
+    "test/report.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { buildReport } from '../src/report.js'\n\ntest('lists each sale and the total', () => {\n  const report = buildReport([\n    { date: '2024-03-09T10:00:00Z', customer: 'Larkspur Bakery', cents: 125050 },\n    { date: '2024-03-11T16:30:00Z', customer: 'Fairhaven Cycles', cents: -2500 },\n  ])\n\n  assert.equal(\n    report,\n    [\n      'Sales',\n      '09/03/2024  Larkspur Bakery  $1,250.50',\n      '11/03/2024  Fairhaven Cycles  -$25.00',\n      'Total  $1,225.50',\n    ].join('\\n'),\n  )\n})\n\ntest('an empty report still has a total', () => {\n  assert.equal(buildReport([]), 'Sales\\nTotal  $0.00')\n})\n"
+  },
+  "hidden": {
+    "checks/format.test.js": "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n\nimport { formatDate, formatMoney } from '../src/format.js'\n\ntest('formatMoney is exported and unchanged', () => {\n  assert.equal(formatMoney(125050), '$1,250.50')\n  assert.equal(formatMoney(-2500), '-$25.00')\n})\n\ntest('formatDate is exported and unchanged', () => {\n  assert.equal(formatDate('2024-03-09T10:00:00Z'), '09/03/2024')\n})\n"
+  }
+}

@@ -4,7 +4,7 @@ import { validateEventInputSync, type EventInput } from '@swirls/looms/core'
 
 import type { TurnPayer } from '../llm'
 import { shuttleCatalog } from './scope'
-import { vendorStepEvent, withPayer } from './thinking-middleware'
+import { vendorStepEvent, withPayer, withReplied } from './thinking-middleware'
 
 describe('vendorStepEvent', () => {
   test('shapes tool steps like Looms tool events so the session view reuses its rendering', () => {
@@ -94,5 +94,54 @@ describe('withPayer', () => {
 
       expect(validateEventInputSync([shuttleCatalog], billed).payload).toMatchObject({ payer })
     }
+  })
+})
+
+describe('withReplied', () => {
+  const message: EventInput = { type: 'agent.message', payload: { turn: 4 }, threadId: 'thr_lead' }
+
+  test('follows a reply with the thread it is on and the message it answers', () => {
+    const reply: EventInput = {
+      type: 'agent.reply',
+      payload: { turn: 4, status: 'answered', text: 'Done', answered: ['m1', 'm2'], replyTo: 'm2' },
+      threadId: 'thr_lead',
+    }
+
+    const replied = withReplied([message, reply])
+
+    expect(replied).toEqual([
+      message,
+      reply,
+      {
+        type: 'shuttle.agent.replied',
+        payload: { threadId: 'thr_lead', turn: 4, status: 'answered', replyTo: 'm2' },
+        threadId: 'thr_lead',
+      },
+    ])
+
+    const marker = replied[2]
+
+    if (marker === undefined) {
+      throw new Error('no replied event')
+    }
+
+    // The session catalogue keeps it as written.
+    expect(validateEventInputSync([shuttleCatalog], marker).payload).toEqual(marker.payload)
+  })
+
+  test('says nothing of a message when the reply answers none, and leaves a turn with no reply alone', () => {
+    const reply: EventInput = {
+      type: 'agent.reply',
+      payload: { turn: 1, status: 'failed', text: '', answered: [], error: 'no model' },
+      threadId: 'thr_lead',
+    }
+
+    expect(withReplied([reply])[1]).toEqual({
+      type: 'shuttle.agent.replied',
+      payload: { threadId: 'thr_lead', turn: 1, status: 'failed' },
+      threadId: 'thr_lead',
+    })
+
+    expect(withReplied([message])).toEqual([message])
   })
 })

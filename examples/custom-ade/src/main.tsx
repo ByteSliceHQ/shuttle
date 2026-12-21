@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { Map as MapIcon } from 'lucide-react'
 import {
   Profiler,
   StrictMode,
@@ -109,9 +110,16 @@ const replay = replaying
     })
   : null
 
+/**
+ * How this host draws its own agent. The cartographer is declared on the backend, in
+ * `worker/team.ts`, with its label and description; the page adds what a backend cannot hold,
+ * an icon, under the name the agent was declared with.
+ */
+const agents = { cartographer: { icon: MapIcon, tone: 'text-route-idea' } }
+
 const host = replay
-  ? createShuttleHost({ fetch: replay.fetch, runStore: replay.runStore })
-  : createShuttleHost()
+  ? createShuttleHost({ fetch: replay.fetch, runStore: replay.runStore, agents })
+  : createShuttleHost({ agents })
 
 const queryClient = new QueryClient()
 
@@ -181,11 +189,12 @@ const notes: ArtifactType = {
 
 /** A part of this host's own, reading the same session the stock parts do. */
 function StatusStrip() {
-  const { status, identities, events } = useSession()
+  const { status, identities, events, team } = useSession()
 
   return (
     <div data-status-strip className="text-muted-foreground border-b px-3 py-1 text-[11px]">
-      custom strip · {status} · {identities.size} agents · {events.length} events
+      custom strip · {status} · {team?.label ?? 'team not read yet'} · {identities.size} agents ·{' '}
+      {events.length} events
     </div>
   )
 }

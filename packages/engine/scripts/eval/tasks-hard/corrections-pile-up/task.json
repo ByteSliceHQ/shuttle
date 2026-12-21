@@ -1,0 +1,31 @@
+{
+  "goal": "Add `parseDuration(text)` to src/duration.js, the reverse of formatDuration. It takes `90s`, `5m`, `2h` and combinations such as `1h30m` or `2h5m10s`: whole numbers, largest unit first, each unit at most once, nothing else in the text. It returns whole seconds. Anything else throws a RangeError. Add tests for it.",
+  "timeLimitMinutes": 15,
+  "messages": [
+    {
+      "afterSeconds": 15,
+      "text": "Also take days: `d`, ahead of hours, so `1d2h` works. And return milliseconds, not seconds."
+    },
+    {
+      "afterSeconds": 45,
+      "text": "On second thoughts, bad input should not throw. Return null for it."
+    },
+    {
+      "afterSeconds": 80,
+      "text": "Go back to seconds for what it returns. Days and the null stay."
+    }
+  ],
+  "checks": [
+    {
+      "run": "node --test test/*.js",
+      "name": "the repository's tests pass"
+    },
+    {
+      "run": "node --test checks/*.js",
+      "name": "parseDuration is as last asked for (hidden tests)"
+    },
+    {
+      "changed": "src/duration.js"
+    }
+  ]
+}

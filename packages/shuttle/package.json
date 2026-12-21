@@ -93,7 +93,6 @@
     "build": "bun run scripts/assemble.ts"
   },
   "dependencies": {
-    "@ai-sdk/typesafe-ai": "^3.0.35",
     "@openrouter/ai-sdk-provider": "^3.0.0",
     "@orpc/client": "1.16.2",
     "@orpc/contract": "1.16.2",

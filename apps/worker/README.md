@@ -57,14 +57,10 @@ Cloudflare Worker that hosts Shuttle sessions on Looms Durable Objects.
 
    ```bash
    wrangler secret put OPENROUTER_API_KEY
-   wrangler secret put TYPESAFE_AI_API_KEY
    ```
 
    `OPENROUTER_API_KEY` powers agent LLM turns (model is selectable in the
    session UI; default `LOOMS_MODEL` / `anthropic/claude-sonnet-5.5`).
-   `TYPESAFE_AI_API_KEY` powers TypeSafe Jev behind the Looms evaluator
-   (intake routing). Without it, intake falls back to local heuristics.
-   Optional `JEV_MODEL` (default `jev-latest`) selects the Jev model id.
 
 6. (Optional) Create a **personal** GitHub App for folder repo linking and PRs
    (do not share a production App — local `bun run dev` overwrites its webhook
@@ -138,9 +134,10 @@ Cloudflare Worker that hosts Shuttle sessions on Looms Durable Objects.
 ## Demo script
 
 1. Start a session with a small goal.
-2. Ask “what is the conductor doing?” — narrator answers without interrupting.
-3. Send “also use zod for validation” — brief advances; workers see it next turn.
-4. Send a correction — interrupt appears in the event inspector.
+2. Turn on “Ask without interrupting” and ask “what are you doing?” — the aside
+   answers while the engineer keeps working.
+3. Send “also use zod for validation” — the engineer reads it before its next step.
+4. Send “stop” — the engineer and any helpers it recruited stop at once.
 5. Reload the tab — the Durable Object session is still there.
 6. After workers settle, a reflection run proposes a lesson. Approve it in
    Playbook, start a new session, and see the lesson loaded into instructions.

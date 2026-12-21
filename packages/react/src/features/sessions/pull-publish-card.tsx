@@ -518,7 +518,7 @@ function PublishPending({
   if (now - decidedAt > PUBLISH_STALE_MS) {
     return (
       <p className="text-muted-foreground mt-2 text-xs">
-        No publish result was recorded. Ask the conductor to propose publishing again.
+        No publish result was recorded. Ask the agent to propose publishing again.
       </p>
     )
   }

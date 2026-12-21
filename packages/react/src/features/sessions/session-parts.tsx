@@ -85,6 +85,7 @@ export function SessionConversation() {
       activity={session.activity}
       streaming={streaming}
       identities={session.identities}
+      team={session.team}
       onInspect={session.inspect}
       onOpenArtifact={session.openArtifact}
       previews={servesPreviews(session.artifactTypes, session.previews)}
@@ -146,7 +147,7 @@ export function SessionComposer({
 
   // The agent whose turn a stop ends: the one whose timeline is open, else the one the
   // session's messages go to.
-  const stopThreadId = session.openThreadId ?? session.activity.conductorThreadId ?? undefined
+  const stopThreadId = session.openThreadId ?? session.activity.leadThreadId ?? undefined
 
   const stop = useCallback(async () => {
     if (stopThreadId !== undefined) {
@@ -165,9 +166,9 @@ export function SessionComposer({
       draftRef={session.draftRef}
       runId={session.runId}
       identities={session.identities}
+      team={session.team}
       disabled={disabled ?? session.summary.finished}
       send={send}
-      showExamples={!session.feed.items.some((item) => item.kind === 'user' && !item.goal)}
       targetThreadId={session.openThreadId}
       history={history}
       working={session.activity.activity === 'working' && stopThreadId !== undefined}

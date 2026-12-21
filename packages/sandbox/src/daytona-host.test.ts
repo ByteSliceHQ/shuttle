@@ -196,6 +196,41 @@ describe('on a Daytona host', () => {
     expect(await workspace.readFile('src/app.ts', root)).toBe('export const a = 2\n')
   })
 
+  test('edits of one file asked for together all land', async () => {
+    const { sandbox } = localSandbox()
+    const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
+    const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
+
+    await workspace.writeFile('src/app.ts', 'one two three four', root)
+
+    const replaced = await Promise.all([
+      workspace.editFile('src/app.ts', 'one', '1', root),
+      workspace.editFile(join(root, 'src/app.ts'), 'two', '2'),
+      workspace.editFile('./src/app.ts', 'three', '3', root),
+      workspace.editFile('src/app.ts', 'four', '4', root),
+    ])
+
+    expect(replaced).toEqual([1, 1, 1, 1])
+    expect(await workspace.readFile('src/app.ts', root)).toBe('1 2 3 4')
+  })
+
+  test('an edit that fails does not hold up the next one', async () => {
+    const { sandbox } = localSandbox()
+    const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
+    const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
+
+    await workspace.writeFile('a.ts', 'one two', root)
+
+    const [missing, landed] = await Promise.allSettled([
+      workspace.editFile('a.ts', 'nowhere', 'x', root),
+      workspace.editFile('a.ts', 'two', '2', root),
+    ])
+
+    expect(missing.status).toBe('rejected')
+    expect(landed.status).toBe('fulfilled')
+    expect(await workspace.readFile('a.ts', root)).toBe('one 2')
+  })
+
   // The workspace bounds every command with coreutils `timeout`, which the sandbox image has
   // and a developer's Mac may not.
   test.skipIf(Bun.which('timeout') === null)('the workspace runs commands', async () => {

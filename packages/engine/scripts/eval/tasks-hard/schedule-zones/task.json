@@ -1,0 +1,14 @@
+{
+  "goal": "Write src/schedule.js to do everything docs/schedule.md describes. src/schedule.js is only a stub now. Use nothing but what Node brings: no packages. The tests in test/ must pass, but they cover very little of the document, so add your own for the rest. Every rule in the document matters, the ones about clocks changing above all.",
+  "timeLimitMinutes": 25,
+  "checks": [
+    { "run": "node --test test/*.js", "name": "the repository's tests pass" },
+    { "run": "node --test checks/fields.js", "name": "fields" },
+    { "run": "node --test checks/days.js", "name": "days" },
+    { "run": "node --test checks/zones.js", "name": "time zones" },
+    { "run": "node --test checks/forward.js", "name": "clocks going forward" },
+    { "run": "node --test checks/back.js", "name": "clocks going back" },
+    { "run": "node --test checks/errors.js", "name": "errors" },
+    { "unchanged": "docs/schedule.md" }
+  ]
+}

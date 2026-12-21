@@ -5,12 +5,11 @@ import { z } from 'zod'
 
 import { agent, defineAgent, type LlmAdapter } from '@swirls/looms/agent'
 import { approval } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createStubThinkingLlm, getThinkingObserver } from '../llm'
 import { fakeEnv } from '../testing/fake-env'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { codingSession, shuttleSession } from './module'
 
 const TextInput = z.object({
@@ -42,8 +41,8 @@ async function waitFor(
 
 describe('thinking traces', () => {
   test('launch returns a run id before the first wake settles', async () => {
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -58,10 +57,9 @@ describe('thinking traces', () => {
 
     const looms = createLooms({
       modules: [
-        agent({ definitions: [conductor] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [lead] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -84,8 +82,8 @@ describe('thinking traces', () => {
   })
 
   test('callLlm middleware emits thinking deltas and commits thought before agent.message', async () => {
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -94,12 +92,11 @@ describe('thinking traces', () => {
     const looms = createLooms({
       modules: [
         agent({
-          definitions: [conductor],
+          definitions: [lead],
           llm: createStubThinkingLlm(),
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -149,8 +146,8 @@ describe('thinking traces', () => {
       },
     }
 
-    const conductor = defineAgent({
-      name: 'conductor',
+    const lead = defineAgent({
+      name: 'lead',
       input: TextInput,
       instructions: 'Conduct.',
       conversational: true,
@@ -159,12 +156,11 @@ describe('thinking traces', () => {
     const looms = createLooms({
       modules: [
         agent({
-          definitions: [conductor],
+          definitions: [lead],
           llm: toolOnlyLlm,
         }),
-        evaluator({ definitions: [intake] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 

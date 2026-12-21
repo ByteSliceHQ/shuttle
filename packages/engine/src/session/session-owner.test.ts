@@ -165,7 +165,7 @@ describe('where a session works', () => {
     expect(storage.values.get(SESSION_OWNER_STORAGE_KEY)).toEqual(decided)
   })
 
-  test('turns of agents the conductor delegated to never move the session', async () => {
+  test('turns of agents the lead delegated to never move the session', async () => {
     // Alice's Claude Code session works in her sandbox. Codex is on the team, paid for by the
     // organization, because she has not connected it.
     const asked: TurnCredentialRequest[] = []
@@ -299,7 +299,7 @@ const delegated: LlmCompleteArgs = {
 const asked: LlmCompleteArgs = {
   ...delegated,
   model: 'any',
-  agent: { name: 'conductor', version: '1' },
+  agent: { name: 'lead', version: '1' },
   messages: [{ role: 'user', content: 'Fix the build', name: 'bob' }],
 }
 
@@ -353,7 +353,7 @@ describe("a session's own turn", () => {
   })
 })
 
-describe('a turn of an agent the conductor delegated to', () => {
+describe('a turn of an agent the lead delegated to', () => {
   const TEAM = {
     workers: true,
     codex: true,

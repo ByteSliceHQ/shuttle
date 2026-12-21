@@ -132,7 +132,6 @@ describe('authorizeLoomsRoute', () => {
   })
 
   test('a listed signal is allowed and recorded as its sender', () => {
-    expect(check('POST', `/runs/${session}/signals/shuttle/reroute`)).toEqual(allowedAsAlice)
     expect(check('POST', `/runs/${session}/signals/approval/decision`)).toEqual(allowedAsAlice)
     expect(check('POST', `/runs/${workspace}/signals/workspace/openTab`)).toEqual(allowedAsAlice)
 

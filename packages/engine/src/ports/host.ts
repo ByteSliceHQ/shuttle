@@ -10,6 +10,8 @@ import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
 import type { EngineEnv } from '../env'
+import { offeredTeams } from '../team/offered'
+import type { ShuttleTeam } from '../team/team'
 import { neverExpire, type ApprovalPolicy } from './approvals'
 import { sponsorCredentials, type CredentialPort } from './credentials'
 import { noIdentity, type IdentityPort } from './identity'
@@ -142,6 +144,18 @@ export interface ShuttleHost {
    * change the harness or team of a session. Standalone: false, and anyone may change them.
    */
   readonly lockSessionDefaults?: boolean
+  /**
+   * The teams of agents a session can run on, each declared with `defineTeam`: a lead alone, or a
+   * lead and the members it hands work to. Every agent they name is registered for every run. A
+   * session that reviews a pull request is on the team named `review`, which is Shuttle's own
+   * unless one of these has that name. Standalone: Shuttle's own team (`SHUTTLE_TEAM`), its
+   * `engineerAgent` leading the vendor agents with `asideAgent` beside the work.
+   */
+  readonly teams?: readonly ShuttleTeam[]
+  /**
+   * The name of the team a session is on when it names none. Standalone: the first of `teams`.
+   */
+  readonly defaultTeam?: string
 }
 
 /** The projectors a run gets: Shuttle's own first, then the host's, in the order it gave them. */
@@ -165,6 +179,10 @@ export interface ResolvedHost {
   readonly ports: HostPorts
   /** The host's id format, when it gave one. */
   readonly ids?: LoomsIds
+  /** The teams the host offers, with Shuttle's own filled in where it declared none. */
+  readonly teams: readonly ShuttleTeam[]
+  /** The name of the team a session is on when it names none. */
+  readonly defaultTeam: string
 }
 
 /** Fills in Shuttle's own behaviour for every port the host left out. */
@@ -214,6 +232,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
   }
 
   const store = supplied.store ?? storeOf(host.env)
+  const teams = offeredTeams(host.teams, host.defaultTeam)
   const snapshots = supplied.snapshots ?? defaultSnapshotSource(env)
 
   return {
@@ -234,5 +253,7 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
       llm: supplied.llm ?? null,
     },
     ids: host.ids,
+    teams: teams.offered,
+    defaultTeam: teams.defaultTeam,
   }
 }

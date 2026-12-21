@@ -30,6 +30,7 @@ function flatten(
   collapsed: ReadonlySet<string>,
   baseDepth = 0,
   system?: ThreadNode[],
+  identities?: ReadonlyMap<string, AgentIdentity>,
 ): FlatNode[] {
   const rows: FlatNode[] = []
 
@@ -46,7 +47,11 @@ function flatten(
       break
     }
 
-    if (system && next.depth > baseDepth && isSystemAgent(next.node.definitionName)) {
+    // A thread's identity says whether its team keeps it for housekeeping; without one, its name does.
+    const housekeeping =
+      identities?.get(next.node.threadId)?.system ?? isSystemAgent(next.node.definitionName)
+
+    if (system && next.depth > baseDepth && housekeeping) {
       system.push(next.node)
 
       continue
@@ -96,17 +101,17 @@ export function AgentTree({
     setCollapsed(revealThread(collapsed, selectedThreadId, root))
   }
 
-  // Intake, narrators and the reflector run for every message. They are most of the tree and
-  // rarely what the reader came for, so they sit in one group that starts closed.
+  // Whoever answers beside the work and the reflector are rarely what the reader came for, so
+  // they sit in one group that starts closed.
   const { rows, systemRows } = useMemo(() => {
     const system: ThreadNode[] = []
-    const main = flatten(root, collapsed, 0, system)
+    const main = flatten(root, collapsed, 0, system, identities)
 
     return {
       rows: main,
       systemRows: system.flatMap((node) => flatten(node, collapsed, 2)),
     }
-  }, [root, collapsed])
+  }, [root, collapsed, identities])
 
   const systemCount = systemRows.filter((row) => row.depth === 2).length
 

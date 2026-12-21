@@ -50,11 +50,18 @@ export type TrackedThreadActivity =
 export interface SessionActivityState {
   readonly runStatus: 'running' | 'completed' | 'failed' | 'cancelled'
   readonly rootThreadId: string | null
-  readonly conductorThreadId: string | null
+  readonly leadThreadId: string | null
   readonly bindingSandbox: boolean
-  readonly queuedForConductor: boolean
+  readonly queuedForLead: boolean
   readonly sessionError: boolean
   readonly pendingUserMessages: readonly string[]
+  /** Threads the session started for an agent that asked for them, while each runs. */
+  readonly recruited: readonly string[]
+  /**
+   * Those of them that ended with something to report which the session has not passed on yet.
+   * The session is still working until it has: the report wakes the agent that asked.
+   */
+  readonly awaitingReports: readonly string[]
   /** Maps open `approvalId` -> owning `threadId`. */
   readonly pendingApprovals: Readonly<Record<string, string>>
   readonly threads: Readonly<Record<string, TrackedThreadActivity>>
@@ -74,11 +81,13 @@ const DEFAULT_THREAD_ID = '__default__'
 export const initialSessionActivityState: SessionActivityState = {
   runStatus: 'running',
   rootThreadId: null,
-  conductorThreadId: null,
+  leadThreadId: null,
   bindingSandbox: false,
-  queuedForConductor: false,
+  queuedForLead: false,
   sessionError: false,
   pendingUserMessages: [],
+  recruited: [],
+  awaitingReports: [],
   pendingApprovals: {},
   threads: {},
 }
@@ -213,7 +222,7 @@ export function isThreadActivelyWorking(
         !thread.parkedOnMailbox ||
         state.bindingSandbox ||
         state.pendingUserMessages.length > 0 ||
-        state.queuedForConductor
+        state.queuedForLead
       )
 
     case 'other':
@@ -254,7 +263,11 @@ export function deriveSessionActivity(state: SessionActivityState): SessionActiv
     }
   }
 
-  if (state.bindingSandbox || state.pendingUserMessages.length > 0 || state.queuedForConductor) {
+  if (state.bindingSandbox || state.pendingUserMessages.length > 0 || state.queuedForLead) {
+    return 'working'
+  }
+
+  if (state.awaitingReports.length > 0) {
     return 'working'
   }
 
@@ -286,7 +299,7 @@ export function reduceSessionActivity(
         ...state,
         runStatus: failed ? 'failed' : 'completed',
         bindingSandbox: false,
-        queuedForConductor: false,
+        queuedForLead: false,
         sessionError: failed,
         pendingUserMessages: [],
         pendingApprovals: {},
@@ -299,7 +312,7 @@ export function reduceSessionActivity(
         ...state,
         runStatus: 'cancelled',
         bindingSandbox: false,
-        queuedForConductor: false,
+        queuedForLead: false,
         pendingUserMessages: [],
         pendingApprovals: {},
         threads: {},
@@ -370,6 +383,8 @@ export function reduceSessionActivity(
           sessionError: event.type === 'runtime.thread.failed' ? true : state.sessionError,
           pendingApprovals: {},
           threads: {},
+          recruited: [],
+          awaitingReports: [],
         }
       }
 
@@ -378,8 +393,27 @@ export function reduceSessionActivity(
 
       const isPrimaryThread =
         threadId === state.rootThreadId ||
-        threadId === state.conductorThreadId ||
-        (state.conductorThreadId === null && Object.keys(nextThreads).length === 0)
+        threadId === state.leadThreadId ||
+        (state.leadThreadId === null && Object.keys(nextThreads).length === 0)
+
+      const recruited = state.recruited
+      const awaited = state.awaitingReports
+
+      // A lead that is still there is woken by what an agent it asked for ended with. One the
+      // session stopped ends with nothing to say.
+      const reports =
+        recruited.includes(threadId) &&
+        event.type !== 'runtime.thread.cancelled' &&
+        state.leadThreadId !== null &&
+        nextThreads[state.leadThreadId] !== undefined
+
+      // With the lead gone, a report waits for the next one, and the session is not working.
+      const awaitingReports =
+        threadId === state.leadThreadId || threadId === state.rootThreadId
+          ? []
+          : reports
+            ? uniqueAppend(awaited, threadId)
+            : awaited
 
       return {
         ...state,
@@ -388,6 +422,8 @@ export function reduceSessionActivity(
           event.type === 'runtime.thread.failed' && isPrimaryThread ? true : state.sessionError,
         pendingApprovals: nextApprovals,
         threads: nextThreads,
+        recruited: recruited.filter((id) => id !== threadId),
+        awaitingReports,
       }
     }
 
@@ -478,12 +514,25 @@ export function reduceSessionActivity(
     case 'shuttle.sandbox.bound':
       return { ...state, bindingSandbox: false }
 
-    case 'shuttle.conductor.spawned': {
+    case 'shuttle.agent.spawned': {
       const childThreadId = asString(payload.childThreadId)
+
+      // One the session started for an agent that asked for it reports back when it ends.
+      if (payload.role === 'helper' || payload.role === 'member') {
+        return childThreadId !== null && asString(payload.recruiter) !== null
+          ? { ...state, recruited: uniqueAppend(state.recruited, childThreadId) }
+          : state
+      }
+
+      // Only the session's lead, or the lead of its review, takes the lead's place here.
+      if (payload.role !== 'lead' && payload.role !== 'reviewer') {
+        return state
+      }
+
       return {
         ...state,
-        conductorThreadId: childThreadId ?? state.conductorThreadId,
-        queuedForConductor: false,
+        leadThreadId: childThreadId ?? state.leadThreadId,
+        queuedForLead: false,
         sessionError: false,
       }
     }
@@ -497,21 +546,34 @@ export function reduceSessionActivity(
       }
     }
 
-    case 'shuttle.reroute': {
-      const messageId = asString(payload.messageId) ?? `reroute_${event.seq}`
-      return {
-        ...state,
-        pendingUserMessages: uniqueAppend(state.pendingUserMessages, messageId),
-      }
-    }
-
     case 'shuttle.routed': {
       const messageId = asString(payload.messageId)
       return {
         ...state,
         pendingUserMessages:
           messageId !== null ? state.pendingUserMessages.filter((id) => id !== messageId) : [],
-        queuedForConductor: payload.queued === true,
+        queuedForLead: payload.queued === true,
+        // A stop drops what ended agents had still to report.
+        awaitingReports: payload.kind === 'stop' ? [] : state.awaitingReports,
+      }
+    }
+
+    // A stop of the lead from outside the conversation drops them too: its helpers are cancelled
+    // and say nothing. One aimed at another agent leaves them be.
+    case 'shuttle.turn.stop.requested': {
+      const stopped = asString(payload.threadId)
+
+      return stopped === null || stopped === state.leadThreadId
+        ? { ...state, awaitingReports: [] }
+        : state
+    }
+
+    case 'shuttle.helper.reported': {
+      const childThreadId = asString(payload.childThreadId)
+
+      return {
+        ...state,
+        awaitingReports: state.awaitingReports.filter((id) => id !== childThreadId),
       }
     }
 
@@ -779,12 +841,11 @@ function waitAwaitsApproval(wait: RunState['waits'][string]): boolean {
 
 /**
  * Whether the session holds a message on its way to an agent: recorded on the run but not yet
- * read by the session, waiting for intake, being classified, waiting to be routed, or queued for
- * a conductor that is starting again.
+ * read by the session, waiting to be routed, or queued for a lead that is starting again.
  */
-function hasUntakenMessage(run: RunState, rootState: JsonObject, conductor: JsonObject): boolean {
+function hasUntakenMessage(run: RunState, rootState: JsonObject, lead: JsonObject): boolean {
   const pending = rootState.pendingMessages
-  const queued = conductor.queued
+  const queued = lead.queued
   const read = Array.isArray(rootState.processedMessageIds) ? rootState.processedMessageIds : []
 
   const unread = run.processedIdempotencyKeys.some(
@@ -794,7 +855,6 @@ function hasUntakenMessage(run: RunState, rootState: JsonObject, conductor: Json
   return (
     unread ||
     (Array.isArray(pending) && pending.length > 0) ||
-    isJsonObject(rootState.activeIntake) ||
     isJsonObject(rootState.pendingRoute) ||
     (Array.isArray(queued) && queued.length > 0)
   )
@@ -877,15 +937,15 @@ export function deriveActivityFromRunState(run: RunState): SessionActivity {
 
   if (root?.kind === 'shuttle-session') {
     const rootState = asRecord(root.state)
-    const conductor = asRecord(rootState.conductor)
+    const lead = asRecord(rootState.lead)
 
     // A message the session has recorded but no agent has taken up yet is work still to do, so a
     // stopped or finished session that was just sent one does not read as finished.
-    if (hasUntakenMessage(run, rootState, conductor)) {
+    if (hasUntakenMessage(run, rootState, lead)) {
       return 'working'
     }
 
-    if (conductor.status === 'down' && conductor.reason === 'failed') {
+    if (lead.status === 'down' && lead.reason === 'failed') {
       return 'error'
     }
   }

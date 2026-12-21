@@ -5,13 +5,12 @@ import { z } from 'zod'
 
 import { agent, defineAgent } from '@swirls/looms/agent'
 import { approval, decision } from '@swirls/looms/approval'
-import { evaluator } from '@swirls/looms/evaluator'
 import { createLooms } from '@swirls/looms/runtime'
 
-import { intake } from '../agents/intake'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import { recordPublished } from '../pulls/signals'
 import { fakeEnv } from '../testing/fake-env'
+import { STUB_TEAMS } from '../testing/stub-team'
 import { codingSession, shuttleSession } from './module'
 
 const TextInput = z.object({
@@ -51,7 +50,7 @@ const proposeCall = {
 }
 
 const coder = defineAgent({
-  name: 'conductor',
+  name: 'lead',
   conversational: true,
   input: TextInput,
   instructions: 'Ship it.',
@@ -77,10 +76,9 @@ describe('PR publish thread links', () => {
   test('the publish effect learns which agent thread proposed the PR', async () => {
     const looms = createLooms({
       modules: [
-        agent({ definitions: [coder, quiet('narrator'), quiet('worker'), quiet('reflector')] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [coder, quiet('aside'), quiet('worker'), quiet('reflector')] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 
@@ -100,12 +98,12 @@ describe('PR publish thread links', () => {
 
       const approvalId = ApprovalPayload.parse(proposal?.payload).approvalId
 
-      const conductorThreadId = (await looms.getEvents(runId))
-        .filter((event) => event.type === 'shuttle.conductor.spawned')
+      const leadThreadId = (await looms.getEvents(runId))
+        .filter((event) => event.type === 'shuttle.agent.spawned')
         .map((event) => ChildThreadPayload.parse(event.payload).childThreadId)[0]
 
-      expect(conductorThreadId).toBeDefined()
-      expect(proposal?.threadId).toBe(conductorThreadId)
+      expect(leadThreadId).toBeDefined()
+      expect(proposal?.threadId).toBe(leadThreadId)
 
       const pendingPublish = async () => {
         const run = await looms.getRun(runId)
@@ -116,7 +114,7 @@ describe('PR publish thread links', () => {
       }
 
       await waitFor(async () => (await pendingPublish()) != null)
-      expect((await pendingPublish())?.threadId).toBe(conductorThreadId)
+      expect((await pendingPublish())?.threadId).toBe(leadThreadId)
 
       await looms.signal(runId, [
         decision({
@@ -150,7 +148,7 @@ describe('PR publish thread links', () => {
         (await looms.getEvents(runId)).find(
           (event) =>
             event.type === 'agent.tool.result' &&
-            event.threadId === conductorThreadId &&
+            event.threadId === leadThreadId &&
             ToolResultPayload.parse(event.payload).toolCallId === proposeCall.id,
         )
 
@@ -167,10 +165,9 @@ describe('PR publish thread links', () => {
   test('discarding the proposal settles the proposing tool call', async () => {
     const looms = createLooms({
       modules: [
-        agent({ definitions: [coder, quiet('narrator'), quiet('worker'), quiet('reflector')] }),
-        evaluator({ definitions: [intake] }),
+        agent({ definitions: [coder, quiet('aside'), quiet('worker'), quiet('reflector')] }),
         approval(),
-        shuttleSession({ definitions: [codingSession], env: fakeEnv() }),
+        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env: fakeEnv() }),
       ],
     })
 

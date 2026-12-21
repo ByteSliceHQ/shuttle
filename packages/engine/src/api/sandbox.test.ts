@@ -30,6 +30,8 @@ interface World {
   files?: Record<string, string>
   /** What a command run in the sandbox prints. */
   stdout?: string
+  /** What a command run in the sandbox exits with. Left out, 0. */
+  exitCode?: number
   /** Whether the machines named by local sandboxes are connected. */
   online?: boolean
   adopt?: { ok: boolean; error?: string }
@@ -88,7 +90,7 @@ function envWith(world: World = {}, overrides: Partial<EngineEnv> = {}) {
     exec: async (command: string) => {
       commands.push(command)
 
-      return { exitCode: 0, stdout: world.stdout ?? '', stderr: '' }
+      return { exitCode: world.exitCode ?? 0, stdout: world.stdout ?? '', stderr: '' }
     },
     workspaceSummary: async (_runId: string, repos: readonly SummaryRepo[]) => {
       measured.push(repos)
@@ -412,6 +414,16 @@ describe('saving an edit', () => {
 
     expect(status).toBe(409)
     expect(body.error).toMatch(/asleep/)
+  })
+
+  test('is refused with a 409 before the session has its worktree', async () => {
+    const { env, files, commands } = envWith({ exitCode: 1 })
+    const { status, body } = await call(env, 'POST', 'write', { path: 'demo/a.ts', content: 'two' })
+
+    expect(status).toBe(409)
+    expect(body.error).toMatch(/no worktree yet/)
+    expect(commands).toEqual([`test -d '${ROOT}/demo'`])
+    expect(files[path]).toBeUndefined()
   })
 
   test('needs the new text', async () => {

@@ -58,12 +58,10 @@ const actor: Actor = {
 }
 
 const TEAM = {
-  workers: true,
   codex: false,
   claudeCode: false,
   cursor: false,
   antigravity: false,
-  preset: 'none',
 }
 
 const DEVICE = 'device_123456'
@@ -301,12 +299,11 @@ describe('PUT /workspace/connections/default', () => {
       defaultTeam: TEAM,
     })
 
-    // A preset only stands when both agents it names are on the team.
-    const team = { ...TEAM, codex: true, preset: 'codex-builds-claude-reviews' }
+    const team = { ...TEAM, codex: true }
 
     expect((await call('PUT', '/default', { body: { team } })).body).toEqual({
       defaultHarness: 'codex',
-      defaultTeam: { ...team, preset: 'none' },
+      defaultTeam: team,
     })
   })
 

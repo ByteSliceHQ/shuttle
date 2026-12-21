@@ -1,6 +1,8 @@
 import { AgentPolicy } from '@shuttle/api'
 import { isJsonObject, type JsonValue } from '@swirls/looms/core'
 
+import { shuttleTraits, type AgentTraitsOf } from '../team/traits'
+
 const KEY = 'shuttle:agent-policy'
 const DEFAULT: AgentPolicy = { mode: 'build', workerTurns: null }
 
@@ -32,23 +34,33 @@ export function taskMode(policy: AgentPolicy, input: JsonValue): AgentPolicy['mo
     : 'build'
 }
 
-/** Vendor agents run their own tools outside Looms. Refuse before opening an unrestricted bridge. */
+/**
+ * Why an agent's turn is refused under the session's permissions, or null when it may run.
+ *
+ * Goes by what the agent was declared with (`traitsOf`), never by its name. A vendor agent runs
+ * tools of its own outside Looms, so it is refused, before an unrestricted bridge is opened,
+ * wherever only reading is allowed: in a plan or a review, and as an agent declared read-only.
+ * An agent handed a task stops at the session's limit on model turns; a team's lead has none.
+ */
 export function agentRestriction(
   policy: AgentPolicy,
   agent: string,
   input: JsonValue,
   turn: number,
   vendor: boolean,
+  traitsOf: AgentTraitsOf = shuttleTraits,
 ): string | null {
-  if (
-    vendor &&
-    (taskMode(policy, input) !== 'build' || agent === 'reviewer' || agent === 'narrator')
-  ) {
+  const traits = traitsOf(agent)
+
+  if (vendor && (taskMode(policy, input) !== 'build' || traits?.readOnly === true)) {
     return 'This agent cannot guarantee read-only execution. Use a Shuttle worker for Plan or Review.'
   }
 
-  if (agent === 'worker' && policy.workerTurns !== null && turn > policy.workerTurns) {
-    return `Worker stopped at its limit of ${policy.workerTurns} model turns. Review the work before continuing.`
+  if (traits?.turnLimited === true && policy.workerTurns !== null && turn > policy.workerTurns) {
+    // Named as the team declares it: a worker on Shuttle's review team, a helper on another.
+    const name = `${agent.charAt(0).toUpperCase()}${agent.slice(1)}`
+
+    return `${name} stopped at its limit of ${policy.workerTurns} model turns. Review the work before continuing.`
   }
 
   return null

@@ -257,10 +257,11 @@ try {
   // imports by name, and one from each part behind a pattern. None needs a Worker to load.
   const hosted = [
     '@swirls/shuttle/engine',
-    '@swirls/shuttle/engine/agents/intake',
+    '@swirls/shuttle/engine/agents/attachment-input',
     '@swirls/shuttle/engine/api/serve',
     '@swirls/shuttle/engine/harness',
     '@swirls/shuttle/engine/session/module',
+    '@swirls/shuttle/engine/team/offered',
     '@swirls/shuttle/engine/tenancy/access',
     '@swirls/shuttle/engine/tenancy/run-names',
     '@swirls/shuttle/engine/testing/fake-env',
