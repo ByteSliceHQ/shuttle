@@ -45,6 +45,7 @@ const SESSION_REJECTED = 'session_rejected'
 export interface ProcessSocket {
   /** The subprotocol the server chose. */
   readonly protocol: string
+  /** Throws when the socket is closed or closing, whether or not its close event has arrived. */
   send(data: Uint8Array): void
   close(): void
   onMessage(listener: (data: Uint8Array) => void): void
@@ -92,7 +93,14 @@ export const openWebSocket: OpenProcessSocket = async (url, protocols) => {
 
   return {
     protocol: socket.protocol,
-    send: (data) => socket.send(data),
+    send: (data) => {
+      // A closing socket drops what it is given without a word, so say so for it.
+      if (socket.readyState >= WebSocket.CLOSING) {
+        throw new Error('Archil process connection is closed')
+      }
+
+      socket.send(data)
+    },
     close: () => {
       if (socket.readyState < WebSocket.CLOSING) {
         socket.close()
@@ -160,9 +168,13 @@ export interface AttachOptions {
 /** A process in a sandbox, followed over one channel. */
 export interface SandboxProcess {
   readonly id: string
-  /** Sends bytes to its stdin. Resolves once they are on the socket. */
+  /**
+   * Sends bytes to its stdin. Resolves once they are on the socket. When the connection is lost
+   * first it rejects: with `ProcessConnectionLost` if no input went out on this connection, so
+   * all of it can be sent again after an `attach`, or with `ProcessInputLost` if some did.
+   */
   write(data: Uint8Array): Promise<void>
-  /** Sends end of input. */
+  /** Sends end of input. Resolves once it is on the socket, and rejects as `write` does. */
   closeStdin(): Promise<void>
   /** Resolves when it exits. Rejects when the connection is lost first. */
   wait(): Promise<ProcessExit>
@@ -197,9 +209,25 @@ interface ChannelListener {
  * running, and `attach` follows it again from the offset already taken.
  */
 export class ProcessConnectionLost extends Error {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'ProcessConnectionLost'
+  }
+}
+
+/**
+ * The connection went away after some of a process's input was sent and before the end of it was.
+ * Archil does not say how much of its input a process received, so sending the rest could skip
+ * bytes and sending it all could repeat them.
+ */
+export class ProcessInputLost extends Error {
+  constructor(options?: ErrorOptions) {
+    super(
+      'Archil process connection closed while sending input; the process may not have received all of its input',
+      options,
+    )
+
+    this.name = 'ProcessInputLost'
   }
 }
 
@@ -230,12 +258,28 @@ class Connection {
     return id
   }
 
+  /**
+   * Puts a frame on the socket, or throws why the connection closed. A send can be what finds the
+   * socket gone, before its close event arrives; the connection is lost from then on.
+   */
   send(channelId: number, body: ClientBody): void {
     if (this.closedWith !== null) {
       throw this.closedWith
     }
 
-    this.socket.send(toBinary(ClientFrameSchema, create(ClientFrameSchema, { channelId, body })))
+    const frame = toBinary(ClientFrameSchema, create(ClientFrameSchema, { channelId, body }))
+
+    try {
+      this.socket.send(frame)
+    } catch (cause) {
+      const lost = new ProcessConnectionLost('Archil process connection closed before exit', {
+        cause,
+      })
+
+      this.close(lost)
+
+      throw lost
+    }
   }
 
   release(channelId: number): void {
@@ -326,6 +370,10 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
   private sendCredit = INITIAL_WINDOW
   private readonly queued: { data: Uint8Array; sent: Deferred<void> }[] = []
   private closingStdin: Deferred<void> | null = null
+  /** Whether any stdin went out on this channel, which leaves what the process received unknown. */
+  private inputSent = false
+  /** Why input can no longer be sent, when the channel ended other than by the process's exit. */
+  private inputFailure: Error | null = null
   private state: 'open' | 'closing' | 'closed' = 'open'
   /** Whether this side asked to detach, which makes Archil's `detached` a clean end. */
   private detaching = false
@@ -412,15 +460,9 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
   }
 
   closed(reason: Error): void {
-    this.state = 'closed'
     this.ready.reject(reason)
     this.exited.reject(reason)
-
-    for (const item of this.queued.splice(0)) {
-      item.sent.reject(reason)
-    }
-
-    this.closingStdin?.reject(reason)
+    this.end(reason)
   }
 
   private output(stream: ProcessStream, offset: number, data: Uint8Array): void {
@@ -508,8 +550,11 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
     if (this.detaching) {
       this.pending.length = 0
       this.ready.reject(new Error('Process connection closed before ready'))
-      this.exited.reject(new Error('Process is disconnected'))
-      this.finish(null)
+
+      const disconnected = new Error('Process is disconnected')
+
+      this.exited.reject(disconnected)
+      this.finish(disconnected)
 
       return
     }
@@ -539,15 +584,24 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
     this.send({ case: 'windowUpdate', value: { bytes } })
   }
 
-  private send(body: ClientBody): void {
+  /** Whether `body` went out. When it did not, the channel has ended. */
+  private send(body: ClientBody): boolean {
     try {
       this.connection.send(this.channelId, body)
+
+      return true
     } catch (cause) {
       this.fail(cause instanceof Error ? cause : new Error('Archil process connection failed'))
+
+      return false
     }
   }
 
   async write(data: Uint8Array): Promise<void> {
+    if (this.inputFailure !== null) {
+      throw this.inputFailure
+    }
+
     if (this.state !== 'open' || this.closingStdin !== null) {
       throw new Error('The process no longer takes input')
     }
@@ -566,12 +620,19 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
   }
 
   async closeStdin(): Promise<void> {
-    if (this.state !== 'open') {
-      return
+    if (this.closingStdin === null) {
+      if (this.inputFailure !== null) {
+        throw this.inputFailure
+      }
+
+      if (this.state !== 'open') {
+        return
+      }
+
+      this.closingStdin = deferred<void>()
+      this.pump()
     }
 
-    this.closingStdin ??= deferred<void>()
-    this.pump()
     await this.closingStdin.promise
   }
 
@@ -584,15 +645,21 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
         break
       }
 
+      // Still queued while it is sent, so a send that fails rejects it with the rest.
+      if (!this.send({ case: 'stdin', value: head.data })) {
+        return
+      }
+
+      this.inputSent = true
       this.queued.shift()
       this.sendCredit -= dataCost(head.data.length)
-      this.send({ case: 'stdin', value: head.data })
       head.sent.resolve()
     }
 
     if (this.queued.length === 0 && this.closingStdin !== null && this.state === 'open') {
-      this.send({ case: 'closeStdin', value: {} })
-      this.closingStdin.resolve()
+      if (this.send({ case: 'closeStdin', value: {} })) {
+        this.closingStdin.resolve()
+      }
     }
   }
 
@@ -615,9 +682,18 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
   }
 
   private fail(reason: Error): void {
-    if (this.state === 'open') {
-      this.state = 'closing'
+    const following = this.state === 'open'
 
+    // Settled before the detach: a detach that finds the connection gone would otherwise report
+    // that as the reason.
+    this.ready.reject(reason)
+    this.exited.reject(reason)
+
+    if (!this.end(reason)) {
+      return
+    }
+
+    if (following) {
       try {
         this.connection.send(this.channelId, { case: 'detach', value: {} })
       } catch {
@@ -625,24 +701,42 @@ class ProcessChannel implements ChannelListener, SandboxProcess {
       }
     }
 
-    this.ready.reject(reason)
-    this.exited.reject(reason)
-    this.finish(reason)
+    this.connection.release(this.channelId)
   }
 
   private finish(reason: Error | null): void {
+    if (this.end(reason)) {
+      this.connection.release(this.channelId)
+    }
+  }
+
+  /**
+   * Ends the channel and settles the input still waiting: a null `reason` is the process's exit,
+   * after which it needs none. False when the channel had ended already.
+   */
+  private end(reason: Error | null): boolean {
     if (this.state === 'closed') {
-      return
+      return false
     }
 
     this.state = 'closed'
 
+    this.inputFailure =
+      reason instanceof ProcessConnectionLost && this.inputSent
+        ? new ProcessInputLost({ cause: reason })
+        : reason
+
     for (const item of this.queued.splice(0)) {
-      item.sent.reject(reason ?? new Error('The process exited'))
+      item.sent.reject(this.inputFailure ?? new Error('The process exited'))
     }
 
-    this.closingStdin?.resolve()
-    this.connection.release(this.channelId)
+    if (this.inputFailure === null) {
+      this.closingStdin?.resolve()
+    } else {
+      this.closingStdin?.reject(this.inputFailure)
+    }
+
+    return true
   }
 }
 

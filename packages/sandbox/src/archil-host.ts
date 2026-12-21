@@ -34,26 +34,44 @@ export interface ProcessRunner {
 const MAX_REATTACHES = 100
 
 /**
- * The exit of `process`, following it again from the output already taken each time its
- * connection goes away before it exits, so a command that runs for a long time is neither cut
- * off nor has its output repeated.
+ * Gives `started` its input and returns its exit, following it again from the output already
+ * taken each time its connection goes away before it exits, so a command that runs for a long
+ * time is neither cut off nor has its output repeated.
+ *
+ * Input goes to the command once. `ProcessConnectionLost` from sending it means none of it went
+ * out, so it is sent on the next connection; when only some did, `ProcessInputLost` fails the
+ * command, which could otherwise end well having read a part of its input.
  */
 async function exitOf(
   runner: ProcessRunner,
   started: SandboxProcess,
+  input: Uint8Array | null,
   onOutput: OutputHandler,
 ): Promise<ProcessExit> {
   let process = started
+  let inputSent = false
 
   for (let reattaches = 0; ; reattaches += 1) {
     try {
+      if (reattaches > 0) {
+        process = await runner.attach(started.id, { offset: process.cursor(), onOutput })
+      }
+
+      if (!inputSent) {
+        if (input !== null) {
+          await process.write(input)
+        }
+
+        // A command reads end of input at once when it was given none, as from /dev/null.
+        await process.closeStdin()
+        inputSent = true
+      }
+
       return await process.wait()
     } catch (cause) {
       if (!(cause instanceof ProcessConnectionLost) || reattaches >= MAX_REATTACHES) {
         throw cause
       }
-
-      process = await runner.attach(started.id, { offset: process.cursor(), onOutput })
     }
   }
 }
@@ -120,14 +138,12 @@ export function archilHost(runner: ProcessRunner, options: ArchilHostOptions): S
         onOutput,
       })
 
-      if (exec?.stdin !== undefined) {
-        await process.write(new Uint8Array(await new Response(exec.stdin).arrayBuffer()))
-      }
+      const input =
+        exec?.stdin === undefined
+          ? null
+          : new Uint8Array(await new Response(exec.stdin).arrayBuffer())
 
-      // A command reads end of input at once when it was given none, as from /dev/null.
-      await process.closeStdin()
-
-      const exit = await exitOf(runner, process, onOutput)
+      const exit = await exitOf(runner, process, input, onOutput)
 
       if (exit.exitCode === null) {
         stderr.push(encoder.encode(`The sandbox ended the command (${exit.status}).\n`))

@@ -9,7 +9,12 @@ import {
 } from '@archildata/api-types/process'
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf'
 
-import { PROCESS_PROTOCOL, SandboxProcesses, type ProcessSocket } from './archil-process'
+import {
+  PROCESS_PROTOCOL,
+  ProcessConnectionLost,
+  SandboxProcesses,
+  type ProcessSocket,
+} from './archil-process'
 import { failureOf } from './test-failure'
 
 /**
@@ -22,10 +27,15 @@ type ServerBody = NonNullable<MessageInitShape<typeof ServerFrameSchema>['body']
 function scripted() {
   const sent: ClientFrame[] = []
   const listeners: ((data: Uint8Array) => void)[] = []
+  const state = { gone: false, opened: 0 }
 
   const socket: ProcessSocket = {
     protocol: PROCESS_PROTOCOL,
     send: (data) => {
+      if (state.gone) {
+        throw new Error('socket closed')
+      }
+
       sent.push(fromBinary(ClientFrameSchema, data))
     },
     close: () => {},
@@ -35,7 +45,12 @@ function scripted() {
 
   const processes = new SandboxProcesses(
     async () => ({ url: 'wss://sandbox.example.test/connect', token: 'tok' }),
-    async () => socket,
+    async () => {
+      state.opened += 1
+      state.gone = false
+
+      return socket
+    },
   )
 
   const receive = (channelId: number, body: ServerBody) => {
@@ -48,7 +63,12 @@ function scripted() {
 
   const windowUpdates = () => sent.filter((frame) => frame.body.case === 'windowUpdate')
 
-  return { processes, sent, receive, windowUpdates }
+  /** Closes the socket with its close event yet to arrive: only a send can tell. */
+  const goAway = () => {
+    state.gone = true
+  }
+
+  return { processes, sent, receive, windowUpdates, goAway, opened: () => state.opened }
 }
 
 const WINDOW: number = Limits.INITIAL_WINDOW
@@ -182,5 +202,81 @@ describe('detach', () => {
     receive(1, { case: 'detached', value: {} })
 
     expect(await failureOf(running)).toBe('Process connection closed before ready')
+  })
+})
+
+/** What a promise rejects with, or null when it resolves. */
+async function reasonOf(promise: Promise<unknown>): Promise<Error | null> {
+  try {
+    await promise
+
+    return null
+  } catch (cause) {
+    return cause instanceof Error ? cause : new Error(String(cause))
+  }
+}
+
+/** A process that has started, on a scripted runtime. */
+async function started(onOutput?: () => Promise<void>) {
+  const runtime = scripted()
+  const running = runtime.processes.run('cat', { onOutput })
+
+  await settle()
+  runtime.receive(1, { case: 'started', value: { processId: 'proc-1' } })
+
+  return { ...runtime, process: await running }
+}
+
+describe('a connection that is gone before its close event', () => {
+  const input = new Uint8Array([104, 105])
+
+  test('a send that finds it gone loses the connection, and the next process gets a new one', async () => {
+    const { process, processes, goAway, opened } = await started()
+
+    goAway()
+
+    expect(await reasonOf(process.closeStdin())).toBeInstanceOf(ProcessConnectionLost)
+    expect(await reasonOf(process.wait())).toBeInstanceOf(ProcessConnectionLost)
+    // Asking again does not turn into a success.
+    expect(await reasonOf(process.closeStdin())).toBeInstanceOf(ProcessConnectionLost)
+    expect(await reasonOf(process.write(input))).toBeInstanceOf(ProcessConnectionLost)
+
+    void processes.run('next').catch(() => {})
+    await settle()
+
+    expect(opened()).toBe(2)
+  })
+
+  test('a write is reported sent only when it was', async () => {
+    const { process, goAway } = await started()
+
+    goAway()
+
+    expect(await reasonOf(process.write(input))).toBeInstanceOf(ProcessConnectionLost)
+  })
+
+  test('once some input has gone out, the rest is not reported as safe to send again', async () => {
+    const { process, goAway } = await started()
+
+    await process.write(input)
+    goAway()
+
+    const failure = await reasonOf(process.closeStdin())
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(ProcessConnectionLost)
+    expect(await reasonOf(process.wait())).toBeInstanceOf(ProcessConnectionLost)
+  })
+
+  test('an output handler that failed is still the reason the process is given up', async () => {
+    const { process, receive, goAway } = await started(async () => {
+      throw new Error('no room')
+    })
+
+    goAway()
+    receive(1, { case: 'stdout', value: { offset: 0n, data: input } })
+
+    expect(await failureOf(process.wait())).toBe('no room')
+    expect(await failureOf(process.closeStdin())).toBe('no room')
   })
 })
