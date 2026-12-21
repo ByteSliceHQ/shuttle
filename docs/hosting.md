@@ -83,6 +83,51 @@ Looms ships. A run's attributes are Shuttle's (`sessionId`, `folderId`, `repo`, 
 projector that files events by organization reads it from the run's id (`orgOfRun` in
 `@swirls/shuttle/api`).
 
+### Following a session's progress
+
+A host that shows where a session stands in a page of its own, or keeps it in its own tables,
+takes it as one typed snapshot instead of folding the session's events itself:
+
+```ts
+protected override host(env: HostEnv): ShuttleHost {
+  return {
+    env,
+    ports: {},
+    progress: ({ runId }) => async (progress, changed) => {
+      await saveProgress(env, runId, progress)
+
+      if (changed.includes('plan')) {
+        await notifyPlan(env, runId, progress.plan)
+      }
+    },
+  }
+}
+```
+
+`progress` is asked once for each run, when the run's object is configured, and what it answers is
+called for sessions only. `SessionProgress` (`version: 1`) holds:
+
+- `activity`: `working`, `needs_input`, `idle` or `error`.
+- `question`: the question the session is blocked on, as `headlessOutcome` gives it, or null.
+- `pullRequests` and `changes`: the pull requests the session opened, and every layer it
+  published, as `headlessOutcome` gives them.
+- `previews`: the pages its agents opened with `open_preview`, the latest last. Each is a
+  `target` (`{ port, path? }` for a server in the sandbox, `{ file }` for an HTML file in the
+  worktree, named `<repository>/<path>`), the agent thread that opened it (`by`) and the `seq`
+  of the event.
+- `agents`: the agents the session started, each with its `threadId`, `name`, `role` and `state`.
+- `plan`: `{ revision, items, source }`. An item is `{ id, title, status, detail? }` with
+  `status` one of `pending`, `in_progress`, `completed` or `cancelled`.
+
+The call is made only when the snapshot differs from the one the host last took, with the parts
+that differ in `changed`, and one batch of events makes one call. A call that fails does not hold
+the session up: it is made again, with the newest snapshot and everything that changed since, when
+the session next records something. The snapshot is kept in the run's own storage, so
+`headlessProgress(host, runId)` reads it on demand whether or not the host takes the calls. The
+reducer is `reduceSessionProgress` in `@swirls/shuttle/core/session-progress`, with the Effect
+schemas (`SessionProgressSchema`, `PlanItemSchema`, `SessionOutcomeSchema`) for a host that stores
+or sends a snapshot; the React parts fold a session's log with the same one.
+
 ### Writing a run's ids your own way
 
 Looms draws an id for each thread, event and wait in a run, and a session derives one for each
@@ -250,7 +295,13 @@ const host = (env: Env): ShuttleHost => ({
 
 - **An agent** is declared from what Shuttle gives every agent (`shuttle`): its standing
   instructions (the worktree, previews, publishing, skills) and its own tools for the run, so a
-  host's agent never copies either. A lead is `conversational`: it stays open for the next message.
+  host's agent never copies either. `shuttle.preview` is the `open_preview` tool, which shows
+  the person a server by its port or an HTML file from the worktree once it has checked that it
+  is there; give an agent that holds it the `shuttle.openPreview` instruction in place of
+  `shuttle.previews`, which tells an agent without the tool to name the port. `shuttle.plan` is
+  both the `update_plan` tool and the instruction to keep the session's plan current; it is for
+  a lead, and a helper is never given it. A lead is `conversational`: it stays open for the next
+  message.
   A host that already builds a Looms definition passes it as `definition` instead.
 - **Tools** are marked as reading or writing. In a plan or a review, and always for an agent
   declared `readOnly`, an agent keeps only its reading tools. A host's own tool given as it is
@@ -531,6 +582,44 @@ const host = createShuttleHost({
     messageSchema={pageMessage}
     onMessage={(message) => setPath(message.path)}
   />
+  ```
+
+  A page that has an HTML file's contents and no server gives `file={{ name, html }}` in place of
+  `src`: the file is shown in a sandboxed frame with Quilt built in, and may load only what it
+  carries inline. `post` and `onMessage` are for a `src` page.
+
+- **A session's preview on a page that is not a session view.** `Shuttle.SessionPreview` shows
+  what a session's agents opened with `open_preview`: a server in the session's sandbox, or an
+  HTML file from its worktree, which needs no server and no `previews` port. It needs
+  `Shuttle.Provider` above it and no `Shuttle.Session`. It follows the session live: a page an
+  agent opens appears as it is opened, and a file is read again when the session's progress
+  changes and every few seconds while it works. A comment the person makes on the page is sent
+  to the session as a message, its screenshot uploaded and attached. `target` names the page to
+  show in place of the latest one (`{ port, path? }` or `{ file }`), `onTargetChange` hears the
+  one the person picks when the session has opened several, `readOnly` leaves out sending, and
+  `empty` is what stands there before anything is opened. `previewUrl(port, label, host, backend)`
+  is the address of a sandbox port, for a host that frames it itself.
+
+  ```tsx
+  <Shuttle.Provider host={host} router={router} identity={identity}>
+    <Shuttle.SessionPreview id={runId} className="h-full" />
+  </Shuttle.Provider>
+  ```
+
+- **Where a session stands, as one value.** `useRunProgress(runId)` gives the session's
+  `SessionProgress` on any page under `Shuttle.Provider` (see "Following a session's progress"):
+  its activity, open question, pull requests and changes, opened pages, agents and plan, live.
+  Inside `Shuttle.Session` a part reads the same with `useSessionProgress()`. Each part of the
+  snapshot keeps its identity until it changes, so an effect can depend on `progress.plan`
+  alone. The conversation links a message to the pages its agent opened before writing it, and
+  falls back to the ports the message names in words for an agent without the tool.
+
+  ```tsx
+  function Plan({ runId }: { runId: string }) {
+    const { plan } = useRunProgress(runId)
+
+    return plan.items.map((item) => <Step key={item.id} title={item.title} status={item.status} />)
+  }
   ```
 
 - **Watching only.** `readOnly` on `Shuttle.Session` shows a session without the means to change
@@ -944,7 +1033,9 @@ that has this port; a gate in an older session waits for a person, as before.
 import {
   answerHeadlessQuestion,
   headlessOutcome,
+  headlessProgress,
   sendHeadlessMessage,
+  setHeadlessPlan,
   startHeadlessSession,
   stopHeadlessSession,
 } from '@shuttle/engine'
@@ -960,6 +1051,11 @@ const { runId } = await startHeadlessSession(host, {
     env: ['NPM_TOKEN'], // names only: the environment port gives the values
   },
   changeBranches: { prefix: 'changes/wi-7' }, // optional: how published branches are named
+  plan: [
+    // optional: the steps the host lays out, which the session's lead moves along
+    { id: 'fix', title: 'Fix the test', status: 'pending' },
+    { id: 'ship', title: 'Open a pull request', status: 'pending' },
+  ],
   metadata: { workItem: 'WI-7' },
   idempotencyKey: 'wi-7',
 })
@@ -983,6 +1079,17 @@ await sendHeadlessMessage(host, runId, { text: 'Also fix the cart test' }, actin
 
 await stopHeadlessSession(host, runId, acting)
 // { stopped: ['thr_…'] }
+
+const progress = await headlessProgress(host, runId)
+// { version: 1, activity, question, pullRequests, changes, previews, agents, plan }
+
+await setHeadlessPlan(
+  host,
+  runId,
+  [{ id: 'fix', title: 'Fix the test', status: 'completed' }],
+  acting,
+)
+// { revision, items, source: 'host' }
 ```
 
 A headless session has no folder (`NO_FOLDER`) and a sandbox of its own, `session:<runId>`.
@@ -1045,13 +1152,32 @@ what they were doing is abandoned and the session stays open for the next messag
 the agent threads it stopped, which is none when they had all finished. A fourth argument names one
 agent thread to stop only that one.
 
-`answerHeadlessQuestion`, `sendHeadlessMessage` and `stopHeadlessSession` refuse an `acting` that
-could not open the session: another organization, or anyone but the owner and the people it is
+`plan` gives the session its steps before it starts: each has an `id` the host chose (letters,
+digits, `.`, `_` and `-`, at most 64), a `title` and a `status`, with at most 50 steps. The
+session's lead is told to keep the plan current with its `update_plan` tool, which takes the whole
+list each time. It can add steps of its own and change a step's status and detail, but a step the
+host listed cannot be removed or renamed by an agent: one it leaves out is put back where it was.
+Every write is recorded as `shuttle.plan.updated` with the whole list, who wrote it (`source:
+'host' | 'agent'`, `by`) and a `revision` that goes up by one, so the latest revision is the plan.
+`setHeadlessPlan` replaces the plan with the host's list once the session has started (a step of
+an agent's that the host leaves out is gone), and is refused with `HeadlessRequestError` for a
+plan that breaks a rule or a session that has not started yet, whose plan belongs on its start
+request. A lead on a vendor harness writes the plan through the same tool, recorded while its turn
+runs, not when it ends.
+
+`headlessProgress` reads where the session stands as one typed snapshot, the same one the host's
+`progress` is called with (see "Following a session's progress"): beside what `headlessOutcome`
+says, it has the plan, the agents, and the pages the agents opened with `open_preview`
+(`shuttle.preview.opened`: a sandbox port or an HTML file in the worktree, checked to be there
+before it is recorded). Like `headlessOutcome` it takes no `acting`.
+
+`answerHeadlessQuestion`, `sendHeadlessMessage`, `setHeadlessPlan` and `stopHeadlessSession` refuse
+an `acting` that could not open the session: another organization, or anyone but the owner and the people it is
 shared with for a person's private session. `headlessOutcome` takes no `acting` and answers for any run id, so a host that serves it
 to callers checks first that the session is the caller's to read.
 
 `headlessSessions(host)` gives the same calls bound to a host (`start`, `outcome`, `answer`,
-`message`, `stop`), for whatever launches its sessions.
+`message`, `stop`, `progress`, `setPlan`), for whatever launches its sessions.
 
 The headless API calls `env.LOOMS_RUN`, so it runs in the host's Worker or anywhere that holds that
 binding. `serviceIdentity` is there for a host that puts these calls behind HTTP for a caller
