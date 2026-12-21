@@ -1,48 +1,64 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { JsonValue } from '@swirls/looms/core'
+import type { EventEnvelope, JsonValue } from '@swirls/looms/core'
 
-import { commandKeepsPaths, readPathEvents, type LoggedEvent } from './path-events'
+import { commandKeepsPaths, readPathEvents } from './path-events'
 
 const RUN = 'o-orgA-session_1'
 const ROOT = `/workspace/.wt/${RUN}`
 
 let seq = 0
 
-function call(name: string, args: Record<string, JsonValue>, error?: string): LoggedEvent[] {
+/** An event as the log holds it, with the fields these tests do not read filled in. */
+function logged(type: string, at: number, payload: JsonValue): EventEnvelope {
+  return {
+    id: `evt_${at}`,
+    runId: RUN,
+    seq: at,
+    ts: at,
+    type,
+    payload,
+    threadId: 'thr_lead',
+    origin: { type: 'system' },
+  }
+}
+
+function call(name: string, args: Record<string, JsonValue>, error?: string): EventEnvelope[] {
   seq += 2
   const id = `call_${seq}`
 
-  const requested: LoggedEvent = {
-    type: 'agent.tool_call.requested',
-    seq: seq - 1,
-    payload: { toolCall: { id, name, arguments: args } },
-  }
-
-  const result: LoggedEvent =
-    error === undefined
-      ? { type: 'agent.tool.result', seq, payload: { toolCallId: id, name } }
-      : { type: 'agent.tool.result', seq, payload: { toolCallId: id, name, error } }
-
-  return [requested, result]
+  return [
+    logged('agent.tool_call.requested', seq - 1, {
+      turn: 1,
+      toolCall: { id, name, arguments: args },
+    }),
+    logged('agent.tool.result', seq, {
+      turn: 1,
+      toolCallId: id,
+      name,
+      result: null,
+      error: error ?? null,
+    }),
+  ]
 }
 
-function vendorCall(name: string, args: Record<string, string>): LoggedEvent[] {
+function vendorCall(name: string, args: Record<string, string>): EventEnvelope[] {
   seq += 2
   const id = `v_${seq}`
 
   return [
-    {
-      type: 'shuttle.vendor.tool_started',
-      seq: seq - 1,
-      payload: { toolCall: { id, name, arguments: args } },
-    },
-    { type: 'shuttle.vendor.tool_finished', seq, payload: { toolCallId: id, result: '' } },
+    logged('shuttle.vendor.tool_started', seq - 1, {
+      turn: 1,
+      toolCall: { id, name, arguments: args },
+    }),
+    logged('shuttle.vendor.tool_finished', seq, { turn: 1, toolCallId: id, result: '' }),
   ]
 }
 
+const MOVED = { from: 'local', to: 'cloud', fromSave: false }
+
 /** Where a call's result is in the log. */
-function finished(events: readonly LoggedEvent[]): number {
+function finished(events: readonly EventEnvelope[]): number {
   return events.at(-1)?.seq ?? -1
 }
 
@@ -83,7 +99,7 @@ describe('readPathEvents', () => {
   test('a shell command that may write, an unknown tool or a moved sandbox means listing again', () => {
     const shell = call('bash', { command: 'npm install && touch x' })
     const unknown = call('stack_layer', { action: 'new' })
-    const moved: LoggedEvent = { type: 'shuttle.sandbox.moved', seq: (seq += 1), payload: {} }
+    const moved = logged('shuttle.sandbox.moved', (seq += 1), MOVED)
     const relative = call('write_file', { path: 'web/rel.ts' })
 
     expect(readPathEvents(shell, RUN).relistSeq).toBe(finished(shell))

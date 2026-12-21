@@ -1,5 +1,5 @@
-import { jsonFields, jsonText } from '../../lib/json'
 import type { ToolCallItem } from '../sessions/session-feed'
+import { shownToolArgs } from '../sessions/tool-args'
 
 const MAX_PORTS = 3
 /**
@@ -45,7 +45,7 @@ export function changedPaths(calls: readonly ToolCallItem[]): string[] {
       continue
     }
 
-    const path = jsonText(jsonFields(call.args).path)
+    const { path } = shownToolArgs(call.args)
 
     if (path !== undefined && path !== '') {
       paths.add(path)

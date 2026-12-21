@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
-import { isJsonString, type JsonValue } from '@swirls/looms/core'
+import type { AttachmentRef } from '@shuttle/core/session'
+import type { JsonValue } from '@swirls/looms/core'
 
-import { jsonFields, jsonNumber, jsonText } from '../../lib/json'
+import { hasText } from '../../lib/text'
 import { type ShuttleHost } from '../../shuttle'
 
 /** A file in a session's media: one a person attached, or one an agent shared. */
@@ -66,64 +67,60 @@ export function formatBytes(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** A media asset read from event JSON, or `undefined` when the value is not one. */
-export function mediaAssetOf(value: JsonValue | undefined): MediaAsset | undefined {
-  const fields = jsonFields(value)
-  const id = jsonText(fields.id)
-  const mediaType = jsonText(fields.mediaType)
+/** A stored file as the Worker and the `share_file` tool name it. */
+const StoredAsset = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  mediaType: z.string().min(1),
+  size: z.number().optional(),
+})
 
-  if (id === undefined || id === '' || mediaType === undefined || mediaType === '') {
-    return undefined
-  }
-
+function storedAsset(stored: z.infer<typeof StoredAsset>): MediaAsset {
   return {
-    id,
-    name: jsonText(fields.name) ?? id,
-    mediaType,
-    size: jsonNumber(fields.size) ?? 0,
+    id: stored.id,
+    name: stored.name ?? stored.id,
+    mediaType: stored.mediaType,
+    size: stored.size ?? 0,
   }
 }
 
-export function mediaAssetsOf(value: JsonValue | undefined): MediaAsset[] {
-  return Array.isArray(value)
-    ? value.flatMap((item) => {
-        const asset = mediaAssetOf(item)
-
-        return asset ? [asset] : []
-      })
-    : []
+/** The files attached to a message, leaving out any that name no stored file. */
+export function mediaAssetsOf(attachments: readonly AttachmentRef[] | undefined): MediaAsset[] {
+  return (attachments ?? []).flatMap(({ id, name, mediaType, size }) =>
+    hasText(id) && hasText(mediaType) ? [{ id, name, mediaType, size }] : [],
+  )
 }
+
+/** What a `share_file` call answers with when it shared a file. */
+const SharedFile = z.object({ ok: z.literal(true), asset: StoredAsset })
+
+/** The same answer as JSON text, as a vendor agent's tool returns it. */
+const SharedFileText = z
+  .string()
+  .transform((text, context) => {
+    try {
+      return z.json().parse(JSON.parse(text))
+    } catch {
+      context.addIssue({ code: 'custom', message: 'not JSON' })
+
+      return z.NEVER
+    }
+  })
+  .pipe(SharedFile)
 
 /**
  * The file a `share_file` call shared. A worker's result is an object; a vendor agent's arrives
  * as JSON text.
  */
 export function sharedAssetOf(result: JsonValue | undefined): MediaAsset | undefined {
-  let parsed = result
+  const shared = SharedFile.or(SharedFileText).safeParse(result).data
 
-  if (isJsonString(result)) {
-    try {
-      parsed = z.json().parse(JSON.parse(result))
-    } catch {
-      return undefined
-    }
-  }
-
-  const fields = jsonFields(parsed)
-
-  return fields.ok === true ? mediaAssetOf(fields.asset) : undefined
+  return shared === undefined ? undefined : storedAsset(shared.asset)
 }
 
 /** What the Worker answers an upload with: the stored file, or why it was refused. */
 const UploadAnswer = z.object({
-  asset: z
-    .object({
-      id: z.string().min(1),
-      name: z.string().optional(),
-      mediaType: z.string().min(1),
-      size: z.number().optional(),
-    })
-    .optional(),
+  asset: StoredAsset.optional(),
   error: z.string().optional(),
 })
 
@@ -170,12 +167,7 @@ export function uploadAsset(
       const stored = request.status === 201 ? answer.asset : undefined
 
       if (stored !== undefined) {
-        resolve({
-          id: stored.id,
-          name: stored.name ?? stored.id,
-          mediaType: stored.mediaType,
-          size: stored.size ?? 0,
-        })
+        resolve(storedAsset(stored))
       } else {
         reject(new Error(answer.error ?? `${file.name} could not be uploaded (${request.status}).`))
       }

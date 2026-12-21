@@ -47,15 +47,14 @@ describe('splitMentions', () => {
 })
 
 describe('mentionReferencesOf', () => {
-  test('keeps the references it can read and drops the rest', () => {
+  test('keeps the references that name something and drops the rest', () => {
     expect(
       mentionReferencesOf([
         { kind: 'file', path: 'web/app.ts' },
         { kind: 'session', sessionId: 's2', title: 'build a calculator', digest: 'x' },
         { kind: 'session', sessionId: 's4', title: 'todo', label: 'todo (2)' },
-        { kind: 'session', sessionId: 's3' },
-        { kind: 'pull', number: 4 },
-        'nonsense',
+        { kind: 'session', sessionId: 's3', title: '' },
+        { kind: 'file', path: '' },
       ]),
     ).toEqual([app, calc, { kind: 'session', sessionId: 's4', title: 'todo', label: 'todo (2)' }])
 

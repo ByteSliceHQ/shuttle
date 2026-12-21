@@ -40,19 +40,6 @@ export function jsonNode(value: JsonValue): JsonNode {
   return { kind: 'object', value: isJsonObject(value) ? value : {} }
 }
 
-/** Fields of a JSON object, or no fields for any other value. */
-export function jsonFields(value: JsonValue | null | undefined): JsonObject {
-  return isJsonObject(value) ? value : {}
-}
-
-export function jsonText(value: JsonValue | undefined): string | undefined {
-  return isJsonString(value) ? value : undefined
-}
-
-export function jsonNumber(value: JsonValue | undefined): number | undefined {
-  return isJsonNumber(value) ? value : undefined
-}
-
 const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
     z.string(),

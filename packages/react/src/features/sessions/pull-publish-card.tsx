@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLink, GitBranch, GitPullRequest, LoaderCircle } from 'lucide-react'
 import { useId, useState } from 'react'
+import { z } from 'zod'
 
 import type { JsonObject } from '@swirls/looms/core'
 
@@ -8,7 +9,6 @@ import { Button } from '../../components/ui/button'
 import { SegmentedControl } from '../../components/ui/segmented-control'
 import { Textarea } from '../../components/ui/textarea'
 import { cn } from '../../lib/cn'
-import { jsonText } from '../../lib/json'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useApi, useShuttleHost } from '../../shuttle'
@@ -17,6 +17,35 @@ import { agentRole } from './agents'
 import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
 import type { FeedItem, PublishedBranch, PublishedPull, SessionFeed } from './session-feed'
 import { decideStructuredApproval } from './signals'
+
+/** A text field of the proposal, or none when the gate's schema gave it no text default. */
+const Text = z.string().optional().catch(undefined)
+
+/** A flag of the proposal, false unless the gate's schema set it. */
+const Flag = z.boolean().catch(false)
+
+/**
+ * What the session proposed to publish, as the publish gate's schema gives its fields' defaults:
+ * the change's title and body, where it goes, and what it would update.
+ */
+const PublishProposal = z.object({
+  title: Text,
+  body: Text,
+  repo: Text,
+  parentPullLabel: Text,
+  restackLabel: Text,
+  existingPullLabel: Text,
+  existingPullUrl: Text,
+  existingPullDraft: Flag,
+  existingBranch: Text,
+  branchOnly: Flag,
+})
+
+type PublishProposal = z.infer<typeof PublishProposal>
+
+function proposalOf(item: Extract<FeedItem, { kind: 'question' }>): PublishProposal {
+  return PublishProposal.parse(item.defaults ?? {})
+}
 
 export interface PullPublishCardContext {
   readonly runId: string
@@ -39,9 +68,10 @@ export function PullPublishCard({
 }) {
   const host = useShuttleHost()
   const identity = context.identities.get(item.threadId)
+  const proposal = proposalOf(item)
 
-  const [title, setTitle] = useState(jsonText(item.defaults?.title) ?? '')
-  const [body, setBody] = useState(jsonText(item.defaults?.body) ?? '')
+  const [title, setTitle] = useState(proposal.title ?? '')
+  const [body, setBody] = useState(proposal.body ?? '')
   const existing = existingPull(item)
   const existingBranchName = existingBranch(item)
   const branchOnly = isBranchOnly(item)
@@ -91,7 +121,7 @@ export function PullPublishCard({
   // A publish that failed is asked for again the way the session's PR button asks: a new card,
   // with what this one said, for someone to approve. Nothing is published without that.
   const retry = useMutation(api.sessions.pullRequest.mutationOptions())
-  const repo = jsonText(item.defaults?.repo)
+  const repo = proposal.repo
 
   const tryAgain =
     context.readOnly || !isLatestPublishCard(context.feed, item.approvalId)
@@ -111,8 +141,8 @@ export function PullPublishCard({
   // Once the session has the decision the card stays locked: the feed replaces it with the outcome.
   const pending = decide.isPending || decide.isSuccess
   const error = decide.error?.message
-  const parentLabel = jsonText(item.defaults?.parentPullLabel)
-  const restackLabel = jsonText(item.defaults?.restackLabel)
+  const parentLabel = proposal.parentPullLabel
+  const restackLabel = proposal.restackLabel
 
   return (
     <div className={cn('flex gap-3', className)} data-approval-id={item.approvalId}>
@@ -353,26 +383,23 @@ function OpenAsChoice({
 function existingPull(
   item: Extract<FeedItem, { kind: 'question' }>,
 ): { label: string; url: string | null; draft: boolean } | null {
-  const label = jsonText(item.defaults?.existingPullLabel)
+  const proposal = proposalOf(item)
+  const label = proposal.existingPullLabel
 
   return label !== undefined && label !== ''
-    ? {
-        label,
-        url: jsonText(item.defaults?.existingPullUrl) ?? null,
-        draft: item.defaults?.existingPullDraft === true,
-      }
+    ? { label, url: proposal.existingPullUrl ?? null, draft: proposal.existingPullDraft }
     : null
 }
 
 /** The store branch this card would push to, when the layer already has one. */
 function existingBranch(item: Extract<FeedItem, { kind: 'question' }>): string | null {
-  const branch = jsonText(item.defaults?.existingBranch)
+  const branch = proposalOf(item).existingBranch
   return branch !== undefined && branch !== '' ? branch : null
 }
 
 /** Whether this publish targets only Git-store repositories (no GitHub PRs). */
 function isBranchOnly(item: Extract<FeedItem, { kind: 'question' }>): boolean {
-  return item.defaults?.branchOnly === true
+  return proposalOf(item).branchOnly
 }
 
 function publishHeading(item: Extract<FeedItem, { kind: 'question' }>): string {

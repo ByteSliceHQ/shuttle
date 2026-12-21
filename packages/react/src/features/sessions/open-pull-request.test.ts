@@ -1,31 +1,35 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { JsonValue } from '@swirls/looms/core'
+import type {
+  SessionEvent as TypedSessionEvent,
+  SessionEventOf,
+} from '@shuttle/core/session-events'
 
+import { sessionEvent } from '../../testing/session-event'
 import type { SessionEvent } from '../events/event-catalog'
 import { pullRequestState } from './open-pull-request'
 import { sessionFeed } from './session-feed'
 
 let seq = 0
 
-function event(type: string, payload: JsonValue, threadId = 'thr_lead'): SessionEvent {
+function event<TType extends TypedSessionEvent['type']>(
+  type: TType,
+  payload: SessionEventOf<TType>['payload'],
+  threadId: string | null = 'thr_lead',
+): SessionEvent {
   seq += 1
-  return {
-    id: `evt_${seq}`,
-    runId: 'run_test',
-    seq,
-    ts: 1_000 + seq,
-    type,
-    payload,
-    threadId,
-    origin: { type: 'system' },
-  }
+
+  return sessionEvent(type, payload, { seq, threadId })
 }
 
 const fold = (events: readonly SessionEvent[]) =>
   events.reduce((state, next) => sessionFeed.reduce(state, next), sessionFeed.initialState)
 
-const gate = event('approval.requested', { approvalId: 'pr_publish_1', title: 'Publish?' })
+const gate = event('approval.requested', {
+  approvalId: 'pr_publish_1',
+  title: 'Publish?',
+  actions: [],
+})
 
 describe('pullRequestState', () => {
   test('nothing proposed yet', () => {
@@ -37,13 +41,24 @@ describe('pullRequestState', () => {
   })
 
   test('approved and publishing, then published', () => {
-    const approved = event('approval.decided', { approvalId: 'pr_publish_1', outcome: 'approve' })
+    const approved = event('approval.decided', {
+      approvalId: 'pr_publish_1',
+      actionId: 'approve',
+      outcome: 'approve',
+    })
 
     expect(pullRequestState(fold([gate, approved]))).toEqual({ awaiting: null, publishing: true })
 
     const published = event('shuttle.pr.published', {
       approvalId: 'pr_publish_1',
-      pulls: [{ fullName: 'acme/app', number: 3, url: 'https://github.com/acme/app/pull/3' }],
+      pulls: [
+        {
+          fullName: 'acme/app',
+          number: 3,
+          url: 'https://github.com/acme/app/pull/3',
+          draft: false,
+        },
+      ],
     })
 
     expect(pullRequestState(fold([gate, approved, published]))).toEqual({
@@ -53,7 +68,11 @@ describe('pullRequestState', () => {
   })
 
   test('approved and publishing, then published as a store branch', () => {
-    const approved = event('approval.decided', { approvalId: 'pr_publish_1', outcome: 'approve' })
+    const approved = event('approval.decided', {
+      approvalId: 'pr_publish_1',
+      actionId: 'approve',
+      outcome: 'approve',
+    })
 
     expect(pullRequestState(fold([gate, approved]))).toEqual({ awaiting: null, publishing: true })
 
@@ -82,7 +101,11 @@ describe('pullRequestState', () => {
   })
 
   test('discarded', () => {
-    const discarded = event('approval.decided', { approvalId: 'pr_publish_1', outcome: 'reject' })
+    const discarded = event('approval.decided', {
+      approvalId: 'pr_publish_1',
+      actionId: 'reject',
+      outcome: 'reject',
+    })
 
     expect(pullRequestState(fold([gate, discarded]))).toEqual({ awaiting: null, publishing: false })
   })

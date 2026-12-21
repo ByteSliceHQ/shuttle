@@ -1,6 +1,8 @@
-import type { JsonValue } from '@swirls/looms/core'
+import { z } from 'zod'
 
-import { jsonFields, jsonText } from '../../../lib/json'
+import { decodeSessionEvent } from '@shuttle/core/session-events'
+import type { EventEnvelope, JsonValue } from '@swirls/looms/core'
+
 import { worktreeRoot } from '../../../lib/worktree'
 
 /**
@@ -17,13 +19,6 @@ import { worktreeRoot } from '../../../lib/worktree'
  * A change is counted when its tool finishes, not when it is asked for: a listing read in
  * between would otherwise miss it.
  */
-
-/** An event as the log holds it: its kind, its place in the log and what it carries. */
-export interface LoggedEvent {
-  readonly type: string
-  readonly seq: number
-  readonly payload?: JsonValue
-}
 
 export interface PathEvents {
   /** Where the latest event that may have changed the tree in an unknown way is in the log. 0 for none. */
@@ -85,19 +80,52 @@ const SHELL_TOOLS = new Set(['bash', 'Bash', 'shell', 'exec', 'exec_command'])
 /** Events that replace the sandbox's files wholesale. */
 const TREE_EVENTS = new Set(['shuttle.sandbox.moved', 'shuttle.sandbox.bound'])
 
-interface PendingCall {
-  readonly name: string
-  readonly args: Readonly<Record<string, JsonValue>>
+/** A text argument, or none when the model wrote something else there. */
+const TextArgument = z.string().optional().catch(undefined)
+
+/**
+ * What these rules read of a tool call's arguments, which are whatever the model wrote: the
+ * command a shell ran, the file a write named, and every text argument, where a patch may be.
+ */
+const ToolArguments = z
+  .object({
+    command: TextArgument,
+    cmd: TextArgument,
+    path: TextArgument,
+    file_path: TextArgument,
+  })
+  .catch({})
+
+/** Every argument the model wrote as text. */
+const TextArguments = z.record(z.string(), z.string().optional().catch(undefined)).catch({})
+
+type ToolArguments = z.infer<typeof ToolArguments> & { readonly texts: readonly string[] }
+
+function toolArguments(value: JsonValue): ToolArguments {
+  const texts = Object.values(TextArguments.parse(value)).flatMap((text) => text ?? [])
+
+  return { ...ToolArguments.parse(value), texts }
 }
 
-export function readPathEvents(events: readonly LoggedEvent[], runId: string): PathEvents {
+const NO_ARGUMENTS: ToolArguments = { texts: [] }
+
+interface PendingCall {
+  readonly name: string
+  readonly args: ToolArguments
+}
+
+export function readPathEvents(events: readonly EventEnvelope[], runId: string): PathEvents {
   const calls = new Map<string, PendingCall>()
   const writes: { seq: number; path: string }[] = []
   let relistSeq = 0
   const root = `${worktreeRoot(runId)}/`
 
-  for (const event of events) {
-    const payload = jsonFields(event.payload)
+  for (const recorded of events) {
+    const event = decodeSessionEvent(recorded)
+
+    if (event === undefined) {
+      continue
+    }
 
     if (TREE_EVENTS.has(event.type)) {
       relistSeq = event.seq
@@ -108,14 +136,9 @@ export function readPathEvents(events: readonly LoggedEvent[], runId: string): P
       event.type === 'agent.tool_call.requested' ||
       event.type === 'shuttle.vendor.tool_started'
     ) {
-      const call = jsonFields(payload.toolCall)
-      const id = jsonText(call.id)
-      const name = jsonText(call.name)
+      const { id, name, arguments: args } = event.payload.toolCall
 
-      if (id !== undefined && name !== undefined) {
-        calls.set(id, { name, args: jsonFields(call.arguments) })
-      }
-
+      calls.set(id, { name, args: toolArguments(args) })
       continue
     }
 
@@ -123,14 +146,14 @@ export function readPathEvents(events: readonly LoggedEvent[], runId: string): P
       continue
     }
 
-    const id = jsonText(payload.toolCallId) ?? ''
+    const id = event.payload.toolCallId
     const call = calls.get(id)
     calls.delete(id)
 
-    const name = call?.name ?? jsonText(payload.name) ?? ''
-    const failed = (jsonText(payload.error) ?? '') !== ''
+    const name = call?.name ?? (event.type === 'agent.tool.result' ? event.payload.name : '')
+    const failed = (event.payload.error ?? '') !== ''
 
-    switch (effectOf(name, call?.args ?? {})) {
+    switch (effectOf(name, call?.args ?? NO_ARGUMENTS)) {
       case 'none': {
         break
       }
@@ -146,7 +169,7 @@ export function readPathEvents(events: readonly LoggedEvent[], runId: string): P
           break
         }
 
-        const path = writtenPath(call?.args ?? {}, root)
+        const path = writtenPath(call?.args ?? NO_ARGUMENTS, root)
 
         if (path === null) {
           relistSeq = event.seq
@@ -160,10 +183,7 @@ export function readPathEvents(events: readonly LoggedEvent[], runId: string): P
   return { relistSeq, writes }
 }
 
-function effectOf(
-  name: string,
-  args: Readonly<Record<string, JsonValue>>,
-): 'none' | 'write' | 'relist' {
+function effectOf(name: string, args: ToolArguments): 'none' | 'write' | 'relist' {
   if (READ_ONLY_TOOLS.has(name)) {
     return 'none'
   }
@@ -173,14 +193,12 @@ function effectOf(
   }
 
   if (SHELL_TOOLS.has(name)) {
-    const command = jsonText(args.command) ?? jsonText(args.cmd) ?? ''
+    const command = args.command ?? args.cmd ?? ''
 
     return commandKeepsPaths(command) ? 'none' : 'relist'
   }
 
-  const patch = Object.values(args)
-    .map((value) => jsonText(value) ?? '')
-    .find((text) => text.includes('*** Begin Patch'))
+  const patch = args.texts.find((text) => text.includes('*** Begin Patch'))
 
   if (name === 'apply_patch' || patch !== undefined) {
     return patchKeepsPaths(patch ?? '') ? 'none' : 'relist'
@@ -194,8 +212,8 @@ function effectOf(
  * The file a writing tool named, relative to the worktree. Null when it named one the list cannot
  * place (a relative path, whose directory is not known); empty when it is outside the worktree.
  */
-function writtenPath(args: Readonly<Record<string, JsonValue>>, root: string): string | null {
-  const path = jsonText(args.path) ?? jsonText(args.file_path) ?? ''
+function writtenPath(args: ToolArguments, root: string): string | null {
+  const path = args.path ?? args.file_path ?? ''
 
   if (path === '' || !path.startsWith('/')) {
     return null
@@ -315,6 +333,6 @@ function patchKeepsPaths(patch: string): boolean {
 }
 
 /** The latest place in the log, or 0 for an empty one. */
-export function logTail(events: readonly LoggedEvent[]): number {
+export function logTail(events: readonly { readonly seq: number }[]): number {
   return events.at(-1)?.seq ?? 0
 }

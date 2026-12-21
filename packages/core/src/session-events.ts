@@ -1,6 +1,13 @@
 import { agentCatalog } from '@swirls/looms/agent'
 import { approvalCatalog } from '@swirls/looms/approval'
-import { eventDecoder, protocolCatalog, type EventsOfCatalog } from '@swirls/looms/core'
+import {
+  decodeEventInput,
+  eventDecoder,
+  protocolCatalog,
+  type EventInputsOfCatalog,
+  type EventsOfCatalog,
+  type JsonValue,
+} from '@swirls/looms/core'
 import { evaluatorCatalog } from '@swirls/looms/evaluator'
 
 import { reflectCatalog } from './reflect'
@@ -30,3 +37,12 @@ export type SessionEventOf<TType extends SessionEvent['type']> = Extract<
  * its catalogs do not declare or whose payload they reject. It remembers each envelope.
  */
 export const decodeSessionEvent = eventDecoder(sessionCatalogs)
+
+/** A session event embedded in another, such as the one a wait's wake-up carries: no envelope. */
+export type SessionEventInput = EventInputsOfCatalog<(typeof sessionCatalogs)[number]>
+
+/** Decodes an event embedded in another into its typed type and payload, or undefined. */
+export const decodeSessionEventInput = (event: {
+  readonly type: string
+  readonly payload: JsonValue
+}): SessionEventInput | undefined => decodeEventInput(sessionCatalogs, event)

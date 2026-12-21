@@ -1,9 +1,11 @@
-import { Schema } from 'effect'
+import { Option, Schema } from 'effect'
 
 import { agentCatalog } from '@swirls/looms/agent'
 import { approvalCatalog } from '@swirls/looms/approval'
-import { createModuleScope, defineEventCatalog } from '@swirls/looms/core'
+import { createModuleScope, defineEventCatalog, type JsonValue } from '@swirls/looms/core'
 import { evaluatorCatalog } from '@swirls/looms/evaluator'
+
+import { RepoRefSchema } from './repo-ref'
 
 const LessonSchema = Schema.Struct({
   id: Schema.String,
@@ -87,6 +89,88 @@ export const ChangeReviewSchema = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal('branch') }),
 ])
+
+/** Setup commands and environment variable names: names and commands only, never values. */
+export const SessionEnvironmentSchema = Schema.Struct({
+  scope: Schema.NullOr(Schema.String),
+  setup: Schema.Array(Schema.Struct({ repo: Schema.String, command: Schema.String })),
+  env: Schema.Array(Schema.String),
+})
+
+export type SessionEnvironment = Schema.Schema.Type<typeof SessionEnvironmentSchema>
+
+/** The pull request a review session reviews. */
+export const SessionPullSchema = Schema.Struct({
+  /** The `RepoRef` id of the pull request's repository. */
+  repo: Schema.optional(Schema.String),
+  fullName: Schema.String,
+  number: Schema.Finite,
+  headSha: Schema.String,
+  baseSha: Schema.String,
+})
+
+export type SessionPull = Schema.Schema.Type<typeof SessionPullSchema>
+
+/**
+ * What a session is started with: its run's input. Looms checks a launch against it, and the
+ * session's thread and its feed read it typed.
+ */
+export const SessionInputSchema = Schema.Struct({
+  goal: Schema.String,
+  attachments: Schema.optional(Schema.Array(AttachmentRefSchema)),
+  repoUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  folderId: Schema.optional(Schema.NullOr(Schema.String)),
+  workspaceRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The person who started the session. */
+  ownerId: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * The name of the team of agents the session runs on, one the host offers. Absent: the host's
+   * default team, or its review team for a session on a pull request.
+   */
+  team: Schema.optional(Schema.NullOr(Schema.String)),
+  sandboxName: Schema.optional(Schema.NullOr(Schema.String)),
+  repos: Schema.optional(Schema.Array(RepoRefSchema)),
+  /** Per repository id, the commit the session starts from. */
+  baseShas: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** Setup commands and environment variable names. Absent: none. */
+  environment: Schema.optional(SessionEnvironmentSchema),
+  /** How the branches the session publishes are named. Absent: Shuttle's own naming. */
+  changeBranches: Schema.optional(Schema.Struct({ prefix: Schema.String })),
+  playbookRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  playbookVersion: Schema.optional(Schema.Finite),
+  lessons: Schema.optional(Schema.Array(LessonSchema)),
+  pull: Schema.optional(SessionPullSchema),
+  /** What the host that started the session attached to it. Carried, never read. */
+  hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+})
+
+export type SessionInput = Schema.Schema.Type<typeof SessionInputSchema>
+
+/** A session's start input, or undefined for a value that is not one. */
+export const decodeSessionInput = (value: JsonValue): SessionInput | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(SessionInputSchema)(value))
+
+/**
+ * What a session's thread tags each of its waits with, so the wake-up says which wait it ends:
+ * its mailbox, the lead's answer to a message, a helper's or an aside's end, or its lead's.
+ */
+export const SessionWaitTagSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('shuttle-mailbox') }),
+  Schema.Struct({ kind: Schema.Literal('shuttle-lead-reply'), messageId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('shuttle-aside'), childThreadId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('shuttle-worker'), childThreadId: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal('shuttle-lead'),
+    childThreadId: Schema.String,
+    generation: Schema.Finite,
+  }),
+])
+
+export type SessionWaitTag = Schema.Schema.Type<typeof SessionWaitTagSchema>
+
+/** A session wait's tag, or undefined for a wait the session did not tag. */
+export const decodeSessionWaitTag = (value: JsonValue | undefined): SessionWaitTag | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(SessionWaitTagSchema)(value))
 
 export const shuttleCatalog = defineEventCatalog('shuttle', {
   'user.said': Schema.Struct({

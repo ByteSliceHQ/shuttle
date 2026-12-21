@@ -2,10 +2,19 @@ import { Predicate } from 'effect'
 
 import type { PullRequestOpener } from '@shuttle/api'
 import { findRepo, githubFullName, type RepoRef } from '@shuttle/core/repo-ref'
+import type { SessionEventOf } from '@shuttle/core/session-events'
 import { asJson, isJsonObject, type JsonObject, type JsonValue } from '@swirls/looms/core'
 
 import { jsonObject } from '../json'
 import type { ChangeReview } from './change-host'
+
+/** What an agent proposed to publish, as the session's catalog declares it. */
+type PrProposed = SessionEventOf<'shuttle.pr.proposed'>['payload']
+
+/** What a publish did, as the session's catalog declares it. */
+type PrPublished = SessionEventOf<'shuttle.pr.published'>['payload']
+
+type PublishedLayer = NonNullable<PrPublished['layers']>[number]
 
 export interface SessionStackLayer {
   readonly layer: number
@@ -208,8 +217,8 @@ function repoIdFrom(repos: readonly RepoRef[], value: string | null | undefined)
   return findRepo(repos, value)?.id ?? value
 }
 
-function stackIdFrom(value: JsonValue | undefined): number {
-  return Predicate.isNumber(value) && Number.isInteger(value) && value >= 1 ? value : 1
+function stackIdFrom(value: number | undefined): number {
+  return value !== undefined && Number.isInteger(value) && value >= 1 ? value : 1
 }
 
 export interface StackContext {
@@ -247,10 +256,10 @@ export function stackContextForLayer(
  */
 export function withPrProposal<S extends StackSessionSlice>(
   state: S,
-  proposal: JsonObject,
+  proposal: PrProposed,
   threadId: string | null,
 ): S {
-  const approvalId = Predicate.isString(proposal.approvalId) ? proposal.approvalId : null
+  const { approvalId, layer = null } = proposal
 
   if (
     !isPresent(approvalId) ||
@@ -260,12 +269,7 @@ export function withPrProposal<S extends StackSessionSlice>(
     return state
   }
 
-  const repoName =
-    repoIdFrom(state.repos, Predicate.isString(proposal.repo) ? proposal.repo : null) ??
-    state.repos[0]?.id ??
-    null
-
-  const layer = Predicate.isNumber(proposal.layer) ? proposal.layer : null
+  const repoName = repoIdFrom(state.repos, proposal.repo ?? null) ?? state.repos[0]?.id ?? null
   const stackId = layer !== null ? stackIdFrom(proposal.stackId) : null
 
   const fallback: StackContext =
@@ -277,36 +281,23 @@ export function withPrProposal<S extends StackSessionSlice>(
         )
       : { parentPull: null, restacks: [] }
 
-  const parentFromProposal = isJsonObject(proposal.parentPull) ? proposal.parentPull : undefined
-
-  const parentPull =
-    parentFromProposal !== undefined &&
-    Predicate.isString(parentFromProposal.fullName) &&
-    Predicate.isNumber(parentFromProposal.number)
-      ? { fullName: parentFromProposal.fullName, number: parentFromProposal.number }
-      : fallback.parentPull
-
-  const restacks = Array.isArray(proposal.restacks)
-    ? proposal.restacks.filter(Predicate.isNumber)
-    : fallback.restacks
-
   return {
     ...state,
     proposedPrApprovalId: approvalId,
     pendingPrPublish: {
       approvalId,
       threadId,
-      title: Predicate.isString(proposal.title) ? proposal.title : 'Shuttle changes',
-      body: Predicate.isString(proposal.body) ? proposal.body : '',
-      draft: proposal.draft !== false,
-      repos: Array.isArray(proposal.repos) ? proposal.repos.filter(Predicate.isString) : [],
+      title: proposal.title,
+      body: proposal.body,
+      draft: proposal.draft,
+      repos: proposal.repos,
       repo: repoName,
       stackId,
       layer,
-      parentPull,
-      restacks,
+      parentPull: proposal.parentPull ?? fallback.parentPull,
+      restacks: proposal.restacks ?? fallback.restacks,
       status: 'awaiting_approval',
-      expiresAt: Predicate.isNumber(proposal.expiresAt) ? proposal.expiresAt : null,
+      expiresAt: proposal.expiresAt ?? null,
     },
   }
 }
@@ -317,36 +308,47 @@ export function withPrPublishSettled<S extends StackSessionSlice>(state: S, appr
     : state
 }
 
-export function withStackPublished<S extends StackSessionSlice>(state: S, payload: JsonObject): S {
-  const repo = Predicate.isString(payload.repo) ? payload.repo : null
-  const layersRaw = Array.isArray(payload.layers) ? payload.layers : null
+/** A layer a publish recorded, as the session keeps it. Null for one it did not publish. */
+function publishedLayerOf(entry: PublishedLayer): SessionStackLayer | null {
+  const { layer, branch, parentBranch, remoteSha, publishedTree, baseSha } = entry
 
-  if (!isPresent(repo) || layersRaw === null) {
-    return state
+  if (
+    layer === 0 ||
+    !isPresent(branch) ||
+    !isPresent(parentBranch) ||
+    !isPresent(remoteSha) ||
+    !isPresent(publishedTree)
+  ) {
+    return null
   }
 
-  const layers = layersRaw.flatMap((entry) => {
-    const read = stackLayerOf(entry)
+  const review: ChangeReview | null =
+    entry.review?.kind === 'branch'
+      ? { kind: 'branch' }
+      : (entry.review ?? (entry.pull ? { kind: 'pull_request', ...entry.pull } : null))
 
-    return read === null ? [] : [read]
-  })
+  const read: SessionStackLayer = { layer, branch, parentBranch, remoteSha, publishedTree, review }
 
-  if (layers.length === 0) {
+  return isPresent(baseSha) ? { ...read, baseSha } : read
+}
+
+export function withStackPublished<S extends StackSessionSlice>(state: S, payload: PrPublished): S {
+  const { repo, stack } = payload
+  const layers = (payload.layers ?? []).flatMap((entry) => publishedLayerOf(entry) ?? [])
+
+  if (!isPresent(repo) || layers.length === 0) {
     return state
   }
 
   const key = stackKey(repo, stackIdFrom(payload.stackId))
-  const stackRaw = isJsonObject(payload.stack) ? payload.stack : null
+  const current: SessionStackNative = state.stacks[key]?.native ?? null
 
-  let native: SessionStackNative = state.stacks[key]?.native ?? null
-
-  if (stackRaw !== null) {
-    if (Predicate.isNumber(stackRaw.number) && Predicate.isString(stackRaw.url)) {
-      native = { number: stackRaw.number, url: stackRaw.url }
-    } else if (Predicate.isString(stackRaw.error)) {
-      native = { error: stackRaw.error }
-    }
-  }
+  const native: SessionStackNative =
+    stack === undefined
+      ? current
+      : 'error' in stack
+        ? { error: stack.error }
+        : { number: stack.number, url: stack.url }
 
   return {
     ...state,

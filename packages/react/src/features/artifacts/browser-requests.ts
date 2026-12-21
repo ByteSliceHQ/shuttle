@@ -1,8 +1,7 @@
+import { decodeSessionEvent } from '@shuttle/core/session-events'
 import type { LiveFoldDefinition } from '@swirls/looms/react'
 
-import { jsonText } from '../../lib/json'
 import type { SessionEvent } from '../events/event-catalog'
-import { eventFields } from '../sessions/session-feed'
 
 /** A coding agent's question about the page a person has open, waiting for a browser to answer. */
 export interface BrowserRequest {
@@ -26,19 +25,14 @@ export const browserRequests: LiveFoldDefinition<readonly BrowserRequest[], Sess
   kind: 'liveFold',
   name: 'shuttleBrowserRequests',
   initialState: [],
-  reduce(state, event): readonly BrowserRequest[] {
-    if (event.type !== 'shuttle.browser.requested' || event.ephemeral !== true) {
+  reduce(state, envelope): readonly BrowserRequest[] {
+    const event = decodeSessionEvent(envelope)
+
+    if (event?.type !== 'shuttle.browser.requested' || event.ephemeral !== true) {
       return state
     }
 
-    const payload = eventFields(event)
-    const requestId = jsonText(payload.requestId)
-    const runKey = jsonText(payload.runKey)
-    const query = jsonText(payload.query)
-
-    if (requestId === undefined || runKey === undefined || query === undefined) {
-      return state
-    }
+    const { requestId, runKey, query } = event.payload
 
     return [
       ...state.filter((request) => event.ts - request.at < browserRequestTtlMs),
