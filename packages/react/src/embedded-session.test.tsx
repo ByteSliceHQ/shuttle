@@ -12,10 +12,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
   createShuttleHost,
+  previewUrl,
   Shuttle,
+  useRunProgress,
   useSession,
+  useSessionProgress,
   type ComposerMessage,
+  type PreviewTarget,
   type SessionActivity,
+  type SessionProgress,
   type ShuttleDestination,
   type ShuttleIdentity,
   type ShuttleRouter,
@@ -58,13 +63,12 @@ function ActivityReport({ onActivity }: { onActivity: (activity: SessionActivity
   return null
 }
 
-function page(
-  children: ReactNode,
-  host = createShuttleHost({ baseUrl: 'https://engine.example' }),
-) {
+const engineHost = () => createShuttleHost({ baseUrl: 'https://engine.example' })
+
+function page(children: ReactNode, shown = engineHost()) {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <Shuttle.Provider host={host} router={router} identity={identity}>
+      <Shuttle.Provider host={shown} router={router} identity={identity}>
         <TooltipProvider>{children}</TooltipProvider>
       </Shuttle.Provider>
     </QueryClientProvider>,
@@ -167,4 +171,57 @@ describe('a host that shows a session inside its own page', () => {
     expect(whole.props).toBeDefined()
     expect(sent).toEqual([])
   })
+
+  test("shows a session's preview and reads its progress on a page that is not a session view", () => {
+    const picked: PreviewTarget[] = []
+
+    // Built, not drawn, as above: both follow a live run. Neither is inside a `Shuttle.Session`.
+    const bare = (
+      <>
+        <Shuttle.SessionPreview id={RUN_ID} />
+        <Shuttle.SessionPreview
+          id={RUN_ID}
+          target={{ file: 'shop/mock.html' }}
+          onTargetChange={(target) => picked.push(target)}
+          readOnly
+          empty={<p>No page yet</p>}
+          className="h-96"
+        />
+        <PlanReport id={RUN_ID} />
+      </>
+    )
+
+    const inside = (
+      <Shuttle.Session id={RUN_ID}>
+        <OwnPlan />
+      </Shuttle.Session>
+    )
+
+    expect(bare.props).toBeDefined()
+    expect(inside.props).toBeDefined()
+    expect(picked).toEqual([])
+
+    // A port's address is the one the Browser tab opens, for a host that frames it itself.
+    expect(previewUrl(5173, 'ab12', 'previews.example', engineHost())).toBe(
+      'https://p5173-ab12.previews.example',
+    )
+  })
 })
+
+/** A page of the host's own that shows a session's plan from outside any session view. */
+function PlanReport({ id }: { id: string }) {
+  const progress: SessionProgress = useRunProgress(id)
+
+  return <p>{progress.plan.items.map((item) => `${item.title}: ${item.status}`).join(', ')}</p>
+}
+
+/** A part of the host's own inside a session view. */
+function OwnPlan() {
+  const { plan, previews, activity } = useSessionProgress()
+
+  return (
+    <p>
+      {activity} · {plan.items.length} steps · {previews.length} pages
+    </p>
+  )
+}

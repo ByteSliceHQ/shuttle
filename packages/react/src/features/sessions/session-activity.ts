@@ -10,7 +10,6 @@ import { decodeSessionEvent } from '@shuttle/core/session-events'
 import type { SessionActivity } from '@shuttle/core/workspace'
 import type { AnyEventEnvelope, ProjectionDefinition, ThreadNode } from '@swirls/looms/core'
 
-import { hasText } from '../../lib/text'
 import type { SessionFeed, ToolCallItem } from './session-feed'
 
 export type SessionIndicatorTone =

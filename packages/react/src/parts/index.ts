@@ -1,4 +1,5 @@
 import { PreviewFrame } from '../features/preview/preview-frame'
+import { SessionPreview } from '../features/preview/session-preview'
 import { Session } from '../features/sessions/session'
 import { SessionHeader } from '../features/sessions/session-header'
 import { SessionLayout } from '../features/sessions/session-layout'
@@ -48,10 +49,17 @@ export const Shuttle = {
   Events: SessionEvents,
   Palette: SessionPalette,
   /**
-   * Any web page on a preview origin with Quilt's tools and screen sizes, outside a session.
-   * It needs no session and no provider, only a `TooltipProvider` above it.
+   * A web page with Quilt's tools and screen sizes, outside a session: one on a preview origin,
+   * or an HTML file given inline. It needs no session and no provider, only a `TooltipProvider`
+   * above it.
    */
   PreviewFrame,
+  /**
+   * The pages a session's agents opened (a sandbox port, or an HTML file in the worktree),
+   * followed live, with comments sent to the session. It needs `Shuttle.Provider` and no
+   * `Shuttle.Session`.
+   */
+  SessionPreview,
 }
 
 export {
@@ -59,13 +67,17 @@ export {
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export { previewUrl, type PreviewBackend } from '../features/artifacts/sandbox'
 export {
   previewSizes,
+  type PreviewFile,
   type PreviewFrameHandle,
   type PreviewFrameOptions,
   type PreviewFrameProps,
   type PreviewMessages,
+  type PreviewSource,
 } from '../features/preview/preview-frame'
+export type { SessionPreviewProps } from '../features/preview/session-preview'
 export type {
   PreviewMessageResult,
   PreviewMessageSchema,
@@ -74,6 +86,7 @@ export type {
 export type { ComposerMessage } from '../features/sessions/composer'
 export {
   useSession,
+  useSessionProgress,
   useSteadySession,
   useStreamingTurns,
   type SessionProps,
@@ -81,4 +94,16 @@ export {
   type SteadySession,
 } from '../features/sessions/session'
 export type { SessionActivity } from '../features/sessions/session-activity'
+export {
+  useRunProgress,
+  type OpenedPreview,
+  type PlanItem,
+  type PlanItemStatus,
+  type PreviewTarget,
+  type SessionAgent,
+  type SessionPlan,
+  type SessionProgress,
+  type SessionProgressKey,
+  type SessionPullRequest,
+} from '../features/sessions/session-progress'
 export type { SessionLayoutProps } from '../features/sessions/session-layout'
