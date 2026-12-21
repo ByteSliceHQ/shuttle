@@ -35,13 +35,13 @@ export const OpenPreviewInput = z.object({
 export type OpenPreviewInput = z.infer<typeof OpenPreviewInput>
 
 export const OPEN_PREVIEW_DESCRIPTION = [
-  'Open a page for the people in the session to look at, beside the conversation: a server you started, by its port, or an HTML file in the worktree that needs no server.',
+  'Show the people in the session a page to look at: a server you started, by its port, or an HTML file in the worktree that needs no server.',
   'Call it once the page is worth looking at: after the dev server is listening, or after you wrote the file. Give either port (with path for a page other than the root) or file, not both.',
   'It checks that the server answers or the file exists before it opens anything, and says so when not. Call it again after the page changes in a way worth a second look.',
 ].join(' ')
 
 /** The instruction that tells an agent the tool is there and when to reach for it. */
-export const OPEN_PREVIEW_INSTRUCTIONS = `When there is something for the user to look at in a browser, call ${OPEN_PREVIEW_TOOL} to open it for them beside the conversation: a server you started, by its port, once it is listening, or an HTML file in the worktree that needs no server. Do not tell the user to open a port themselves.`
+export const OPEN_PREVIEW_INSTRUCTIONS = `When there is something for the user to look at in a browser, call ${OPEN_PREVIEW_TOOL} to show it to them: a server you started, by its port, once it is listening, or an HTML file in the worktree that needs no server. Do not tell the user to open a port themselves.`
 
 /** Why an input cannot be opened as it is written, or null when it can be checked. */
 export function previewRefusal(input: OpenPreviewInput): string | null {

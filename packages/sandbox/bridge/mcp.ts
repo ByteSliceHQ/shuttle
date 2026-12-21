@@ -203,7 +203,7 @@ export const ASK_USER_TOOL = {
 } as const
 
 const PLAN_DESCRIPTION = [
-  'Write the plan of this session: the steps of the work and how far each has got. The people following the session see it beside the conversation, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
+  'Write the plan of this session: the steps of the work and how far each has got. The people following the session see where the work stands from it, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
   'Send the whole list every time, in order, with each step as pending, in_progress, completed or cancelled. Keep each id the same between calls. Have one step in_progress while you work.',
   'A step that was there when the session started was set by whoever started it: you move it along, but you cannot remove or rename it, and it stays in the plan if you leave it out. You may add steps of your own.',
 ].join(' ')
@@ -245,7 +245,7 @@ export const UPDATE_PLAN_TOOL = {
 } as const
 
 const PREVIEW_DESCRIPTION = [
-  'Open a page for the people in the session to look at, beside the conversation: a server you started, by its port, or an HTML file in the worktree that needs no server.',
+  'Show the people in the session a page to look at: a server you started, by its port, or an HTML file in the worktree that needs no server.',
   'Call it once the page is worth looking at: after the dev server is listening, or after you wrote the file. Give either port (with path for a page other than the root) or file, not both.',
   'It checks that the server answers or the file exists before it opens anything, and says so when not. Call it again after the page changes in a way worth a second look.',
 ].join(' ')
@@ -853,7 +853,7 @@ async function openPreview(dir: string, args: JsonObject, probe: PortProbe): Pro
     content: [
       {
         type: 'text',
-        text: 'Opened for the people in the session, beside the conversation. Do not tell them to open a port themselves.',
+        text: 'Shown to the people in the session, who can open it from your next message. Do not tell them to open a port themselves.',
       },
     ],
   }

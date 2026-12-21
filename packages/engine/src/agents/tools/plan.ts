@@ -41,7 +41,7 @@ export const UpdatePlanInput = z
 export type UpdatePlanInput = z.infer<typeof UpdatePlanInput>
 
 export const UPDATE_PLAN_DESCRIPTION = [
-  'Write the plan of this session: the steps of the work and how far each has got. The people following the session see it beside the conversation, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
+  'Write the plan of this session: the steps of the work and how far each has got. The people following the session see where the work stands from it, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
   'Send the whole list every time, in order, with each step as pending, in_progress, completed or cancelled. Keep each id the same between calls. Have one step in_progress while you work.',
   'A step that was there when the session started was set by whoever started it: you move it along, but you cannot remove or rename it. You may add steps of your own. The answer is the plan as it now stands.',
 ].join(' ')

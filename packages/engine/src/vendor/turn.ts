@@ -211,7 +211,7 @@ export const SANDBOX_INSTRUCTIONS = [
 ].join('\n')
 
 /** Added to the standing instructions when the agent may open a page for the person itself. */
-export const OPEN_PREVIEW_INSTRUCTIONS = `When there is something for the user to look at in a browser, call ${SHUTTLE_OPEN_PREVIEW} (from the shuttle MCP server) to open it for them beside the conversation: a server you started, by its port, once it is listening, or an HTML file in the worktree that needs no server. Do not tell the user to open a port themselves.`
+export const OPEN_PREVIEW_INSTRUCTIONS = `When there is something for the user to look at in a browser, call ${SHUTTLE_OPEN_PREVIEW} (from the shuttle MCP server) to show it to them: a server you started, by its port, once it is listening, or an HTML file in the worktree that needs no server. Do not tell the user to open a port themselves.`
 
 /** Added in its place when it may not: the person opens a server themselves, by its port. */
 export const PORT_INSTRUCTIONS =
