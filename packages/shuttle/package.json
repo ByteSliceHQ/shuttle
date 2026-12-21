@@ -44,9 +44,17 @@
       "types": "./dist/core/session.d.ts",
       "import": "./dist/core/session.js"
     },
+    "./core/session-activity": {
+      "types": "./dist/core/session-activity.d.ts",
+      "import": "./dist/core/session-activity.js"
+    },
     "./core/session-events": {
       "types": "./dist/core/session-events.d.ts",
       "import": "./dist/core/session-events.js"
+    },
+    "./core/session-progress": {
+      "types": "./dist/core/session-progress.d.ts",
+      "import": "./dist/core/session-progress.js"
     },
     "./core/workspace": {
       "types": "./dist/core/workspace.d.ts",
