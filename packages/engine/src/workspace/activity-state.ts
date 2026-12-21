@@ -1,7 +1,4 @@
-import {
-  reduceSessionActivity,
-  type SessionActivityState,
-} from '@shuttle/core/session-activity'
+import { reduceSessionActivity, type SessionActivityState } from '@shuttle/core/session-activity'
 import { decodeSessionEvent } from '@shuttle/core/session-events'
 import {
   isJsonObject,
