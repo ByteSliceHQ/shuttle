@@ -39,7 +39,11 @@ import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-pol
 import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
 import { planStore } from './session/plan'
-import { createSessionProgressProjector, type ProgressReport } from './session/progress'
+import {
+  createSessionProgressProjector,
+  type LogTail,
+  type ProgressReport,
+} from './session/progress'
 import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { askerOfTurn, rememberAsker } from './session/sponsor'
@@ -606,6 +610,8 @@ export interface ProjectorContext {
   readonly storage?: DurableObjectStorage
   /** Where the host takes the run's progress, when it takes it. */
   readonly progress?: ProgressReport
+  /** Where the run's log ends, so the host is only told where the run stands now. */
+  readonly tail?: LogTail
 }
 
 export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): Projector[] {
@@ -626,7 +632,13 @@ export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): P
     projectors.push(createWorkspaceActivityProjector(env, context.runId, context.storage))
 
     projectors.push(
-      createSessionProgressProjector(env, context.runId, context.storage, context.progress),
+      createSessionProgressProjector(
+        env,
+        context.runId,
+        context.storage,
+        context.progress,
+        context.tail,
+      ),
     )
 
     // Hands a vendor agent the messages and answers meant for it while it works.

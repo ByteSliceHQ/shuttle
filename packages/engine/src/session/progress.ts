@@ -33,13 +33,32 @@ interface ProgressCheckpoint {
   readonly state: SessionProgressState
   /** The snapshot the host last took, which the next one is compared with. */
   readonly reported: SessionProgress
+  /** How many times in a row the host has failed to take the snapshot it is owed. */
+  readonly failures: number
 }
 
 const emptyCheckpoint: ProgressCheckpoint = {
   cursor: -1,
   state: initialSessionProgressState,
   reported: initialSessionProgress,
+  failures: 0,
 }
+
+/**
+ * How many times in a row a report is tried before it is given up. Each failure but the last
+ * fails the batch, which the run delivers again after a wait that doubles from a second. Kept
+ * well under the number of failures after which the run stops delivering to a projector for
+ * good, so a host that is away never ends the snapshot.
+ */
+const REPORT_ATTEMPTS = 4
+
+/** The host did not take a snapshot. Raised so the run delivers the batch, and the report, again. */
+export class ProgressReportError extends Error {
+  override readonly name = 'ProgressReportError'
+}
+
+/** Where the run's log ends: the seq of its last event. */
+export type LogTail = () => Promise<number>
 
 /** Where a session stands, as its progress projector last folded it. */
 export async function readSessionProgress(storage: ProgressStorage): Promise<SessionProgress> {
@@ -54,14 +73,22 @@ export async function readSessionProgress(storage: ProgressStorage): Promise<Ses
  * browser uses. The snapshot is kept in the run's storage, where `readSessionProgress` reads it,
  * and `report` is called with it only when it differs from the one last reported.
  *
- * A report that fails does not hold up the session's events: the snapshot is kept, and the next
- * event that arrives reports it again with everything that changed since the host last took one.
+ * The host is told where the session stands now, never where it once stood: a batch that does
+ * not reach the end of the log (`tail`) is folded and kept without a report, so a projector
+ * reading a long log from its start, as on its first deploy, calls the host once, with the
+ * snapshot at the log's end. Without `tail` every batch is taken to reach it.
+ *
+ * A report that fails is made again: the batch fails, and the run delivers it again after a
+ * wait, a few times over. After that it is given up, so a host that stays away does not hold up
+ * the snapshot, and the next event reports again with everything that changed since the host
+ * last took one.
  */
 export function createSessionProgressProjector(
   env: EngineEnv,
   runId: string,
   storage?: ProgressStorage,
   report?: ProgressReport,
+  tail?: LogTail,
 ): Projector {
   let cached: ProgressCheckpoint | undefined
 
@@ -70,7 +97,7 @@ export function createSessionProgressProjector(
 
     // The log is being read from its start again: fold it afresh, against what the host has.
     return firstSeq <= 1 && cached.cursor >= firstSeq
-      ? { ...emptyCheckpoint, reported: cached.reported }
+      ? { ...emptyCheckpoint, reported: cached.reported, failures: cached.failures }
       : cached
   }
 
@@ -104,27 +131,41 @@ export function createSessionProgressProjector(
         cursor = event.seq
       }
 
-      const folded: ProgressCheckpoint = { cursor, state, reported: loaded.reported }
+      const folded: ProgressCheckpoint = { ...loaded, cursor, state }
       const changed = sessionProgressChanges(loaded.reported, state.progress)
-
-      if (report === undefined || changed.length === 0) {
-        await save(folded)
-
-        return
-      }
 
       // Kept before the host is told, so a snapshot read while it works is already this one.
       await save(folded)
 
+      if (report === undefined || changed.length === 0) {
+        return
+      }
+
+      // More of the log is still to come: what this batch ends on is already history.
+      if (tail !== undefined && cursor < (await tail())) {
+        return
+      }
+
       try {
         await report(state.progress, changed)
       } catch (cause) {
-        console.warn("could not report the session's progress to the host", cause)
+        const failures = loaded.failures + 1
+
+        if (failures < REPORT_ATTEMPTS) {
+          await save({ ...folded, failures })
+
+          throw new ProgressReportError("could not report the session's progress to the host", {
+            cause,
+          })
+        }
+
+        console.warn("gave up reporting the session's progress to the host for now", cause)
+        await save({ ...folded, failures: 0 })
 
         return
       }
 
-      await save({ ...folded, reported: state.progress })
+      await save({ ...folded, reported: state.progress, failures: 0 })
     },
   }
 }

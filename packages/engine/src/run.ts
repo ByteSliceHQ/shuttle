@@ -134,6 +134,7 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
           runId,
           storage: this.ctx.storage,
           progress: host.progress?.({ runId }),
+          tail: () => this.getStreamTail(),
         }),
       ),
       // Only the Worker reaches this object, and it has already decided the request. It says who
