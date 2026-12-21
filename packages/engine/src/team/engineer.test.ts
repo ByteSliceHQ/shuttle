@@ -144,7 +144,9 @@ describe('a team of one engineer', () => {
       'bash',
       'inspect_browser',
       'share_file',
+      'open_preview',
       'ask_user',
+      'update_plan',
       'session_status',
       'query_events',
       'run_tree',
@@ -201,12 +203,14 @@ describe('a team of one engineer', () => {
 describe('a helper', () => {
   const helper = helperOf(engineerAgent).define(run)
 
-  test('holds what its recruiter holds, less asking a person, publishing and recruiting', async () => {
+  test('holds what its recruiter holds, less asking a person, planning, publishing and recruiting', async () => {
     const engineer = await toolsFor(engineerAgent.define(run), { text: 'go', ...SESSION })
     const held = await toolsFor(helper, { text: 'Count the tests' })
 
     expect(held).toEqual(
-      engineer.filter((name) => !['ask_user', 'recruit', ...PUBLISHING].includes(name)),
+      engineer.filter(
+        (name) => !['ask_user', 'update_plan', 'recruit', ...PUBLISHING].includes(name),
+      ),
     )
 
     expect(held).toContain('bash')

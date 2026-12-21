@@ -127,14 +127,16 @@ function helperInput(input: JsonValue): JsonValue {
 }
 
 /**
- * The tools of its recruiter a helper may hold at all: never the one that asks a person, which
- * is the recruiter's to use, nor the ones that publish.
+ * The tools of its recruiter a helper may hold at all: never the ones that ask a person or write
+ * the session's plan, which are the recruiter's to use, nor the ones that publish.
  */
 export function helperEntries(
   recruiter: readonly TeamToolEntry[],
   shuttle: ShuttleToolbox,
 ): TeamTool[] {
-  const withheld = new Set([shuttle.ask, ...shuttle.pulls].map((entry) => entry.tool.name))
+  const withheld = new Set(
+    [shuttle.ask, shuttle.plan, ...shuttle.pulls].map((entry) => entry.tool.name),
+  )
 
   return recruiter.map(teamTool).filter((entry) => !withheld.has(entry.tool.name))
 }
@@ -156,7 +158,11 @@ function standingFor(
   return [
     standing.sandbox,
     names.has(shuttle.share.tool.name) ? standing.sharing : '',
-    names.has(shuttle.shell.tool.name) ? standing.previews : '',
+    names.has(shuttle.shell.tool.name)
+      ? names.has(shuttle.preview.tool.name)
+        ? standing.openPreview
+        : standing.previews
+      : '',
     names.has(shuttle.browser.tool.name) ? standing.browser : '',
     writes ? standing.uncommitted : '',
     standing.skills,

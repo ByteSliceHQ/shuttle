@@ -185,6 +185,11 @@ export function sessionWorkDir(runId: string, repos: readonly { readonly dir: st
  * sandbox.
  */
 export function insideSessionWorktree(runId: string, path: string, cwd?: string): boolean {
+  return `${normalPath(path, cwd)}/`.startsWith(`${worktreeRoot(runId)}/`)
+}
+
+/** `path` resolved against `cwd`, with every `.` and `..` taken out. */
+function normalPath(path: string, cwd?: string): string {
   const parts: string[] = []
 
   for (const part of resolvePath(path, cwd).split('/')) {
@@ -195,5 +200,16 @@ export function insideSessionWorktree(runId: string, path: string, cwd?: string)
     }
   }
 
-  return `/${parts.join('/')}/`.startsWith(`${worktreeRoot(runId)}/`)
+  return `/${parts.join('/')}`
+}
+
+/**
+ * How a file in the session's worktree is named to whoever shows it: `<repository>/<path>`, from
+ * the worktree's root. Null for a path outside the worktree, and for the root itself.
+ */
+export function worktreeFilePath(runId: string, path: string, cwd?: string): string | null {
+  const root = `${worktreeRoot(runId)}/`
+  const full = normalPath(path, cwd)
+
+  return full.startsWith(root) && full.length > root.length ? full.slice(root.length) : null
 }

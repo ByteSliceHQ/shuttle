@@ -13,6 +13,7 @@ import {
   insideSessionWorktree,
   resolvePath,
   sessionWorkDir,
+  worktreeFilePath,
   worktreeRoot,
 } from '@shuttle/sandbox/workspace'
 import { defineTool } from '@swirls/looms/agent'
@@ -21,10 +22,19 @@ import type { JsonValue } from '@swirls/looms/core'
 import { shareSandboxFile } from '../assets/sandbox'
 import type { EngineEnv } from '../env'
 import { sandboxStub } from '../env'
+import { loomsStub } from '../looms-stub'
 import { present } from '../present'
 import type { SandboxBinding } from '../session/bind-sandbox'
 import { readSandboxBinding, sandboxNameForSession } from '../session/bind-sandbox'
 import { prepareSessionSandbox } from '../session/handoff'
+import { reportPreview } from '../session/signals'
+import {
+  OPEN_PREVIEW_DESCRIPTION,
+  OPEN_PREVIEW_TOOL,
+  OpenPreviewInput,
+  portCheckCommand,
+  previewRefusal,
+} from './open-preview'
 import { SHARE_FILE_TOOL } from './share-file'
 
 /** Longest a tool waits on `shuttle-lsp`: its own wait, plus starting the daemon and a server. */
@@ -349,7 +359,79 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
     },
   })
 
-  return { readFile, writeFile, editFile, grep, bash, gitDiff, shareFile }
+  const openPreview = defineTool({
+    name: OPEN_PREVIEW_TOOL,
+    description: OPEN_PREVIEW_DESCRIPTION,
+    input: OpenPreviewInput,
+    handler: async (input, ctx): Promise<JsonValue> => {
+      const refused = previewRefusal(input)
+
+      if (refused !== null) {
+        return { ok: false, error: refused }
+      }
+
+      const { cwd } = await prepare()
+      const binding = await resolveBinding()
+      const sandbox = sandboxStub(env, binding.sandboxName)
+
+      const record = async (
+        target: { readonly port: number; readonly path?: string } | { readonly file: string },
+      ) => {
+        const opened = reportPreview({ key: ctx.toolCallId, by: ctx.threadId, target })
+
+        await loomsStub(env.LOOMS_RUN, runId).signal([opened], { wake: 'schedule' })
+      }
+
+      if (input.port !== undefined) {
+        const { port, path } = input
+        const execId = crypto.randomUUID()
+
+        const checked = await withAbort(
+          ctx.signal,
+          () => sandbox.exec(portCheckCommand(port, path), { cwd, timeoutMs: 15_000, execId }),
+          async () => {
+            await sandbox.kill(execId)
+          },
+        )
+
+        if (checked.exitCode !== 0) {
+          return {
+            ok: false,
+            error: `Nothing answers on port ${port} in the sandbox. Start the server (bound to 0.0.0.0 or localhost), wait until it is listening, then call ${OPEN_PREVIEW_TOOL} again.`,
+          }
+        }
+
+        await record(path === undefined ? { port } : { port, path })
+
+        return { ok: true, opened: path === undefined ? { port } : { port, path } }
+      }
+
+      const file = worktreeFilePath(runId, input.file ?? '', cwd)
+
+      if (file === null) {
+        return {
+          ok: false,
+          error: `${input.file ?? ''} is outside this session's worktree. Only a file inside ${worktreeRoot(runId)} can be opened; a relative path starts in ${cwd}.`,
+        }
+      }
+
+      const found = await withAbort(
+        ctx.signal,
+        () => sandbox.exec(`test -f ${shellQuote(`${worktreeRoot(runId)}/${file}`)}`, { cwd }),
+        onAbort,
+      )
+
+      if (found.exitCode !== 0) {
+        return { ok: false, error: `There is no file at ${file}. Write it first.` }
+      }
+
+      await record({ file })
+
+      return { ok: true, opened: { file } }
+    },
+  })
+
+  return { readFile, writeFile, editFile, grep, bash, gitDiff, shareFile, openPreview }
 }
 
 export function createReadOnlySandboxTools(
