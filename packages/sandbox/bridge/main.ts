@@ -20,6 +20,8 @@ import {
   serveMcp,
   shuttleMcpCommand,
   takeBrowserQueries,
+  takePlans,
+  takePreviews,
   takeProposals,
   takeQuestions,
 } from './mcp'
@@ -137,6 +139,14 @@ export function withProposals(dir: string, emit: BridgeEmit): ProposalReporter {
 
     for (const asked of takeQuestions(dir)) {
       emit({ type: 'user_question', ...asked })
+    }
+
+    for (const plan of takePlans(dir)) {
+      emit({ type: 'plan_updated', ...plan })
+    }
+
+    for (const preview of takePreviews(dir)) {
+      emit({ type: 'preview_opened', ...preview })
     }
   }
 
@@ -300,7 +310,11 @@ async function runTurn(
   const tools = request.shuttleTools
 
   const mcp =
-    tools?.proposePullRequest === true || tools?.browser === true || tools?.askUser === true
+    tools?.proposePullRequest === true ||
+    tools?.browser === true ||
+    tools?.askUser === true ||
+    tools?.updatePlan === true ||
+    tools?.openPreview === true
       ? shuttleMcpCommand(dir)
       : undefined
 

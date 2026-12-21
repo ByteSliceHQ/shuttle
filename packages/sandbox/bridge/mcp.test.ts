@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -23,9 +23,14 @@ import {
   PROPOSAL_RECEIVED,
   PROPOSE_PULL_REQUEST,
   takeBrowserQueries,
+  takePlans,
+  takePreviews,
   takeProposals,
   writeBrowserQuery,
+  writePlan,
+  writePreview,
   writeProposal,
+  type PortProbe,
 } from './mcp'
 import {
   BRIDGE_ASK_DIR,
@@ -34,8 +39,11 @@ import {
   BRIDGE_STOPPED_FILE,
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
+  SHUTTLE_OPEN_PREVIEW,
+  SHUTTLE_UPDATE_PLAN,
   type BridgeAskAnswer,
   type BridgeEventBody,
+  type BridgePlanItem,
 } from './protocol'
 
 function runDir(proposePullRequest: boolean, browser = false, askUser = false): string {
@@ -461,5 +469,208 @@ describe('ask_user', () => {
 
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ type: 'user_question', questions: [database] })
+  })
+})
+
+/** A run directory for a turn given the plan and preview tools, with a worktree of its own. */
+function progressDir(tools: { updatePlan?: boolean; openPreview?: boolean; worktree?: boolean }) {
+  const dir = mkdtempSync(join(tmpdir(), 'shuttle-mcp-'))
+  const worktree = mkdtempSync(join(tmpdir(), 'shuttle-wt-'))
+
+  mkdirSync(join(worktree, 'shop'))
+
+  writeFileSync(
+    join(dir, BRIDGE_REQUEST_FILE),
+    JSON.stringify({
+      harness: 'codex',
+      prompt: 'p',
+      cwd: join(worktree, 'shop'),
+      shuttleTools: { updatePlan: tools.updatePlan, openPreview: tools.openPreview },
+      worktree: tools.worktree === false ? undefined : worktree,
+    }),
+  )
+
+  return { dir, worktree }
+}
+
+describe('update_plan', () => {
+  const items = [
+    { id: 'build', title: 'Build the page', status: 'in_progress' },
+    { id: 'ship', title: 'Open a pull request', status: 'pending' },
+  ] as const satisfies readonly BridgePlanItem[]
+
+  test('is offered only to a turn that may write the plan', async () => {
+    expect(await listTools(progressDir({ updatePlan: true }).dir)).toEqual([SHUTTLE_UPDATE_PLAN])
+    expect(await listTools(progressDir({}).dir)).toEqual([])
+
+    const refused = await call(progressDir({}).dir, { items }, SHUTTLE_UPDATE_PLAN)
+
+    expect(refused.isError).toBe(true)
+  })
+
+  test('leaves the whole plan for the bridge, once', async () => {
+    const { dir } = progressDir({ updatePlan: true })
+    const reply = await call(dir, { items }, SHUTTLE_UPDATE_PLAN)
+
+    expect(reply.isError).toBeUndefined()
+    expect(firstText(reply)).toContain('2 steps')
+
+    const [plan] = takePlans(dir)
+
+    expect(plan?.items).toEqual(items)
+    expect(takePlans(dir)).toEqual([])
+  })
+
+  test('refuses a plan that breaks a rule and leaves nothing', async () => {
+    const { dir } = progressDir({ updatePlan: true })
+    const reply = await call(dir, { items: [...items, ...items.slice(0, 1)] }, SHUTTLE_UPDATE_PLAN)
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('Two items')
+    expect(takePlans(dir)).toEqual([])
+  })
+})
+
+const answers: PortProbe = async () => true
+
+const silent: PortProbe = async () => false
+
+async function open(dir: string, args: JsonObject, probe: PortProbe): Promise<JsonObject> {
+  return resultOf(
+    await handleMcpMessage(
+      dir,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: SHUTTLE_OPEN_PREVIEW, arguments: args },
+      },
+      quick,
+      { intervalMs: 10 },
+      probe,
+    ),
+  )
+}
+
+describe('open_preview', () => {
+  test('is offered only to a turn that may open pages', async () => {
+    expect(await listTools(progressDir({ openPreview: true }).dir)).toEqual([SHUTTLE_OPEN_PREVIEW])
+    expect((await open(progressDir({}).dir, { port: 3000 }, answers)).isError).toBe(true)
+  })
+
+  test('opens a port that answers, at the page asked for', async () => {
+    const { dir } = progressDir({ openPreview: true })
+    const asked: [number, string][] = []
+
+    const probe: PortProbe = async (port, path) => {
+      asked.push([port, path])
+
+      return true
+    }
+
+    expect((await open(dir, { port: 5173 }, probe)).isError).toBeUndefined()
+    expect((await open(dir, { port: 5173, path: '/settings' }, probe)).isError).toBeUndefined()
+
+    expect(asked).toEqual([
+      [5173, '/'],
+      [5173, '/settings'],
+    ])
+
+    expect(takePreviews(dir).map((preview) => preview.target)).toEqual([
+      { port: 5173 },
+      { port: 5173, path: '/settings' },
+    ])
+  })
+
+  test('opens nothing on a port where nothing answers, and says to start the server', async () => {
+    const { dir } = progressDir({ openPreview: true })
+    const reply = await open(dir, { port: 5173 }, silent)
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('Nothing answers on port 5173')
+    expect(takePreviews(dir)).toEqual([])
+  })
+
+  test('opens an HTML file that exists, named from the root of the worktree', async () => {
+    const { dir, worktree } = progressDir({ openPreview: true })
+
+    writeFileSync(join(worktree, 'shop', 'mock.html'), '<h1>Mock</h1>')
+
+    expect((await open(dir, { file: 'mock.html' }, silent)).isError).toBeUndefined()
+
+    expect(
+      (await open(dir, { file: join(worktree, 'shop', 'mock.html') }, silent)).isError,
+    ).toBeUndefined()
+
+    expect(takePreviews(dir).map((preview) => preview.target)).toEqual([
+      { file: 'shop/mock.html' },
+      { file: 'shop/mock.html' },
+    ])
+  })
+
+  test('refuses a file that is missing, outside the worktree or not HTML', async () => {
+    const { dir, worktree } = progressDir({ openPreview: true })
+
+    writeFileSync(join(worktree, 'shop', 'notes.md'), '# Notes')
+    writeFileSync(join(worktree, '..', 'outside.html'), '<p>Out</p>')
+
+    expect(firstText(await open(dir, { file: 'missing.html' }, answers))).toContain(
+      'There is no file',
+    )
+
+    expect(firstText(await open(dir, { file: '../../outside.html' }, answers))).toContain('outside')
+
+    expect(firstText(await open(dir, { file: 'notes.md' }, answers))).toContain('Only an HTML file')
+    expect(takePreviews(dir)).toEqual([])
+  })
+
+  test('refuses both a port and a file, neither, and a turn with no worktree named', async () => {
+    const { dir } = progressDir({ openPreview: true })
+
+    expect((await open(dir, {}, answers)).isError).toBe(true)
+    expect((await open(dir, { port: 3000, file: 'mock.html' }, answers)).isError).toBe(true)
+    expect((await open(dir, { port: 'three' }, answers)).isError).toBe(true)
+    expect((await open(dir, { file: 'mock.html', path: '/a' }, answers)).isError).toBe(true)
+
+    const bare = progressDir({ openPreview: true, worktree: false })
+
+    expect(firstText(await open(bare.dir, { file: 'mock.html' }, answers))).toContain(
+      'cannot open files',
+    )
+  })
+})
+
+describe('plans and previews during a turn', () => {
+  test('are reported to the Worker as they are written, not when the turn ends', async () => {
+    const { dir } = progressDir({ updatePlan: true, openPreview: true })
+    const events: BridgeEventBody[] = []
+    const { emit, stop } = withProposals(dir, (event) => events.push(event))
+    const planId = crypto.randomUUID()
+    const previewId = crypto.randomUUID()
+
+    writePlan(dir, {
+      id: planId,
+      items: [{ id: 'build', title: 'Build the page', status: 'in_progress' }],
+    })
+
+    await Bun.sleep(450)
+
+    expect(events).toEqual([
+      {
+        type: 'plan_updated',
+        id: planId,
+        items: [{ id: 'build', title: 'Build the page', status: 'in_progress' }],
+      },
+    ])
+
+    // One written as the turn ends is still reported, ahead of the turn's last event.
+    writePreview(dir, { id: previewId, target: { port: 5173 } })
+    emit({ type: 'turn_done', status: 'completed', text: 'done' })
+    stop()
+
+    expect(events.slice(1)).toEqual([
+      { type: 'preview_opened', id: previewId, target: { port: 5173 } },
+      { type: 'turn_done', status: 'completed', text: 'done' },
+    ])
   })
 })

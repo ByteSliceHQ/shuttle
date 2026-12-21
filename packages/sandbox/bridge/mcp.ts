@@ -6,8 +6,8 @@ import {
   renameSync,
   writeFileSync,
 } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import {
@@ -26,18 +26,30 @@ import {
   ASK_ANSWER_MAX_BYTES,
   BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
+  BRIDGE_PLANS_DIR,
+  BRIDGE_PREVIEWS_DIR,
   BRIDGE_PROPOSALS_DIR,
   BRIDGE_REQUEST_FILE,
   BRIDGE_STOPPED_FILE,
   decodeAskAnswer,
+  decodePlan,
+  decodePreview,
+  decodePreviewTarget,
   decodePullProposal,
   decodeQuestions,
+  decodeTurnRequest,
   isBrowserRequestId,
+  readPlanItems,
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
+  SHUTTLE_OPEN_PREVIEW,
   SHUTTLE_PROPOSE_PULL_REQUEST,
+  SHUTTLE_UPDATE_PLAN,
   type BridgeAskAnswer,
   type BridgeBrowserQuery,
+  type BridgePlan,
+  type BridgePreview,
+  type BridgePreviewTarget,
   type BridgePullProposal,
   type BridgeQuestion,
 } from './protocol'
@@ -190,6 +202,80 @@ export const ASK_USER_TOOL = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 } as const
 
+const PLAN_DESCRIPTION = [
+  'Write the plan of this session: the steps of the work and how far each has got. The people following the session see it beside the conversation, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
+  'Send the whole list every time, in order, with each step as pending, in_progress, completed or cancelled. Keep each id the same between calls. Have one step in_progress while you work.',
+  'A step that was there when the session started was set by whoever started it: you move it along, but you cannot remove or rename it, and it stays in the plan if you leave it out. You may add steps of your own.',
+].join(' ')
+
+export const UPDATE_PLAN_TOOL = {
+  name: SHUTTLE_UPDATE_PLAN,
+  title: 'Update the plan',
+  description: PLAN_DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      items: {
+        type: 'array',
+        maxItems: 50,
+        items: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'string',
+              description:
+                'A short name that stays the same from one update to the next, such as "tests". Letters, digits, ".", "_" and "-".',
+            },
+            title: { type: 'string', description: 'The step, in a few words.' },
+            status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'cancelled'] },
+            detail: {
+              type: 'string',
+              description: 'A line or two on where the step stands, when that helps.',
+            },
+          },
+          required: ['id', 'title', 'status'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['items'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+} as const
+
+const PREVIEW_DESCRIPTION = [
+  'Open a page for the people in the session to look at, beside the conversation: a server you started, by its port, or an HTML file in the worktree that needs no server.',
+  'Call it once the page is worth looking at: after the dev server is listening, or after you wrote the file. Give either port (with path for a page other than the root) or file, not both.',
+  'It checks that the server answers or the file exists before it opens anything, and says so when not. Call it again after the page changes in a way worth a second look.',
+].join(' ')
+
+export const OPEN_PREVIEW_TOOL = {
+  name: SHUTTLE_OPEN_PREVIEW,
+  title: 'Open a preview',
+  description: PREVIEW_DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      port: {
+        type: 'integer',
+        description: 'The port a server you started is listening on in the sandbox.',
+      },
+      path: {
+        type: 'string',
+        description: 'With port: the page to open on it, such as "/settings". Defaults to "/".',
+      },
+      file: {
+        type: 'string',
+        description:
+          'Instead of a port: an HTML file in the worktree that needs no server, such as "mockup.html".',
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+} as const
+
 /** How long a browser question waits for its answer. */
 export const BROWSER_WAIT_MS = 20_000
 
@@ -275,8 +361,78 @@ export function takeProposals(dir: string): BridgePullProposal[] {
     })
 }
 
+/** How many tool calls this server has left, so two in one millisecond keep their order. */
+let leftCount = 0
+
+/** Leaves one of the agent's tool calls for the bridge, whole: a reader never sees half a file. */
+function leave(dir: string, folder: string, id: string, value: JsonValue): void {
+  leftCount += 1
+
+  const order = `${String(Date.now()).padStart(15, '0')}-${String(leftCount).padStart(8, '0')}`
+  const path = join(dir, folder, `${order}-${id}.json`)
+
+  mkdirSync(join(dir, folder), { recursive: true })
+  writeFileSync(`${path}.tmp`, JSON.stringify(value))
+  renameSync(`${path}.tmp`, path)
+}
+
+/** What was left in `folder` since the last call, oldest first. Each is returned once. */
+function take<T>(
+  dir: string,
+  folder: string,
+  decode: (value: JsonValue | undefined) => T | undefined,
+): T[] {
+  const from = join(dir, folder)
+
+  if (!existsSync(from)) {
+    return []
+  }
+
+  return readdirSync(from)
+    .filter((name) => name.endsWith('.json'))
+    .toSorted()
+    .flatMap((name) => {
+      const path = join(from, name)
+
+      try {
+        const left = decode(parseJson(readFileSync(path, 'utf8')))
+
+        renameSync(path, `${path}.taken`)
+
+        return left === undefined ? [] : [left]
+      } catch {
+        return []
+      }
+    })
+}
+
+/** Leaves a plan the agent wrote for the bridge. */
+export function writePlan(dir: string, plan: BridgePlan): void {
+  leave(dir, BRIDGE_PLANS_DIR, plan.id, {
+    id: plan.id,
+    items: plan.items.map((item) => ({ ...item })),
+  })
+}
+
+/** Plans written since the last call, oldest first. Each is returned once. */
+export function takePlans(dir: string): BridgePlan[] {
+  return take(dir, BRIDGE_PLANS_DIR, decodePlan)
+}
+
+/** Leaves a page the agent opened for the bridge. */
+export function writePreview(dir: string, preview: BridgePreview): void {
+  leave(dir, BRIDGE_PREVIEWS_DIR, preview.id, { id: preview.id, target: { ...preview.target } })
+}
+
+/** Pages opened since the last call, oldest first. Each is returned once. */
+export function takePreviews(dir: string): BridgePreview[] {
+  return take(dir, BRIDGE_PREVIEWS_DIR, decodePreview)
+}
+
+type ShuttleToolFlag = 'proposePullRequest' | 'browser' | 'askUser' | 'updatePlan' | 'openPreview'
+
 /** Whether the Worker gave this turn one of Shuttle's tools, as it said in its request. */
-function allowed(dir: string, tool: 'proposePullRequest' | 'browser' | 'askUser'): boolean {
+function allowed(dir: string, tool: ShuttleToolFlag): boolean {
   if (!dir) {
     return false
   }
@@ -552,12 +708,164 @@ function text(value: JsonValue | undefined): string {
   return isString(value) ? value.trim() : ''
 }
 
+function updatePlan(dir: string, args: JsonObject): ToolResult {
+  const read = readPlanItems(args)
+
+  if (!read.ok) {
+    return errorResult(`${read.problem} Send the whole plan again.`)
+  }
+
+  writePlan(dir, { id: crypto.randomUUID(), items: read.items })
+
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `Plan updated: ${read.items.length} ${read.items.length === 1 ? 'step' : 'steps'}. Call ${SHUTTLE_UPDATE_PLAN} again as each step starts or finishes.`,
+      },
+    ],
+  }
+}
+
+/** Whether something answers HTTP on `port` of this sandbox, at `path`. */
+export type PortProbe = (port: number, path: string) => Promise<boolean>
+
+/**
+ * Asks the port on both loopback addresses. Any answer counts, a 404 included: the server is
+ * there. Only a refused or silent connection says nothing is listening.
+ */
+export const probePort: PortProbe = async (port, path) => {
+  for (const host of ['127.0.0.1', '[::1]']) {
+    try {
+      await fetch(`http://${host}:${port}${path}`, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5_000),
+      })
+
+      return true
+    } catch {
+      // Not on this address.
+    }
+  }
+
+  return false
+}
+
+/** The turn's working directory and worktree root, as the Worker said in its request. */
+function turnPlace(dir: string): { readonly cwd: string; readonly worktree?: string } | undefined {
+  try {
+    const request = decodeTurnRequest(
+      parseJson(readFileSync(join(dir, BRIDGE_REQUEST_FILE), 'utf8')),
+    )
+
+    return request === undefined ? undefined : { cwd: request.cwd, worktree: request.worktree }
+  } catch {
+    return undefined
+  }
+}
+
+/** The file as it is named from the worktree's root, or why it cannot be opened as a page. */
+async function previewFile(
+  dir: string,
+  file: string,
+): Promise<{ readonly file: string } | { readonly problem: string }> {
+  const place = turnPlace(dir)
+
+  if (place?.worktree === undefined) {
+    return { problem: 'This session cannot open files as pages. Serve it from a port instead.' }
+  }
+
+  if (!/\.html?$/i.test(file)) {
+    return {
+      problem:
+        'Only an HTML file (.html or .htm) can be opened as a page. Serve anything else from a port.',
+    }
+  }
+
+  const full = resolve(place.cwd, file)
+  const named = relative(place.worktree, full)
+
+  if (named === '' || named.startsWith('..') || resolve(place.worktree, named) !== full) {
+    return {
+      problem: `${file} is outside this session's worktree. Only a file inside ${place.worktree} can be opened.`,
+    }
+  }
+
+  const found = await stat(full).then(
+    (entry) => entry.isFile(),
+    () => false,
+  )
+
+  return found
+    ? { file: named.split(sep).join('/') }
+    : { problem: `There is no file at ${file}. Write it first.` }
+}
+
+async function openPreview(dir: string, args: JsonObject, probe: PortProbe): Promise<ToolResult> {
+  const port = args.port
+  const file = text(args.file)
+  const path = text(args.path)
+  let target: BridgePreviewTarget | undefined
+
+  if (port === undefined) {
+    if (file === '') {
+      return errorResult('Give a port a server is listening on, or an HTML file in the worktree.')
+    }
+
+    if (path !== '') {
+      return errorResult('path goes with port. A file is opened as it is.')
+    }
+
+    const named = await previewFile(dir, file)
+
+    if ('problem' in named) {
+      return errorResult(named.problem)
+    }
+
+    target = decodePreviewTarget(named)
+  } else {
+    if (file !== '') {
+      return errorResult('Give a port or a file, not both.')
+    }
+
+    target = decodePreviewTarget(path === '' ? { port } : { port, path })
+
+    if (target === undefined || !('port' in target)) {
+      return errorResult(
+        'port is a number from 1 to 65535, and path starts with "/", such as "/settings".',
+      )
+    }
+
+    if (!(await probe(target.port, target.path ?? '/'))) {
+      return errorResult(
+        `Nothing answers on port ${target.port} in the sandbox. Start the server (bound to 0.0.0.0 or localhost), wait until it is listening, then call ${SHUTTLE_OPEN_PREVIEW} again.`,
+      )
+    }
+  }
+
+  if (target === undefined) {
+    return errorResult('That cannot be opened as a page.')
+  }
+
+  writePreview(dir, { id: crypto.randomUUID(), target })
+
+  return {
+    content: [
+      {
+        type: 'text',
+        text: 'Opened for the people in the session, beside the conversation. Do not tell them to open a port themselves.',
+      },
+    ],
+  }
+}
+
 /** Answers one MCP request. Resolves to null for a notification, which gets no reply. */
 export async function handleMcpMessage(
   dir: string,
   message: JsonRpcMessage,
   wait: BrowserWait = { timeoutMs: BROWSER_WAIT_MS, intervalMs: 200 },
   askWait: AskWait = { intervalMs: 500 },
+  probe: PortProbe = probePort,
 ): Promise<McpResponse | null> {
   const reply = (result: JsonValue): McpResponse => ({
     jsonrpc: '2.0',
@@ -584,7 +892,7 @@ export async function handleMcpMessage(
         capabilities: { tools: {} },
         serverInfo: { name: SHUTTLE_MCP_SERVER, title: 'Shuttle', version: '1.0.0' },
         instructions:
-          "Shuttle runs this session. To ship the work as a GitHub pull request, call propose_pull_request; never push or use gh yourself. To see the page a person has open in Shuttle's Browser tab, call inspect_browser. To ask the person a question you cannot go on without, call ask_user.",
+          "Shuttle runs this session. To ship the work as a GitHub pull request, call propose_pull_request; never push or use gh yourself. To see the page a person has open in Shuttle's Browser tab, call inspect_browser. To ask the person a question you cannot go on without, call ask_user. To keep the session's plan current, call update_plan. To open a page for the person, a port you serve or an HTML file, call open_preview.",
       })
     }
 
@@ -598,6 +906,8 @@ export async function handleMcpMessage(
           ...(allowed(dir, 'proposePullRequest') ? [PROPOSE_PULL_REQUEST_TOOL] : []),
           ...(allowed(dir, 'browser') ? [INSPECT_BROWSER_TOOL] : []),
           ...(allowed(dir, 'askUser') ? [ASK_USER_TOOL] : []),
+          ...(allowed(dir, 'updatePlan') ? [UPDATE_PLAN_TOOL] : []),
+          ...(allowed(dir, 'openPreview') ? [OPEN_PREVIEW_TOOL] : []),
         ],
       })
     }
@@ -620,6 +930,22 @@ export async function handleMcpMessage(
           allowed(dir, 'askUser')
             ? await askUser(dir, args, askWait)
             : errorResult('Nobody can answer questions in this session. Use your own judgment.'),
+        )
+      }
+
+      if (name === SHUTTLE_UPDATE_PLAN) {
+        return reply(
+          allowed(dir, 'updatePlan')
+            ? updatePlan(dir, args)
+            : errorResult('This session keeps no plan for you to write.'),
+        )
+      }
+
+      if (name === SHUTTLE_OPEN_PREVIEW) {
+        return reply(
+          allowed(dir, 'openPreview')
+            ? await openPreview(dir, args, probe)
+            : errorResult('This session cannot open pages for people. Tell them the port instead.'),
         )
       }
 
