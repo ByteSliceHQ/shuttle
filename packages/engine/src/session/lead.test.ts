@@ -68,6 +68,40 @@ describe('lead state', () => {
     expect(prompt.split('add dark mode')).toHaveLength(2)
   })
 
+  test("names the steps the session's host gave it, with the ids they are moved along under", () => {
+    const told = {
+      runId: 'session_1',
+      goal: 'Build a todo app',
+      said: [],
+      repoUrl: null,
+      repos: [],
+      lessons: [],
+      playbookVersion: 0,
+      leadState: initialLead(),
+      lead: 'engineer',
+    }
+
+    const prompt = buildLeadInput({
+      ...told,
+      givenPlan: [
+        { id: 'design', title: 'Agree the design', status: 'completed' },
+        { id: 'build', title: 'Build the page', status: 'pending' },
+      ],
+    })
+
+    expect(prompt).toContain(
+      '[Plan from the host] Whoever runs this session gave it these steps (id, status, title).',
+    )
+
+    expect(prompt).toContain(
+      '- design (completed): Agree the design\n- build (pending): Build the page',
+    )
+    // A session whose host gave it no steps says nothing of a plan.
+
+    expect(buildLeadInput(told)).not.toContain('Plan from the host')
+    expect(buildLeadInput({ ...told, givenPlan: [] })).not.toContain('Plan from the host')
+  })
+
   test('points the lead at session worktrees, not the shared clones', () => {
     const prompt = buildLeadInput({
       runId: 'session_1',

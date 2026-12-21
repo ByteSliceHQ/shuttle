@@ -5,6 +5,7 @@ import { approvalCatalog } from '@swirls/looms/approval'
 import { createModuleScope, defineEventCatalog } from '@swirls/looms/core'
 
 import { githubFullName, readRepoRef, RepoRefSchema, type RepoRef } from './repo-ref'
+import { PlanItemSchema } from './session'
 
 export {
   DEMO_REPO,
@@ -189,6 +190,8 @@ export const workspaceCatalog = defineEventCatalog('workspace', {
     environment: Schema.optional(SessionEnvironmentSchema),
     /** How the branches the session publishes are named. Absent: Shuttle's own naming. */
     changeBranches: Schema.optional(ChangeBranchesSchema),
+    /** The plan the host laid out for the session. Absent: none until an agent writes one. */
+    plan: Schema.optional(Schema.Array(PlanItemSchema)),
   }),
   /**
    * A session that already exists starts being listed in this workspace: it was shared with this

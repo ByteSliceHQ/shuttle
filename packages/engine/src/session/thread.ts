@@ -2,8 +2,14 @@ import { Option, Predicate, Schema } from 'effect'
 
 import { reflectionRunId } from '@shuttle/api'
 import { decodeRepoRefsSync, type RepoRef } from '@shuttle/core/repo-ref'
-import { decodeSessionWaitTag, SessionInputSchema, type SessionInput } from '@shuttle/core/session'
+import {
+  decodeSessionWaitTag,
+  SessionInputSchema,
+  type PlanItem,
+  type SessionInput,
+} from '@shuttle/core/session'
 import { decodeSessionEventInput, type SessionEventInput } from '@shuttle/core/session-events'
+import { hostPlanBrief, samePlanItems } from '@shuttle/core/session-progress'
 import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import {
   cancel,
@@ -40,7 +46,7 @@ import {
   type RefusedRecruit,
   type ReportStatus,
 } from './helpers'
-import { environmentJson, repoRefJson, type JsonObjectBuilder } from './json-object'
+import { environmentJson, planItemJson, repoRefJson, type JsonObjectBuilder } from './json-object'
 import {
   buildLeadInput,
   leadChildThreadId,
@@ -55,6 +61,7 @@ import {
   type LeadState,
   queuedAttachments,
 } from './lead'
+import { HOST_AUTHOR } from './plan'
 import {
   actorOfEvent,
   appendPrPublishEffects,
@@ -194,6 +201,18 @@ export interface SessionState {
   readonly folderId: string | null
   /** What the host that started the session attached to it. Absent for sessions Shuttle started. */
   readonly hostMetadata?: Readonly<Record<string, string>>
+  /** The plan the host laid out before the session started. Absent: none. */
+  readonly hostPlan?: readonly PlanItem[]
+  /**
+   * The steps the host gave the session, as the plan last recorded them: what the lead is told
+   * when it starts. Absent: the host gave none, or took them back.
+   */
+  readonly givenPlan?: readonly PlanItem[]
+  /**
+   * The revision at which the host last replaced the plan after the session started, which the
+   * lead is told of in a message. Absent: the plan is the one the session started with.
+   */
+  readonly planNotice?: number
   readonly workspaceRunId: string | null
   readonly sandboxName: string | null
   readonly repos: readonly RepoRef[]
@@ -524,6 +543,42 @@ function leadReplyWait(sessionThreadId: string, leadThreadId: string, messageId:
  * names one directory twice fails the session here, loudly.
  */
 /** A record with entries in it, or undefined for an empty or absent one. */
+/** What of a recorded plan the session's own state follows. */
+interface PlanUpdate {
+  readonly items: readonly PlanItem[]
+  readonly source: 'host' | 'agent'
+  readonly revision: number
+}
+
+/**
+ * The session's state after its plan changed. An agent's write moves the host's steps along; the
+ * host's own replaces them, and its lead is owed word of it unless they are the steps the
+ * session already had, as when the plan it started with is first recorded.
+ */
+function withPlanUpdate(state: SessionState, plan: PlanUpdate): SessionState {
+  const given = state.givenPlan ?? []
+
+  switch (plan.source) {
+    case 'agent': {
+      const ids = new Set(given.map((item) => item.id))
+
+      return given.length === 0
+        ? state
+        : { ...state, givenPlan: plan.items.filter((item) => ids.has(item.id)) }
+    }
+
+    case 'host': {
+      return samePlanItems(given, plan.items)
+        ? state
+        : {
+            ...state,
+            givenPlan: plan.items.length === 0 ? undefined : plan.items,
+            planNotice: plan.revision,
+          }
+    }
+  }
+}
+
 function nonEmpty(
   record: Readonly<Record<string, string>> | undefined,
 ): Readonly<Record<string, string>> | undefined {
@@ -569,6 +624,8 @@ export function createSessionThread(
         repoUrl: input.repoUrl ?? null,
         folderId: input.folderId ?? null,
         hostMetadata: nonEmpty(input.hostMetadata),
+        hostPlan: input.plan === undefined || input.plan.length === 0 ? undefined : input.plan,
+        givenPlan: input.plan === undefined || input.plan.length === 0 ? undefined : input.plan,
         workspaceRunId: input.workspaceRunId ?? null,
         sandboxName: input.sandboxName ?? null,
         repos: input.repos ?? [],
@@ -626,6 +683,10 @@ export function createSessionThread(
 
         case 'shuttle.skills.placed': {
           return state
+        }
+
+        case 'shuttle.plan.updated': {
+          return withPlanUpdate(state, event.payload)
         }
 
         case 'shuttle.pr.proposed': {
@@ -1183,7 +1244,9 @@ export function createSessionThread(
         case 'runtime.wait.registered':
         case 'shuttle.agent.replied':
         case 'shuttle.browser.requested':
+        case 'shuttle.plan.refused':
         case 'shuttle.pr.discarded':
+        case 'shuttle.preview.opened':
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':
         case 'shuttle.team.changed':
@@ -1240,6 +1303,18 @@ export function createSessionThread(
         }
 
         effects.push(invoke('shuttle.bindSandbox', bindInput, 'bind_sandbox'))
+      }
+
+      // The plan the host laid out is written once, before anything works on it. The invoke key
+      // makes this once a session, however often the session is decided.
+      if (state.hostPlan !== undefined) {
+        effects.push(
+          invoke(
+            'shuttle.updatePlan',
+            { items: state.hostPlan.map(planItemJson), source: 'host', by: HOST_AUTHOR },
+            'seed_plan',
+          ),
+        )
       }
 
       // Each repository's setup runs once the sandbox is bound, and is reported on the session.
@@ -1431,6 +1506,7 @@ export function createSessionThread(
               leadState: state.lead,
               speakerIds: state.speakerIds,
               lead: team.lead.name,
+              givenPlan: state.givenPlan,
             }),
             ctx.runId,
             state.initialAttachments,
@@ -1472,6 +1548,20 @@ export function createSessionThread(
             definitionName: team.lead.name,
             input: leadInput,
           }),
+        )
+      }
+
+      // The host replaced the plan while the session runs: its lead is told the steps and their
+      // ids as a message, once for each replacement however often the session is decided. With
+      // no lead live it waits for one, which may then be told what it also started with.
+      if (state.planNotice !== undefined && leadThreadId !== null) {
+        const notice = `plan_notice_${state.planNotice}`
+
+        effects.push(
+          emit(
+            steerEvent(leadThreadId, hostPlanBrief(state.givenPlan ?? []), false, notice),
+            notice,
+          ),
         )
       }
 

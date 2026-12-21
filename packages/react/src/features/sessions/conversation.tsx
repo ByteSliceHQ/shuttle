@@ -5,6 +5,7 @@ import {
   CircleStop,
   ChevronRight,
   CornerDownRight,
+  FileCode2,
   FileDiff,
   GitPullRequest,
   Globe,
@@ -41,7 +42,7 @@ import { cn, compactJson } from '../../lib/cn'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useApi, useShuttleHost, useTenant } from '../../shuttle'
-import { changedPaths, previewPorts } from '../artifacts/artifact-links'
+import { changedPaths } from '../artifacts/artifact-links'
 import type { AgentIdentity } from './agents'
 import { agentRole } from './agents'
 import { AskUserForm } from './ask-user-form'
@@ -67,6 +68,13 @@ import {
   type ThoughtInfo,
   type ToolCallItem,
 } from './session-feed'
+import {
+  previewAddress,
+  previewLinks,
+  previewsByMessage,
+  type PreviewTarget,
+  type SessionPreview,
+} from './session-progress'
 import { answerQuestion, decideStructuredApproval } from './signals'
 import { directRecipient } from './team-routing'
 import {
@@ -139,6 +147,10 @@ interface ConversationContext {
   readonly onOpenArtifact?: OpenArtifact
   /** Whether a preview can be opened, so a message naming a port links to it. */
   readonly previews: boolean
+  /** The pages agents opened for the person, by the `seq` of the message each belongs under. */
+  readonly opened: ReadonlyMap<number, readonly PreviewTarget[]>
+  /** Every page the session's agents opened, the latest last. */
+  readonly pages: readonly SessionPreview[]
   /** Opens an agent's own timeline. */
   readonly onOpenThread: (threadId: string) => void
   readonly threadNodes: ReadonlyMap<string, ThreadNode>
@@ -181,6 +193,7 @@ function useLiveState(): LiveStateValue {
 }
 
 const NO_ROWS: readonly Row[] = []
+const NO_PAGES: readonly SessionPreview[] = []
 
 function thoughtKey(threadId: string, turn: number): string {
   return `${threadId}:${turn}`
@@ -264,6 +277,7 @@ export function Conversation({
   onInspect,
   onOpenArtifact,
   previews = true,
+  opened: openedPages = NO_PAGES,
   root,
   openThreadId,
   onOpenThread,
@@ -285,6 +299,12 @@ export function Conversation({
    * naming a port then carries no link to a preview that cannot open.
    */
   previews?: boolean
+  /**
+   * The pages the session's agents opened with `open_preview`, from its progress. A message
+   * links to the ones its agent opened before writing it; a message with none still links to
+   * the ports it names in words.
+   */
+  opened?: readonly SessionPreview[]
   /** The session's threads, which decide what the timeline folds away. */
   root: ThreadNode | null
   /** The agent whose own timeline is open. Left out, it is the session's top level. */
@@ -482,6 +502,11 @@ export function Conversation({
     [routes, deliveries, queued, readMessages, asideFor, messageText, draftReviewComments],
   )
 
+  const opened = useMemo(
+    () => previewsByMessage(feed.items, openedPages),
+    [feed.items, openedPages],
+  )
+
   const context = useMemo<ConversationContext>(
     () => ({
       runId,
@@ -493,6 +518,8 @@ export function Conversation({
       onInspect,
       onOpenArtifact,
       previews,
+      opened,
+      pages: openedPages,
       onOpenThread,
       threadNodes,
       repeats,
@@ -510,6 +537,8 @@ export function Conversation({
       onInspect,
       onOpenArtifact,
       previews,
+      opened,
+      openedPages,
       onOpenThread,
       threadNodes,
       repeats,
@@ -1192,12 +1221,14 @@ function AgentBubble({
             className="text-foreground/95 mt-1 text-[13.5px] leading-relaxed"
           />
         ) : null}
-        {replyText !== '' &&
-        !streaming &&
-        !folded &&
-        context?.previews === true &&
-        context.onOpenArtifact ? (
-          <PreviewLinks text={text} onOpen={context.onOpenArtifact} />
+        {replyText !== '' && !streaming && !folded && context?.onOpenArtifact ? (
+          <PreviewLinks
+            text={text}
+            opened={seq === undefined ? undefined : context.opened.get(seq)}
+            pages={context.pages}
+            ports={context.previews}
+            onOpen={context.onOpenArtifact}
+          />
         ) : null}
       </div>
     </div>
@@ -1227,19 +1258,50 @@ function ArtifactLink({
   )
 }
 
-/** Links to the previews a message says are running. */
-function PreviewLinks({ text, onOpen }: { text: string; onOpen: OpenArtifact }) {
-  const ports = useMemo(() => previewPorts(text), [text])
+/**
+ * Links to what a message has to show. The pages its agent opened with `open_preview` are
+ * the fact; a message with none is read for the ports it names, as agents without the tool say
+ * where their app is running in words. A port links only where the backend serves ports
+ * (`ports`); an HTML file needs no server, so it always does.
+ */
+function PreviewLinks({
+  text,
+  opened,
+  pages,
+  ports,
+  onOpen,
+}: {
+  text: string
+  opened: readonly PreviewTarget[] | undefined
+  pages: readonly SessionPreview[]
+  ports: boolean
+  onOpen: OpenArtifact
+}) {
+  const links = useMemo(
+    () => previewLinks(text, opened, pages).filter((target) => ports || !('port' in target)),
+    [text, opened, pages, ports],
+  )
 
-  if (ports.length === 0) {
+  if (links.length === 0) {
     return null
   }
 
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
-      {ports.map((port) => (
-        <ArtifactLink key={port} icon={<Globe />} onOpen={() => onOpen('browser', port)}>
-          Open preview on port <span className="tabular-nums">{port}</span>
+      {links.map((target) => (
+        <ArtifactLink
+          key={previewAddress(target)}
+          icon={'port' in target ? <Globe /> : <FileCode2 />}
+          onOpen={() => onOpen('browser', previewAddress(target))}
+        >
+          {'port' in target ? (
+            <>
+              Open preview on port <span className="tabular-nums">{target.port}</span>
+              {target.path ?? ''}
+            </>
+          ) : (
+            <>Open {target.file}</>
+          )}
         </ArtifactLink>
       ))}
     </div>

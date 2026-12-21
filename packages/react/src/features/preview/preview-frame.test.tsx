@@ -74,6 +74,33 @@ describe('Shuttle.PreviewFrame', () => {
     expect(html).toContain('Browse only')
   })
 
+  test('shows an HTML file given inline, with no address and no server', () => {
+    const html = renderToStaticMarkup(
+      <Shuttle.PreviewFrame
+        file={{ name: 'shop/mock.html', html: '<h1>Mock</h1>' }}
+        toolbar={<span id="host-tools">Mock</span>}
+      />,
+    )
+
+    // Quilt is built into the file's page in the browser, so the first draw has no frame yet.
+    expect(html).toContain('Starting the page…')
+    expect(html).not.toContain('<iframe')
+    expect(html).toContain('id="host-tools"')
+    expect(sizeButtons(html)).toHaveLength(3)
+  })
+
+  test('takes a page or a file, never both, and can be shown with nothing to send to', () => {
+    const page = <Shuttle.PreviewFrame src={src} />
+    // @ts-expect-error -- a frame shows one page: an address or a file.
+    const both = <Shuttle.PreviewFrame src={src} file={{ name: 'a.html', html: '' }} />
+    // @ts-expect-error -- and it needs one of them.
+    const neither = <Shuttle.PreviewFrame onSend={send} />
+
+    expect(renderToStaticMarkup(page)).toContain(`src="${src}"`)
+    expect(both.props).toBeDefined()
+    expect(neither.props).toBeDefined()
+  })
+
   test('speaks the host’s own protocol, typed both ways', () => {
     const saved = z.object({ kind: z.literal('saved'), path: z.string() })
     const heard: string[] = []

@@ -38,6 +38,12 @@ import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
 import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
+import { planStore } from './session/plan'
+import {
+  createSessionProgressProjector,
+  type LogTail,
+  type ProgressReport,
+} from './session/progress'
 import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { askerOfTurn, rememberAsker } from './session/sponsor'
@@ -415,6 +421,7 @@ export function resolveLlm(
           signalRun: async (events) => {
             await loomsStub(env.LOOMS_RUN, runId).signal(events, { wake: 'schedule' })
           },
+          plan: planStore(storage),
         },
         args,
       )
@@ -601,6 +608,10 @@ export async function writeStoredLlmModel(
 export interface ProjectorContext {
   readonly runId: string
   readonly storage?: DurableObjectStorage
+  /** Where the host takes the run's progress, when it takes it. */
+  readonly progress?: ProgressReport
+  /** Where the run's log ends, so the host is only told where the run stands now. */
+  readonly tail?: LogTail
 }
 
 export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): Projector[] {
@@ -619,6 +630,17 @@ export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): P
   if (context) {
     projectors.push(createFirehoseProjector(env, context.runId, context.storage))
     projectors.push(createWorkspaceActivityProjector(env, context.runId, context.storage))
+
+    projectors.push(
+      createSessionProgressProjector(
+        env,
+        context.runId,
+        context.storage,
+        context.progress,
+        context.tail,
+      ),
+    )
+
     // Hands a vendor agent the messages and answers meant for it while it works.
     projectors.push(createVendorRelayProjector(context.runId))
   }

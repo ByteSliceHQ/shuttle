@@ -5,11 +5,15 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
+import { PLAN_LIMITS, type PlanItem } from '@shuttle/core/session-progress'
 import type { AgentRunInput } from '@shuttle/sandbox/agent-runs'
-import type {
-  BridgeAskAnswer,
-  BridgeEventBody,
-  BridgeSteer,
+import {
+  BRIDGE_PLAN_LIMITS,
+  type BridgeAskAnswer,
+  type BridgeEventBody,
+  type BridgePlanAnswer,
+  type BridgeSteer,
+  type BridgeTurnRequest,
 } from '@shuttle/sandbox/bridge/protocol'
 import {
   defineSkillBundle,
@@ -19,17 +23,23 @@ import {
 } from '@shuttle/sandbox/skills'
 import { defineTool } from '@swirls/looms/agent'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
+import type { EventInput } from '@swirls/looms/core'
 
+import { createUpdatePlanTool } from '../agents/tools/plan'
 import type { CredentialPayload } from '../credentials/store'
-import { bindStepObserver, bindThinkingObserver } from '../llm'
+import { bindStepObserver, bindThinkingObserver, bindTurnThread } from '../llm'
+import { planStore } from '../session/plan'
 import { memoryStorage } from '../testing/memory-storage'
 import {
   BROWSER_INSTRUCTIONS,
   MID_RUN_MESSAGES_INSTRUCTIONS,
   describeProposalOutcome,
+  OPEN_PREVIEW_INSTRUCTIONS,
+  PORT_INSTRUCTIONS,
   PULL_REQUEST_INSTRUCTIONS,
   runVendorTurn,
   SANDBOX_INSTRUCTIONS,
+  UPDATE_PLAN_INSTRUCTIONS,
   type VendorTurnDeps,
 } from './turn'
 
@@ -41,6 +51,7 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
   const stopped: string[] = []
   const steers: { runKey: string; steer: BridgeSteer }[] = []
   const answers: { runKey: string; questionId: string; answer: BridgeAskAnswer }[] = []
+  const planAnswers: { runKey: string; planId: string; answer: BridgePlanAnswer }[] = []
   let seq = 0
   let cursor = 0
   let stopAfterRead = false
@@ -89,9 +100,13 @@ function fakeSandbox(pages: BridgeEventBody[][], collected: Record<string, strin
       answers.push({ runKey, questionId, answer })
       return { delivered: true }
     },
+    sendPlanAnswer: async (runKey, planId, answer) => {
+      planAnswers.push({ runKey, planId, answer })
+      return { delivered: true }
+    },
   }
 
-  return { sandbox, started, stopped, steers, answers, swept: () => swept }
+  return { sandbox, started, stopped, steers, answers, planAnswers, swept: () => swept }
 }
 
 const SKILLS = resolveSkills('run 1', [
@@ -149,8 +164,10 @@ function args(overrides: Partial<LlmCompleteArgs> = {}): LlmCompleteArgs {
 
 describe('SANDBOX_INSTRUCTIONS', () => {
   test('say how a preview is reached', () => {
-    expect(SANDBOX_INSTRUCTIONS).toContain('A server on 127.0.0.1 cannot be previewed')
-    expect(SANDBOX_INSTRUCTIONS).toContain('Open preview on port N')
+    expect(SANDBOX_INSTRUCTIONS).toContain('a server on 127.0.0.1 cannot be previewed')
+    expect(SANDBOX_INSTRUCTIONS).not.toContain('Open preview on port N')
+    expect(PORT_INSTRUCTIONS).toContain('Open preview on port N')
+    expect(OPEN_PREVIEW_INSTRUCTIONS).toContain('call open_preview')
     expect(SANDBOX_INSTRUCTIONS).toContain('never a hard-coded ws://')
   })
 
@@ -269,6 +286,7 @@ describe('runVendorTurn', () => {
           cwd: '/workspace/.wt/run 1/demo',
           instructions: [
             SANDBOX_INSTRUCTIONS,
+            PORT_INSTRUCTIONS,
             BROWSER_INSTRUCTIONS,
             MID_RUN_MESSAGES_INSTRUCTIONS,
           ].join('\n'),
@@ -1326,5 +1344,365 @@ describe('a vendor turn in a session with an environment', () => {
     )
 
     expect(started[0]?.env).toBeUndefined()
+  })
+})
+
+/** The request of the one turn a test started. */
+function turnRequest(started: readonly AgentRunInput[]): BridgeTurnRequest {
+  const [run] = started
+
+  if (run === undefined || run.mode !== 'turn') {
+    throw new Error('expected one turn to have started')
+  }
+
+  return run.request
+}
+
+/** Deps for a turn that can write to the session's log, with what it wrote. */
+function recording(sandbox: VendorTurnDeps['sandbox'], overrides: Partial<VendorTurnDeps> = {}) {
+  const signals: EventInput[] = []
+
+  return {
+    signals,
+    deps: deps(sandbox, {
+      plan: planStore(undefined),
+      signalRun: async (events) => {
+        signals.push(...events)
+      },
+      ...overrides,
+    }),
+  }
+}
+
+/** The plan tool, which the agent that runs a session holds and one answering beside it does not. */
+const planTool = createUpdatePlanTool()
+
+/** Arguments for a turn of an agent that holds the plan tool. */
+function planning(overrides: Partial<LlmCompleteArgs> = {}): LlmCompleteArgs {
+  return args({ tools: [planTool], ...overrides })
+}
+
+/** Arguments for a turn that runs on the thread `threadId`, of an agent that holds the plan tool. */
+function onThread(threadId: string): LlmCompleteArgs {
+  const controller = new AbortController()
+
+  bindTurnThread(controller.signal, threadId)
+
+  return planning({ signal: controller.signal })
+}
+
+function steps(count: number, prefix: string): PlanItem[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${index}`,
+    title: `Step ${index}`,
+    status: 'pending' as const,
+  }))
+}
+
+describe("a vendor agent's plan and previews", () => {
+  const PLAN_ID = '2f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
+  const PREVIEW_ID = '3f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
+  const done: BridgeEventBody = { type: 'turn_done', status: 'completed', text: 'Done.' }
+
+  test('the bridge refuses the plans the session would, so no plan is dropped on the way', () => {
+    expect(BRIDGE_PLAN_LIMITS).toEqual(PLAN_LIMITS)
+  })
+
+  test('the agent that runs the session is given both tools and told to use them', async () => {
+    const { sandbox, started } = fakeSandbox([[done]])
+
+    await runVendorTurn(recording(sandbox).deps, planning())
+
+    const request = turnRequest(started)
+
+    expect(request.shuttleTools).toMatchObject({ updatePlan: true, openPreview: true })
+    expect(request.worktree).toBe('/workspace/.wt/run 1')
+    expect(request.instructions).toContain(OPEN_PREVIEW_INSTRUCTIONS)
+    expect(request.instructions).toContain(UPDATE_PLAN_INSTRUCTIONS)
+    expect(request.instructions).not.toContain(PORT_INSTRUCTIONS)
+  })
+
+  test('a member of a team opens pages but does not write the plan', async () => {
+    const { sandbox, started } = fakeSandbox([
+      [
+        {
+          type: 'plan_updated',
+          id: PLAN_ID,
+          items: [{ id: 'build', title: 'Build it', status: 'in_progress' }],
+        },
+        done,
+      ],
+    ])
+
+    const { deps: member, signals } = recording(sandbox, { member: { threadId: 'thr_member' } })
+
+    // Even one whose agent was declared with the tool.
+    await runVendorTurn(member, planning())
+
+    const request = turnRequest(started)
+
+    expect(request.shuttleTools?.openPreview).toBe(true)
+    expect(request.shuttleTools?.updatePlan).toBeUndefined()
+    expect(request.instructions).not.toContain(UPDATE_PLAN_INSTRUCTIONS)
+    // A plan from an agent that was not given the tool is not recorded.
+    expect(signals).toEqual([])
+  })
+
+  test('an agent that does not hold the plan tool is not given it, and cannot write the plan', async () => {
+    const plan = planStore(undefined)
+    const given = [{ id: 'design', title: 'Agree the design', status: 'pending' } as const]
+
+    await plan.write({ source: 'host', items: given })
+
+    // As one answering a question beside the work would send, had its harness the tool anyway.
+    const { sandbox, started, planAnswers } = fakeSandbox([
+      [
+        {
+          type: 'plan_updated',
+          id: PLAN_ID,
+          items: [{ id: 'mine', title: 'Something of my own', status: 'in_progress' }],
+        },
+        done,
+      ],
+    ])
+
+    const { deps: aside, signals } = recording(sandbox, { plan })
+
+    // Not a member of a team, and holding only the tools it reads the session with.
+    await runVendorTurn(aside, args({ tools: [] }))
+
+    const request = turnRequest(started)
+
+    expect(request.shuttleTools?.updatePlan).toBeUndefined()
+    expect(request.shuttleTools?.openPreview).toBe(true)
+    expect(request.instructions).not.toContain(UPDATE_PLAN_INSTRUCTIONS)
+    // The lead's plan is as it was: nothing written, recorded or answered.
+    expect(await plan.read()).toMatchObject({ revision: 1, items: given })
+    expect(signals).toEqual([])
+    expect(planAnswers).toEqual([])
+  })
+
+  test('a turn that cannot write to the log is told to name the port instead', async () => {
+    const { sandbox, started } = fakeSandbox([[done]])
+
+    await runVendorTurn(deps(sandbox), args())
+
+    expect(turnRequest(started).shuttleTools).toEqual({ proposePullRequest: false, browser: true })
+    expect(turnRequest(started).worktree).toBeUndefined()
+    expect(turnRequest(started).instructions).toContain(PORT_INSTRUCTIONS)
+  })
+
+  test('records each plan as the agent writes it, before the turn ends', async () => {
+    const signals: EventInput[] = []
+    const atTurnEnd: number[] = []
+
+    const { sandbox } = fakeSandbox([
+      [
+        {
+          type: 'plan_updated',
+          id: PLAN_ID,
+          items: [
+            { id: 'build', title: 'Build it', status: 'in_progress' },
+            { id: 'ship', title: 'Ship it', status: 'pending' },
+          ],
+        },
+      ],
+      [{ type: 'message', text: 'Building.' }],
+      [
+        {
+          type: 'plan_updated',
+          id: PREVIEW_ID,
+          items: [
+            { id: 'build', title: 'Build it', status: 'completed', detail: 'Tests pass.' },
+            { id: 'ship', title: 'Ship it', status: 'in_progress' },
+          ],
+        },
+        done,
+      ],
+    ])
+
+    const read = sandbox.readAgentEvents
+
+    // How many plans were on the log each time the turn went back for more of the agent's events.
+    sandbox.readAgentEvents = async (runKey, offset) => {
+      atTurnEnd.push(signals.length)
+
+      return read(runKey, offset)
+    }
+
+    await runVendorTurn(
+      deps(sandbox, {
+        plan: planStore(undefined),
+        signalRun: async (events) => {
+          signals.push(...events)
+        },
+      }),
+      onThread('thr_lead'),
+    )
+
+    // The first plan was recorded before the agent's later events were read.
+    expect(atTurnEnd.slice(0, 3)).toEqual([0, 1, 1])
+
+    expect(signals).toEqual([
+      {
+        type: 'shuttle.plan.updated',
+        idempotencyKey: 'shuttle-plan:1',
+        payload: {
+          items: [
+            { id: 'build', title: 'Build it', status: 'in_progress' },
+            { id: 'ship', title: 'Ship it', status: 'pending' },
+          ],
+          by: 'thr_lead',
+          source: 'agent',
+          revision: 1,
+        },
+      },
+      {
+        type: 'shuttle.plan.updated',
+        idempotencyKey: 'shuttle-plan:2',
+        payload: {
+          items: [
+            { id: 'build', title: 'Build it', status: 'completed', detail: 'Tests pass.' },
+            { id: 'ship', title: 'Ship it', status: 'in_progress' },
+          ],
+          by: 'thr_lead',
+          source: 'agent',
+          revision: 2,
+        },
+      },
+    ])
+  })
+
+  test("keeps the host's items when the agent leaves them out or renames them", async () => {
+    const plan = planStore(undefined)
+
+    await plan.write({
+      source: 'host',
+      items: [
+        { id: 'design', title: 'Agree the design', status: 'pending' },
+        { id: 'build', title: 'Build it', status: 'pending' },
+      ],
+    })
+
+    const { sandbox, planAnswers } = fakeSandbox([
+      [
+        {
+          type: 'plan_updated',
+          id: PLAN_ID,
+          items: [
+            { id: 'build', title: 'Something else', status: 'in_progress' },
+            { id: 'tests', title: 'Write the tests', status: 'pending' },
+          ],
+        },
+        done,
+      ],
+    ])
+
+    const { deps: lead, signals } = recording(sandbox, { plan })
+
+    await runVendorTurn(lead, planning())
+
+    const merged: PlanItem[] = [
+      { id: 'design', title: 'Agree the design', status: 'pending' },
+      { id: 'build', title: 'Build it', status: 'in_progress' },
+      { id: 'tests', title: 'Write the tests', status: 'pending' },
+    ]
+
+    expect(signals).toHaveLength(1)
+
+    expect(signals[0]?.payload).toMatchObject({
+      revision: 2,
+      // With no thread to name, the agent is named by its harness.
+      by: 'codex',
+      items: merged,
+    })
+
+    // The agent's call is answered with the plan as recorded, so it learns the ids it left out.
+    expect(planAnswers.map((sent) => ({ planId: sent.planId, answer: sent.answer }))).toEqual([
+      { planId: PLAN_ID, answer: { kind: 'recorded', items: merged } },
+    ])
+
+    // Written into the run the agent is working in.
+    expect(planAnswers[0]?.runKey).toContain('key')
+  })
+
+  test("refuses a plan that would pass the limit once the host's steps are put back", async () => {
+    const plan = planStore(undefined)
+
+    await plan.write({ source: 'host', items: steps(40, 'host') })
+
+    // Fifty steps of the agent's own: within the limit as a list, which its tool checks.
+    const { sandbox, planAnswers } = fakeSandbox([
+      [{ type: 'plan_updated', id: PLAN_ID, items: steps(50, 'own') }, done],
+    ])
+
+    const { deps: lead, signals } = recording(sandbox, { plan })
+
+    await runVendorTurn(lead, planning())
+
+    expect(signals).toEqual([])
+    expect((await plan.read()).items).toHaveLength(40)
+    expect((await plan.read()).revision).toBe(1)
+    expect(planAnswers).toHaveLength(1)
+
+    const [refused] = planAnswers.map((sent) => sent.answer)
+
+    expect(refused?.kind).toBe('refused')
+    expect(refused?.kind === 'refused' ? refused.reason : '').toContain('at most 50 items')
+  })
+
+  test('refuses a plan that breaks a rule, which only a bridge that did not check would send', async () => {
+    const { sandbox, planAnswers } = fakeSandbox([
+      [
+        {
+          type: 'plan_updated',
+          id: PLAN_ID,
+          items: [
+            { id: 'build', title: 'Build it', status: 'pending' },
+            { id: 'build', title: 'Build it again', status: 'pending' },
+          ],
+        },
+        done,
+      ],
+    ])
+
+    const { deps: lead, signals } = recording(sandbox)
+
+    await runVendorTurn(lead, planning())
+
+    expect(signals).toEqual([])
+    expect((await lead.plan?.read())?.revision).toBe(0)
+
+    expect(planAnswers.map((sent) => sent.answer)).toEqual([
+      { kind: 'refused', reason: 'Two items have the id "build".' },
+    ])
+  })
+
+  test('records a page the agent opened once for each call, and none outside the worktree', async () => {
+    const { sandbox } = fakeSandbox([
+      [
+        { type: 'preview_opened', id: PREVIEW_ID, target: { port: 5173, path: '/settings' } },
+        { type: 'preview_opened', id: PLAN_ID, target: { file: 'demo/mock.html' } },
+        { type: 'preview_opened', id: QUESTION_ID, target: { file: '../other/mock.html' } },
+        done,
+      ],
+    ])
+
+    const { deps: lead, signals } = recording(sandbox)
+
+    await runVendorTurn(lead, onThread('thr_lead'))
+
+    expect(signals).toEqual([
+      {
+        type: 'shuttle.preview.opened',
+        idempotencyKey: `shuttle-preview:${PREVIEW_ID}`,
+        payload: { port: 5173, path: '/settings', by: 'thr_lead' },
+      },
+      {
+        type: 'shuttle.preview.opened',
+        idempotencyKey: `shuttle-preview:${PLAN_ID}`,
+        payload: { file: 'demo/mock.html', by: 'thr_lead' },
+      },
+    ])
   })
 })

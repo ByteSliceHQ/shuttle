@@ -1,4 +1,5 @@
 import type { RepoRef } from '@shuttle/core/repo-ref'
+import { hostPlanBrief, type PlanItem } from '@shuttle/core/session-progress'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 import type { LoomsIds } from '@swirls/looms/core'
 
@@ -132,6 +133,8 @@ export interface LeadPromptInput {
   readonly speakerIds?: readonly string[]
   /** The name of the agent that leads the session's team. */
   readonly lead: string
+  /** The steps the session's host gave it, as they stand. Absent or empty: none. */
+  readonly givenPlan?: readonly PlanItem[]
 }
 
 export function buildLeadInput(input: LeadPromptInput): string {
@@ -177,7 +180,14 @@ export function buildLeadInput(input: LeadPromptInput): string {
           .join('\n')}`
       : ''
 
-  return `${input.goal}${lessonBlock}${repoBlock}${saidBlock}${restartBlock}${queuedBlock}`
+  // The steps the host gave, with their ids: without them a lead writes a plan of its own
+  // beside the host's, whose steps then never move.
+  const planBlock =
+    input.givenPlan !== undefined && input.givenPlan.length > 0
+      ? `\n\n${hostPlanBrief(input.givenPlan)}`
+      : ''
+
+  return `${input.goal}${lessonBlock}${repoBlock}${planBlock}${saidBlock}${restartBlock}${queuedBlock}`
 }
 
 export type LeadSpawnReason = 'initial' | LeadEndReason

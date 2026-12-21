@@ -1,14 +1,21 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { JsonValue } from './json'
 import {
   BRIDGE_MAX_TOOL_OUTPUT,
   clipToolOutput,
   decodeAskAnswer,
+  decodePlan,
+  decodePlanAnswer,
+  decodePreview,
+  decodePreviewTarget,
   decodeQuestions,
   decodeSteer,
   decodeTurnRequest,
   parseBridgeEvents,
+  readPlanItems,
   type BridgeEventBody,
+  type BridgePlanItem,
 } from './protocol'
 
 const encode = (text: string) => new TextEncoder().encode(text)
@@ -64,6 +71,105 @@ describe('decodeTurnRequest', () => {
 
     expect(decodeTurnRequest(turn)?.plugins).toBeUndefined()
     expect(decodeTurnRequest({ ...turn, plugins: 'house' })?.plugins).toBeUndefined()
+  })
+
+  test('reads the plan and preview tools a turn is given, and its worktree', () => {
+    const given = decodeTurnRequest({
+      ...turn,
+      shuttleTools: { updatePlan: true, openPreview: true },
+      worktree: '/workspace/.wt/run',
+    })
+
+    expect(given?.shuttleTools).toMatchObject({ updatePlan: true, openPreview: true })
+    expect(given?.worktree).toBe('/workspace/.wt/run')
+    expect(decodeTurnRequest(turn)?.worktree).toBeUndefined()
+
+    expect(
+      decodeTurnRequest({ ...turn, shuttleTools: {} })?.shuttleTools?.updatePlan,
+    ).toBeUndefined()
+  })
+})
+
+/** Why `readPlanItems` refused `items`, or null when it read them. */
+function problem(items: readonly JsonValue[]): string | null {
+  const read = readPlanItems({ items })
+
+  return read.ok ? null : read.problem
+}
+
+describe('readPlanItems', () => {
+  const build = {
+    id: 'build',
+    title: 'Build the page',
+    status: 'in_progress',
+  } as const satisfies BridgePlanItem
+
+  test('reads the whole plan in order, dropping an empty detail', () => {
+    expect(
+      readPlanItems({
+        items: [
+          { ...build, detail: '' },
+          {
+            id: 'ship',
+            title: ' Open a pull request ',
+            status: 'pending',
+            detail: 'After review.',
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: true,
+      items: [
+        build,
+        { id: 'ship', title: 'Open a pull request', status: 'pending', detail: 'After review.' },
+      ],
+    })
+
+    expect(readPlanItems({ items: [] })).toEqual({ ok: true, items: [] })
+  })
+
+  test('refuses the whole plan, saying why, when any item breaks a rule', () => {
+    expect(problem([build, build])).toContain('Two items')
+    expect(problem([{ ...build, id: 'not an id' }])).toContain('not an item id')
+    expect(problem([{ ...build, title: ' ' }])).toContain('title')
+    expect(problem([{ ...build, status: 'done' }])).toContain('status')
+    expect(problem([{ ...build, detail: 'x'.repeat(1_001) }])).toContain('detail')
+    expect(problem(['build'])).toContain('Each item')
+
+    expect(
+      problem(Array.from({ length: 51 }, (_, at) => ({ ...build, id: `item-${at}` }))),
+    ).toContain('at most 50')
+
+    expect(readPlanItems({})).toEqual({
+      ok: false,
+      problem: 'Give the whole plan as items, in order.',
+    })
+  })
+})
+
+describe('decodePreviewTarget', () => {
+  test('reads a port, with its page when not the root, or an HTML file in the worktree', () => {
+    expect(decodePreviewTarget({ port: 5173 })).toEqual({ port: 5173 })
+    expect(decodePreviewTarget({ port: 5173, path: '/' })).toEqual({ port: 5173 })
+
+    expect(decodePreviewTarget({ port: 5173, path: '/settings' })).toEqual({
+      port: 5173,
+      path: '/settings',
+    })
+
+    expect(decodePreviewTarget({ file: 'shop/mock.html' })).toEqual({ file: 'shop/mock.html' })
+  })
+
+  test('refuses what cannot be opened', () => {
+    expect(decodePreviewTarget({ port: 0 })).toBeUndefined()
+    expect(decodePreviewTarget({ port: 70_000 })).toBeUndefined()
+    expect(decodePreviewTarget({ port: 80.5 })).toBeUndefined()
+    expect(decodePreviewTarget({ port: 3000, path: 'settings' })).toBeUndefined()
+    expect(decodePreviewTarget({ port: 3000, file: 'shop/mock.html' })).toBeUndefined()
+    expect(decodePreviewTarget({ file: '/etc/hosts.html' })).toBeUndefined()
+    expect(decodePreviewTarget({ file: 'shop/../../secret.html' })).toBeUndefined()
+    expect(decodePreviewTarget({ file: 'shop/readme.md' })).toBeUndefined()
+    expect(decodePreviewTarget({})).toBeUndefined()
   })
 })
 
@@ -172,6 +278,21 @@ describe('steering events', () => {
           },
         ],
       },
+      {
+        type: 'plan_updated',
+        id: '2f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e',
+        items: [{ id: 'build', title: 'Build the page', status: 'completed' }],
+      },
+      {
+        type: 'preview_opened',
+        id: '3f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e',
+        target: { port: 5173, path: '/settings' },
+      },
+      {
+        type: 'preview_opened',
+        id: '4f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e',
+        target: { file: 'shop/mock.html' },
+      },
       { type: 'turn_done', status: 'completed', text: 'Done.', deliveredMessageIds: ['msg_1'] },
     ]
 
@@ -182,5 +303,45 @@ describe('steering events', () => {
     )
 
     expect(parsed.events).toEqual(stamped)
+  })
+})
+
+describe('plan and preview events', () => {
+  const id = '5f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
+
+  test('are refused when their id could not name a file, or what they carry is not whole', () => {
+    expect(decodePlan({ id, items: [] })).toEqual({ id, items: [] })
+    expect(decodePlan({ id: '../x', items: [] })).toBeUndefined()
+
+    // What the session answers a plan with: the plan as recorded, or why it was refused.
+    const recorded = [{ id: 'build', title: 'Build the page', status: 'pending' } as const]
+
+    expect(decodePlanAnswer({ kind: 'recorded', items: recorded })).toEqual({
+      kind: 'recorded',
+      items: recorded,
+    })
+
+    expect(decodePlanAnswer({ kind: 'refused', reason: 'Too many.' })).toEqual({
+      kind: 'refused',
+      reason: 'Too many.',
+    })
+
+    expect(decodePlanAnswer({ kind: 'recorded', items: [{ id: 'a' }] })).toBeUndefined()
+    expect(decodePlanAnswer({ kind: 'refused' })).toBeUndefined()
+    expect(decodePlanAnswer({ kind: 'other' })).toBeUndefined()
+    expect(decodePlan({ id, items: [{ id: 'a' }] })).toBeUndefined()
+
+    expect(decodePreview({ id, target: { port: 3000 } })).toEqual({ id, target: { port: 3000 } })
+    expect(decodePreview({ id: 'x', target: { port: 3000 } })).toBeUndefined()
+    expect(decodePreview({ id, target: {} })).toBeUndefined()
+    expect(decodePreview({ id })).toBeUndefined()
+
+    const unread = parseBridgeEvents(
+      encode(
+        `${JSON.stringify({ type: 'preview_opened', id, target: { port: 0 }, seq: 1, at: 1 })}\n`,
+      ),
+    )
+
+    expect(unread.events).toEqual([])
   })
 })

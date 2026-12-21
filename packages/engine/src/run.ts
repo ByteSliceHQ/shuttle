@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { orgOfRun, type AgentPolicy, type AgentTeam } from '@shuttle/api'
+import type { PlanItem, PlanWritten, SessionProgress } from '@shuttle/core/session-progress'
 import {
   durableObjectLauncher,
   LoomsDurableObject,
@@ -57,6 +58,8 @@ import {
   type SessionSkills,
   type SkillsRefresh,
 } from './session/place-skills'
+import { planStore, recordHostPlan } from './session/plan'
+import { readSessionProgress } from './session/progress'
 import { readSessionLaunch } from './session/session-launch'
 import { readSessionStacks } from './session/session-stacks'
 import type { SessionStacks } from './session/stack-state'
@@ -127,7 +130,12 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
       projectors: projectorsFor(
         host,
         runId,
-        resolveProjectors(env, { runId, storage: this.ctx.storage }),
+        resolveProjectors(env, {
+          runId,
+          storage: this.ctx.storage,
+          progress: host.progress?.({ runId }),
+          tail: () => this.getStreamTail(),
+        }),
       ),
       // Only the Worker reaches this object, and it has already decided the request. It says who
       // the request acts as, and that is recorded on the events the request sends.
@@ -418,6 +426,23 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
     }
 
     return { delivered: deliverBrowserAnswer(runId, requestId, answer) }
+  }
+
+  /**
+   * Where this session stands, as one snapshot: what its progress projector last folded from its
+   * log. A run that is not a session, or has recorded nothing, answers the empty snapshot.
+   */
+  async getSessionProgress(): Promise<SessionProgress> {
+    return readSessionProgress(this.ctx.storage)
+  }
+
+  /**
+   * Replaces this session's plan with the host's and records it on the session's log. Null for a
+   * run that has not started, which has no log to record it on, and a refusal for a list that
+   * cannot be a plan.
+   */
+  async setHostPlan(items: readonly PlanItem[]): Promise<PlanWritten | null> {
+    return recordHostPlan(this, planStore(this.ctx.storage), items)
   }
 
   /** Authoritative log tail for this run. */

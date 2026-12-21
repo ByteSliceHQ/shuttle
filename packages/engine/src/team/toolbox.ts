@@ -1,4 +1,5 @@
 import { createAskUserTool } from '../agents/tools/ask'
+import { createUpdatePlanTool } from '../agents/tools/plan'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import { createStackLayerTool } from '../agents/tools/stack'
 import type { EngineEnv } from '../env'
@@ -33,6 +34,13 @@ export interface ShuttleToolbox {
   readonly pulls: readonly TeamTool[]
   /** `ask_user`: pauses the session on a question only a person can answer. */
   readonly ask: TeamTool
+  /**
+   * `update_plan`: writes the session's plan, which its host and the people following it read.
+   * For the agent that leads the session: each write is the whole plan.
+   */
+  readonly plan: TeamTool
+  /** `open_preview`: opens a server's port or an HTML file for people, once it is there. */
+  readonly preview: TeamTool
   /** `session_status`, `query_events`, `run_tree` and `friction`: what the session has done. */
   readonly history: readonly TeamTool[]
 }
@@ -57,6 +65,8 @@ export function createToolbox(run: TeamRun): ShuttleToolbox {
       { tool: createProposePullRequestTool(), access: 'write' },
     ],
     ask: { tool: createAskUserTool(), access: 'read' },
+    plan: { tool: createUpdatePlanTool(), access: 'read' },
+    preview: { tool: sandbox.openPreview, access: 'write' },
     history: [
       { tool: history.sessionStatus, access: 'read' },
       { tool: history.queryEvents, access: 'read' },

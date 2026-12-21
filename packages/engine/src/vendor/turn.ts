@@ -5,14 +5,20 @@ import { shuttleModule } from '@shuttle/core/session'
 import {
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
+  SHUTTLE_OPEN_PREVIEW,
   SHUTTLE_PROPOSE_PULL_REQUEST,
+  SHUTTLE_UPDATE_PLAN,
   type BridgeEvent,
+  type BridgePlan,
+  type BridgePlanAnswer,
+  type BridgePreview,
   type BridgeQuestion,
   type BridgeTurnRequest,
   type BridgePullProposal,
   type BridgeToolKind,
 } from '@shuttle/sandbox/bridge/protocol'
 import { skillBundles, skillsInstructions, type PlacedSkill } from '@shuttle/sandbox/skills'
+import { worktreeFilePath, worktreeRoot } from '@shuttle/sandbox/workspace'
 import type { AgentTurnResult, LlmCompleteArgs } from '@swirls/looms/agent'
 import type { EventInput } from '@swirls/looms/core'
 
@@ -22,6 +28,8 @@ import type { SessionSandboxStub } from '../env'
 import type { VendorHarnessId } from '../harness'
 import { getStepObserver, getThinkingObserver, getTurnThread, type VendorStep } from '../llm'
 import { present } from '../present'
+import { planUpdate, type PlanStore } from '../session/plan'
+import { reportPlan, reportPreview } from '../session/signals'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
 import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
@@ -45,6 +53,7 @@ type SandboxForTurn = Pick<
   | 'sweepAgentHomes'
   | 'sendAgentSteer'
   | 'sendAskAnswer'
+  | 'sendPlanAnswer'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -124,6 +133,12 @@ export interface VendorTurnDeps {
    * it the agent is not given `ask_user`.
    */
   readonly signalRun?: (events: readonly EventInput[]) => Promise<void>
+  /**
+   * The session's plan. With it and `signalRun`, the agent that runs the session is given
+   * `update_plan`, and what it writes is recorded while its turn runs. A member of a team is not:
+   * each write is the whole plan, which is the lead's to keep.
+   */
+  readonly plan?: PlanStore
 }
 
 /**
@@ -192,10 +207,19 @@ export const SANDBOX_INSTRUCTIONS = [
   'Any process you start is stopped when your turn ends, unless you detach it. To run a dev server or anything else that must keep running, start it in a process group of its own and return immediately:',
   '  (set -m; nohup <command> > /tmp/<name>.log 2>&1 < /dev/null &)',
   'Then confirm it is listening (for example with curl) and read its log if it is not. Never leave a server running in the foreground.',
-  'Servers must listen on 0.0.0.0, not only localhost. The user opens them in the Browser tab of Shuttle by port number, so tell them the port. A localhost URL does not work for the user.',
-  'A server on 127.0.0.1 cannot be previewed: say so to the user rather than offering it. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.',
+  'Servers must listen on 0.0.0.0, not only localhost. A localhost URL does not work for the user, and a server on 127.0.0.1 cannot be previewed: say so to the user rather than offering it.',
   'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
 ].join('\n')
+
+/** Added to the standing instructions when the agent may open a page for the person itself. */
+export const OPEN_PREVIEW_INSTRUCTIONS = `When there is something for the user to look at in a browser, call ${SHUTTLE_OPEN_PREVIEW} (from the shuttle MCP server) to show it to them: a server you started, by its port, once it is listening, or an HTML file in the worktree that needs no server. Do not tell the user to open a port themselves.`
+
+/** Added in its place when it may not: the person opens a server themselves, by its port. */
+export const PORT_INSTRUCTIONS =
+  'The user opens a server in the Browser tab of Shuttle by port number. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.'
+
+/** Added to the standing instructions when the agent may write the session's plan. */
+export const UPDATE_PLAN_INSTRUCTIONS = `Keep the session's plan current with ${SHUTTLE_UPDATE_PLAN} (from the shuttle MCP server): write the steps when you start on work of more than one step, and call it again as each step starts, finishes or is dropped. If the session was given a plan, move those steps along under the ids they have. Skip it for a question or a one-step change.`
 
 /** Added to the standing instructions when the agent may ask the person. */
 export const ASK_USER_INSTRUCTIONS = `When you cannot go on without the person's decision (a choice between approaches with real trade-offs, an unclear requirement, something only they know), call ${SHUTTLE_ASK_USER} from the shuttle MCP server instead of guessing or stopping. Ask one to four short questions, each with two to four options. It waits for their answer. Never use it for status updates or routine permission.`
@@ -416,6 +440,17 @@ export async function runVendorTurn(
   // The agent asks through a gate on the session's log, which only a turn that can write to it
   // raises.
   const asks = deps.signalRun !== undefined
+  // A page the agent opens, and the plan it writes, are recorded on the session's log too.
+  const previews = deps.signalRun !== undefined
+
+  // Only an agent that holds the plan tool writes the plan, as only one that holds the pull
+  // request tool proposes: an agent answering beside the work, or one handed a task, does not.
+  const plans =
+    deps.signalRun !== undefined &&
+    deps.plan !== undefined &&
+    !deps.member &&
+    args.tools.some((tool) => tool.name === SHUTTLE_UPDATE_PLAN)
+
   const stored = await deps.credentials.get(harness)
   const ownSandbox = deps.signInStaysInSandbox === true
 
@@ -516,9 +551,11 @@ export async function runVendorTurn(
         instructions: [
           ...(declared === undefined ? [] : [declared]),
           SANDBOX_INSTRUCTIONS,
+          previews ? OPEN_PREVIEW_INSTRUCTIONS : PORT_INSTRUCTIONS,
           ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
           ...(inspects ? [BROWSER_INSTRUCTIONS] : []),
           ...(asks ? [ASK_USER_INSTRUCTIONS] : []),
+          ...(plans ? [UPDATE_PLAN_INSTRUCTIONS] : []),
           ...(info.midRunSteer ? [MID_RUN_MESSAGES_INSTRUCTIONS] : []),
           ...(shared === undefined ? [] : [shared]),
           ...(skills === undefined ? [] : [skills]),
@@ -529,7 +566,7 @@ export async function runVendorTurn(
       const effort = present(deps.choice?.effort)
       const vendorThreadId = present(conversation.vendorThreadId)
 
-      if (canPropose || inspects || asks) {
+      if (canPropose || inspects || asks || previews) {
         const tools: Writable<NonNullable<BridgeTurnRequest['shuttleTools']>> = {
           proposePullRequest: canPropose,
           browser: inspects,
@@ -537,6 +574,16 @@ export async function runVendorTurn(
 
         if (asks) {
           tools.askUser = true
+        }
+
+        if (plans) {
+          tools.updatePlan = true
+        }
+
+        if (previews) {
+          tools.openPreview = true
+          // A file the agent opens as a page is named from here.
+          request.worktree = worktreeRoot(deps.runId)
         }
 
         request.shuttleTools = tools
@@ -662,6 +709,54 @@ export async function runVendorTurn(
             { idempotencyKey: `shuttle-steer-delivered:${messageId}` },
           ),
         ])
+        .catch(() => {})
+    }
+
+    /**
+     * Writes the plan the agent sent and records it on the session's log at once, so whoever
+     * follows the session sees it while the agent works. The agent's call is answered with the
+     * plan as it was recorded, the host's steps it left out put back, or with why it was
+     * refused: its own list is checked by its tool, and the plan it would leave is checked here.
+     */
+    const writePlan = async (plan: BridgePlan) => {
+      if (deps.plan === undefined || deps.signalRun === undefined || !plans) {
+        return
+      }
+
+      const written = await deps.plan.write({ source: 'agent', items: plan.items })
+
+      const answer: BridgePlanAnswer = written.ok
+        ? { kind: 'recorded', items: written.record.items }
+        : { kind: 'refused', reason: written.problem }
+
+      // An agent whose run has gone is not waiting for it.
+      await sandbox.sendPlanAnswer(runKey, plan.id, answer).catch(() => {})
+
+      if (!written.ok) {
+        return
+      }
+
+      await deps
+        .signalRun([
+          reportPlan(planUpdate(written.record, { source: 'agent', by: threadId ?? harness })),
+        ])
+        .catch(() => {})
+    }
+
+    /** Records a page the agent opened, once for each call of its tool. */
+    const openPreview = async (preview: BridgePreview) => {
+      const { target } = preview
+
+      // The agent's tool names a file from the worktree's root. One that is not is dropped.
+      if (
+        !('port' in target) &&
+        worktreeFilePath(deps.runId, `${worktreeRoot(deps.runId)}/${target.file}`) !== target.file
+      ) {
+        return
+      }
+
+      await deps
+        .signalRun?.([reportPreview({ key: preview.id, by: threadId ?? harness, target })])
         .catch(() => {})
     }
 
@@ -825,6 +920,16 @@ export async function runVendorTurn(
             query: event.query,
           })
 
+          break
+        }
+
+        case 'plan_updated': {
+          await writePlan(event)
+          break
+        }
+
+        case 'preview_opened': {
+          await openPreview(event)
           break
         }
 

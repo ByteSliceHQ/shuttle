@@ -9,12 +9,20 @@ import { browserQueryMiddleware } from './browser-queries'
 import { createDecideReviewGateEffect } from './decide-review-gate'
 import { codingSession, reviewSession } from './definitions'
 import { createPlaceSkillsEffect } from './place-skills'
+import { createUpdatePlanEffect } from './plan'
 import { createPreparePrPublishGateEffect } from './prepare-pr-publish-gate'
 import { routing, transcript } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
-import { reportSkills, requestPullRequest, say, stopRequested } from './signals'
+import {
+  reportPlan,
+  reportPreview,
+  reportSkills,
+  requestPullRequest,
+  say,
+  stopRequested,
+} from './signals'
 import { createSubmitReviewEffect } from './submit-review'
 import { thinkingMiddleware } from './thinking-middleware'
 import { createSessionThread } from './thread'
@@ -51,6 +59,8 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       say,
       requestPullRequest,
       reportSkills,
+      reportPlan,
+      reportPreview,
       stopRequested,
     },
     effects: {
@@ -61,6 +71,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       placeSkills: createPlaceSkillsEffect(env, storage),
       runSetup: createRunSetupEffect(env, storage),
       submitReview: createSubmitReviewEffect(env, storage),
+      updatePlan: createUpdatePlanEffect(storage),
     },
     middleware: [thinkingMiddleware, browserQueryMiddleware],
   }))

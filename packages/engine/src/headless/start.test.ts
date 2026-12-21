@@ -112,6 +112,42 @@ function request(overrides: Partial<HeadlessSessionRequest> = {}): HeadlessSessi
   return { acting: organization, brief: 'Fix the flaky test', repositories: [repo], ...overrides }
 }
 
+describe('a plan given with the start', () => {
+  const RequestedPlan = z.object({
+    plan: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() })).optional(),
+  })
+
+  test('goes to the workspace with the request, and is left out when it is empty', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const plan = [{ id: 'build', title: 'Build the page', status: 'pending' }] as const
+
+    await startHeadlessSession({ env }, request({ plan }))
+    await startHeadlessSession({ env }, request({ plan: [] }))
+
+    const requested = [...runs.values()]
+      .flatMap((run) => run.signals)
+      .filter((signal) => signal.type === 'workspace.session.requested')
+      .map((signal) => RequestedPlan.parse(signal.payload).plan)
+
+    expect(requested).toEqual([[...plan], undefined])
+  })
+
+  test('is refused whole when a step breaks a rule, before anything is started', async () => {
+    const { namespace, runs } = recordingNamespace()
+    const env = fakeEnv({ LOOMS_RUN: namespace })
+    const step = { id: 'build', title: 'Build the page', status: 'pending' } as const
+
+    const refused = await rejection(
+      startHeadlessSession({ env }, request({ plan: [step, { ...step, title: 'Again' }] })),
+    )
+
+    expect(refused).toBeInstanceOf(HeadlessRequestError)
+    expect(refused.message).toContain('Two items')
+    expect(runs.size).toBe(0)
+  })
+})
+
 describe('starting again with the same idempotency key', () => {
   const other: ActingFor = {
     kind: 'person',

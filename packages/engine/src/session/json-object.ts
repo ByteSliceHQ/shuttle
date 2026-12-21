@@ -1,4 +1,5 @@
 import type { RepoRef } from '@shuttle/core/repo-ref'
+import type { PlanItem } from '@shuttle/core/session'
 import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import type { JsonValue } from '@swirls/looms/core'
 
@@ -40,4 +41,13 @@ export function environmentJson(environment: SessionEnvironment) {
     setup: environment.setup.map((entry) => ({ repo: entry.repo, command: entry.command })),
     env: [...environment.env],
   } satisfies JsonObjectBuilder
+}
+
+/** A plan item as JSON, for an effect's input or an event. */
+export function planItemJson(item: PlanItem) {
+  const json = { id: item.id, title: item.title, status: item.status }
+
+  return (
+    item.detail === undefined ? json : { ...json, detail: item.detail }
+  ) satisfies JsonObjectBuilder
 }

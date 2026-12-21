@@ -1,4 +1,5 @@
 import { orgOfRun } from '@shuttle/api'
+import type { PlanItem } from '@shuttle/core/session-progress'
 import {
   cleanUndefined,
   createWaitId,
@@ -12,6 +13,7 @@ import {
 } from '@swirls/looms/core'
 
 import { jsonObject } from '../json'
+import { planItemJson } from '../session/json-object'
 import type { AttachmentRef } from '../session/scope'
 import { isEventOf } from './event-guard'
 import type { RepoRef, SessionActivity, SessionEnvironmentRecord } from './scope'
@@ -79,6 +81,8 @@ export interface WorkspaceSession {
   readonly environment?: SessionEnvironmentRecord
   /** How the session's published branches are named, when the request said. */
   readonly changeBranches?: { readonly prefix: string }
+  /** The plan the host laid out for the session, when the request carried one. */
+  readonly plan?: readonly PlanItem[]
 }
 
 const SESSION_STATUSES = ['requested', 'running', 'completed', 'failed', 'cancelled'] as const
@@ -416,6 +420,7 @@ export function createWorkspaceThread(
                 baseShas: event.payload.baseShas,
                 environment: event.payload.environment,
                 changeBranches: event.payload.changeBranches,
+                plan: event.payload.plan,
               },
             },
             mailboxEpoch: state.mailboxEpoch + 1,
@@ -677,6 +682,7 @@ export function createWorkspaceThread(
               baseShas: session.baseShas,
               environment: session.environment,
               changeBranches: session.changeBranches,
+              plan: session.plan?.map(planItemJson),
               playbookRunId: session.playbookRunId,
               playbookVersion: session.playbookVersion,
               lessons: session.lessons.map((lesson) => ({

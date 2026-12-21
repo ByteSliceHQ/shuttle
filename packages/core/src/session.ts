@@ -90,6 +90,46 @@ export const ChangeReviewSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('branch') }),
 ])
 
+/** How far one item of a session's plan has got. */
+export const PlanItemStatusSchema = Schema.Union([
+  Schema.Literal('pending'),
+  Schema.Literal('in_progress'),
+  Schema.Literal('completed'),
+  Schema.Literal('cancelled'),
+])
+
+export type PlanItemStatus = Schema.Schema.Type<typeof PlanItemStatusSchema>
+
+/**
+ * One step of a session's plan: what the host that started it laid out, and what its agents say
+ * they are doing. `id` names the step from one update to the next.
+ */
+export const PlanItemSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  status: PlanItemStatusSchema,
+  /** A line or two on where the step stands. */
+  detail: Schema.optional(Schema.String),
+})
+
+export type PlanItem = Schema.Schema.Type<typeof PlanItemSchema>
+
+/** Who wrote a plan: the host that runs the session, or one of its agents. */
+export const PlanSourceSchema = Schema.Union([Schema.Literal('host'), Schema.Literal('agent')])
+
+export type PlanSource = Schema.Schema.Type<typeof PlanSourceSchema>
+
+/**
+ * Something a session can show a person as a page: a server listening on a port in its sandbox,
+ * at `path` when not the root, or an HTML file in its worktree, named `<repository>/<path>`.
+ */
+export const PreviewTargetSchema = Schema.Union([
+  Schema.Struct({ port: Schema.Finite, path: Schema.optional(Schema.String) }),
+  Schema.Struct({ file: Schema.String }),
+])
+
+export type PreviewTarget = Schema.Schema.Type<typeof PreviewTargetSchema>
+
 /** Setup commands and environment variable names: names and commands only, never values. */
 export const SessionEnvironmentSchema = Schema.Struct({
   scope: Schema.NullOr(Schema.String),
@@ -140,6 +180,12 @@ export const SessionInputSchema = Schema.Struct({
   playbookVersion: Schema.optional(Schema.Finite),
   lessons: Schema.optional(Schema.Array(LessonSchema)),
   pull: Schema.optional(SessionPullSchema),
+  /**
+   * The plan the host lays out for the session before it starts. Its agents move each step along
+   * and may add steps of their own, but cannot remove or rename one of these. Absent: no plan
+   * until an agent writes one.
+   */
+  plan: Schema.optional(Schema.Array(PlanItemSchema)),
   /** What the host that started the session attached to it. Carried, never read. */
   hostMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 })
@@ -622,6 +668,50 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** The id the message was sent with (`agent.steered`'s `messageId`). */
     messageId: Schema.String,
   }),
+  /**
+   * The session's plan, whole, each time it changes: the host laid it out or changed it, or an
+   * agent moved a step along with `update_plan`. `revision` goes up by one with every write, so
+   * a reader keeps the highest it has seen and an update read twice changes nothing.
+   */
+  'plan.updated': Schema.Struct({
+    items: Schema.Array(PlanItemSchema),
+    /** Who wrote it: the thread of the agent, or `host`. */
+    by: Schema.String,
+    source: PlanSourceSchema,
+    revision: Schema.Finite,
+    /** The tool call that wrote it, for one of Shuttle's own agents: what its call waits on. */
+    toolCallId: Schema.optional(Schema.String),
+  }),
+  /**
+   * A write to the session's plan that was not made, and why: the plan it would have left breaks
+   * a rule, such as holding more steps than a plan may. The plan stands as it was.
+   */
+  'plan.refused': Schema.Struct({
+    /** Who tried to write it: the thread of the agent. */
+    by: Schema.String,
+    reason: Schema.String,
+    /** The tool call that tried, for one of Shuttle's own agents: what its call waits on. */
+    toolCallId: Schema.optional(Schema.String),
+  }),
+  /**
+   * An agent opened a page for the person to look at with `open_preview`, after checking that the
+   * server answers or the file is there.
+   */
+  'preview.opened': Schema.Union([
+    Schema.Struct({
+      /** The port the server listens on in the sandbox. */
+      port: Schema.Finite,
+      /** The page to open on it, such as `/settings`. Absent: its root. */
+      path: Schema.optional(Schema.String),
+      /** The thread of the agent that opened it. */
+      by: Schema.String,
+    }),
+    Schema.Struct({
+      /** An HTML file in the session's worktree, as `<repository>/<path>`. */
+      file: Schema.String,
+      by: Schema.String,
+    }),
+  ]),
 })
 
 export const shuttleModule = createModuleScope({

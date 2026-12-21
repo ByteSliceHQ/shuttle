@@ -4,6 +4,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 
 import { AskUserInput, askUserGate } from '@shuttle/api'
+import {
+  HOST_PLAN_OPENING,
+  initialSessionProgress,
+  type PlanItem,
+  type SessionProgress,
+  type SessionProgressKey,
+} from '@shuttle/core/session-progress'
 import type { EnvironmentPort, SetupRequest, SetupResult } from '@shuttle/sandbox/environment'
 import {
   agent,
@@ -19,12 +26,15 @@ import { approval, gate } from '@swirls/looms/approval'
 import { invoke, type EventInput, type JsonValue } from '@swirls/looms/core'
 import { createLooms, type Looms } from '@swirls/looms/runtime'
 
+import { createUpdatePlanTool } from '../agents/tools/plan'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import type { EngineEnv } from '../env'
 import type { ApprovalDecisionRequest, ApprovalPolicy, ApprovalVerdict } from '../ports/approvals'
 import type { ShuttleHost } from '../ports/host'
 import type { ActingFor } from '../ports/identity'
 import { codingSession, shuttleSession } from '../session/module'
+import { planStore, recordHostPlan } from '../session/plan'
+import { createSessionProgressProjector, readSessionProgress } from '../session/progress'
 import { requestPullRequest } from '../session/signals'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
@@ -34,8 +44,10 @@ import type { SessionOutcome } from './outcome'
 import {
   answerHeadlessQuestion,
   headlessOutcome,
+  headlessProgress,
   headlessSessions,
   sendHeadlessMessage,
+  setHeadlessPlan,
   startHeadlessSession,
   stopHeadlessSession,
 } from './start'
@@ -178,6 +190,24 @@ interface MemoryHostOptions {
   readonly environment?: EnvironmentPort
   /** What the sandbox reports for a setup it is asked to run. */
   readonly setupResult?: SetupResult
+  /** The storage of the one session a test starts, for what a session keeps beside its log. */
+  readonly storage?: DurableObjectStorage
+}
+
+/** A run's storage, held in a map. */
+function runStorage(): DurableObjectStorage {
+  const store = new Map<string, JsonValue>()
+
+  // SAFETY: a value is read back as the type it was stored under, and a session's effects, its
+  // plan and its progress use only these calls.
+  return {
+    get: async <T>(key: string) => store.get(key) as T | undefined,
+    put: async (key: string, value: JsonValue) => {
+      store.set(key, value)
+    },
+    delete: async (key: string) => store.delete(key),
+    list: async () => new Map(store),
+  } as DurableObjectStorage
 }
 
 function memoryHost({
@@ -186,6 +216,7 @@ function memoryHost({
   worker = stubAgent('worker'),
   environment,
   setupResult = { status: 'skipped', exitCode: null, note: 'this sandbox runs no commands' },
+  storage,
 }: MemoryHostOptions = {}) {
   const setups: { runId: string; request: SetupRequest }[] = []
   const access = new Map<string, SessionAccess>()
@@ -214,6 +245,17 @@ function memoryHost({
     // A scheduled signal answers once its events are recorded, as the run's Durable Object does.
     signal: (events: readonly EventInput[], options?: { readonly wake?: 'await' | 'schedule' }) =>
       looms().signal(name, events, options),
+    getSessionProgress: async () =>
+      storage === undefined ? initialSessionProgress : readSessionProgress(storage),
+    setHostPlan: (items: readonly PlanItem[]) =>
+      recordHostPlan(
+        {
+          getRun: () => looms().getRun(name),
+          signal: (events, options) => looms().signal(name, events, options),
+        },
+        planStore(storage),
+        items,
+      ),
   })
 
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: the namespace answers getByName, the only method the headless API calls on it, and each stub answers the calls that API makes to a run.
@@ -253,7 +295,13 @@ function memoryHost({
           definitions: [lead, worker, ...['aside', 'reflector'].map(stubAgent)],
         }),
         approval(),
-        shuttleSession({ teams: STUB_TEAMS, definitions: [codingSession], env, approvals }),
+        shuttleSession({
+          teams: STUB_TEAMS,
+          definitions: [codingSession],
+          env,
+          approvals,
+          storage,
+        }),
         workspace(),
       ],
     }),
@@ -303,6 +351,29 @@ async function eventsWhen(looms: Looms, runId: string, type: string) {
   throw new Error(`the session never recorded ${type}`)
 }
 
+/** The run's events, once its plan has reached `revision`. */
+async function eventsWhenPlan(looms: Looms, runId: string, revision: number) {
+  const deadline = Date.now() + 5_000
+
+  while (Date.now() < deadline) {
+    const events = await looms.getEvents(runId)
+
+    if (
+      events.some(
+        (event) =>
+          event.type === 'shuttle.plan.updated' &&
+          JSON.stringify(event.payload).includes(`"revision":${revision}`),
+      )
+    ) {
+      return events
+    }
+
+    await sleep(20)
+  }
+
+  throw new Error(`the session's plan never reached revision ${revision}`)
+}
+
 /** An approvals port that answers every gate with `verdict`, and keeps what it was asked. */
 function decidingPolicy(verdict: () => ApprovalVerdict) {
   const asked: ApprovalDecisionRequest[] = []
@@ -331,7 +402,7 @@ const otherOrganization: ActingFor = { kind: 'organization', orgId: 'org2', serv
 const organization: ActingFor = { kind: 'organization', orgId: 'org1', service: 'build-host' }
 
 /** Why a call was refused. Fails when it was not. */
-async function refusal(call: Promise<void>): Promise<string> {
+async function refusal(call: Promise<unknown>): Promise<string> {
   try {
     await call
   } catch (cause) {
@@ -1546,6 +1617,262 @@ describe('a headless session stopped while its worker runs a tool, with a messag
       expect(heard.at(-1)?.at(-1)).toBe('Carry on from where you stopped.')
     } finally {
       finish()
+      await looms.stop()
+    }
+  })
+})
+
+/** A lead that writes the plan once: it finishes the build, renames it, and adds a step. */
+function planningLead(): AgentDefinition {
+  return callingLead(createUpdatePlanTool(), 'update_plan', {
+    items: [
+      { id: 'build', title: 'Something else', status: 'completed', detail: 'Tests pass.' },
+      { id: 'tests', title: 'Write the tests', status: 'in_progress' },
+    ],
+  })
+}
+
+describe("a headless session's plan and progress", () => {
+  const design: PlanItem = { id: 'design', title: 'Agree the design', status: 'completed' }
+  const build: PlanItem = { id: 'build', title: 'Build the page', status: 'pending' }
+
+  test('starts with the plan its host laid out, which its lead moves along', async () => {
+    const storage = runStorage()
+    const { host, looms } = memoryHost({ lead: planningLead(), storage })
+    const reports: { progress: SessionProgress; changed: readonly SessionProgressKey[] }[] = []
+
+    try {
+      const { runId } = await startHeadlessSession(host, { ...request, plan: [design, build] })
+
+      await outcomeWhen(host, runId, 'completed')
+
+      const plans = (await looms.getEvents(runId)).filter(
+        (event) => event.type === 'shuttle.plan.updated',
+      )
+
+      expect(plans.map((event) => event.payload)).toMatchObject([
+        { revision: 1, source: 'host', by: 'host', items: [design, build] },
+        {
+          revision: 2,
+          source: 'agent',
+          toolCallId: 'tc_1',
+          items: [
+            // The host's steps stay, under the host's titles, where the host put them.
+            design,
+            { id: 'build', title: 'Build the page', status: 'completed', detail: 'Tests pass.' },
+            { id: 'tests', title: 'Write the tests', status: 'in_progress' },
+          ],
+        },
+      ])
+
+      // The run's progress projector, given the session's log as the run's object gives it.
+      const projector = createSessionProgressProjector(
+        host.env,
+        runId,
+        storage,
+        async (progress, changed) => {
+          reports.push({ progress, changed })
+        },
+      )
+
+      await projector.project(await looms.getEvents(runId))
+
+      const progress = await headlessProgress(host, runId)
+
+      expect(progress).toMatchObject({
+        version: 1,
+        activity: 'idle',
+        question: null,
+        previews: [],
+        plan: { revision: 2, source: 'agent' },
+      })
+
+      expect(progress.plan.items.map((item) => `${item.id}:${item.status}`)).toEqual([
+        'design:completed',
+        'build:completed',
+        'tests:in_progress',
+      ])
+
+      expect(reports).toEqual([{ progress, changed: ['agents', 'plan'] }])
+
+      // The host lays the plan out anew: its list is the plan, and the agent's own step is gone.
+      const replaced = await headlessSessions(host).setPlan(
+        runId,
+        [
+          design,
+          { ...build, status: 'completed' },
+          { id: 'ship', title: 'Ship it', status: 'pending' },
+        ],
+        organization,
+      )
+
+      expect(replaced).toMatchObject({ revision: 3, source: 'host' })
+
+      await projector.project(await eventsWhenPlan(looms, runId, 3))
+
+      expect((await headlessSessions(host).progress(runId)).plan).toEqual(replaced)
+      expect(reports.at(-1)?.changed).toEqual(['plan'])
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test("tells its lead the host's steps and their ids: at the start, in each answer, and when the host replaces them", async () => {
+    const heard: string[][] = []
+
+    // A lead that writes a plan of its own, under an id of its own, as one that was never told
+    // the host's ids would.
+    const call = {
+      id: 'tc_1',
+      name: 'update_plan',
+      arguments: { items: [{ id: 'mine', title: 'A step of my own', status: 'in_progress' }] },
+    }
+
+    const lead = defineAgent({
+      name: 'lead',
+      input: TextInput,
+      instructions: 'Conduct.',
+      conversational: true,
+      tools: [createUpdatePlanTool()],
+      runTurn: ({ messages }) => {
+        heard.push(messages.map((message) => message.content))
+
+        return heard.length === 1
+          ? { message: { role: 'assistant', content: '', toolCalls: [call] }, toolCalls: [call] }
+          : { message: { role: 'assistant', content: 'Noted' } }
+      },
+    })
+
+    const { host, looms } = memoryHost({ lead, storage: runStorage() })
+
+    const turns = async (count: number) => {
+      const deadline = Date.now() + 5_000
+
+      while (heard.length < count && Date.now() < deadline) {
+        await sleep(20)
+      }
+
+      expect(heard.length).toBeGreaterThanOrEqual(count)
+    }
+
+    try {
+      const { runId } = await startHeadlessSession(host, { ...request, plan: [design, build] })
+
+      await turns(2)
+
+      // What the lead starts with names the host's steps by the ids it moves them along under.
+      const brief = heard[0]?.[0] ?? ''
+
+      expect(brief).toContain(HOST_PLAN_OPENING)
+      expect(brief).toContain('- design (completed): Agree the design')
+      expect(brief).toContain('- build (pending): Build the page')
+
+      // The answer to its call is the plan as recorded: its own step, and the host's put back.
+      const answer = heard[1]?.at(-1) ?? ''
+
+      expect(answer).toContain('"mine"')
+      expect(answer).toContain('"design"')
+      expect(answer).toContain('"build"')
+      expect(answer).toContain('"revision":2')
+
+      await headlessSessions(host).setPlan(
+        runId,
+        [{ id: 'ship', title: 'Ship it', status: 'pending' }],
+        organization,
+      )
+
+      await turns(3)
+
+      // The host's new steps reach the lead as a message, which starts its next turn.
+      const notice = heard[2]?.at(-1) ?? ''
+
+      expect(notice).toContain(HOST_PLAN_OPENING)
+      expect(notice).toContain('- ship (pending): Ship it')
+      expect(notice).not.toContain('design')
+
+      const told = (await looms.getEvents(runId)).filter(
+        (event) =>
+          event.type === 'agent.steered' &&
+          JSON.stringify(event.payload).includes('Plan from the host'),
+      )
+
+      // Once for the replacement, and not for the plan the session started with being recorded.
+      expect(told).toHaveLength(1)
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test("refuses a lead's plan that would pass the limit with the host's steps put back, and says why", async () => {
+    const own = Array.from({ length: 50 }, (_, index) => ({
+      id: `own-${index}`,
+      title: `Step ${index}`,
+      status: 'pending',
+    }))
+
+    const given: PlanItem[] = Array.from({ length: 40 }, (_, index) => ({
+      id: `host-${index}`,
+      title: `Step ${index}`,
+      status: 'pending',
+    }))
+
+    const { host, looms } = memoryHost({
+      lead: callingLead(createUpdatePlanTool(), 'update_plan', { items: own }),
+      storage: runStorage(),
+    })
+
+    try {
+      const { runId } = await startHeadlessSession(host, { ...request, plan: given })
+
+      await outcomeWhen(host, runId, 'completed')
+
+      const events = await looms.getEvents(runId)
+
+      // The plan is the host's forty, as it was: nothing of ninety steps was recorded.
+      expect(
+        events
+          .filter((event) => event.type === 'shuttle.plan.updated')
+          .map((event) => event.payload),
+      ).toMatchObject([{ revision: 1, source: 'host' }])
+
+      const refusals = events
+        .filter((event) => event.type === 'shuttle.plan.refused')
+        .map((event) => JSON.stringify(event.payload))
+
+      expect(refusals).toHaveLength(1)
+      expect(refusals[0]).toContain('"toolCallId":"tc_1"')
+      expect(refusals[0]).toContain('would hold 90')
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test("a plan is the host's to set only for a session it may act on, and only a whole one", async () => {
+    const { host, looms } = memoryHost({ storage: runStorage() })
+
+    try {
+      const { runId } = await startHeadlessSession(host, request)
+
+      await outcomeWhen(host, runId, 'completed')
+
+      expect(await refusal(setHeadlessPlan(host, runId, [build, build], organization))).toContain(
+        'Two items',
+      )
+
+      expect(await refusal(setHeadlessPlan(host, runId, [build], otherOrganization))).toContain(
+        'another organization',
+      )
+
+      expect(
+        await refusal(
+          startHeadlessSession(host, {
+            ...request,
+            idempotencyKey: 'thr_2',
+            plan: [{ id: 'not an id', title: 'Build', status: 'pending' }],
+          }),
+        ),
+      ).toContain('not an item id')
+    } finally {
       await looms.stop()
     }
   })

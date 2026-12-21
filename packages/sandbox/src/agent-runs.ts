@@ -8,6 +8,7 @@ import {
   BRIDGE_INPUT_FILE,
   BRIDGE_LOG_FILE,
   BRIDGE_PID_FILE,
+  BRIDGE_PLAN_ANSWERS_DIR,
   BRIDGE_REQUEST_FILE,
   BRIDGE_STEER_DIR,
   BROWSER_ANSWER_MAX_BYTES,
@@ -15,11 +16,13 @@ import {
   isSteerId,
   isTerminalBridgeEvent,
   parseBridgeEvents,
+  PLAN_ANSWER_MAX_BYTES,
   STEER_MAX_BYTES,
   type BridgeAskAnswer,
   type BridgeEvent,
   type BridgeLoginRequest,
   type BridgeModel,
+  type BridgePlanAnswer,
   type BridgeSteer,
   type BridgeTurnRequest,
 } from '../bridge/protocol'
@@ -612,6 +615,53 @@ export async function sendAskAnswer(
 
   if (sent.exitCode !== 0) {
     throw new Error(`could not pass the answer to the agent: ${sent.stderr.trim()}`)
+  }
+
+  return { delivered: true }
+}
+
+/**
+ * Hands a run what the session made of a plan its agent wrote with `update_plan`: the plan as
+ * recorded, or why it was refused. The agent's call is answered with it. Says whether it was
+ * written; false also when the run has gone.
+ */
+export async function sendPlanAnswer(
+  container: AgentRunContainer,
+  runKey: string,
+  planId: string,
+  answer: BridgePlanAnswer,
+  options: AgentRunOptions = {},
+): Promise<{ delivered: boolean }> {
+  if (!isBrowserRequestId(planId)) {
+    throw new Error('invalid plan id')
+  }
+
+  const text = JSON.stringify(answer)
+
+  if (new TextEncoder().encode(text).byteLength > PLAN_ANSWER_MAX_BYTES) {
+    throw new Error('the plan is too large to pass to the agent')
+  }
+
+  const sent = await run(
+    container,
+    [
+      'bash',
+      '-c',
+      WRITE_ONCE,
+      'bash',
+      runDir(runKey, options),
+      BRIDGE_PLAN_ANSWERS_DIR,
+      `${planId}.answer.json`,
+    ],
+    { stdin: textStream(text) },
+  )
+
+  if (sent.exitCode === 3 || sent.exitCode === 4) {
+    return { delivered: false }
+  }
+
+  if (sent.exitCode !== 0) {
+    throw new Error(`could not pass the plan to the agent: ${sent.stderr.trim()}`)
   }
 
   return { delivered: true }

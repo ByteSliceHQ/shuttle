@@ -24,6 +24,11 @@ bun run --cwd examples/custom-ade start
 
 Then open `http://127.0.0.1:5190/?session=<a session's run id>`.
 
+`&view=preview` shows a page that is not a session view: the session's plan, read with
+`useRunProgress`, beside `Shuttle.SessionPreview`, which shows the pages the session's agents
+opened with `open_preview` and sends a comment made on one to the session. Neither is inside a
+`Shuttle.Session`.
+
 ## Its own team
 
 A team is declared where the agents run, so `worker/team.ts` is for a Worker and not for this

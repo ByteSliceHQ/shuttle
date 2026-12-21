@@ -9,6 +9,12 @@ import {
 } from '@shuttle/api'
 import { decodeRepoRefsSync, RepoRefInvalid, type RepoRef } from '@shuttle/core/repo-ref'
 import {
+  planProblem,
+  type PlanItem,
+  type SessionPlan,
+  type SessionProgress,
+} from '@shuttle/core/session-progress'
+import {
   ENV_NAME,
   MAX_ENV_NAMES,
   MAX_SETUP_COMMAND,
@@ -23,7 +29,7 @@ import { loomsStub, type LoomsRunStub } from '../looms-stub'
 import { resolveHost, type ShuttleHost } from '../ports/host'
 import { actorOfActing, orgOfActing, ownerOfActing, type ActingFor } from '../ports/identity'
 import { admitSessionStart } from '../ports/session-start'
-import type { JsonObjectBuilder } from '../session/json-object'
+import { planItemJson, type JsonObjectBuilder } from '../session/json-object'
 import {
   refreshAndReportSkills,
   type SessionSkills,
@@ -109,6 +115,13 @@ export interface HeadlessSessionRequest {
   readonly team?: string
   /** Applied before the first turn. Protected modes require an explicit native harness. */
   readonly initialPolicy?: AgentPolicy
+  /**
+   * The plan the host lays out for the session: its steps, in order, each with an id the host
+   * chose. The session's lead is told to move them along with `update_plan`. It can add steps of
+   * its own and change a step's status and detail, but it cannot remove or rename one of these.
+   * Left out: the session has no plan until its lead writes one.
+   */
+  readonly plan?: readonly PlanItem[]
 }
 
 export interface HeadlessSession {
@@ -236,6 +249,14 @@ function checkChangePrefix(prefix: string): void {
   }
 }
 
+function checkPlan(items: readonly PlanItem[]): void {
+  const problem = planProblem(items)
+
+  if (problem !== null) {
+    throw new HeadlessRequestError(problem)
+  }
+}
+
 function accessFor(acting: ActingFor): SessionAccess {
   const owner = ownerOfActing(acting)
 
@@ -321,6 +342,10 @@ export async function startHeadlessSession(
     checkChangePrefix(request.changeBranches.prefix)
   }
 
+  if (request.plan !== undefined) {
+    checkPlan(request.plan)
+  }
+
   const orgId = orgOfActing(request.acting)
   const runId = scopedRunId(orgId, `session_${request.idempotencyKey ?? crypto.randomUUID()}`)
   const access = accessFor(request.acting)
@@ -403,6 +428,10 @@ export async function startHeadlessSession(
         request.changeBranches === undefined
           ? undefined
           : { prefix: request.changeBranches.prefix },
+      plan:
+        request.plan === undefined || request.plan.length === 0
+          ? undefined
+          : request.plan.map(planItemJson),
     }),
   ])
 
@@ -594,6 +623,45 @@ export async function sendHeadlessMessage(
   return { messageId }
 }
 
+/**
+ * Where a session stands, as one typed snapshot: its activity, its open question, its pull
+ * requests and changes, the pages its agents opened, its agents and its plan. The same snapshot a
+ * host's `progress` is called with, read on demand. It answers for any run it is given: the host
+ * decides who may read which session before it calls.
+ */
+export async function headlessProgress(host: ShuttleHost, runId: string): Promise<SessionProgress> {
+  return loomsStub(resolveHost(host).env.LOOMS_RUN, runId).getSessionProgress()
+}
+
+/**
+ * Replaces a session's plan with the host's: the whole list, in order. What the host lists is
+ * the host's from then on (an agent moves a step along but cannot remove or rename it), and a
+ * step an agent added that the host leaves out is gone. Answers with the plan as it stands.
+ * Refused with `HeadlessRequestError` for a plan that breaks a rule (two steps with one id, say)
+ * and for a session that has not started yet, whose plan belongs on its start request.
+ */
+export async function setHeadlessPlan(
+  host: ShuttleHost,
+  runId: string,
+  items: readonly PlanItem[],
+  acting: ActingFor,
+): Promise<SessionPlan> {
+  checkPlan(items)
+
+  const { session } = await openSession(host, runId, acting)
+  const written = await session.setHostPlan(items.map(planItemJson))
+
+  if (written === null) {
+    throw new HeadlessRequestError('that session has not started yet')
+  }
+
+  if (!written.ok) {
+    throw new HeadlessRequestError(written.problem)
+  }
+
+  return { revision: written.record.revision, items: written.record.items, source: 'host' }
+}
+
 /** The skills a session has in its sandbox, and what the host offered that was left out. */
 export async function headlessSkills(host: ShuttleHost, runId: string): Promise<SessionSkills> {
   return loomsStub(resolveHost(host).env.LOOMS_RUN, runId).getSkills()
@@ -730,6 +798,8 @@ export interface HeadlessSessions {
   ): Promise<{ readonly stopped: readonly string[] }>
   skills(runId: string): Promise<SessionSkills>
   refreshSkills(runId: string, acting: ActingFor): Promise<SkillsRefresh>
+  progress(runId: string): Promise<SessionProgress>
+  setPlan(runId: string, items: readonly PlanItem[], acting: ActingFor): Promise<SessionPlan>
 }
 
 export function headlessSessions(host: ShuttleHost): HeadlessSessions {
@@ -742,5 +812,7 @@ export function headlessSessions(host: ShuttleHost): HeadlessSessions {
     stop: (runId, acting, threadId) => stopHeadlessSession(host, runId, acting, threadId),
     skills: (runId) => headlessSkills(host, runId),
     refreshSkills: (runId, acting) => refreshHeadlessSkills(host, runId, acting),
+    progress: (runId) => headlessProgress(host, runId),
+    setPlan: (runId, items, acting) => setHeadlessPlan(host, runId, items, acting),
   }
 }
