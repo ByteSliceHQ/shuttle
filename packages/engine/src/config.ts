@@ -38,6 +38,7 @@ import { present } from './present'
 import { agentRestriction, readAgentPolicy, taskMode } from './session/agent-policy'
 import { decisionSandbox, readSandboxBinding, sandboxNameForSession } from './session/bind-sandbox'
 import { prepareSessionSandbox } from './session/handoff'
+import { planStore } from './session/plan'
 import { sessionOwner, type SessionOwner } from './session/session-owner'
 import { sessionSkills } from './session/skills'
 import { askerOfTurn, rememberAsker } from './session/sponsor'
@@ -415,6 +416,7 @@ export function resolveLlm(
           signalRun: async (events) => {
             await loomsStub(env.LOOMS_RUN, runId).signal(events, { wake: 'schedule' })
           },
+          plan: planStore(storage),
         },
         args,
       )
