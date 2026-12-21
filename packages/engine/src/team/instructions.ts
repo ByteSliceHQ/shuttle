@@ -1,7 +1,9 @@
 import { SKILL_FILE, SKILLS_INDEX_FILE, skillsRoot } from '@shuttle/sandbox/skills'
 
+import { UPDATE_PLAN_INSTRUCTIONS } from '../agents/tools/plan'
 import type { EngineEnv } from '../env'
 import { INSPECT_BROWSER_INSTRUCTIONS } from '../tools/browser'
+import { OPEN_PREVIEW_INSTRUCTIONS } from '../tools/open-preview'
 
 /**
  * What is true of every Shuttle session, one sentence at a time: where an agent works, what its
@@ -25,6 +27,8 @@ export const STANDING = {
     'HTTP servers must listen on 0.0.0.0 (not 127.0.0.1). Start each server in its own bash call using `;` (NEVER `cd ... && <cmd> &`, because `&` backgrounds the entire `&&` subshell with unredirected pipes and hangs bash for 120s!), in a process group of its own so it outlives the command: `cd apps/<name>; (set -m; nohup <cmd> > /tmp/server-<port>.log 2>&1 < /dev/null & echo $! > /tmp/server-<port>.pid)` (never `pkill` sibling workers’ servers), then verify it in the next turn with `curl -sf -m 10`.',
   browserTab:
     'Tell the user to open the Browser tab with the port number (e.g. 3000). If the container restarts, start the server again.',
+  restart: 'If the container restarts, start the server again.',
+  loopback: 'A server on 127.0.0.1 cannot be previewed: say so rather than offering it.',
   localhost:
     'A server on 127.0.0.1 cannot be previewed: say so rather than offering it. Name the port of each running server, so the user can press "Open preview on port N" under the message.',
   secureSockets:
@@ -64,8 +68,18 @@ export interface ShuttleInstructions {
   readonly sandbox: string
   /** How to show people a file. For an agent with the share tool. */
   readonly sharing: string
-  /** How to run a server people can open. For an agent with the shell tool. */
+  /**
+   * How to run a server people open by its port. For an agent with the shell tool and without
+   * the preview tool.
+   */
   readonly previews: string
+  /**
+   * How to run a server and open it for people. For an agent with the shell and preview tools,
+   * in place of `previews`.
+   */
+  readonly openPreview: string
+  /** When to write the session's plan. For an agent with the plan tool. */
+  readonly plan: string
   /** When to read the page the person has open. For an agent with the browser tool. */
   readonly browser: string
   /** That changes are left for Shuttle to publish. For any agent that edits files. */
@@ -92,6 +106,14 @@ export function shuttleInstructions(env: EngineEnv, runId: string): ShuttleInstr
       STANDING.localhost,
       STANDING.secureSockets,
     ].join(' '),
+    openPreview: [
+      STANDING.servers,
+      STANDING.restart,
+      STANDING.loopback,
+      OPEN_PREVIEW_INSTRUCTIONS,
+      STANDING.secureSockets,
+    ].join(' '),
+    plan: UPDATE_PLAN_INSTRUCTIONS,
     browser: INSPECT_BROWSER_INSTRUCTIONS,
     uncommitted: STANDING.uncommitted,
     pulls: [...STANDING.stacks, STANDING.published].join(' '),
