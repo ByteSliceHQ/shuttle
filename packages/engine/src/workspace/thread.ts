@@ -210,7 +210,7 @@ export function createWorkspaceThread(
 ): ThreadDefinition<WorkspaceState> {
   return workspaceModule.thread<WorkspaceState>({
     kind: 'shuttle-workspace',
-    initialState: (ctx) => {
+    initialState: (ctx): WorkspaceState => {
       const input = jsonObject(ctx.input)
       return {
         title: asString(input.title) ?? 'Shuttle workspace',
@@ -221,7 +221,7 @@ export function createWorkspaceThread(
         mailboxEpoch: 0,
       }
     },
-    step(state, event) {
+    step(state, event): WorkspaceState {
       if (!isEventOf(event, STEPPED_EVENTS)) {
         return state
       }

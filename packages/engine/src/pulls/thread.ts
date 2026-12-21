@@ -106,7 +106,7 @@ function shouldAutoReview(
 export function createPullsThread(): ThreadDefinition<PullsState> {
   return pullsModule.thread<PullsState>({
     kind: 'shuttle-pulls',
-    initialState: (ctx) => {
+    initialState: (ctx): PullsState => {
       const input = Predicate.isObject(ctx.input) ? ctx.input : {}
       return {
         title: Predicate.isString(input.title) ? input.title : 'Shuttle pulls',
@@ -115,7 +115,7 @@ export function createPullsThread(): ThreadDefinition<PullsState> {
         pendingAutoReviews: [],
       }
     },
-    step(state, event) {
+    step(state, event): PullsState {
       if (event.type === 'pulls.pull.upserted') {
         const key = pullKey(event.payload.fullName, event.payload.number)
         const existing = state.pulls[key]

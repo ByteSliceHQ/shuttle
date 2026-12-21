@@ -130,16 +130,20 @@ const TREE_EVENTS = [
   'runtime.child.settled',
 ] as const
 
+const WorkspaceTreeShape = Schema.Struct({
+  folderOrder: Schema.Array(Schema.String),
+  folders: Schema.Record(Schema.String, FolderSchema),
+  sessions: Schema.Record(Schema.String, SessionSchema),
+  installations: Schema.Record(Schema.String, InstallationSchema),
+})
+
+export type WorkspaceTreeState = typeof WorkspaceTreeShape.Type
+
 export const workspaceTree = workspaceModule.projection({
   name: 'workspaceTree',
-  shape: Schema.Struct({
-    folderOrder: Schema.Array(Schema.String),
-    folders: Schema.Record(Schema.String, FolderSchema),
-    sessions: Schema.Record(Schema.String, SessionSchema),
-    installations: Schema.Record(Schema.String, InstallationSchema),
-  }),
+  shape: WorkspaceTreeShape,
   initialState: { folderOrder: [], folders: {}, sessions: {}, installations: {} },
-  reduce(state, event) {
+  reduce(state, event): WorkspaceTreeState {
     if (!isEventOf(event, TREE_EVENTS)) {
       return state
     }
@@ -537,7 +541,7 @@ export const sessionTabs = workspaceModule.projection({
   name: 'sessionTabs',
   shape: Schema.Record(Schema.String, SessionTabSetSchema),
   initialState: {},
-  reduce(state, event) {
+  reduce(state, event): SessionTabsState {
     if (!isEventOf(event, TAB_EVENTS)) {
       return state
     }
