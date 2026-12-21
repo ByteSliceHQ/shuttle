@@ -120,7 +120,12 @@ const agents = { cartographer: { icon: MapIcon, tone: 'text-route-idea' } }
 
 const host = replay
   ? createShuttleHost({ fetch: replay.fetch, runStore: replay.runStore, agents })
-  : createShuttleHost({ agents })
+  : createShuttleHost({
+      agents,
+      // Vite serves this page and passes the API on to the Worker, but a preview of a sandbox
+      // port is a subdomain of the Worker itself.
+      previewPort: import.meta.env.VITE_SHUTTLE_WORKER_PORT,
+    })
 
 const queryClient = new QueryClient()
 

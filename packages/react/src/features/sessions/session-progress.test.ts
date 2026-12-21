@@ -114,6 +114,19 @@ describe('what a message links to', () => {
     expect(previewLinks('All done.', undefined)).toEqual([])
   })
 
+  test('a port named in words is the page the session last opened on it', () => {
+    const known = [
+      opened({ port: 3000, path: '/old' }, 'thr_lead', 3),
+      opened({ file: 'shop/mock.html' }, 'thr_lead', 4),
+      opened({ port: 3000, path: '/admin' }, 'thr_lead', 5),
+    ]
+
+    expect(previewLinks('The app is on port 3000 and port 8080.', undefined, known)).toEqual([
+      { port: 3000, path: '/admin' },
+      { port: 8080 },
+    ])
+  })
+
   test('names a page as the Browser tab takes it', () => {
     expect(previewAddress({ port: 5173 })).toBe('5173')
     expect(previewAddress({ port: 5173, path: '/settings' })).toBe('5173/settings')

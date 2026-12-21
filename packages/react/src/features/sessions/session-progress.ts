@@ -83,15 +83,26 @@ export function previewsByMessage(
 
 /**
  * What a message links to: the pages its agent opened, or, when it opened none, the ports the
- * message names in words.
+ * message names in words. A port named in words is the page the session last opened on it
+ * (`known`), when it opened one, so the link goes where the agent pointed and not to the root.
  */
 export function previewLinks(
   text: string,
   opened: readonly PreviewTarget[] | undefined,
+  known: readonly SessionPreview[] = [],
 ): readonly PreviewTarget[] {
-  return opened !== undefined && opened.length > 0
-    ? opened
-    : previewPorts(text).map((port) => ({ port: Number(port) }))
+  if (opened !== undefined && opened.length > 0) {
+    return opened
+  }
+
+  return previewPorts(text).map((named) => {
+    const port = Number(named)
+
+    return (
+      known.findLast((preview) => 'port' in preview.target && preview.target.port === port)
+        ?.target ?? { port }
+    )
+  })
 }
 
 /** A page an agent opened, as the Browser tab's address names it: a port, or a workspace file. */

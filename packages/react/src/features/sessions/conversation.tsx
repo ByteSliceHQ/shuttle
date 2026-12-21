@@ -149,6 +149,8 @@ interface ConversationContext {
   readonly previews: boolean
   /** The pages agents opened for the person, by the `seq` of the message each belongs under. */
   readonly opened: ReadonlyMap<number, readonly PreviewTarget[]>
+  /** Every page the session's agents opened, the latest last. */
+  readonly pages: readonly SessionPreview[]
   /** Opens an agent's own timeline. */
   readonly onOpenThread: (threadId: string) => void
   readonly threadNodes: ReadonlyMap<string, ThreadNode>
@@ -517,6 +519,7 @@ export function Conversation({
       onOpenArtifact,
       previews,
       opened,
+      pages: openedPages,
       onOpenThread,
       threadNodes,
       repeats,
@@ -535,6 +538,7 @@ export function Conversation({
       onOpenArtifact,
       previews,
       opened,
+      openedPages,
       onOpenThread,
       threadNodes,
       repeats,
@@ -1221,6 +1225,7 @@ function AgentBubble({
           <PreviewLinks
             text={text}
             opened={seq === undefined ? undefined : context.opened.get(seq)}
+            pages={context.pages}
             ports={context.previews}
             onOpen={context.onOpenArtifact}
           />
@@ -1262,17 +1267,19 @@ function ArtifactLink({
 function PreviewLinks({
   text,
   opened,
+  pages,
   ports,
   onOpen,
 }: {
   text: string
   opened: readonly PreviewTarget[] | undefined
+  pages: readonly SessionPreview[]
   ports: boolean
   onOpen: OpenArtifact
 }) {
   const links = useMemo(
-    () => previewLinks(text, opened).filter((target) => ports || !('port' in target)),
-    [text, opened, ports],
+    () => previewLinks(text, opened, pages).filter((target) => ports || !('port' in target)),
+    [text, opened, pages, ports],
   )
 
   if (links.length === 0) {
