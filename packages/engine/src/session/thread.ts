@@ -60,6 +60,7 @@ import {
   type LeadState,
   queuedAttachments,
 } from './lead'
+import { HOST_AUTHOR } from './plan'
 import {
   actorOfEvent,
   appendPrPublishEffects,
@@ -1258,7 +1259,7 @@ export function createSessionThread(
         effects.push(
           invoke(
             'shuttle.updatePlan',
-            { items: state.hostPlan.map(planItemJson), source: 'host', by: 'host' },
+            { items: state.hostPlan.map(planItemJson), source: 'host', by: HOST_AUTHOR },
             'seed_plan',
           ),
         )

@@ -6,14 +6,17 @@ import {
   emptyPlanRecord,
   PlanItemSchema,
   PlanSourceSchema,
+  type PlanItem,
   type PlanRecord,
   type PlanSource,
   type PlanWrite,
 } from '@shuttle/core/session-progress'
 import type { JsonValue } from '@swirls/looms/core'
 
+import type { LoomsRunStub } from '../looms-stub'
 import { planItemJson } from './json-object'
 import { shuttleModule } from './scope'
+import { reportPlan } from './signals'
 
 /**
  * A session's plan between writes. Every write goes through {@link PlanStore.write}, whoever
@@ -55,6 +58,37 @@ export function planStore(storage: DurableObjectStorage | undefined): PlanStore 
       return next
     },
   }
+}
+
+/** Who a plan the host wrote is recorded as written by. */
+export const HOST_AUTHOR = 'host'
+
+/** What of a session's run a plan from its host is written through. */
+type PlannedRun = Pick<LoomsRunStub, 'getRun' | 'signal'>
+
+/**
+ * Replaces a session's plan with its host's and records it on the session's log, so everything
+ * that follows the session sees it. Null for a run that has not started: it has no log to record
+ * the plan on, and one given with its start request is written when it does.
+ */
+export async function recordHostPlan(
+  run: PlannedRun,
+  store: PlanStore,
+  items: readonly PlanItem[],
+): Promise<PlanRecord | null> {
+  const { rootThreadId } = await run.getRun()
+
+  if (rootThreadId === null || rootThreadId === '') {
+    return null
+  }
+
+  const record = await store.write({ source: 'host', items })
+
+  await run.signal([reportPlan(planUpdate(record, { source: 'host', by: HOST_AUTHOR }))], {
+    wake: 'schedule',
+  })
+
+  return record
 }
 
 /** Who wrote a plan and, for one of Shuttle's own agents, the tool call that did. */

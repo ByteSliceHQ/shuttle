@@ -10,6 +10,7 @@ import type { LoomsIds } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
 import type { EngineEnv } from '../env'
+import type { ProgressReport } from '../session/progress'
 import { offeredTeams } from '../team/offered'
 import type { ShuttleTeam } from '../team/team'
 import { neverExpire, type ApprovalPolicy } from './approvals'
@@ -122,6 +123,16 @@ export interface ShuttleHost {
    * with the run's id. Standalone: nothing more.
    */
   readonly projectors?: (run: { readonly runId: string }) => readonly Projector[]
+  /**
+   * Where a session's progress goes each time it changes: one typed snapshot of its activity, its
+   * open question, its pull requests and changes, the pages its agents opened, its agents and its
+   * plan (`SessionProgress`), with the parts that differ from the snapshot before. Asked once for
+   * each run, when its object is configured, with the run's id; what it answers is called for
+   * sessions only, never twice for the same snapshot, and not at all while nothing in it changes.
+   * A call that fails is made again, with the newest snapshot, when the session next records
+   * something. Standalone: nothing is told, and `headlessProgress` still reads the snapshot.
+   */
+  readonly progress?: (run: { readonly runId: string }) => ProgressReport
   /**
    * How a run's ids are written: its threads, events and waits, and the child threads a session
    * names. Looms's interface, given to every run's object and to the routes that reach one, so a

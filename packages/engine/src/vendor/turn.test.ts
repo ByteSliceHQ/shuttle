@@ -5,12 +5,14 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
+import { PLAN_LIMITS } from '@shuttle/core/session-progress'
 import type { AgentRunInput } from '@shuttle/sandbox/agent-runs'
-import type {
-  BridgeAskAnswer,
-  BridgeEventBody,
-  BridgeSteer,
-  BridgeTurnRequest,
+import {
+  BRIDGE_PLAN_LIMITS,
+  type BridgeAskAnswer,
+  type BridgeEventBody,
+  type BridgeSteer,
+  type BridgeTurnRequest,
 } from '@shuttle/sandbox/bridge/protocol'
 import {
   defineSkillBundle,
@@ -1378,6 +1380,10 @@ describe("a vendor agent's plan and previews", () => {
   const PLAN_ID = '2f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
   const PREVIEW_ID = '3f0e9a52-8c1d-4c1e-9d56-5e0a1b2c3d4e'
   const done: BridgeEventBody = { type: 'turn_done', status: 'completed', text: 'Done.' }
+
+  test('the bridge refuses the plans the session would, so no plan is dropped on the way', () => {
+    expect(BRIDGE_PLAN_LIMITS).toEqual(PLAN_LIMITS)
+  })
 
   test('the agent that runs the session is given both tools and told to use them', async () => {
     const { sandbox, started } = fakeSandbox([[done]])
