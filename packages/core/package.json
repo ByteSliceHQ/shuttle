@@ -11,7 +11,9 @@
     "./repo-ref": "./src/repo-ref.ts",
     "./session": "./src/session.ts",
     "./reflect": "./src/reflect.ts",
-    "./session-events": "./src/session-events.ts"
+    "./session-events": "./src/session-events.ts",
+    "./session-activity": "./src/session-activity.ts",
+    "./session-progress": "./src/session-progress.ts"
   },
   "scripts": {
     "build": "bun x tsc -p tsconfig.build.json",
