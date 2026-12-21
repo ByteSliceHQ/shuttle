@@ -47,7 +47,16 @@ export interface BridgeTurnRequest {
     readonly browser?: boolean
     /** The agent may ask the person questions and wait for their answers. */
     readonly askUser?: boolean
+    /** The agent may write the session's plan. */
+    readonly updatePlan?: boolean
+    /** The agent may open a page for the person: a port it serves, or an HTML file. */
+    readonly openPreview?: boolean
   }
+  /**
+   * The root of the session's worktree, which holds one directory per repository. A file the
+   * agent opens as a page is named from here. Absent: the agent cannot open a file.
+   */
+  readonly worktree?: string
 }
 
 /**
@@ -174,6 +183,56 @@ export type BridgeAskAnswer =
 /** The most an answer to the agent's questions may be. */
 export const ASK_ANSWER_MAX_BYTES = 64 * 1024
 
+/** The name of Shuttle's tool for writing the session's plan, as the agent sees it. */
+export const SHUTTLE_UPDATE_PLAN = 'update_plan'
+
+/** Shuttle's MCP server leaves each plan the agent writes here, one file each. */
+export const BRIDGE_PLANS_DIR = 'plans'
+
+/**
+ * What a plan may hold. The same limits as the session's own (`PLAN_LIMITS` in Shuttle's core),
+ * repeated here because the bridge runs with no packages to import.
+ */
+export const BRIDGE_PLAN_LIMITS = { items: 50, id: 64, title: 200, detail: 1_000 } as const
+
+const PLAN_STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const
+
+export type BridgePlanStatus = (typeof PLAN_STATUSES)[number]
+
+/** One step of the plan, in the shape `update_plan` takes everywhere in Shuttle. */
+export interface BridgePlanItem {
+  readonly id: string
+  readonly title: string
+  readonly status: BridgePlanStatus
+  readonly detail?: string
+}
+
+/** A plan the agent wrote: the whole list, in order. */
+export interface BridgePlan {
+  readonly id: string
+  readonly items: readonly BridgePlanItem[]
+}
+
+/** The name of Shuttle's tool for opening a page for the person, as the agent sees it. */
+export const SHUTTLE_OPEN_PREVIEW = 'open_preview'
+
+/** Shuttle's MCP server leaves each page the agent opens here, one file each. */
+export const BRIDGE_PREVIEWS_DIR = 'previews'
+
+/**
+ * A page for the person: a server listening on a port in the sandbox, at `path` when not its
+ * root, or an HTML file named from the worktree's root (`<repository>/<path>`).
+ */
+export type BridgePreviewTarget =
+  | { readonly port: number; readonly path?: string }
+  | { readonly file: string }
+
+/** A page the agent opened, after the MCP server checked that it is there. */
+export interface BridgePreview {
+  readonly id: string
+  readonly target: BridgePreviewTarget
+}
+
 /** A question the agent put to the page, as the MCP server left it for the bridge. */
 export interface BridgeBrowserQuery {
   readonly id: string
@@ -259,6 +318,10 @@ export type BridgeEventBody =
       readonly id: string
       readonly questions: readonly BridgeQuestion[]
     }
+  /** The agent wrote the session's plan. The Worker records it at once, not when the turn ends. */
+  | ({ readonly type: 'plan_updated' } & BridgePlan)
+  /** The agent opened a page for the person, which the MCP server checked is there. */
+  | ({ readonly type: 'preview_opened' } & BridgePreview)
   | {
       readonly type: 'usage'
       readonly input: number
@@ -358,6 +421,143 @@ export function decodePullProposal(value: JsonValue | undefined): BridgePullProp
   }
 
   return { id, title, body, draft, repo: stringField(value, 'repo') }
+}
+
+function isPlanStatus(value: string | undefined): value is BridgePlanStatus {
+  return PLAN_STATUSES.some((status) => status === value)
+}
+
+/** A plan's items as the agent wrote them, or what is wrong with them for the agent to fix. */
+export type PlanItemsRead =
+  | { readonly ok: true; readonly items: readonly BridgePlanItem[] }
+  | { readonly ok: false; readonly problem: string }
+
+function readPlanItem(
+  value: JsonValue,
+  seen: ReadonlySet<string>,
+): BridgePlanItem | { readonly problem: string } {
+  if (!isJsonObject(value)) {
+    return { problem: 'Each item is an object with an id, a title and a status.' }
+  }
+
+  const id = stringField(value, 'id') ?? ''
+  const title = stringField(value, 'title')?.trim() ?? ''
+  const status = stringField(value, 'status')
+  const detail = stringField(value, 'detail')
+
+  if (id === '' || id.length > BRIDGE_PLAN_LIMITS.id || !/^[A-Za-z0-9._-]+$/.test(id)) {
+    return {
+      problem: `"${id}" is not an item id: use up to ${BRIDGE_PLAN_LIMITS.id} letters, digits, ".", "_" or "-".`,
+    }
+  }
+
+  if (seen.has(id)) {
+    return { problem: `Two items have the id "${id}".` }
+  }
+
+  if (title === '' || title.length > BRIDGE_PLAN_LIMITS.title) {
+    return { problem: `The title of "${id}" must be 1 to ${BRIDGE_PLAN_LIMITS.title} characters.` }
+  }
+
+  if (!isPlanStatus(status)) {
+    return {
+      problem: `The status of "${id}" must be pending, in_progress, completed or cancelled.`,
+    }
+  }
+
+  if (detail !== undefined && detail.length > BRIDGE_PLAN_LIMITS.detail) {
+    return {
+      problem: `The detail of "${id}" is longer than ${BRIDGE_PLAN_LIMITS.detail} characters.`,
+    }
+  }
+
+  return detail === undefined || detail === ''
+    ? { id, title, status }
+    : { id, title, status, detail }
+}
+
+/**
+ * The items of an `update_plan` call. A list that breaks a rule is refused whole, with what is
+ * wrong, so the agent writes it again rather than half its plan being kept.
+ */
+export function readPlanItems(value: JsonValue | undefined): PlanItemsRead {
+  const list = isJsonObject(value) ? arrayField(value, 'items') : undefined
+
+  if (list === undefined) {
+    return { ok: false, problem: 'Give the whole plan as items, in order.' }
+  }
+
+  if (list.length > BRIDGE_PLAN_LIMITS.items) {
+    return { ok: false, problem: `A plan holds at most ${BRIDGE_PLAN_LIMITS.items} items.` }
+  }
+
+  const items: BridgePlanItem[] = []
+  const seen = new Set<string>()
+
+  for (const entry of list) {
+    const item = readPlanItem(entry, seen)
+
+    if ('problem' in item) {
+      return { ok: false, problem: item.problem }
+    }
+
+    seen.add(item.id)
+    items.push(item)
+  }
+
+  return { ok: true, items }
+}
+
+/** A plan as the MCP server wrote it, or undefined when it is not one. */
+export function decodePlan(value: JsonValue | undefined): BridgePlan | undefined {
+  const id = isJsonObject(value) ? stringField(value, 'id') : undefined
+  const read = readPlanItems(value)
+
+  return id !== undefined && isBrowserRequestId(id) && read.ok
+    ? { id, items: read.items }
+    : undefined
+}
+
+/** A page for the person as it was written, or undefined when it is not one. */
+export function decodePreviewTarget(value: JsonValue | undefined): BridgePreviewTarget | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  const port = numberField(value, 'port')
+  const path = stringField(value, 'path')
+  const file = stringField(value, 'file')
+
+  if (port !== undefined) {
+    if (file !== undefined || !Number.isInteger(port) || port < 1 || port > 65_535) {
+      return undefined
+    }
+
+    if (path === undefined || path === '' || path === '/') {
+      return { port }
+    }
+
+    return path.startsWith('/') && path.length <= 1_000 ? { port, path } : undefined
+  }
+
+  // A file is named from the worktree's root, so it never starts at the filesystem's or climbs.
+  return file !== undefined &&
+    file.length <= 1_000 &&
+    /\.html?$/i.test(file) &&
+    !file.startsWith('/') &&
+    !file.split('/').includes('..')
+    ? { file }
+    : undefined
+}
+
+/** A page the agent opened as the MCP server wrote it, or undefined when it is not one. */
+export function decodePreview(value: JsonValue | undefined): BridgePreview | undefined {
+  const id = isJsonObject(value) ? stringField(value, 'id') : undefined
+  const target = isJsonObject(value) ? decodePreviewTarget(objectField(value, 'target')) : undefined
+
+  return id !== undefined && isBrowserRequestId(id) && target !== undefined
+    ? { id, target }
+    : undefined
 }
 
 function decodeSteerAttachment(value: JsonValue): BridgeSteerAttachment | undefined {
@@ -600,6 +800,18 @@ function decodeEventBody(object: JsonObject): BridgeEventBody | undefined {
         : undefined
     }
 
+    case 'plan_updated': {
+      const plan = decodePlan(object)
+
+      return plan === undefined ? undefined : { type, ...plan }
+    }
+
+    case 'preview_opened': {
+      const preview = decodePreview(object)
+
+      return preview === undefined ? undefined : { type, ...preview }
+    }
+
     case 'usage': {
       const input = numberField(object, 'input')
       const output = numberField(object, 'output')
@@ -700,7 +912,10 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
             proposePullRequest: booleanField(tools, 'proposePullRequest'),
             browser: booleanField(tools, 'browser'),
             askUser: booleanField(tools, 'askUser'),
+            updatePlan: booleanField(tools, 'updatePlan'),
+            openPreview: booleanField(tools, 'openPreview'),
           },
+    worktree: stringField(value, 'worktree'),
   }
 }
 
