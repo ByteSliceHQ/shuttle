@@ -57,11 +57,64 @@ function note(text: string): Shown {
   return { kind: 'note', text }
 }
 
-/** A comment that did not reach the session, kept so it can be sent again. */
-interface Unsent {
+/** A comment on a page, as it is sent to a session: its words and, when there is one, its screenshot. */
+export interface PreviewComment {
   readonly text: string
   readonly image: File | undefined
+}
+
+/**
+ * A comment that did not reach its session, kept so it can be sent again. It names the session
+ * it was made on, which is the only one it is ever sent to.
+ */
+export interface UnsentComment extends PreviewComment {
+  readonly id: string
   readonly reason: string
+}
+
+/** How a comment reaches a session: its screenshot is uploaded, then the message is sent. */
+export interface CommentDelivery {
+  /** Uploads a screenshot to the session and answers with the id it is attached by. */
+  readonly upload: (id: string, image: File) => Promise<string>
+  readonly say: (message: {
+    readonly id: string
+    readonly messageId: string
+    readonly text: string
+    readonly attachments: string[]
+  }) => Promise<void>
+}
+
+/**
+ * Sends a comment to the session `id` as a message, its screenshot uploaded first. Null once it
+ * is sent; otherwise the comment as it is kept, bound to that session.
+ */
+export async function sendComment(
+  via: CommentDelivery,
+  id: string,
+  comment: PreviewComment,
+): Promise<UnsentComment | null> {
+  try {
+    const attachments = comment.image === undefined ? [] : [await via.upload(id, comment.image)]
+
+    await via.say({ id, messageId: crypto.randomUUID(), text: comment.text, attachments })
+
+    return null
+  } catch (cause) {
+    return {
+      id,
+      text: comment.text,
+      image: comment.image,
+      reason: cause instanceof Error ? cause.message : 'The session could not be reached.',
+    }
+  }
+}
+
+/**
+ * The unsent comment a view of the session `id` offers to send again: one made on another
+ * session is not this one's, and is neither shown nor sent here.
+ */
+export function unsentFor(unsent: UnsentComment | null, id: string): UnsentComment | null {
+  return unsent !== null && unsent.id === id ? unsent : null
 }
 
 /**
@@ -89,7 +142,10 @@ export function SessionPreview({
   const frame = useRef<PreviewFrameHandle>(null)
   const [picked, setPicked] = useState<PreviewTarget | undefined>()
   const [followed, setFollowed] = useState<number | undefined>()
-  const [unsent, setUnsent] = useState<Unsent | null>(null)
+  const [kept, setKept] = useState<UnsentComment | null>(null)
+  // A comment that failed on another session stays that session's: the view may be given a
+  // different `id` while it is shown, and the comment is never sent to the session it now shows.
+  const unsent = unsentFor(kept, id)
 
   const opened = progress.previews
   const latest = opened.at(-1)
@@ -138,25 +194,26 @@ export function SessionPreview({
   const say = useMutation(api.sessions.say.mutationOptions())
   const sayTo = say.mutateAsync
 
-  /** Sends a comment to the session as a message, its screenshot uploaded first. */
-  async function deliver(text: string, image: File | undefined): Promise<void> {
-    setUnsent(null)
+  /** Sends a comment to the session it was made on, and keeps it when it does not get there. */
+  async function deliver(to: string, comment: PreviewComment): Promise<void> {
+    setKept(null)
 
-    try {
-      const attachments = image === undefined ? [] : [(await uploadAsset(host, id, image)).id]
-
-      await sayTo({ id, messageId: crypto.randomUUID(), text, attachments })
-    } catch (cause) {
-      setUnsent({
-        text,
-        image,
-        reason: cause instanceof Error ? cause.message : 'The session could not be reached.',
-      })
-    }
+    setKept(
+      await sendComment(
+        {
+          upload: async (run, image) => (await uploadAsset(host, run, image)).id,
+          say: async (message) => {
+            await sayTo(message)
+          },
+        },
+        to,
+        comment,
+      ),
+    )
   }
 
   function send(text: string, image?: File): boolean {
-    void deliver(text, image)
+    void deliver(id, { text, image })
 
     return true
   }
@@ -257,11 +314,7 @@ export function SessionPreview({
           <span className="truncate text-[11px]" title={unsent.reason}>
             Your comment was not sent. {unsent.reason}
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => void deliver(unsent.text, unsent.image)}
-          >
+          <Button size="xs" variant="outline" onClick={() => void deliver(unsent.id, unsent)}>
             Send again
           </Button>
         </span>
