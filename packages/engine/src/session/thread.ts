@@ -2,7 +2,12 @@ import { Option, Predicate, Schema } from 'effect'
 
 import { reflectionRunId } from '@shuttle/api'
 import { decodeRepoRefsSync, type RepoRef } from '@shuttle/core/repo-ref'
-import { decodeSessionWaitTag, SessionInputSchema, type SessionInput } from '@shuttle/core/session'
+import {
+  decodeSessionWaitTag,
+  SessionInputSchema,
+  type PlanItem,
+  type SessionInput,
+} from '@shuttle/core/session'
 import { decodeSessionEventInput, type SessionEventInput } from '@shuttle/core/session-events'
 import type { SessionEnvironment } from '@shuttle/sandbox/environment'
 import {
@@ -40,7 +45,7 @@ import {
   type RefusedRecruit,
   type ReportStatus,
 } from './helpers'
-import { environmentJson, repoRefJson, type JsonObjectBuilder } from './json-object'
+import { environmentJson, planItemJson, repoRefJson, type JsonObjectBuilder } from './json-object'
 import {
   buildLeadInput,
   leadChildThreadId,
@@ -194,6 +199,8 @@ export interface SessionState {
   readonly folderId: string | null
   /** What the host that started the session attached to it. Absent for sessions Shuttle started. */
   readonly hostMetadata?: Readonly<Record<string, string>>
+  /** The plan the host laid out before the session started. Absent: none. */
+  readonly hostPlan?: readonly PlanItem[]
   readonly workspaceRunId: string | null
   readonly sandboxName: string | null
   readonly repos: readonly RepoRef[]
@@ -569,6 +576,7 @@ export function createSessionThread(
         repoUrl: input.repoUrl ?? null,
         folderId: input.folderId ?? null,
         hostMetadata: nonEmpty(input.hostMetadata),
+        hostPlan: input.plan === undefined || input.plan.length === 0 ? undefined : input.plan,
         workspaceRunId: input.workspaceRunId ?? null,
         sandboxName: input.sandboxName ?? null,
         repos: input.repos ?? [],
@@ -1183,7 +1191,9 @@ export function createSessionThread(
         case 'runtime.wait.registered':
         case 'shuttle.agent.replied':
         case 'shuttle.browser.requested':
+        case 'shuttle.plan.updated':
         case 'shuttle.pr.discarded':
+        case 'shuttle.preview.opened':
         case 'shuttle.review.comment.drafted':
         case 'shuttle.sandbox.moved':
         case 'shuttle.team.changed':
@@ -1240,6 +1250,18 @@ export function createSessionThread(
         }
 
         effects.push(invoke('shuttle.bindSandbox', bindInput, 'bind_sandbox'))
+      }
+
+      // The plan the host laid out is written once, before anything works on it. The invoke key
+      // makes this once a session, however often the session is decided.
+      if (state.hostPlan !== undefined) {
+        effects.push(
+          invoke(
+            'shuttle.updatePlan',
+            { items: state.hostPlan.map(planItemJson), source: 'host', by: 'host' },
+            'seed_plan',
+          ),
+        )
       }
 
       // Each repository's setup runs once the sandbox is bound, and is reported on the session.

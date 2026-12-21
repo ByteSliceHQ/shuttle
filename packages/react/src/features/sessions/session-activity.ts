@@ -13,7 +13,6 @@ import type { AnyEventEnvelope, ProjectionDefinition, ThreadNode } from '@swirls
 import { hasText } from '../../lib/text'
 import type { SessionFeed, ToolCallItem } from './session-feed'
 
-
 export type SessionIndicatorTone =
   | 'starting'
   | 'working'

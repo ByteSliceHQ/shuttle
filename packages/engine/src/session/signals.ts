@@ -4,6 +4,9 @@ import {
   AttachmentRefSchema,
   MessageAuthorSchema,
   MessageReferenceSchema,
+  PlanItemSchema,
+  PlanSourceSchema,
+  PreviewTargetSchema,
   shuttleModule,
 } from './scope'
 
@@ -97,4 +100,42 @@ export const requestPullRequest = shuttleModule.signal({
     shuttleModule.input('pr.requested', input, {
       idempotencyKey: `shuttle-pr-request:${input.requestId}`,
     }),
+})
+
+/**
+ * Records the session's plan after a write that did not come from one of the session's own
+ * effects: the host changed it, or a vendor agent wrote it from its sandbox in the middle of a
+ * turn. The plan is already written; this is what makes it durable on the session's log.
+ */
+export const reportPlan = shuttleModule.signal({
+  description: "Record the session's plan as it now stands.",
+  input: Schema.Struct({
+    items: Schema.Array(PlanItemSchema),
+    by: Schema.String,
+    source: PlanSourceSchema,
+    revision: Schema.Finite,
+  }),
+  build: (input) =>
+    shuttleModule.input('plan.updated', input, {
+      idempotencyKey: `shuttle-plan:${input.revision}`,
+    }),
+})
+
+/**
+ * Records a page an agent opened for the person, once the agent's tool has checked that the
+ * server answers or the file is there. `key` names the tool call, so one call is recorded once.
+ */
+export const reportPreview = shuttleModule.signal({
+  description: 'Record a page an agent opened for the person to look at.',
+  input: Schema.Struct({
+    key: Schema.String,
+    by: Schema.String,
+    target: PreviewTargetSchema,
+  }),
+  build: ({ key, by, target }) =>
+    shuttleModule.input(
+      'preview.opened',
+      { ...target, by },
+      { idempotencyKey: `shuttle-preview:${key}` },
+    ),
 })

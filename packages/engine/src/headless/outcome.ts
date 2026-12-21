@@ -2,86 +2,24 @@ import { Predicate } from 'effect'
 
 import { ASK_USER_SCHEMA_KEY, AskUserGateQuestions, type AskUserInput } from '@shuttle/api'
 import { readRepoRef } from '@shuttle/core/repo-ref'
+import type { SessionChange, SessionOutcome, SessionQuestion } from '@shuttle/core/session-progress'
 import { isJsonObject, type JsonObject, type JsonValue, type RunState } from '@swirls/looms/core'
 
-import type { ApprovalKind } from '../ports/approvals'
-import type { ChangeReview } from '../session/change-host'
 import { sessionStacksOf } from '../session/stack-state'
 import { deriveActivityFromRunState } from '../workspace/activity-state'
 import type { SessionActivity } from '../workspace/module'
 
 export type { ChangeReview } from '../session/change-host'
 
-/** One branch the session published: a layer of one of its stacks in one repository. */
-export interface SessionChange {
-  /** RepoRef id. */
-  readonly repo: string
-  readonly dir: string
-  readonly branch: string
-  /** The commit the change was made on: the session's base for a first layer, the layer below's head otherwise. */
-  readonly baseSha: string
-  readonly headSha: string
-  readonly review: ChangeReview
-  /** The stack, for a repository's second stack and after; null for its first. */
-  readonly stack: string | null
-  readonly layer: number
-}
-
-export type QuestionKind = 'question' | ApprovalKind
+export type {
+  QuestionKind,
+  SessionChange,
+  SessionOutcome,
+  SessionQuestion,
+} from '@shuttle/core/session-progress'
 
 /** The prefix of the approval id an agent gives a review it asks to submit. */
 const REVIEW_APPROVAL = 'pr_review_'
-
-/** A question the session has put to a person and cannot go on without. */
-export interface SessionQuestion {
-  /**
-   * Pass this back to `answerHeadlessQuestion`. Null when the run is waiting on a person and does
-   * not say for which approval, so there is nothing to answer by id.
-   */
-  readonly approvalId: string | null
-  readonly title: string
-  readonly description: string | null
-  /**
-   * What is being asked. A `question` is answered in words, or left to the agent's judgment. A
-   * `publish-pull-request` is a proposal, and a `submit-review` a pull request review an agent
-   * has drafted: each is approved or rejected.
-   */
-  readonly kind: QuestionKind
-  /**
-   * For a `question` an agent asked with `ask_user`: its questions, each with the options to
-   * choose from. Null for other kinds, and when the run does not show what was asked.
-   */
-  readonly asks: AskUserInput | null
-  /** When a decision stops being accepted, as epoch milliseconds. Null: it waits for as long as it takes. */
-  readonly expiresAt: number | null
-}
-
-/**
- * Where a headless session stands, in the terms a host cares about:
- *
- * - `working`: it has more to do, and nothing for the host to act on yet.
- * - `completed`: it has finished what it was asked, with the changes it published (possibly
- *   none, when the brief did not call for changes).
- * - `blocked`: it cannot go on until `question` is answered.
- * - `failed`: it stopped on an error.
- *
- * Read it whenever the host wants to know, such as on a schedule or when it is told the session
- * went quiet. `completed` and `blocked` are states of an open session, not endings: a blocked
- * session goes on once answered, and a completed one takes another brief as a message.
- */
-export type SessionOutcome =
-  | { readonly state: 'working' }
-  | { readonly state: 'completed'; readonly changes: readonly SessionChange[] }
-  | {
-      readonly state: 'blocked'
-      readonly question: SessionQuestion
-      readonly changes: readonly SessionChange[]
-    }
-  | {
-      readonly state: 'failed'
-      readonly error: string | null
-      readonly changes: readonly SessionChange[]
-    }
 
 /** A question an agent asked with `ask_user`, as the run holds it: a wait on its answer. */
 export interface AskedQuestion {
