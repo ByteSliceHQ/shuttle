@@ -6,7 +6,6 @@ import {
   previewLinks,
   previewName,
   previewsByMessage,
-  samePreview,
   sessionProgress,
   type OpenedPreview,
 } from './session-progress'
@@ -133,7 +132,5 @@ describe('what a message links to', () => {
     expect(previewAddress({ file: 'my.site/index.html' })).toBe('file:my.site/index.html')
     expect(previewName({ port: 5173, path: '/settings' })).toBe('port 5173/settings')
     expect(previewName({ file: 'shop/mock.html' })).toBe('shop/mock.html')
-    expect(samePreview({ port: 5173 }, { port: 5173 })).toBe(true)
-    expect(samePreview({ port: 5173 }, { port: 5173, path: '/a' })).toBe(false)
   })
 })

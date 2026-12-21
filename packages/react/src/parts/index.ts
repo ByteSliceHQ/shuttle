@@ -1,5 +1,5 @@
+import { Artifact } from '../features/artifacts/artifact'
 import { PreviewFrame } from '../features/preview/preview-frame'
-import { SessionPreview } from '../features/preview/session-preview'
 import { Session } from '../features/sessions/session'
 import { SessionHeader } from '../features/sessions/session-header'
 import { SessionLayout } from '../features/sessions/session-layout'
@@ -55,18 +55,21 @@ export const Shuttle = {
    */
   PreviewFrame,
   /**
-   * The pages a session's agents opened (a sandbox port, or an HTML file in the worktree),
-   * followed live, with comments sent to the session. It needs `Shuttle.Provider` and no
-   * `Shuttle.Session`.
+   * One of a session's artifacts on a page that is not a session view: its browser, say, which
+   * follows the pages its agents open and hands what a person marks to the host. It needs
+   * `Shuttle.Provider` and no `Shuttle.Session`.
    */
-  SessionPreview,
+  Artifact,
 }
 
+export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
+  type ArtifactAddress,
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export { planStanding, type PlanStanding } from '../features/artifacts/plan-viewer'
 export { previewUrl, type PreviewBackend } from '../features/artifacts/sandbox'
 export {
   previewSizes,
@@ -77,7 +80,6 @@ export {
   type PreviewMessages,
   type PreviewSource,
 } from '../features/preview/preview-frame'
-export type { SessionPreviewProps } from '../features/preview/session-preview'
 export type {
   PreviewMessageResult,
   PreviewMessageSchema,
@@ -89,12 +91,16 @@ export {
   useSessionProgress,
   useSteadySession,
   useStreamingTurns,
+  type ArtifactFocus,
   type SessionProps,
   type SessionValue,
   type SteadySession,
 } from '../features/sessions/session'
+export { useRunSteps, type RunStep } from '../features/sessions/run-step'
 export type { SessionActivity } from '../features/sessions/session-activity'
 export {
+  previewAddress,
+  previewName,
   useRunProgress,
   type OpenedPreview,
   type PlanItem,

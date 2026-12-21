@@ -12,13 +12,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
   createShuttleHost,
+  previewAddress,
   previewUrl,
   Shuttle,
   useRunProgress,
   useSession,
   useSessionProgress,
   type ComposerMessage,
-  type PreviewTarget,
   type SessionActivity,
   type SessionProgress,
   type ShuttleDestination,
@@ -172,18 +172,24 @@ describe('a host that shows a session inside its own page', () => {
     expect(sent).toEqual([])
   })
 
-  test("shows a session's preview and reads its progress on a page that is not a session view", () => {
-    const picked: PreviewTarget[] = []
+  test("shows one of a session's artifacts and reads its progress on a page that is not a session view", () => {
+    const sent: string[] = []
 
     // Built, not drawn, as above: both follow a live run. Neither is inside a `Shuttle.Session`.
     const bare = (
       <>
-        <Shuttle.SessionPreview id={RUN_ID} />
-        <Shuttle.SessionPreview
+        <Shuttle.Artifact id={RUN_ID} kind="browser" />
+        <Shuttle.Artifact id={RUN_ID} kind="files" readOnly />
+        <Shuttle.Artifact
           id={RUN_ID}
-          target={{ file: 'shop/mock.html' }}
-          onTargetChange={(target) => picked.push(target)}
-          readOnly
+          kind="browser"
+          target={previewAddress({ file: 'shop/mock.html' })}
+          address="hidden"
+          onSend={(text) => {
+            sent.push(text)
+
+            return true
+          }}
           empty={<p>No page yet</p>}
           className="h-96"
         />
@@ -199,7 +205,7 @@ describe('a host that shows a session inside its own page', () => {
 
     expect(bare.props).toBeDefined()
     expect(inside.props).toBeDefined()
-    expect(picked).toEqual([])
+    expect(sent).toEqual([])
 
     // A port's address is the one the Browser tab opens, for a host that frames it itself.
     expect(previewUrl(5173, 'ab12', 'previews.example', engineHost())).toBe(

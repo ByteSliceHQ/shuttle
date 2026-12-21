@@ -82,6 +82,7 @@ export const ARTIFACT_TAB_KINDS = [
   'browser',
   'review',
   'media',
+  'plan',
 ] as const
 
 export const BuiltinArtifactTabKind = z.enum(ARTIFACT_TAB_KINDS)

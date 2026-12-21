@@ -32,8 +32,13 @@ const KINDS = new Map<string, ToolKind>([
   ['list_files', 'search'],
 ])
 
+/** What a tool does, by the name it is called with. */
+export function toolKind(name: string): ToolKind {
+  return KINDS.get(name.toLowerCase()) ?? 'other'
+}
+
 function kindOf(call: ToolCallItem): ToolKind {
-  return KINDS.get(call.name.toLowerCase()) ?? 'other'
+  return toolKind(call.name)
 }
 
 function pathOf(call: ToolCallItem): string | undefined {

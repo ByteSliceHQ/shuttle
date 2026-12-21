@@ -25,9 +25,9 @@ bun run --cwd examples/custom-ade start
 Then open `http://127.0.0.1:5190/?session=<a session's run id>`.
 
 `&view=preview` shows a page that is not a session view: the session's plan, read with
-`useRunProgress`, beside `Shuttle.SessionPreview`, which shows the pages the session's agents
-opened with `open_preview` and sends a comment made on one to the session. Neither is inside a
-`Shuttle.Session`.
+`useRunProgress`, and its latest steps, read with `useRunSteps`, beside `Shuttle.Artifact`, which
+shows the session's browser with the pages its agents opened with `open_preview` and hands what a
+person marks on one to this page. None of it is inside a `Shuttle.Session`.
 
 ## Its own team
 

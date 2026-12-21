@@ -1,12 +1,11 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { LayoutPanelTop } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { Button } from '../../components/ui/button'
 import { EmptyState } from '../../components/ui/panel'
 import { cn } from '../../lib/cn'
-import { useShuttleHost } from '../../shuttle'
 import type { SessionEvent } from '../events/event-catalog'
+import type { PreviewSend } from '../preview/preview-context'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
 import type { SessionTabsController } from '../sessions/use-session-tabs'
@@ -17,9 +16,10 @@ import {
   launchableArtifactTypes,
   unservedArtifact,
   type ArtifactType,
+  type ArtifactViewProps,
 } from './artifact-types'
-import { invalidateWorktree } from './sandbox'
 import { TabStrip } from './tab-strip'
+import { useFreshWorktree } from './use-fresh-worktree'
 import { touchesWorktree } from './worktree-revision'
 
 const NO_EVENTS: readonly SessionEvent[] = []
@@ -35,6 +35,8 @@ export function ArtifactPane({
   controller,
   onReveal,
   types = defaultArtifactTypes,
+  send,
+  open,
 }: {
   runId: string
   folderId?: string
@@ -55,9 +57,11 @@ export function ArtifactPane({
   onReveal?: () => void
   /** The kinds of tab the pane can show. Shuttle's own, unless the session was given others. */
   types?: readonly ArtifactType[]
+  /** Takes what a person marked on a page, as a draft in the session's message box. */
+  send?: PreviewSend
+  /** Opens a tab from inside another. */
+  open?: ArtifactViewProps['open']
 }) {
-  const host = useShuttleHost()
-
   const { tabs, activeTabId, setActiveTabId, openTab, closeTab, reorderTabs, retargetTab } =
     controller
 
@@ -71,22 +75,7 @@ export function ArtifactPane({
   const counted = useMemo(() => events.filter(touchesWorktree).length, [events])
   const toolEvents = revision ?? counted
 
-  const queryClient = useQueryClient()
-
-  // Coalesce bursts of tool events (e.g. parallel file writes or multi-step installs) so the UI
-  // does not hammer the sandbox with overlapping `workspaceSummary` (`git add -A`) scripts on
-  // every single tool call.
-  useEffect(() => {
-    if (toolEvents <= 0) {
-      return
-    }
-
-    const timer = window.setTimeout(() => {
-      void invalidateWorktree(host, queryClient, runId)
-    }, 1500)
-
-    return () => window.clearTimeout(timer)
-  }, [host, queryClient, runId, toolEvents])
+  useFreshWorktree(runId, toolEvents)
 
   // Go to file, on the shortcut editors use for it. It brings the Files tab forward and opens
   // its search, from anywhere on the page.
@@ -177,6 +166,8 @@ export function ArtifactPane({
                   searchToken,
                   media,
                   identities,
+                  send,
+                  open,
                   retarget: (title, target) =>
                     void retargetTab(tab.tabId, title, target).catch(() => {}),
                 }) ?? (
