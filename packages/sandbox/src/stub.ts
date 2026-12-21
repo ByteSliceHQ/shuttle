@@ -1,3 +1,4 @@
+import type { BridgeAskAnswer, BridgeSteer } from '../bridge/protocol'
 import type { AgentEventsPage, AgentRunInput, AgentRunState } from './agent-runs'
 import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
@@ -103,6 +104,12 @@ export interface SessionSandboxStub {
     runKey: string,
     requestId: string,
     answer: string,
+  ): Promise<{ delivered: boolean }>
+  sendAgentSteer(runKey: string, steer: BridgeSteer): Promise<{ written: boolean }>
+  sendAskAnswer(
+    runKey: string,
+    questionId: string,
+    answer: BridgeAskAnswer,
   ): Promise<{ delivered: boolean }>
   collectAgentFiles(
     paths: readonly string[],

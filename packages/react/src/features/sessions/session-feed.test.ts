@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { askUserGate } from '@shuttle/api'
 import type { JsonValue } from '@swirls/looms/core'
 
 import type { SessionEvent } from '../events/event-catalog'
@@ -399,6 +400,42 @@ describe('session feed', () => {
     )
 
     expect(answered.items[0]).toMatchObject({ decision: { answer: 'The first one' } })
+  })
+
+  test("reads an ask_user gate's questions, and the answer as what was chosen and written", () => {
+    const asks = {
+      questions: [
+        {
+          header: 'Database',
+          question: 'Which database?',
+          options: [
+            { label: 'Redis', description: '' },
+            { label: 'Postgres', description: '' },
+          ],
+          multiSelect: false,
+        },
+      ],
+    }
+
+    const pending = fold([
+      event('approval.requested', { approvalId: 'a1', ...askUserGate(asks) }, 'thr_lead'),
+    ])
+
+    expect(pending.items[0]).toMatchObject({ kind: 'question', title: 'Which database?', asks })
+
+    const answered = sessionFeed.reduce(
+      pending,
+      event('approval.decided', {
+        approvalId: 'a1',
+        actionId: 'answer',
+        outcome: 'approve',
+        payload: {
+          answers: [{ question: 'Which database?', selected: ['Postgres'], other: 'v18' }],
+        },
+      }),
+    )
+
+    expect(answered.items[0]).toMatchObject({ decision: { answer: 'Postgres, v18' } })
   })
 
   test('links published PRs to the thread that proposed them', () => {
@@ -1266,6 +1303,16 @@ describe('a message the reader can take back', () => {
       sent('m1'),
       steered('m1'),
       event('agent.steer.sent', { turn: 2, messageIds: ['m1'] }, 'thr_lead'),
+    ])
+
+    expect(canWithdraw(read, message(read, 'm1'))).toBe(false)
+  })
+
+  test('cannot be once a vendor agent took it while it worked', () => {
+    const read = fold([
+      sent('m1'),
+      steered('m1'),
+      event('shuttle.steer.delivered', { messageId: 'm1' }),
     ])
 
     expect(canWithdraw(read, message(read, 'm1'))).toBe(false)

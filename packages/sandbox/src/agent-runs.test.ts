@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -13,13 +14,15 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { BridgeEvent } from '../bridge/protocol'
+import type { BridgeAskAnswer, BridgeEvent } from '../bridge/protocol'
 import {
   agentRunState,
   collectAgentFiles,
   readAgentEvents,
   readAgentLog,
   removeAgentHome,
+  sendAgentSteer,
+  sendAskAnswer,
   sendBrowserAnswer,
   startAgentRun,
   stopAgentRun,
@@ -182,6 +185,68 @@ describe('browser answers', () => {
 
     expect(await refusal('live', '../x')).toBe('invalid browser request id')
     expect(await refusal('../live', id)).toBe('invalid agent run key')
+  })
+
+  test("leaves a person's message for a working run, once", async () => {
+    const { container, options } = localContainer('turn')
+    const steer = { messageId: 'msg_1', text: 'Use bun' }
+
+    expect(await sendAgentSteer(container, 'gone', steer, options)).toEqual({ written: false })
+
+    mkdirSync(join(options.root ?? '', 'live'))
+
+    expect(await sendAgentSteer(container, 'live', steer, options)).toEqual({ written: true })
+
+    expect(
+      await sendAgentSteer(container, 'live', { ...steer, text: 'Sent twice' }, options),
+    ).toEqual({ written: false })
+
+    const folder = join(options.root ?? '', 'live', 'steer')
+
+    expect(JSON.parse(readFileSync(join(folder, 'msg_1.steer.json'), 'utf8'))).toEqual(steer)
+    expect(readdirSync(folder)).toEqual(['msg_1.steer.json'])
+
+    // Once the bridge has taken it, the same message is not left again either.
+    renameSync(join(folder, 'msg_1.steer.json'), join(folder, 'msg_1.steer.json.taken'))
+    expect(await sendAgentSteer(container, 'live', steer, options)).toEqual({ written: false })
+
+    let refused = 'sent'
+
+    try {
+      await sendAgentSteer(container, 'live', { messageId: '../x', text: '' }, options)
+    } catch (error) {
+      refused = error instanceof Error ? error.message : 'not an error'
+    }
+
+    expect(refused).toBe('invalid message id')
+  })
+
+  test('hands a run the first answer to its questions, and only that', async () => {
+    const { container, options } = localContainer('turn')
+    const id = crypto.randomUUID()
+
+    expect(await sendAskAnswer(container, 'gone', id, { kind: 'deferred' }, options)).toEqual({
+      delivered: false,
+    })
+
+    mkdirSync(join(options.root ?? '', 'live'))
+
+    const first: BridgeAskAnswer = {
+      kind: 'answered',
+      answers: [{ question: 'Which?', selected: ['Redis'] }],
+    }
+
+    expect(await sendAskAnswer(container, 'live', id, first, options)).toEqual({ delivered: true })
+
+    expect(await sendAskAnswer(container, 'live', id, { kind: 'deferred' }, options)).toEqual({
+      delivered: false,
+    })
+
+    expect(
+      JSON.parse(
+        readFileSync(join(options.root ?? '', 'live', 'ask', `${id}.answer.json`), 'utf8'),
+      ),
+    ).toEqual(first)
   })
 })
 

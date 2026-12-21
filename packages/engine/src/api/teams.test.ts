@@ -116,6 +116,7 @@ describe('GET /sessions/{id}/agents', () => {
       description: 'Does the work itself, and recruits help when the work calls for it',
       role: 'lead',
       harness: 'shuttle',
+      midRunSteer: true,
     })
   })
 

@@ -19,6 +19,8 @@ import {
   clipToolOutput,
   type BridgeEmit,
   type BridgeModel,
+  type BridgeSteer,
+  type BridgeSteerInbox,
   type BridgeToolKind,
   type BridgeToolStatus,
   type BridgeTurnRequest,
@@ -37,6 +39,21 @@ export interface CodexOptions {
   readonly interruptGraceMs?: number
   /** Shuttle's MCP server for this turn, when the agent gets Shuttle's tools. */
   readonly mcp?: { readonly command: string; readonly args: readonly string[] }
+  /** Where the people's messages for the agent arrive while it works. */
+  readonly steers?: BridgeSteerInbox
+}
+
+/**
+ * A person's message as Codex takes it: its text, then its images, which Codex reads from the
+ * sandbox's disk. Other files are named in the text, where the agent can open them.
+ */
+export function codexSteerInput(steer: BridgeSteer): JsonValue[] {
+  return [
+    { type: 'text', text: steer.text, text_elements: [] },
+    ...(steer.attachments ?? [])
+      .filter((attachment) => attachment.mediaType.startsWith('image/'))
+      .map((attachment) => ({ type: 'localImage', path: attachment.path })),
+  ]
 }
 
 /**
@@ -396,11 +413,19 @@ export async function runCodexTurn(
   let finalText = ''
   let threadId = request.vendorThreadId
   let turnId: string | undefined
+  let over = false
+  /** Ends the agent's taking of messages, once its turn has started. */
+  let releaseSteers: (() => void) | undefined
 
-  const { promise: finished, resolve: finish } = Promise.withResolvers<{
+  const { promise: finished, resolve: settle } = Promise.withResolvers<{
     status: BridgeTurnStatus
     error?: string
   }>()
+
+  const finish = (result: { status: BridgeTurnStatus; error?: string }) => {
+    over = true
+    settle(result)
+  }
 
   const peer = connect(options, (method, raw) => {
     const params = decodeNotification(raw)
@@ -590,6 +615,29 @@ export async function runCodexTurn(
       interrupt()
     }
 
+    // Codex takes a message into the turn that is running, before its next model call. It
+    // refuses one once that turn has ended (`expectedTurnId`), and the message then waits.
+    const steering = { threadId, turnId }
+
+    releaseSteers = options.steers?.accept(async (steer) => {
+      if (over || signal.aborted) {
+        return false
+      }
+
+      try {
+        await peer.request('turn/steer', {
+          threadId: steering.threadId,
+          expectedTurnId: steering.turnId,
+          input: codexSteerInput(steer),
+          clientUserMessageId: steer.messageId,
+        })
+
+        return true
+      } catch {
+        return false
+      }
+    })
+
     const result = await finished
 
     emit({
@@ -606,6 +654,8 @@ export async function runCodexTurn(
       error: cause instanceof Error ? cause.message : String(cause),
     })
   } finally {
+    over = true
+    releaseSteers?.()
     signal.removeEventListener('abort', interrupt)
     peer.kill()
   }

@@ -67,6 +67,12 @@ export const TeamAgent = z.object({
   role: TeamAgentRole,
   /** What runs its turns: `shuttle` for Shuttle's own loop, else the vendor agent. */
   harness: z.string(),
+  /**
+   * Whether a message sent while the agent works reaches it at its next step. When false the
+   * message waits until the agent's run ends and starts its next turn; the message box says so
+   * and offers to interrupt the run and send it at once.
+   */
+  midRunSteer: z.boolean(),
 })
 export type TeamAgent = z.infer<typeof TeamAgent>
 

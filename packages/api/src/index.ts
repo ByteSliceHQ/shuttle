@@ -8,6 +8,7 @@ import { tenantContract } from './tenant'
 import { timingsContract } from './timings'
 import { workspaceContract } from './workspace'
 
+export * from './ask'
 export * from './auth'
 export * from './common'
 export * from './connections'

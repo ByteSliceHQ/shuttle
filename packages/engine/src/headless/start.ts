@@ -1,6 +1,12 @@
 import { z } from 'zod'
 
-import { AgentPolicy, orgOfRun, scopedRunId } from '@shuttle/api'
+import {
+  AgentPolicy,
+  askUserTextAnswers,
+  orgOfRun,
+  scopedRunId,
+  type AskUserAnswers,
+} from '@shuttle/api'
 import { decodeRepoRefsSync, RepoRefInvalid, type RepoRef } from '@shuttle/core/repo-ref'
 import {
   ENV_NAME,
@@ -414,10 +420,13 @@ export async function headlessOutcome(host: ShuttleHost, runId: string): Promise
 }
 
 /**
- * An answer to a blocked session's question: words for a `question`, a decision for a
- * `publish-pull-request` or a `submit-review`, or null to leave it to the agent's judgment.
+ * An answer to a blocked session's question: for a `question`, the options chosen and words of
+ * their own for each of its questions (`answers`), or words alone (`text`), which answer every
+ * question as "Other"; a decision for a `publish-pull-request` or a `submit-review`; or null to
+ * leave it to the agent's judgment.
  */
 export type HeadlessAnswer =
+  | AskUserAnswers
   | { readonly text: string }
   | { readonly decision: 'approve' | 'reject' }
   | null
@@ -442,11 +451,22 @@ function decisionFor(question: SessionQuestion, answer: HeadlessAnswer): JsonObj
       return { actionId: 'defer', outcome: 'reject' }
     }
 
-    if ('text' in answer) {
-      return { actionId: 'answer', outcome: 'approve', payload: { answer: answer.text } }
+    if ('answers' in answer) {
+      return { actionId: 'answer', outcome: 'approve', payload: { answers: answer.answers } }
     }
 
-    throw new HeadlessRequestError('a question is answered with { text }, or null')
+    if ('text' in answer) {
+      // A gate that does not show its questions is answered as the one question its title asks.
+      const asked = question.asks?.questions ?? [{ question: question.title }]
+
+      return {
+        actionId: 'answer',
+        outcome: 'approve',
+        payload: askUserTextAnswers(asked, answer.text),
+      }
+    }
+
+    throw new HeadlessRequestError('a question is answered with { answers } or { text }, or null')
   }
 
   if (answer === null || !('decision' in answer)) {

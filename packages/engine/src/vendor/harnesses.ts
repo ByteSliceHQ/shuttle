@@ -20,10 +20,18 @@ export interface VendorHarnessInfo {
   readonly companionFiles?: readonly string[]
   /** Whether Shuttle can run this agent yet. */
   readonly supported: boolean
+  /**
+   * Whether a message sent while the agent works reaches it at its next step (Codex's
+   * `turn/steer`, Claude Code's input stream). Otherwise it waits for the agent's next turn.
+   */
+  readonly midRunSteer: boolean
 }
 
 const HARNESSES = new Map<string, VendorHarnessInfo>([
-  ['codex', { label: 'Codex', credentialFiles: ['.codex/auth.json'], supported: true }],
+  [
+    'codex',
+    { label: 'Codex', credentialFiles: ['.codex/auth.json'], supported: true, midRunSteer: true },
+  ],
   [
     'claude-code',
     {
@@ -32,6 +40,7 @@ const HARNESSES = new Map<string, VendorHarnessInfo>([
       // Claude Code runs signed in without it.
       credentialFiles: ['.claude/.credentials.json'],
       supported: true,
+      midRunSteer: true,
     },
   ],
   [
@@ -42,6 +51,8 @@ const HARNESSES = new Map<string, VendorHarnessInfo>([
       // Sessionboxer). `cli-config.json` under `.cursor` is settings, not the sign-in.
       credentialFiles: ['.config/cursor/auth.json'],
       supported: true,
+      // Cursor's CLI takes one prompt per run.
+      midRunSteer: false,
     },
   ],
   [
@@ -52,12 +63,29 @@ const HARNESSES = new Map<string, VendorHarnessInfo>([
       credentialFiles: [ANTIGRAVITY_TOKEN_FILE],
       companionFiles: ANTIGRAVITY_COMPANION_FILES,
       supported: true,
+      // Antigravity's CLI takes one prompt per run.
+      midRunSteer: false,
     },
   ],
 ])
 
 export function vendorHarnessInfo(harness: VendorHarnessId): VendorHarnessInfo {
-  return HARNESSES.get(harness) ?? { label: harness, credentialFiles: [], supported: false }
+  return (
+    HARNESSES.get(harness) ?? {
+      label: harness,
+      credentialFiles: [],
+      supported: false,
+      midRunSteer: false,
+    }
+  )
+}
+
+/**
+ * Whether an agent on `harness` takes a message at its next step while it works. Shuttle's own
+ * loop always does: Looms puts the message before its next model call.
+ */
+export function takesMessagesMidRun(harness: string): boolean {
+  return harness === 'shuttle' || (HARNESSES.get(harness)?.midRunSteer ?? false)
 }
 
 /** The harnesses offered on the Connections page, in display order. */

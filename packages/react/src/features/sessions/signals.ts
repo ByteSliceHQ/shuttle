@@ -1,3 +1,4 @@
+import type { AskUserAnswers } from '@shuttle/api'
 import type { JsonObject } from '@swirls/looms/core'
 
 import { type ShuttleHost, SignalError } from '../../shuttle'
@@ -24,17 +25,34 @@ async function signal(
   }
 }
 
-/** Resolves an agent's `ask_user` gate; `null` lets the agent use its own judgment. */
+/**
+ * Resolves an agent's `ask_user` gate with what the person chose and wrote for each question;
+ * `null` lets the agent use its own judgment.
+ */
 export function answerQuestion(
   host: ShuttleHost,
   runId: string,
   approvalId: string,
-  answer: string | null,
+  answers: AskUserAnswers | null,
 ): Promise<void> {
   const choice: JsonObject =
-    answer === null
+    answers === null
       ? { actionId: 'defer', outcome: 'reject' }
-      : { actionId: 'answer', outcome: 'approve', payload: { answer } }
+      : {
+          actionId: 'answer',
+          outcome: 'approve',
+          payload: {
+            answers: answers.answers.map((answer): JsonObject =>
+              answer.other === undefined
+                ? { question: answer.question, selected: [...answer.selected] }
+                : {
+                    question: answer.question,
+                    selected: [...answer.selected],
+                    other: answer.other,
+                  },
+            ),
+          },
+        }
 
   return signal(host, runId, 'approval/decision', { approvalId, choice }, 'Failed to answer')
 }

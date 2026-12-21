@@ -529,6 +529,15 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** The agent's question as JSON, unchecked: whoever answers decodes it. */
     query: Schema.String,
   }),
+  /**
+   * A vendor agent took a person's message while it worked, at its next step, instead of the
+   * message waiting for its next turn. Recorded on the session's log as the agent reads it: the
+   * message shows as read, and can no longer be withdrawn.
+   */
+  'steer.delivered': Schema.Struct({
+    /** The id the message was sent with (`agent.steered`'s `messageId`). */
+    messageId: Schema.String,
+  }),
 })
 
 export const shuttleModule = createModuleScope({

@@ -1,3 +1,4 @@
+import { AskUserAnswers, askUserAnswerText } from '@shuttle/api'
 import { asJson, type AnyEventEnvelope, type JsonValue } from '@swirls/looms/core'
 
 import { compactJson } from '../../lib/cn'
@@ -283,6 +284,13 @@ function summarizeShuttle(event: SessionEvent): EventSummary | undefined {
   }
 }
 
+/** What a decision answered: an `ask_user` gate's answers, or the words of another gate's. */
+function answerDetail(payload: JsonValue | undefined): string | undefined {
+  const answers = AskUserAnswers.safeParse(payload)
+
+  return answers.success ? askUserAnswerText(answers.data) : jsonText(jsonFields(payload).answer)
+}
+
 function summarizeApproval(event: SessionEvent): EventSummary | undefined {
   const payload = jsonFields(asJson(event.payload))
 
@@ -292,7 +300,7 @@ function summarizeApproval(event: SessionEvent): EventSummary | undefined {
     case 'approval.decided':
       return {
         title: `approval ${payload.outcome === 'approve' ? 'granted' : payload.outcome === 'revise' ? 'sent back for revision' : 'declined'}`,
-        detail: jsonText(jsonFields(payload.payload).answer) ?? jsonText(payload.actionId),
+        detail: answerDetail(payload.payload) ?? jsonText(payload.actionId),
       }
     case 'approval.timed_out':
       return { title: 'approval timed out', detail: jsonText(payload.approvalId) }

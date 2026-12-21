@@ -1,5 +1,12 @@
 import { z } from 'zod'
 
+import {
+  ASK_USER_SCHEMA_KEY,
+  AskUserAnswers,
+  askUserAnswerText,
+  AskUserGateQuestions,
+  type AskUserInput,
+} from '@shuttle/api'
 import { readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import {
   decodeSessionEvent,
@@ -190,6 +197,8 @@ export type FeedItem =
       readonly threadId: string
       readonly approvalId: string
       readonly title: string
+      /** The questions of an `ask_user` gate, each with the options to choose from. */
+      readonly asks?: AskUserInput
       readonly thought?: ThoughtInfo
       readonly decision?: { readonly answer: string | null; readonly ts?: number }
       /** Values the agent proposed, from the approval schema's field defaults. */
@@ -1007,6 +1016,11 @@ function reduceDecoded(feed: SessionFeed, event: DecodedSessionEvent): SessionFe
     return markRead(feed, [event.payload.messageId])
   }
 
+  // A vendor agent took the message while it worked, before Looms counts it sent at the turn's end.
+  if (event.type === 'shuttle.steer.delivered') {
+    return markRead(feed, [event.payload.messageId])
+  }
+
   if (event.type === 'agent.steer.withdrawn') {
     return removeMessage(feed, event.payload.messageId)
   }
@@ -1455,6 +1469,7 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
 
       const taken = takePendingThought(feed, event.threadId)
       const defaults = schemaDefaults(payload.schema)
+      const asks = AskUserGateQuestions.safeParse(payload.schema)
 
       const asked: SessionFeed = {
         ...appendItem(taken.feed, {
@@ -1465,6 +1480,7 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
           threadId: event.threadId,
           approvalId,
           title: jsonText(payload.title) ?? 'The agent needs your input',
+          asks: asks.success ? asks.data[ASK_USER_SCHEMA_KEY] : undefined,
           defaults: Object.keys(defaults).length > 0 ? defaults : undefined,
           thought: taken.thought,
         }),
@@ -1519,10 +1535,14 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
         return feed
       }
 
+      const answers = AskUserAnswers.safeParse(payload.payload)
+
       const answer =
-        payload.outcome === 'approve'
-          ? (jsonText(jsonFields(payload.payload).answer) ?? 'Approved')
-          : null
+        payload.outcome !== 'approve'
+          ? null
+          : answers.success
+            ? askUserAnswerText(answers.data)
+            : (jsonText(jsonFields(payload.payload).answer) ?? 'Approved')
 
       const items = [...feed.items]
       items[index] = { ...question, decision: { answer, ts: event.ts } }

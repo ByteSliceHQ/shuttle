@@ -1,19 +1,26 @@
 import { z } from 'zod'
 
 import {
+  ASK_ANSWER_MAX_BYTES,
+  BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
   BRIDGE_EVENTS_FILE,
   BRIDGE_INPUT_FILE,
   BRIDGE_LOG_FILE,
   BRIDGE_PID_FILE,
   BRIDGE_REQUEST_FILE,
+  BRIDGE_STEER_DIR,
   BROWSER_ANSWER_MAX_BYTES,
   isBrowserRequestId,
+  isSteerId,
   isTerminalBridgeEvent,
   parseBridgeEvents,
+  STEER_MAX_BYTES,
+  type BridgeAskAnswer,
   type BridgeEvent,
   type BridgeLoginRequest,
   type BridgeModel,
+  type BridgeSteer,
   type BridgeTurnRequest,
 } from '../bridge/protocol'
 
@@ -495,6 +502,116 @@ export async function sendBrowserAnswer(
 
   if (sent.exitCode !== 0) {
     throw new Error(`could not pass the browser answer to the agent: ${sent.stderr.trim()}`)
+  }
+
+  return { delivered: true }
+}
+
+/**
+ * Writes `text` to `<run dir>/<folder>/<name>` whole, once: a hard link fails when the file is
+ * there already (or was, and has been taken), which makes the first write win. Exit 3 means the
+ * run is gone, 4 that the file was written before.
+ */
+const WRITE_ONCE = [
+  '[ -d "$1" ] || exit 3',
+  'folder="$1/$2"',
+  'mkdir -p "$folder"',
+  '[ -e "$folder/$3.taken" ] && exit 4',
+  'tmp="$folder/$3.$$.tmp"',
+  'cat > "$tmp"',
+  'if ln "$tmp" "$folder/$3" 2>/dev/null; then rm -f "$tmp"; exit 0; fi',
+  'rm -f "$tmp"',
+  'exit 4',
+].join('\n')
+
+/**
+ * Leaves a person's message for the agent of a run that is working. The bridge hands it to the
+ * agent at its next step where the agent can take one, and reports whether it did. A message is
+ * left once: the same message offered again is not written again. Says whether it was written
+ * now; false also when the run has gone.
+ */
+export async function sendAgentSteer(
+  container: AgentRunContainer,
+  runKey: string,
+  steer: BridgeSteer,
+  options: AgentRunOptions = {},
+): Promise<{ written: boolean }> {
+  if (!isSteerId(steer.messageId)) {
+    throw new Error('invalid message id')
+  }
+
+  const text = JSON.stringify(steer)
+
+  if (new TextEncoder().encode(text).byteLength > STEER_MAX_BYTES) {
+    throw new Error('the message is too large to pass to the agent')
+  }
+
+  const sent = await run(
+    container,
+    [
+      'bash',
+      '-c',
+      WRITE_ONCE,
+      'bash',
+      runDir(runKey, options),
+      BRIDGE_STEER_DIR,
+      `${steer.messageId}.steer.json`,
+    ],
+    { stdin: textStream(text) },
+  )
+
+  if (sent.exitCode === 3 || sent.exitCode === 4) {
+    return { written: false }
+  }
+
+  if (sent.exitCode !== 0) {
+    throw new Error(`could not pass the message to the agent: ${sent.stderr.trim()}`)
+  }
+
+  return { written: true }
+}
+
+/**
+ * Hands a run the person's answer to the questions its agent asked with `ask_user`. Only the
+ * first answer is kept. Says whether this was it; false also when the run has gone.
+ */
+export async function sendAskAnswer(
+  container: AgentRunContainer,
+  runKey: string,
+  questionId: string,
+  answer: BridgeAskAnswer,
+  options: AgentRunOptions = {},
+): Promise<{ delivered: boolean }> {
+  if (!isBrowserRequestId(questionId)) {
+    throw new Error('invalid question id')
+  }
+
+  const text = JSON.stringify(answer)
+
+  if (new TextEncoder().encode(text).byteLength > ASK_ANSWER_MAX_BYTES) {
+    throw new Error('the answer is too large to pass to the agent')
+  }
+
+  const sent = await run(
+    container,
+    [
+      'bash',
+      '-c',
+      WRITE_ONCE,
+      'bash',
+      runDir(runKey, options),
+      BRIDGE_ASK_DIR,
+      `${questionId}.answer.json`,
+    ],
+    { stdin: textStream(text) },
+  )
+
+  if (sent.exitCode === 3 || sent.exitCode === 4) {
+    return { delivered: false }
+  }
+
+  if (sent.exitCode !== 0) {
+    throw new Error(`could not pass the answer to the agent: ${sent.stderr.trim()}`)
   }
 
   return { delivered: true }

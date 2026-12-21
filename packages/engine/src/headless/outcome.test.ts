@@ -127,13 +127,14 @@ describe('questionOf', () => {
     expect(
       questionOf({
         state: {},
-        asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null }],
+        asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null, asks: null }],
       }),
     ).toEqual({
       approvalId: 'ask_1',
       title: 'Which database?',
       description: null,
       kind: 'question',
+      asks: null,
       expiresAt: null,
     })
   })
@@ -149,13 +150,14 @@ describe('questionOf', () => {
             expiresAt: 5_000,
           },
         },
-        asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null }],
+        asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null, asks: null }],
       }),
     ).toEqual({
       approvalId: 'pr_publish_1',
       title: 'Publish this pull request?',
       description: 'Fix the test',
       kind: 'publish-pull-request',
+      asks: null,
       expiresAt: 5_000,
     })
   })
@@ -189,7 +191,7 @@ describe('outcomeOf', () => {
     const outcome = outcomeOf({
       activity: 'needs_input',
       state: {},
-      asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null }],
+      asked: [{ approvalId: 'ask_1', title: 'Which database?', description: null, asks: null }],
     })
 
     expect(outcome).toEqual({
@@ -199,6 +201,7 @@ describe('outcomeOf', () => {
         title: 'Which database?',
         description: null,
         kind: 'question',
+        asks: null,
         expiresAt: null,
       },
       changes: [],
@@ -210,7 +213,12 @@ describe('outcomeOf', () => {
       activity: 'needs_input',
       state: {},
       asked: [
-        { approvalId: 'pr_review_1', title: 'Submit pull request review?', description: null },
+        {
+          approvalId: 'pr_review_1',
+          title: 'Submit pull request review?',
+          description: null,
+          asks: null,
+        },
       ],
     })
 

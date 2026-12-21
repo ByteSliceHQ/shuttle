@@ -1,6 +1,7 @@
 import { SandboxFileError } from '@cloudflare/sandbox'
 import { DurableObject } from 'cloudflare:workers'
 
+import type { BridgeAskAnswer, BridgeSteer } from '../bridge/protocol'
 import {
   agentRunState,
   collectAgentFiles,
@@ -10,6 +11,8 @@ import {
   readAgentEvents,
   readAgentLog,
   sendAgentInput,
+  sendAgentSteer,
+  sendAskAnswer,
   sendBrowserAnswer,
   startAgentRun,
   stopAgentRun,
@@ -528,6 +531,20 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     answer: string,
   ): Promise<{ delivered: boolean }> {
     return sendBrowserAnswer(await this.agentContainer(), runKey, requestId, answer)
+  }
+
+  /** Leaves a person's message for a run's agent while it works. Written once per message. */
+  async sendAgentSteer(runKey: string, steer: BridgeSteer): Promise<{ written: boolean }> {
+    return sendAgentSteer(await this.agentContainer(), runKey, steer)
+  }
+
+  /** Hands a run the first answer to the questions its agent asked the person. */
+  async sendAskAnswer(
+    runKey: string,
+    questionId: string,
+    answer: BridgeAskAnswer,
+  ): Promise<{ delivered: boolean }> {
+    return sendAskAnswer(await this.agentContainer(), runKey, questionId, answer)
   }
 
   /**

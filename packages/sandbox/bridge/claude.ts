@@ -20,6 +20,8 @@ import {
   clipToolOutput,
   type BridgeEmit,
   type BridgeReadInput,
+  type BridgeSteer,
+  type BridgeSteerInbox,
   type BridgeToolKind,
   type BridgeTurnRequest,
   type BridgeTurnStatus,
@@ -36,6 +38,36 @@ export interface ClaudeOptions {
   readonly bin?: string
   /** Shuttle's MCP server for this turn, when the agent gets Shuttle's tools. */
   readonly mcp?: { readonly command: string; readonly args: readonly string[] }
+  /** Where the people's messages for the agent arrive while it works. */
+  readonly steers?: BridgeSteerInbox
+}
+
+/**
+ * One user message on Claude Code's input stream (`--input-format stream-json`). `uuid` comes back
+ * on the message's replay (`--replay-user-messages`) once Claude Code has taken it.
+ */
+export function claudeInputLine(text: string, uuid?: string): string {
+  const message = { role: 'user', content: text }
+
+  return `${JSON.stringify(
+    uuid === undefined
+      ? { type: 'user', message }
+      : { type: 'user', uuid, session_id: '', parent_tool_use_id: null, message },
+  )}\n`
+}
+
+/**
+ * A person's message as Claude Code takes it. Files are named in the text, where the agent can
+ * open them; Claude Code reads images from a path as well.
+ */
+export function claudeSteerText(steer: BridgeSteer): string {
+  const files = (steer.attachments ?? []).filter(
+    (attachment) => !steer.text.includes(attachment.path),
+  )
+
+  return files.length === 0
+    ? steer.text
+    : `${steer.text}\n\nAttached: ${files.map((attachment) => attachment.path).join(', ')}`
 }
 
 /** Gives Claude Code Shuttle's MCP server for one turn, beside any the user configured. */
@@ -100,6 +132,10 @@ interface StreamLine {
   readonly is_error?: boolean
   readonly result?: string
   readonly error?: string
+  /** A user message's id. On a replay, the one it was sent with. */
+  readonly uuid?: string
+  /** True when the line is a user message Claude Code read from its input and took. */
+  readonly isReplay?: boolean
 }
 
 function decodeTextPart(value: JsonValue): TextPart | undefined {
@@ -198,6 +234,8 @@ function decodeStreamLine(value: JsonValue | undefined): StreamLine | undefined 
     is_error: booleanField(value, 'is_error'),
     result: stringField(value, 'result'),
     error: stringField(value, 'error'),
+    uuid: stringField(value, 'uuid'),
+    isReplay: booleanField(value, 'isReplay'),
   }
 }
 
@@ -257,10 +295,17 @@ function runAttempt(
   signal: AbortSignal,
   options: ClaudeOptions,
 ): Promise<Attempt> {
+  // The prompt and any message a person sends while the agent works go in on stdin, which stays
+  // open until every message written has been taken. Claude Code takes a message at the agent's
+  // next step (beside the next tool result), or right after its reply when no step is left, and
+  // replays it on stdout, which is how a delivery is known.
   const args = [
     '-p',
+    '--input-format',
+    'stream-json',
     '--output-format',
     'stream-json',
+    '--replay-user-messages',
     '--verbose',
     '--include-partial-messages',
     '--permission-mode',
@@ -287,6 +332,9 @@ function runAttempt(
       return
     }
 
+    // The prompt goes first: a message waiting since before the run must follow it, not lead.
+    child.stdin.write(claudeInputLine(request.prompt))
+
     const tools = new Map<string, { kind: BridgeToolKind; title: string }>()
     let finalText = ''
     let failure: string | undefined
@@ -294,6 +342,44 @@ function runAttempt(
     let sawInit = false
     let stderr = ''
     let interrupted = false
+    /** Messages written to Claude Code and not yet taken, by the uuid they were sent with. */
+    const waiting = new Map<string, (taken: boolean) => void>()
+    /** Once the input is closed no message can be written. */
+    let inputClosed = false
+
+    const closeInput = () => {
+      if (!inputClosed) {
+        inputClosed = true
+        releaseSteers()
+        child.stdin.end()
+      }
+    }
+
+    const releaseSteers =
+      options.steers?.accept((steer) => {
+        if (inputClosed || interrupted) {
+          return Promise.resolve(false)
+        }
+
+        const uuid = crypto.randomUUID()
+        const { promise, resolve: settle } = Promise.withResolvers<boolean>()
+
+        waiting.set(uuid, settle)
+
+        child.stdin.write(claudeInputLine(claudeSteerText(steer), uuid), (error) => {
+          if (error) {
+            waiting.delete(uuid)
+            settle(false)
+          }
+        })
+
+        return promise
+      }) ?? (() => {})
+
+    // A write after the process has gone fails here rather than crashing the bridge.
+    child.stdin.on('error', () => {
+      inputClosed = true
+    })
 
     const interrupt = () => {
       interrupted = true
@@ -316,6 +402,13 @@ function runAttempt(
       }
 
       const topLevel = line.parent_tool_use_id === undefined || line.parent_tool_use_id === ''
+
+      if (line.type === 'user' && line.isReplay === true && line.uuid !== undefined) {
+        const settle = waiting.get(line.uuid)
+
+        waiting.delete(line.uuid)
+        settle?.(true)
+      }
 
       switch (line.type) {
         case 'system': {
@@ -428,6 +521,12 @@ function runAttempt(
             failure ??= line.result || 'claude reported an error'
           }
 
+          // A message written while the agent gave this reply is taken after it, as one more
+          // reply in this run. The run ends once nothing written is waiting.
+          if (waiting.size === 0) {
+            closeInput()
+          }
+
           break
         }
 
@@ -437,12 +536,26 @@ function runAttempt(
       }
     })
 
+    /** Whatever was written and not taken waits for the next turn. */
+    const giveUpWaiting = () => {
+      inputClosed = true
+      releaseSteers()
+
+      for (const settle of waiting.values()) {
+        settle(false)
+      }
+
+      waiting.clear()
+    }
+
     child.once('error', (cause) => {
+      giveUpWaiting()
       signal.removeEventListener('abort', interrupt)
       resolve({ status: 'failed', text: '', error: cause.message, lostSession: false })
     })
 
     child.once('close', (code) => {
+      giveUpWaiting()
       signal.removeEventListener('abort', interrupt)
 
       if (interrupted) {
@@ -464,8 +577,6 @@ function runAttempt(
         lostSession: Boolean(resume) && !sawInit && /no conversation found/i.test(error),
       })
     })
-
-    child.stdin.end(request.prompt)
   })
 }
 

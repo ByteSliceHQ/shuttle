@@ -32,6 +32,7 @@ const solo: AgentTeam = {
       description: 'Does the work itself',
       role: 'lead',
       harness: 'shuttle',
+      midRunSteer: true,
     },
     {
       name: 'aside',
@@ -39,6 +40,7 @@ const solo: AgentTeam = {
       description: 'Answers beside the work',
       role: 'aside',
       harness: 'shuttle',
+      midRunSteer: true,
     },
     {
       name: 'engineer-helper',
@@ -46,6 +48,7 @@ const solo: AgentTeam = {
       description: 'Takes one task from the engineer',
       role: 'helper',
       harness: 'shuttle',
+      midRunSteer: true,
     },
   ],
 }
