@@ -57,6 +57,7 @@ import {
   type StreamingTurn,
 } from './session-feed'
 import { useAgentsOpen, useArtifactsChoice, useEventsOpen } from './session-panes'
+import { sessionProgress, type SessionProgress } from './session-progress'
 import { sessionQueries } from './session-queries'
 import { threadParents, threadPath } from './timeline'
 import { useSessionTabs, type SessionTabsController } from './use-session-tabs'
@@ -84,6 +85,11 @@ export interface SessionValue {
   /** The conversation, folded from the run's events. */
   readonly feed: SessionFeed
   readonly activity: SessionActivityState
+  /**
+   * Where the session stands, as the one typed snapshot a host's `progress` port is given: its
+   * activity, open question, pull requests and changes, opened pages, agents and plan.
+   */
+  readonly progress: SessionProgress
   /** The turns agents are writing right now, by thread. */
   readonly streaming: Readonly<Record<string, StreamingTurn>>
   readonly events: readonly SessionEvent[]
@@ -192,6 +198,15 @@ export function useSteadySession(): SteadySession {
   return value
 }
 
+/**
+ * Where the session the nearest `<Shuttle.Session>` follows stands, as one typed snapshot: its
+ * activity, its open question, its pull requests and changes, the pages its agents opened, its
+ * agents and its plan. Outside a session view, `useRunProgress(runId)` reads the same.
+ */
+export function useSessionProgress(): SessionProgress {
+  return useSteadySession().progress
+}
+
 /** The turns agents are writing right now, by thread. */
 export function useStreamingTurns(): Readonly<Record<string, StreamingTurn>> {
   const value = useContext(LiveContext)
@@ -292,6 +307,7 @@ function SessionRoot({
   const root = useMemo(() => nestRecruits(tree.root, feed.recruiters), [tree.root, feed.recruiters])
 
   const activity = useProjection(store, sessionActivity)
+  const { progress } = useProjection(store, sessionProgress)
   const reportLiveSession = useReportLiveSession()
 
   const [selectedThreadId, setSelectedThreadId] = useState<string | undefined>()
@@ -524,6 +540,7 @@ function SessionRoot({
     folder,
     feed,
     activity,
+    progress,
     root,
     identities,
     team,

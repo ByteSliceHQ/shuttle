@@ -811,7 +811,7 @@ function settle(before: SessionProgressState, state: SessionProgressState): Sess
     question: kept(settled.question, question),
     pullRequests: kept(before.progress.pullRequests, settled.pullRequests),
     changes: kept(before.progress.changes, settled.changes),
-    previews: settled.previews,
+    previews: kept(before.progress.previews, settled.previews),
     agents: kept(
       settled.agents,
       state.started.map((agent) => ({
@@ -821,7 +821,7 @@ function settle(before: SessionProgressState, state: SessionProgressState): Sess
         state: agentState(state.activity, agent),
       })),
     ),
-    plan: settled.plan,
+    plan: kept(before.progress.plan, settled.plan),
   }
 
   const unchanged =

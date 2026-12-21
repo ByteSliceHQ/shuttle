@@ -3,11 +3,14 @@ import {
   useEffect,
   useEffectEvent,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
   type Ref,
 } from 'react'
+
+import { quiltDocument } from '@shuttle/quilt'
 
 import { Button } from '../../components/ui/button'
 import { cn } from '../../lib/cn'
@@ -57,16 +60,44 @@ export function ScreenSizes({
 export interface PreviewFrameHandle<Outgoing = never> {
   /**
    * Posts a message to the page while it is on `src`'s origin; a page that navigated elsewhere
-   * does not get it. False when there is no page to post to yet.
+   * does not get it. False when there is no page to post to yet, and for a `file` page, which
+   * has no origin to post to.
    */
   post: (message: Outgoing, transfer?: Transferable[]) => boolean
   /** The frame's window, or null before it has loaded. */
   contentWindow: () => Window | null
-  /** `src`'s origin: where `post` sends and what `onMessage` hears. Null for an invalid `src`. */
+  /**
+   * `src`'s origin: where `post` sends and what `onMessage` hears. Null for an invalid `src`
+   * and for a `file` page.
+   */
   readonly origin: string | null
-  /** Loads `src` again. The connection starts afresh and the marks are cleared. */
+  /** Loads the page again. The connection starts afresh and the marks are cleared. */
   reload: () => void
 }
+
+/**
+ * An HTML file shown as a page, with no server behind it: the frame is sandboxed, with Quilt
+ * built into the document, so the page may load only what it carries inline.
+ */
+export interface PreviewFile {
+  /** What the file is called where its marks are sent, such as `site/index.html`. */
+  readonly name: string
+  /** The file's whole HTML. The page is shown again when it changes. */
+  readonly html: string
+}
+
+/** The page a `PreviewFrame` shows: one on a preview origin, or an HTML file given inline. */
+export type PreviewSource =
+  | {
+      /** The page: an absolute URL on a preview origin that serves Quilt's bridge. */
+      src: string
+      file?: undefined
+    }
+  | {
+      src?: undefined
+      /** The page: an HTML file's contents, shown without a server. */
+      file: PreviewFile
+    }
 
 /**
  * The page's own messages, for a host that speaks its own protocol with the page. Each window
@@ -82,11 +113,10 @@ export type PreviewMessages<Incoming> =
 
 /** `Incoming` is what the page's messages decode to, `Outgoing` what the host posts it. */
 export type PreviewFrameProps<Incoming = never, Outgoing = never> = PreviewFrameOptions<Outgoing> &
+  PreviewSource &
   PreviewMessages<Incoming>
 
 export interface PreviewFrameOptions<Outgoing = never> {
-  /** The page: an absolute URL on a preview origin that serves Quilt's bridge. */
-  src: string
   /**
    * The page's width in CSS pixels, 0 to fill the space. Given without `onWidthChange`, the host
    * controls it and the size buttons are hidden. Left out, the frame has its own size buttons.
@@ -98,8 +128,9 @@ export interface PreviewFrameOptions<Outgoing = never> {
    * Called when the person sends what they gathered: their numbered marks with each element's
    * description and comment, the page data they chose, and a PNG when they keep the screenshot
    * attached. Return `false` when it could not be taken, to keep the marks for another try.
+   * Left out, the page can be marked but nothing can be sent.
    */
-  onSend: PreviewSend
+  onSend?: PreviewSend
   /** The host's own controls, in the bar above the page, before the size buttons. */
   toolbar?: ReactNode
   className?: string
@@ -119,15 +150,89 @@ const sendLabels: SendLabels = {
   unavailable: 'Sending is unavailable.',
 }
 
+/** Quilt's bridge, as the script a file's page carries. Fetched once, when a file is first shown. */
+let bridgeScript: Promise<string> | undefined
+
+function loadBridge(): Promise<string> {
+  bridgeScript ??= import('@shuttle/quilt/bridge').then((module) => module.bridge)
+
+  // A load that failed is tried again by the next page that needs it.
+  bridgeScript.catch(() => {
+    bridgeScript = undefined
+  })
+
+  return bridgeScript
+}
+
+/** Quilt's bridge for a file's page: on its way, loaded, or not to be had. */
+type BridgeLoad =
+  | { readonly state: 'loading' }
+  | { readonly state: 'failed' }
+  | { readonly state: 'ready'; readonly script: string }
+
+/** A file's page with Quilt built in, once the bridge has loaded. */
+type FileDocument =
+  | { readonly state: 'loading' }
+  | { readonly state: 'failed' }
+  | { readonly state: 'ready'; readonly doc: string }
+
+const LOADING = { state: 'loading' } as const
+const FAILED = { state: 'failed' } as const
+
+/** A file's HTML with Quilt built in, for the frame to show. */
+function useFileDocument(file: PreviewFile | undefined): FileDocument {
+  const [bridge, setBridge] = useState<BridgeLoad>(LOADING)
+  const wanted = file !== undefined
+
+  useEffect(() => {
+    if (!wanted) {
+      return
+    }
+
+    let current = true
+
+    loadBridge().then(
+      (script) => {
+        if (current) {
+          setBridge({ state: 'ready', script })
+        }
+      },
+      () => {
+        if (current) {
+          setBridge(FAILED)
+        }
+      },
+    )
+
+    return () => {
+      current = false
+    }
+  }, [wanted])
+
+  const html = file?.html
+
+  return useMemo((): FileDocument => {
+    if (bridge.state !== 'ready' || html === undefined) {
+      return bridge.state === 'failed' ? FAILED : LOADING
+    }
+
+    return {
+      state: 'ready',
+      doc: quiltDocument(html, { bridge: bridge.script, origins: [window.location.origin] }),
+    }
+  }, [html, bridge])
+}
+
 /**
- * Any web page on a preview origin, with Quilt's tools over it and its screen sizes, outside a
- * session: no run, no backend, no `<Shuttle.Provider>`. It needs a `TooltipProvider` (from
- * `@swirls/shuttle/react/ui`) above it, and a page that serves Quilt's bridge with the host's
- * origin allowed (see `@swirls/shuttle/quilt/worker`). A page without the bridge can still be
- * browsed.
+ * A web page with Quilt's tools over it and its screen sizes, outside a session: no run, no
+ * backend, no `<Shuttle.Provider>`. The page is one on a preview origin (`src`), which serves
+ * Quilt's bridge with the host's origin allowed (see `@swirls/shuttle/quilt/worker`) and can
+ * still be browsed when it does not, or an HTML file given inline (`file`), which needs no
+ * server. It needs a `TooltipProvider` (from `@swirls/shuttle/react/ui`) above it.
  */
 export function PreviewFrame<Incoming = never, Outgoing = never>({
   src,
+  file,
   width,
   onWidthChange,
   onSend,
@@ -142,8 +247,9 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
   const [ownWidth, setOwnWidth] = useState(0)
   const [loads, setLoads] = useState(0)
   const frame = useRef<HTMLIFrameElement>(null)
-  const url = URL.parse(src)
+  const url = src === undefined ? null : URL.parse(src)
   const origin = url === null || url.origin === 'null' ? null : url.origin
+  const page = useFileDocument(file)
   const shown = width ?? ownWidth
   const sized = width === undefined || onWidthChange !== undefined
 
@@ -194,18 +300,40 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
           {sized ? <ScreenSizes width={shown} onChange={resize} /> : null}
         </div>
       ) : null}
-      <QuiltView
-        key={JSON.stringify([src, loads])}
-        page={{ kind: 'url', src, bridged: origin !== null }}
-        where={{ host: url?.host ?? '' }}
-        width={shown}
-        canUpload={canAttach}
-        onSend={onSend}
-        labels={sendLabels}
-        idle="Browse only · Quilt tools require a page that serves the bridge."
-        title={title}
-        frameRef={frame}
-      />
+      {file === undefined ? (
+        <QuiltView
+          key={JSON.stringify([src, loads])}
+          page={{ kind: 'url', src, bridged: origin !== null }}
+          where={{ host: url?.host ?? '' }}
+          width={shown}
+          canUpload={canAttach}
+          onSend={onSend}
+          labels={sendLabels}
+          idle="Browse only · Quilt tools require a page that serves the bridge."
+          title={title}
+          frameRef={frame}
+        />
+      ) : page.state !== 'ready' ? (
+        <div
+          className="text-muted-foreground m-auto max-w-xs p-4 text-center text-xs"
+          role="status"
+        >
+          {page.state === 'loading' ? 'Starting the page…' : 'Couldn’t load the page tools.'}
+        </div>
+      ) : (
+        <QuiltView
+          key={JSON.stringify([file.name, loads, file.html])}
+          page={{ kind: 'file', doc: page.doc, file: file.name }}
+          where={{ file: file.name }}
+          width={shown}
+          canUpload={canAttach}
+          onSend={onSend}
+          labels={sendLabels}
+          idle="Starting the page…"
+          title={title}
+          frameRef={frame}
+        />
+      )}
     </div>
   )
 }
