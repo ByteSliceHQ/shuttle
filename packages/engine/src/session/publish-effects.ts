@@ -1,5 +1,6 @@
 import { Predicate } from 'effect'
 
+import type { ApprovalDecided } from '@swirls/looms/approval'
 import { emit, invoke, isJsonObject, type JsonValue, type RuntimeEffect } from '@swirls/looms/core'
 
 import { hasExpired, POLICY_DECIDER } from '../ports/approvals'
@@ -11,12 +12,7 @@ function asObject(value: JsonValue | undefined): { [key: string]: JsonValue } {
 }
 
 /** An `approval.decided` payload: who decided which gate, how, and any fields they filled in. */
-export interface ApprovalDecision {
-  readonly approvalId: string
-  readonly actionId: string
-  readonly outcome: 'approve' | 'reject'
-  readonly payload?: JsonValue | undefined
-}
+export type ApprovalDecision = ApprovalDecided
 
 /** Who sent an event: the signed-in person, for one that came from a browser. */
 export interface EventOriginLike {

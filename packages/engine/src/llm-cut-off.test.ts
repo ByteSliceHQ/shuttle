@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 
-import { LlmCallError, type LlmCompleteArgs } from '@swirls/looms/agent'
+import type { LlmCompleteArgs } from '@swirls/looms/agent'
 
 import { createReasoningLlm } from './llm'
 
@@ -95,40 +95,15 @@ function ask(onTextDelta: (delta: string) => void = () => undefined): LlmComplet
   }
 }
 
+// Looms asks the model to go on when a reply says it reached the output limit.
 describe('a reply cut off at the output limit', () => {
-  test('is continued, and what it was asked after says why', async () => {
-    const mock = model([{ end: 'length' }, { call: 'git_diff', end: 'tool-calls' }])
+  test('is reported to Looms as cut off, after one call', async () => {
+    const mock = model([{ text: 'The scheduler is bu', end: 'length' }])
     const result = await createReasoningLlm({ model: mock }).complete(ask())
 
-    expect(result.toolCalls?.map((call) => call.name)).toEqual(['git_diff'])
-    expect(result.usage).toEqual({ input: 20, output: 10 })
-    expect(mock.doStreamCalls).toHaveLength(2)
-
-    const asked = mock.doStreamCalls[1]?.prompt.at(-1)
-
-    expect(asked?.role).toBe('user')
-    expect(JSON.stringify(asked?.content)).toContain('output limit')
-  })
-
-  test('keeps the text that came before the cut', async () => {
-    const deltas: string[] = []
-
-    const mock = model([
-      { text: 'The scheduler is bu', end: 'length' },
-      { text: 'ilt.', end: 'stop' },
-    ])
-
-    const result = await createReasoningLlm({ model: mock }).complete(
-      ask((delta) => deltas.push(delta)),
-    )
-
-    expect(result.message.content).toBe('The scheduler is built.')
-    expect(deltas).toEqual(['The scheduler is bu', 'ilt.'])
-
-    expect(mock.doStreamCalls[1]?.prompt.map((message) => message.role).slice(-2)).toEqual([
-      'assistant',
-      'user',
-    ])
+    expect(result.finishReason).toBe('length')
+    expect(result.message.content).toBe('The scheduler is bu')
+    expect(mock.doStreamCalls).toHaveLength(1)
   })
 
   test('runs the tool calls it finished before the cut', async () => {
@@ -139,30 +114,18 @@ describe('a reply cut off at the output limit', () => {
     expect(mock.doStreamCalls).toHaveLength(1)
   })
 
-  test('is a failure that is not retried when it is cut off every time', async () => {
-    const mock = model([{ end: 'length' }, { end: 'length' }, { end: 'length' }])
-
-    const failure = await createReasoningLlm({ model: mock })
-      .complete(ask())
-      .then(
-        () => null,
-        (cause: unknown) => cause,
-      )
-
-    expect(failure).toBeInstanceOf(LlmCallError)
-    expect(failure).toMatchObject({ retryable: false })
-    expect(mock.doStreamCalls).toHaveLength(3)
-  })
-
-  test('is continued the same way when nothing is streamed', async () => {
-    const mock = model([
-      { text: 'Half ', end: 'length' },
-      { text: 'done.', end: 'stop' },
-    ])
-
+  test('is reported the same way when nothing is streamed', async () => {
+    const mock = model([{ text: 'Half ', end: 'length' }])
     const result = await createReasoningLlm({ model: mock, stream: false }).complete(ask())
 
-    expect(result.message.content).toBe('Half done.')
-    expect(result.usage).toEqual({ input: 20, output: 10 })
+    expect(result.finishReason).toBe('length')
+    expect(result.message.content).toBe('Half ')
+  })
+
+  test('a finished reply says it stopped', async () => {
+    const mock = model([{ text: 'Done.', end: 'stop' }])
+    const result = await createReasoningLlm({ model: mock }).complete(ask())
+
+    expect(result.finishReason).toBe('stop')
   })
 })
