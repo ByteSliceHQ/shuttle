@@ -1,3 +1,4 @@
+import { PreviewFrame } from '../features/preview/preview-frame'
 import { Session } from '../features/sessions/session'
 import { SessionHeader } from '../features/sessions/session-header'
 import { SessionLayout } from '../features/sessions/session-layout'
@@ -46,6 +47,11 @@ export const Shuttle = {
   Artifacts: SessionArtifacts,
   Events: SessionEvents,
   Palette: SessionPalette,
+  /**
+   * Any web page on a preview origin with Quilt's tools and screen sizes, outside a session.
+   * It needs no session and no provider, only a `TooltipProvider` above it.
+   */
+  PreviewFrame,
 }
 
 export {
@@ -53,6 +59,18 @@ export {
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export {
+  previewSizes,
+  type PreviewFrameHandle,
+  type PreviewFrameOptions,
+  type PreviewFrameProps,
+  type PreviewMessages,
+} from '../features/preview/preview-frame'
+export type {
+  PreviewMessageResult,
+  PreviewMessageSchema,
+  PreviewSend,
+} from '../features/preview/preview-context'
 export type { ComposerMessage } from '../features/sessions/composer'
 export {
   useSession,
