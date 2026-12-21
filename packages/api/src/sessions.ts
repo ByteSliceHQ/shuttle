@@ -268,6 +268,15 @@ export const sessionsContract = {
     )
     .output(z.object({ messageId: z.string() })),
 
+  /**
+   * Takes back a message the agents have not read yet, to drop it or send it again changed. The
+   * session's `shuttle.message.withdraw.handled` says what became of it.
+   */
+  withdraw: oc
+    .route({ method: 'POST', path: '/sessions/{id}/withdraw' })
+    .input(SessionParams.extend({ messageId: z.string().trim().min(1).max(128) }))
+    .output(z.object({ messageId: z.string() })),
+
   /** Asks the session for a pull request of its work. Answers with the publish card's id. */
   pullRequest: oc
     .route({ method: 'POST', path: '/sessions/{id}/pull-request' })

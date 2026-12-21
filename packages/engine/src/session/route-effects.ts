@@ -13,6 +13,8 @@ export interface RouteResult {
   readonly queued: boolean
   /** True when the message was handed to the live lead, which owes it a reply. */
   readonly lead?: boolean
+  /** The agent the message waits for, while it can still be withdrawn from it. */
+  readonly steeredThreadId?: string
 }
 
 type SteerMessage = {
@@ -133,8 +135,13 @@ export function routeForEffects(
     )
 
     return threadId === leadThreadId
-      ? { summary: `steered ${team.lead.name}`, queued: false, lead: true }
-      : { summary: `steered ${threadId}`, queued: false }
+      ? {
+          summary: `steered ${team.lead.name}`,
+          queued: false,
+          lead: true,
+          steeredThreadId: threadId,
+        }
+      : { summary: `steered ${threadId}`, queued: false, steeredThreadId: threadId }
   }
 
   switch (route.kind) {

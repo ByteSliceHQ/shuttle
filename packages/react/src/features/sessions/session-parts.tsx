@@ -14,7 +14,7 @@ import { worktreeRevision } from '../artifacts/worktree-revision'
 import { EventStream } from '../events/event-stream'
 import { AgentTree } from './agent-tree'
 import { Composer, type ComposerMessage } from './composer'
-import { Conversation } from './conversation'
+import { Conversation, type WithdrawMessage } from './conversation'
 import { useSession, useSteadySession, useStreamingTurns } from './session'
 import { SessionContextButtons } from './session-context'
 import { SessionRepos } from './session-repos'
@@ -77,6 +77,21 @@ export function SessionAgents({
 export function SessionConversation() {
   const session = useSteadySession()
   const streaming = useStreamingTurns()
+  const api = useApi()
+  const { mutate: withdraw } = useMutation(api.sessions.withdraw.mutationOptions())
+  const { runId, draftRef } = session
+
+  // Edit puts the message back in the box at once, to be changed while it is taken back.
+  const onWithdraw = useCallback<WithdrawMessage>(
+    (item, edit) => {
+      withdraw({ id: runId, messageId: item.messageId })
+
+      if (edit) {
+        draftRef?.current?.(item.text)
+      }
+    },
+    [draftRef, runId, withdraw],
+  )
 
   return (
     <Conversation
@@ -92,6 +107,7 @@ export function SessionConversation() {
       root={session.root}
       openThreadId={session.openThreadId}
       onOpenThread={session.openThread}
+      onWithdraw={onWithdraw}
       readOnly={session.readOnly}
     />
   )
