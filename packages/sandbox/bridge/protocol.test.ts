@@ -6,6 +6,7 @@ import {
   clipToolOutput,
   decodeAskAnswer,
   decodePlan,
+  decodePlanAnswer,
   decodePreview,
   decodePreviewTarget,
   decodeQuestions,
@@ -311,6 +312,23 @@ describe('plan and preview events', () => {
   test('are refused when their id could not name a file, or what they carry is not whole', () => {
     expect(decodePlan({ id, items: [] })).toEqual({ id, items: [] })
     expect(decodePlan({ id: '../x', items: [] })).toBeUndefined()
+
+    // What the session answers a plan with: the plan as recorded, or why it was refused.
+    const recorded = [{ id: 'build', title: 'Build the page', status: 'pending' } as const]
+
+    expect(decodePlanAnswer({ kind: 'recorded', items: recorded })).toEqual({
+      kind: 'recorded',
+      items: recorded,
+    })
+
+    expect(decodePlanAnswer({ kind: 'refused', reason: 'Too many.' })).toEqual({
+      kind: 'refused',
+      reason: 'Too many.',
+    })
+
+    expect(decodePlanAnswer({ kind: 'recorded', items: [{ id: 'a' }] })).toBeUndefined()
+    expect(decodePlanAnswer({ kind: 'refused' })).toBeUndefined()
+    expect(decodePlanAnswer({ kind: 'other' })).toBeUndefined()
     expect(decodePlan({ id, items: [{ id: 'a' }] })).toBeUndefined()
 
     expect(decodePreview({ id, target: { port: 3000 } })).toEqual({ id, target: { port: 3000 } })

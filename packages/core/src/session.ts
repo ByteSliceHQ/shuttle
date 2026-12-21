@@ -683,6 +683,17 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     toolCallId: Schema.optional(Schema.String),
   }),
   /**
+   * A write to the session's plan that was not made, and why: the plan it would have left breaks
+   * a rule, such as holding more steps than a plan may. The plan stands as it was.
+   */
+  'plan.refused': Schema.Struct({
+    /** Who tried to write it: the thread of the agent. */
+    by: Schema.String,
+    reason: Schema.String,
+    /** The tool call that tried, for one of Shuttle's own agents: what its call waits on. */
+    toolCallId: Schema.optional(Schema.String),
+  }),
+  /**
    * An agent opened a page for the person to look at with `open_preview`, after checking that the
    * server answers or the file is there.
    */

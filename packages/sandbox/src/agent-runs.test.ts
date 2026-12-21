@@ -14,7 +14,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { BridgeAskAnswer, BridgeEvent } from '../bridge/protocol'
+import {
+  BRIDGE_PLAN_ANSWERS_DIR,
+  BRIDGE_PLANS_DIR,
+  type BridgeAskAnswer,
+  type BridgeEvent,
+  type BridgePlanAnswer,
+} from '../bridge/protocol'
 import {
   agentRunState,
   collectAgentFiles,
@@ -23,6 +29,7 @@ import {
   removeAgentHome,
   sendAgentSteer,
   sendAskAnswer,
+  sendPlanAnswer,
   sendBrowserAnswer,
   startAgentRun,
   stopAgentRun,
@@ -247,6 +254,42 @@ describe('browser answers', () => {
         readFileSync(join(options.root ?? '', 'live', 'ask', `${id}.answer.json`), 'utf8'),
       ),
     ).toEqual(first)
+  })
+
+  test('hands a run what the session made of a plan, apart from the plans it wrote', async () => {
+    const { container, options } = localContainer('turn')
+    const id = crypto.randomUUID()
+
+    const recorded: BridgePlanAnswer = {
+      kind: 'recorded',
+      items: [{ id: 'design', title: 'Agree the design', status: 'pending' }],
+    }
+
+    expect(await sendPlanAnswer(container, 'gone', id, recorded, options)).toEqual({
+      delivered: false,
+    })
+
+    mkdirSync(join(options.root ?? '', 'live'))
+
+    expect(await sendPlanAnswer(container, 'live', id, recorded, options)).toEqual({
+      delivered: true,
+    })
+
+    // Not among the agent's plans, where the bridge would take it for one.
+    expect(
+      JSON.parse(
+        readFileSync(
+          join(options.root ?? '', 'live', BRIDGE_PLAN_ANSWERS_DIR, `${id}.answer.json`),
+          'utf8',
+        ),
+      ),
+    ).toEqual(recorded)
+
+    expect(existsSync(join(options.root ?? '', 'live', BRIDGE_PLANS_DIR))).toBe(false)
+
+    expect(sendPlanAnswer(container, 'live', '../x', recorded, options)).rejects.toThrow(
+      'invalid plan id',
+    )
   })
 })
 

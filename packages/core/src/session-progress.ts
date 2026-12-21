@@ -175,6 +175,75 @@ export function advancePlan(record: PlanRecord, write: PlanWrite): PlanRecord {
   }
 }
 
+/** What a write to a plan came to: the plan as it now stands, or why it was refused. */
+export type PlanWritten =
+  | { readonly ok: true; readonly record: PlanRecord }
+  | { readonly ok: false; readonly problem: string }
+
+/**
+ * A write applied to a plan, or refused. The rules of a list ({@link planProblem}) are checked
+ * on what was written, and the limit on how many steps a plan holds on the plan the write would
+ * leave: an agent's list is laid over the host's steps, which stay, so a list within the limit
+ * can still leave a plan past it.
+ */
+export function writePlan(record: PlanRecord, write: PlanWrite): PlanWritten {
+  const problem = planProblem(write.items)
+
+  if (problem !== null) {
+    return { ok: false, problem }
+  }
+
+  const next = advancePlan(record, write)
+
+  if (next.items.length > PLAN_LIMITS.items) {
+    const putBack = next.items.length - write.items.length
+
+    return {
+      ok: false,
+      problem: `A plan holds at most ${PLAN_LIMITS.items} items, and this one would hold ${next.items.length}: your ${write.items.length} and ${putBack} of the steps the session was given, which stay in the plan. Send fewer steps of your own.`,
+    }
+  }
+
+  return { ok: true, record: next }
+}
+
+/** A plan's steps as an agent is told them: each with its id, how far it has got and its title. */
+export function describePlan(items: readonly PlanItem[]): string {
+  return items.map((item) => `- ${item.id} (${item.status}): ${item.title}`).join('\n')
+}
+
+/** How a message that tells a lead the plan its session was given opens. */
+export const HOST_PLAN_OPENING = '[Plan from the host]'
+
+/**
+ * What a session's lead is told of the steps its host gave it: each with the id it is moved
+ * along under, so the lead writes to those steps and not to copies of its own. Said when the
+ * lead starts and again whenever the host replaces the plan.
+ */
+export function hostPlanBrief(given: readonly PlanItem[]): string {
+  return given.length === 0
+    ? `${HOST_PLAN_OPENING} Whoever runs this session took back the steps it had given. The plan is yours now: keep it current with update_plan.`
+    : `${HOST_PLAN_OPENING} Whoever runs this session gave it these steps (id, status, title). Move each along with update_plan under the id it has here. You cannot rename or remove them, and you may add steps of your own.\n${describePlan(given)}`
+}
+
+/** Whether two lists of steps say the same thing, in the same order. */
+export function samePlanItems(left: readonly PlanItem[], right: readonly PlanItem[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index]
+
+      return (
+        other !== undefined &&
+        other.id === item.id &&
+        other.title === item.title &&
+        other.status === item.status &&
+        other.detail === item.detail
+      )
+    })
+  )
+}
+
 // --- The questions an agent asks ------------------------------------------------------------
 
 /** One choice for a question an agent asked with `ask_user`. */

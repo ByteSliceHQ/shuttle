@@ -5,14 +5,17 @@ import {
   advancePlan,
   decodeSessionOutcome,
   decodeSessionProgress,
-  emptyPlanRecord,
+  describePlan,
   initialSessionProgress,
   initialSessionProgressState,
+  PLAN_LIMITS,
+  type PlanItem,
   planProblem,
+  emptyPlanRecord,
   reduceSessionProgress,
   sessionProgressChanges,
-  type PlanItem,
   type SessionProgressState,
+  writePlan,
 } from './session-progress'
 
 const SESSION = 'thr_session'
@@ -460,5 +463,54 @@ describe('SessionOutcomeSchema', () => {
     expect(decodeSessionOutcome({ state: 'failed', error: null, changes: [] })).toBeDefined()
     expect(decodeSessionOutcome({ state: 'blocked', changes: [] })).toBeUndefined()
     expect(decodeSessionOutcome({ state: 'done' })).toBeUndefined()
+  })
+})
+
+function steps(count: number, prefix: string): PlanItem[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${index}`,
+    title: `Step ${index}`,
+    status: 'pending' as const,
+  }))
+}
+
+describe('writePlan', () => {
+  const seeded = advancePlan(emptyPlanRecord, { source: 'host', items: steps(40, 'host') })
+
+  test('refuses a list that breaks a rule, and leaves the plan as it was', () => {
+    const written = writePlan(seeded, { source: 'agent', items: [todo, todo] })
+
+    expect(written).toEqual({ ok: false, problem: 'Two items have the id "page".' })
+  })
+
+  test("counts the host's steps an agent left out, which stay, against the limit", () => {
+    // Fifty of the agent's own is within the limit as a list, and past it once laid over forty.
+    const written = writePlan(seeded, { source: 'agent', items: steps(50, 'own') })
+
+    expect(written.ok).toBe(false)
+    expect(written.ok ? '' : written.problem).toContain('at most 50 items')
+    expect(written.ok ? '' : written.problem).toContain('would hold 90')
+    expect(written.ok ? '' : written.problem).toContain('40 of the steps the session was given')
+  })
+
+  test('takes a list that fills the plan exactly', () => {
+    const written = writePlan(seeded, {
+      source: 'agent',
+      items: [...seeded.items, ...steps(PLAN_LIMITS.items - 40, 'own')],
+    })
+
+    expect(written.ok && written.record.items).toHaveLength(PLAN_LIMITS.items)
+    expect(written.ok && written.record.revision).toBe(2)
+  })
+
+  test("the host's own list is held to the limit as it is written", () => {
+    expect(writePlan(seeded, { source: 'host', items: steps(51, 'new') }).ok).toBe(false)
+    expect(writePlan(seeded, { source: 'host', items: steps(50, 'new') }).ok).toBe(true)
+  })
+
+  test('tells an agent a plan with each id, how far it has got and its title', () => {
+    expect(
+      describePlan([doing, { id: 'ship', title: 'Open a pull request', status: 'pending' }]),
+    ).toBe('- page (in_progress): Build the page\n- ship (pending): Open a pull request')
   })
 })

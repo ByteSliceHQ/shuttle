@@ -72,6 +72,7 @@ function fakeSandbox(
       answers.push({ runKey, questionId, answer })
       return { delivered: true }
     },
+    sendPlanAnswer: async () => ({ delivered: true }),
   }
 
   return { sandbox, started, steers, answers }

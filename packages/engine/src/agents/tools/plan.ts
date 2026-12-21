@@ -43,11 +43,11 @@ export type UpdatePlanInput = z.infer<typeof UpdatePlanInput>
 export const UPDATE_PLAN_DESCRIPTION = [
   'Write the plan of this session: the steps of the work and how far each has got. The people following the session see where the work stands from it, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
   'Send the whole list every time, in order, with each step as pending, in_progress, completed or cancelled. Keep each id the same between calls. Have one step in_progress while you work.',
-  'A step that was there when the session started was set by whoever started it: you move it along, but you cannot remove or rename it. You may add steps of your own. The answer is the plan as it now stands.',
+  'A step the session was given by whoever runs it is theirs: you move it along under the id it has, but you cannot remove or rename it, and one you leave out is put back. You may add steps of your own. The answer is the plan as it was recorded, so read it for the ids to keep.',
 ].join(' ')
 
 /** The instruction that tells an agent the tool is there and when to reach for it. */
-export const UPDATE_PLAN_INSTRUCTIONS = `Keep the session's plan current with ${UPDATE_PLAN_TOOL}: write the steps when you start on work of more than one step, and call it again as each step starts, finishes or is dropped. If the session started with a plan, those steps are yours to move along. Skip it for a question or a one-step change.`
+export const UPDATE_PLAN_INSTRUCTIONS = `Keep the session's plan current with ${UPDATE_PLAN_TOOL}: write the steps when you start on work of more than one step, and call it again as each step starts, finishes or is dropped. If the session was given a plan, move those steps along under the ids they have. Skip it for a question or a one-step change.`
 
 /** What `update_plan` does with `input`, which Looms has already checked is `UpdatePlanInput`. */
 export function updatePlanEffects(
@@ -80,6 +80,11 @@ export function createUpdatePlanTool() {
     description: UPDATE_PLAN_DESCRIPTION,
     input: UpdatePlanInput,
     effects: updatePlanEffects,
-    waitOn: (ctx) => ({ type: 'shuttle.plan.updated', match: { toolCallId: ctx.toolCallId } }),
+    // Answered with the plan as it was recorded, the host's steps the agent left out among
+    // them, or with why the write was refused.
+    waitOn: (ctx) => ({
+      type: ['shuttle.plan.updated', 'shuttle.plan.refused'],
+      match: { toolCallId: ctx.toolCallId },
+    }),
   })
 }

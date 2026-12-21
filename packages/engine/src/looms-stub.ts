@@ -1,6 +1,6 @@
 import type { AgentPolicy, AgentTeam } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
-import type { PlanItem, PlanRecord, SessionProgress } from '@shuttle/core/session-progress'
+import type { PlanItem, PlanWritten, SessionProgress } from '@shuttle/core/session-progress'
 import type { EventInput, JsonValue, RunState, RunStatusSnapshot } from '@swirls/looms/core'
 
 import type { CredentialPayload, CredentialSummary } from './credentials/store'
@@ -91,8 +91,11 @@ export interface LoomsRunStub {
   getSessionActivitySnapshot(): Promise<{ activity: SessionActivity; tail: number } | null>
   /** Where the session stands, as its progress projector last folded it. */
   getSessionProgress(): Promise<SessionProgress>
-  /** Replaces the session's plan with the host's. Null for a run that has not started. */
-  setHostPlan(items: readonly PlanItem[]): Promise<PlanRecord | null>
+  /**
+   * Replaces the session's plan with the host's. Null for a run that has not started, and a
+   * refusal for a list that cannot be a plan.
+   */
+  setHostPlan(items: readonly PlanItem[]): Promise<PlanWritten | null>
   /** Hands a browser's answer to the question one of this run's own agents is waiting on. */
   answerBrowserQuery(
     requestId: string,

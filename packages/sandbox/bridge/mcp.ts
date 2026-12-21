@@ -26,6 +26,7 @@ import {
   ASK_ANSWER_MAX_BYTES,
   BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
+  BRIDGE_PLAN_ANSWERS_DIR,
   BRIDGE_PLANS_DIR,
   BRIDGE_PREVIEWS_DIR,
   BRIDGE_PROPOSALS_DIR,
@@ -33,12 +34,14 @@ import {
   BRIDGE_STOPPED_FILE,
   decodeAskAnswer,
   decodePlan,
+  decodePlanAnswer,
   decodePreview,
   decodePreviewTarget,
   decodePullProposal,
   decodeQuestions,
   decodeTurnRequest,
   isBrowserRequestId,
+  PLAN_ANSWER_MAX_BYTES,
   readPlanItems,
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
@@ -48,6 +51,8 @@ import {
   type BridgeAskAnswer,
   type BridgeBrowserQuery,
   type BridgePlan,
+  type BridgePlanAnswer,
+  type BridgePlanItem,
   type BridgePreview,
   type BridgePreviewTarget,
   type BridgePullProposal,
@@ -205,7 +210,7 @@ export const ASK_USER_TOOL = {
 const PLAN_DESCRIPTION = [
   'Write the plan of this session: the steps of the work and how far each has got. The people following the session see where the work stands from it, so keep it current: call it when you start, and again whenever a step starts, finishes or is dropped.',
   'Send the whole list every time, in order, with each step as pending, in_progress, completed or cancelled. Keep each id the same between calls. Have one step in_progress while you work.',
-  'A step that was there when the session started was set by whoever started it: you move it along, but you cannot remove or rename it, and it stays in the plan if you leave it out. You may add steps of your own.',
+  'A step the session was given by whoever runs it is theirs: you move it along under the id it has, but you cannot remove or rename it, and one you leave out is put back. You may add steps of your own. The answer is the plan as it was recorded, so read it for the ids to keep.',
 ].join(' ')
 
 export const UPDATE_PLAN_TOOL = {
@@ -708,20 +713,87 @@ function text(value: JsonValue | undefined): string {
   return isString(value) ? value.trim() : ''
 }
 
-function updatePlan(dir: string, args: JsonObject): ToolResult {
+/**
+ * How long a plan waits for the session's word. The Worker answers as it reads the run's events,
+ * so this is only reached by one that does not answer plans.
+ */
+const PLAN_WAIT_MS = 20_000
+
+/** How long the agent's call waits for the session to say what it made of a plan. */
+export interface PlanWait {
+  readonly intervalMs: number
+  /** After this long the call is answered without the session's word. */
+  readonly limitMs: number
+}
+
+/**
+ * Waits for what the Worker made of a plan. Undefined when the run was stopped, and `late` when
+ * the Worker has not answered in time, as one that does not answer plans never will.
+ */
+async function awaitPlanAnswer(
+  dir: string,
+  id: string,
+  wait: PlanWait,
+): Promise<BridgePlanAnswer | 'late' | undefined> {
+  const path = join(dir, BRIDGE_PLAN_ANSWERS_DIR, `${id}.answer.json`)
+  const until = Date.now() + wait.limitMs
+
+  for (;;) {
+    if (existsSync(join(dir, BRIDGE_STOPPED_FILE))) {
+      return undefined
+    }
+
+    try {
+      const written = await readFile(path, 'utf8')
+
+      return written.length > PLAN_ANSWER_MAX_BYTES
+        ? 'late'
+        : (decodePlanAnswer(parseJson(written)) ?? 'late')
+    } catch {
+      if (Date.now() >= until) {
+        return 'late'
+      }
+
+      await new Promise((done) => setTimeout(done, wait.intervalMs))
+    }
+  }
+}
+
+/** A plan's steps as the agent is told them: each with its id, how far it has got and its title. */
+export function describePlanItems(items: readonly BridgePlanItem[]): string {
+  return items.map((item) => `- ${item.id} (${item.status}): ${item.title}`).join('\n')
+}
+
+async function updatePlan(dir: string, args: JsonObject, wait: PlanWait): Promise<ToolResult> {
   const read = readPlanItems(args)
 
   if (!read.ok) {
     return errorResult(`${read.problem} Send the whole plan again.`)
   }
 
-  writePlan(dir, { id: crypto.randomUUID(), items: read.items })
+  const id = crypto.randomUUID()
+
+  writePlan(dir, { id, items: read.items })
+  const answer = await awaitPlanAnswer(dir, id, wait)
+
+  if (answer === undefined) {
+    return errorResult('The run was stopped before the plan was recorded. Stop working.')
+  }
+
+  if (answer !== 'late' && answer.kind === 'refused') {
+    return errorResult(`${answer.reason} The plan stands as it was. Send the whole plan again.`)
+  }
+
+  const count = `${read.items.length} ${read.items.length === 1 ? 'step' : 'steps'}`
 
   return {
     content: [
       {
         type: 'text',
-        text: `Plan updated: ${read.items.length} ${read.items.length === 1 ? 'step' : 'steps'}. Call ${SHUTTLE_UPDATE_PLAN} again as each step starts or finishes.`,
+        text:
+          answer === 'late'
+            ? `Plan sent: ${count}. The session has not said how it recorded it. Call ${SHUTTLE_UPDATE_PLAN} again as each step starts or finishes.`
+            : `The plan as recorded, with any step the session was given put back. Keep these ids:\n${describePlanItems(answer.items)}\nCall ${SHUTTLE_UPDATE_PLAN} again as each step starts or finishes.`,
       },
     ],
   }
@@ -866,6 +938,7 @@ export async function handleMcpMessage(
   wait: BrowserWait = { timeoutMs: BROWSER_WAIT_MS, intervalMs: 200 },
   askWait: AskWait = { intervalMs: 500 },
   probe: PortProbe = probePort,
+  planWait: PlanWait = { intervalMs: 200, limitMs: PLAN_WAIT_MS },
 ): Promise<McpResponse | null> {
   const reply = (result: JsonValue): McpResponse => ({
     jsonrpc: '2.0',
@@ -936,7 +1009,7 @@ export async function handleMcpMessage(
       if (name === SHUTTLE_UPDATE_PLAN) {
         return reply(
           allowed(dir, 'updatePlan')
-            ? updatePlan(dir, args)
+            ? await updatePlan(dir, args, planWait)
             : errorResult('This session keeps no plan for you to write.'),
         )
       }

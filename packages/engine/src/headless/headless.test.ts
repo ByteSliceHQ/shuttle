@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { AskUserInput, askUserGate } from '@shuttle/api'
 import {
+  HOST_PLAN_OPENING,
   initialSessionProgress,
   type PlanItem,
   type SessionProgress,
@@ -1711,6 +1712,136 @@ describe("a headless session's plan and progress", () => {
 
       expect((await headlessSessions(host).progress(runId)).plan).toEqual(replaced)
       expect(reports.at(-1)?.changed).toEqual(['plan'])
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test("tells its lead the host's steps and their ids: at the start, in each answer, and when the host replaces them", async () => {
+    const heard: string[][] = []
+
+    // A lead that writes a plan of its own, under an id of its own, as one that was never told
+    // the host's ids would.
+    const call = {
+      id: 'tc_1',
+      name: 'update_plan',
+      arguments: { items: [{ id: 'mine', title: 'A step of my own', status: 'in_progress' }] },
+    }
+
+    const lead = defineAgent({
+      name: 'lead',
+      input: TextInput,
+      instructions: 'Conduct.',
+      conversational: true,
+      tools: [createUpdatePlanTool()],
+      runTurn: ({ messages }) => {
+        heard.push(messages.map((message) => message.content))
+
+        return heard.length === 1
+          ? { message: { role: 'assistant', content: '', toolCalls: [call] }, toolCalls: [call] }
+          : { message: { role: 'assistant', content: 'Noted' } }
+      },
+    })
+
+    const { host, looms } = memoryHost({ lead, storage: runStorage() })
+
+    const turns = async (count: number) => {
+      const deadline = Date.now() + 5_000
+
+      while (heard.length < count && Date.now() < deadline) {
+        await sleep(20)
+      }
+
+      expect(heard.length).toBeGreaterThanOrEqual(count)
+    }
+
+    try {
+      const { runId } = await startHeadlessSession(host, { ...request, plan: [design, build] })
+
+      await turns(2)
+
+      // What the lead starts with names the host's steps by the ids it moves them along under.
+      const brief = heard[0]?.[0] ?? ''
+
+      expect(brief).toContain(HOST_PLAN_OPENING)
+      expect(brief).toContain('- design (completed): Agree the design')
+      expect(brief).toContain('- build (pending): Build the page')
+
+      // The answer to its call is the plan as recorded: its own step, and the host's put back.
+      const answer = heard[1]?.at(-1) ?? ''
+
+      expect(answer).toContain('"mine"')
+      expect(answer).toContain('"design"')
+      expect(answer).toContain('"build"')
+      expect(answer).toContain('"revision":2')
+
+      await headlessSessions(host).setPlan(
+        runId,
+        [{ id: 'ship', title: 'Ship it', status: 'pending' }],
+        organization,
+      )
+
+      await turns(3)
+
+      // The host's new steps reach the lead as a message, which starts its next turn.
+      const notice = heard[2]?.at(-1) ?? ''
+
+      expect(notice).toContain(HOST_PLAN_OPENING)
+      expect(notice).toContain('- ship (pending): Ship it')
+      expect(notice).not.toContain('design')
+
+      const told = (await looms.getEvents(runId)).filter(
+        (event) =>
+          event.type === 'agent.steered' &&
+          JSON.stringify(event.payload).includes('Plan from the host'),
+      )
+
+      // Once for the replacement, and not for the plan the session started with being recorded.
+      expect(told).toHaveLength(1)
+    } finally {
+      await looms.stop()
+    }
+  })
+
+  test("refuses a lead's plan that would pass the limit with the host's steps put back, and says why", async () => {
+    const own = Array.from({ length: 50 }, (_, index) => ({
+      id: `own-${index}`,
+      title: `Step ${index}`,
+      status: 'pending',
+    }))
+
+    const given: PlanItem[] = Array.from({ length: 40 }, (_, index) => ({
+      id: `host-${index}`,
+      title: `Step ${index}`,
+      status: 'pending',
+    }))
+
+    const { host, looms } = memoryHost({
+      lead: callingLead(createUpdatePlanTool(), 'update_plan', { items: own }),
+      storage: runStorage(),
+    })
+
+    try {
+      const { runId } = await startHeadlessSession(host, { ...request, plan: given })
+
+      await outcomeWhen(host, runId, 'completed')
+
+      const events = await looms.getEvents(runId)
+
+      // The plan is the host's forty, as it was: nothing of ninety steps was recorded.
+      expect(
+        events
+          .filter((event) => event.type === 'shuttle.plan.updated')
+          .map((event) => event.payload),
+      ).toMatchObject([{ revision: 1, source: 'host' }])
+
+      const refusals = events
+        .filter((event) => event.type === 'shuttle.plan.refused')
+        .map((event) => JSON.stringify(event.payload))
+
+      expect(refusals).toHaveLength(1)
+      expect(refusals[0]).toContain('"toolCallId":"tc_1"')
+      expect(refusals[0]).toContain('would hold 90')
     } finally {
       await looms.stop()
     }

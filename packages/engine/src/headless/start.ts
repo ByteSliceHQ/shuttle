@@ -649,13 +649,17 @@ export async function setHeadlessPlan(
   checkPlan(items)
 
   const { session } = await openSession(host, runId, acting)
-  const record = await session.setHostPlan(items.map(planItemJson))
+  const written = await session.setHostPlan(items.map(planItemJson))
 
-  if (record === null) {
+  if (written === null) {
     throw new HeadlessRequestError('that session has not started yet')
   }
 
-  return { revision: record.revision, items: record.items, source: 'host' }
+  if (!written.ok) {
+    throw new HeadlessRequestError(written.problem)
+  }
+
+  return { revision: written.record.revision, items: written.record.items, source: 'host' }
 }
 
 /** The skills a session has in its sandbox, and what the host offered that was left out. */

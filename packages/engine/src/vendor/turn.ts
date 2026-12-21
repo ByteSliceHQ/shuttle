@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import { askUserGate, AskUserInput } from '@shuttle/api'
 import { shuttleModule } from '@shuttle/core/session'
-import { planProblem } from '@shuttle/core/session-progress'
 import {
   SHUTTLE_ASK_USER,
   SHUTTLE_INSPECT_BROWSER,
@@ -11,6 +10,7 @@ import {
   SHUTTLE_UPDATE_PLAN,
   type BridgeEvent,
   type BridgePlan,
+  type BridgePlanAnswer,
   type BridgePreview,
   type BridgeQuestion,
   type BridgeTurnRequest,
@@ -53,6 +53,7 @@ type SandboxForTurn = Pick<
   | 'sweepAgentHomes'
   | 'sendAgentSteer'
   | 'sendAskAnswer'
+  | 'sendPlanAnswer'
 >
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
@@ -218,7 +219,7 @@ export const PORT_INSTRUCTIONS =
   'The user opens a server in the Browser tab of Shuttle by port number. When a server is running, tell the user to press "Open preview on port N" under your message, with its port as N.'
 
 /** Added to the standing instructions when the agent may write the session's plan. */
-export const UPDATE_PLAN_INSTRUCTIONS = `Keep the session's plan current with ${SHUTTLE_UPDATE_PLAN} (from the shuttle MCP server): write the steps when you start on work of more than one step, and call it again as each step starts, finishes or is dropped. If the session started with a plan, those steps are yours to move along. Skip it for a question or a one-step change.`
+export const UPDATE_PLAN_INSTRUCTIONS = `Keep the session's plan current with ${SHUTTLE_UPDATE_PLAN} (from the shuttle MCP server): write the steps when you start on work of more than one step, and call it again as each step starts, finishes or is dropped. If the session was given a plan, move those steps along under the ids they have. Skip it for a question or a one-step change.`
 
 /** Added to the standing instructions when the agent may ask the person. */
 export const ASK_USER_INSTRUCTIONS = `When you cannot go on without the person's decision (a choice between approaches with real trade-offs, an unclear requirement, something only they know), call ${SHUTTLE_ASK_USER} from the shuttle MCP server instead of guessing or stopping. Ask one to four short questions, each with two to four options. It waits for their answer. Never use it for status updates or routine permission.`
@@ -441,7 +442,15 @@ export async function runVendorTurn(
   const asks = deps.signalRun !== undefined
   // A page the agent opens, and the plan it writes, are recorded on the session's log too.
   const previews = deps.signalRun !== undefined
-  const plans = deps.signalRun !== undefined && deps.plan !== undefined && !deps.member
+
+  // Only an agent that holds the plan tool writes the plan, as only one that holds the pull
+  // request tool proposes: an agent answering beside the work, or one handed a task, does not.
+  const plans =
+    deps.signalRun !== undefined &&
+    deps.plan !== undefined &&
+    !deps.member &&
+    args.tools.some((tool) => tool.name === SHUTTLE_UPDATE_PLAN)
+
   const stored = await deps.credentials.get(harness)
   const ownSandbox = deps.signInStaysInSandbox === true
 
@@ -705,22 +714,32 @@ export async function runVendorTurn(
 
     /**
      * Writes the plan the agent sent and records it on the session's log at once, so whoever
-     * follows the session sees it while the agent works. A plan that breaks a rule is dropped:
-     * the agent's tool has already refused it, so this only happens with a bridge that did not.
+     * follows the session sees it while the agent works. The agent's call is answered with the
+     * plan as it was recorded, the host's steps it left out put back, or with why it was
+     * refused: its own list is checked by its tool, and the plan it would leave is checked here.
      */
     const writePlan = async (plan: BridgePlan) => {
       if (deps.plan === undefined || deps.signalRun === undefined || !plans) {
         return
       }
 
-      if (planProblem(plan.items) !== null) {
+      const written = await deps.plan.write({ source: 'agent', items: plan.items })
+
+      const answer: BridgePlanAnswer = written.ok
+        ? { kind: 'recorded', items: written.record.items }
+        : { kind: 'refused', reason: written.problem }
+
+      // An agent whose run has gone is not waiting for it.
+      await sandbox.sendPlanAnswer(runKey, plan.id, answer).catch(() => {})
+
+      if (!written.ok) {
         return
       }
 
-      const record = await deps.plan.write({ source: 'agent', items: plan.items })
-
       await deps
-        .signalRun([reportPlan(planUpdate(record, { source: 'agent', by: threadId ?? harness }))])
+        .signalRun([
+          reportPlan(planUpdate(written.record, { source: 'agent', by: threadId ?? harness })),
+        ])
         .catch(() => {})
     }
 

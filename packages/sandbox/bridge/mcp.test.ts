@@ -30,11 +30,13 @@ import {
   writePlan,
   writePreview,
   writeProposal,
+  type PlanWait,
   type PortProbe,
 } from './mcp'
 import {
   BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
+  BRIDGE_PLAN_ANSWERS_DIR,
   BRIDGE_REQUEST_FILE,
   BRIDGE_STOPPED_FILE,
   SHUTTLE_ASK_USER,
@@ -43,6 +45,7 @@ import {
   SHUTTLE_UPDATE_PLAN,
   type BridgeAskAnswer,
   type BridgeEventBody,
+  type BridgePlanAnswer,
   type BridgePlanItem,
 } from './protocol'
 
@@ -493,6 +496,28 @@ function progressDir(tools: { updatePlan?: boolean; openPreview?: boolean; workt
   return { dir, worktree }
 }
 
+/** Waits for the agent's plan to be left, then answers it as the Worker does. */
+async function recordPlan(dir: string, given: BridgePlanAnswer) {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const [plan] = takePlans(dir)
+
+    if (plan !== undefined) {
+      mkdirSync(join(dir, BRIDGE_PLAN_ANSWERS_DIR), { recursive: true })
+
+      writeFileSync(
+        join(dir, BRIDGE_PLAN_ANSWERS_DIR, `${plan.id}.answer.json`),
+        JSON.stringify(given),
+      )
+
+      return plan
+    }
+
+    await new Promise((done) => setTimeout(done, 10))
+  }
+
+  throw new Error('the agent left no plan')
+}
+
 describe('update_plan', () => {
   const items = [
     { id: 'build', title: 'Build the page', status: 'in_progress' },
@@ -508,17 +533,80 @@ describe('update_plan', () => {
     expect(refused.isError).toBe(true)
   })
 
-  test('leaves the whole plan for the bridge, once', async () => {
+  /** Calls the tool as the agent does, waiting for the session's word as long as `wait` says. */
+  const write = (dir: string, wait: PlanWait = { intervalMs: 10, limitMs: 2_000 }) =>
+    handleMcpMessage(
+      dir,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: SHUTTLE_UPDATE_PLAN, arguments: { items } },
+      },
+      quick,
+      { intervalMs: 10 },
+      undefined,
+      wait,
+    ).then(resultOf)
+
+  test('leaves the whole plan for the bridge, once, and answers with the plan as recorded', async () => {
     const { dir } = progressDir({ updatePlan: true })
-    const reply = await call(dir, { items }, SHUTTLE_UPDATE_PLAN)
+    const pending = write(dir)
+
+    // The session keeps a step the agent left out: the host's, under the id the host gave it.
+    const merged: BridgePlanItem[] = [
+      { id: 'design', title: 'Agree the design', status: 'pending' },
+      ...items,
+    ]
+
+    const plan = await recordPlan(dir, { kind: 'recorded', items: merged })
+    const reply = await pending
+
+    expect(plan.items).toEqual(items)
+    expect(takePlans(dir)).toEqual([])
+    expect(reply.isError).toBeUndefined()
+
+    expect(firstText(reply)).toContain(
+      [
+        '- design (pending): Agree the design',
+        '- build (in_progress): Build the page',
+        '- ship (pending): Open a pull request',
+      ].join('\n'),
+    )
+  })
+
+  test('says why when the session refuses the plan it would leave', async () => {
+    const { dir } = progressDir({ updatePlan: true })
+    const pending = write(dir)
+
+    await recordPlan(dir, { kind: 'refused', reason: 'A plan holds at most 50 items.' })
+
+    const reply = await pending
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('A plan holds at most 50 items.')
+    expect(firstText(reply)).toContain('The plan stands as it was.')
+  })
+
+  test('does not wait for ever on a session that does not answer plans', async () => {
+    const { dir } = progressDir({ updatePlan: true })
+    const reply = await write(dir, { intervalMs: 5, limitMs: 30 })
 
     expect(reply.isError).toBeUndefined()
-    expect(firstText(reply)).toContain('2 steps')
+    expect(firstText(reply)).toContain('Plan sent: 2 steps')
+    // The plan was still left for the bridge to pass on.
+    expect(takePlans(dir)).toHaveLength(1)
+  })
 
-    const [plan] = takePlans(dir)
+  test('stops waiting when the run is stopped', async () => {
+    const { dir } = progressDir({ updatePlan: true })
 
-    expect(plan?.items).toEqual(items)
-    expect(takePlans(dir)).toEqual([])
+    writeFileSync(join(dir, BRIDGE_STOPPED_FILE), '')
+
+    const reply = await write(dir)
+
+    expect(reply.isError).toBe(true)
+    expect(firstText(reply)).toContain('stopped')
   })
 
   test('refuses a plan that breaks a rule and leaves nothing', async () => {

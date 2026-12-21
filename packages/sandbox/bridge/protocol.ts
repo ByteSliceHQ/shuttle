@@ -518,6 +518,51 @@ export function decodePlan(value: JsonValue | undefined): BridgePlan | undefined
     : undefined
 }
 
+/**
+ * What the session made of a plan its agent wrote: the plan as it was recorded, with the steps
+ * the agent may not remove put back, or why the write was refused. The Worker writes it as
+ * `<id>.answer.json` in `BRIDGE_PLAN_ANSWERS_DIR`, and the agent's call is answered with it.
+ */
+export type BridgePlanAnswer =
+  | { readonly kind: 'recorded'; readonly items: readonly BridgePlanItem[] }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/**
+ * Where the Worker leaves what the session made of each plan. A folder of its own: everything
+ * in `BRIDGE_PLANS_DIR` is taken by the bridge as a plan the agent wrote.
+ */
+export const BRIDGE_PLAN_ANSWERS_DIR = 'plan-answers'
+
+/** The most the answer to a plan may be: a full plan, with room to spare. */
+export const PLAN_ANSWER_MAX_BYTES = 128 * 1024
+
+/** The answer the Worker wrote for a plan, or undefined when it is not one. */
+export function decodePlanAnswer(value: JsonValue | undefined): BridgePlanAnswer | undefined {
+  if (!isJsonObject(value)) {
+    return undefined
+  }
+
+  switch (stringField(value, 'kind')) {
+    case 'recorded': {
+      const read = readPlanItems(value)
+
+      return read.ok ? { kind: 'recorded', items: read.items } : undefined
+    }
+
+    case 'refused': {
+      const reason = stringField(value, 'reason')
+
+      return reason === undefined ? undefined : { kind: 'refused', reason }
+    }
+
+    case undefined:
+
+    default: {
+      return undefined
+    }
+  }
+}
+
 /** A page for the person as it was written, or undefined when it is not one. */
 export function decodePreviewTarget(value: JsonValue | undefined): BridgePreviewTarget | undefined {
   if (!isJsonObject(value)) {

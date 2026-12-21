@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { orgOfRun, type AgentPolicy, type AgentTeam } from '@shuttle/api'
-import type { PlanItem, PlanRecord, SessionProgress } from '@shuttle/core/session-progress'
+import type { PlanItem, PlanWritten, SessionProgress } from '@shuttle/core/session-progress'
 import {
   durableObjectLauncher,
   LoomsDurableObject,
@@ -438,9 +438,10 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
   /**
    * Replaces this session's plan with the host's and records it on the session's log. Null for a
-   * run that has not started, which has no log to record it on.
+   * run that has not started, which has no log to record it on, and a refusal for a list that
+   * cannot be a plan.
    */
-  async setHostPlan(items: readonly PlanItem[]): Promise<PlanRecord | null> {
+  async setHostPlan(items: readonly PlanItem[]): Promise<PlanWritten | null> {
     return recordHostPlan(this, planStore(this.ctx.storage), items)
   }
 

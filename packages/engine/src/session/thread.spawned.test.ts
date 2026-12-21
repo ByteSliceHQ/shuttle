@@ -113,3 +113,72 @@ describe('a message sent while the session has no lead', () => {
     ])
   })
 })
+
+/** The session's plan as its log records a write to it. */
+function plan(
+  seq: number,
+  source: 'host' | 'agent',
+  items: readonly { readonly id: string; readonly title: string; readonly status: string }[],
+): EventEnvelope {
+  return recorded(seq, 'shuttle.plan.updated', {
+    items: items.map((item) => ({ ...item })),
+    by: source === 'host' ? 'host' : 'thr_lead',
+    source,
+    revision: seq,
+  })
+}
+
+describe("the steps a session's host gave it", () => {
+  const design = { id: 'design', title: 'Agree the design', status: 'pending' } as const
+  const build = { id: 'build', title: 'Build the page', status: 'pending' } as const
+
+  const planned = thread.initialState({
+    ...ctx,
+    definitionName: 'coding',
+    definitionVersion: '1',
+    input: { goal: 'Build it', lessons: [], playbookVersion: 0, plan: [design, build] },
+  })
+
+  test('are what its lead starts with, and recording them is no news to it', () => {
+    expect(planned.givenPlan).toEqual([design, build])
+
+    const seeded = fold(planned, [plan(1, 'host', [design, build])])
+
+    expect(seeded.givenPlan).toEqual([design, build])
+    expect(seeded.planNotice).toBeUndefined()
+  })
+
+  test("follow the lead's writes, without its own steps, and are no news to it either", () => {
+    const moved = fold(planned, [
+      plan(1, 'host', [design, build]),
+      plan(2, 'agent', [
+        { ...design, status: 'completed' },
+        build,
+        { id: 'tests', title: 'Write the tests', status: 'in_progress' },
+      ]),
+    ])
+
+    // What a lead that starts after this one is told: the host's steps as they now stand.
+    expect(moved.givenPlan).toEqual([{ ...design, status: 'completed' }, build])
+    expect(moved.planNotice).toBeUndefined()
+  })
+
+  test('are owed to the lead again when the host replaces them, or takes them back', () => {
+    const ship = { id: 'ship', title: 'Ship it', status: 'pending' } as const
+    const replaced = fold(planned, [plan(1, 'host', [design, build]), plan(2, 'host', [ship])])
+
+    expect(replaced.givenPlan).toEqual([ship])
+    expect(replaced.planNotice).toBe(2)
+
+    const cleared = fold(replaced, [plan(3, 'host', [])])
+
+    expect(cleared.givenPlan).toBeUndefined()
+    expect(cleared.planNotice).toBe(3)
+
+    // A session given its first steps after it started hears of them the same way.
+    const late = fold(started({}), [plan(1, 'host', [ship])])
+
+    expect(late.givenPlan).toEqual([ship])
+    expect(late.planNotice).toBe(1)
+  })
+})
