@@ -28,6 +28,7 @@ import type { SandboxBinding } from '../session/bind-sandbox'
 import { readSandboxBinding, sandboxNameForSession } from '../session/bind-sandbox'
 import { prepareSessionSandbox } from '../session/handoff'
 import { reportPreview } from '../session/signals'
+import { idleWaitRefusal } from './idle-wait'
 import {
   OPEN_PREVIEW_DESCRIPTION,
   OPEN_PREVIEW_TOOL,
@@ -267,12 +268,19 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
 
   const bash = defineTool({
     name: 'bash',
-    description: 'Run a shell command in the shared session worktree',
+    description:
+      'Run a shell command in the shared session worktree. Never sleep to wait for a helper or a person: end your turn instead, and their message wakes you.',
     input: z.object({
       command: z.string(),
       timeout_seconds: z.number().int().min(1).max(600).optional(),
     }),
     handler: async ({ command, timeout_seconds }, ctx) => {
+      const idle = idleWaitRefusal(command)
+
+      if (idle !== null) {
+        return { stdout: '', stderr: idle, exitCode: 1 }
+      }
+
       const { cwd } = await prepare()
       const binding = await resolveBinding()
       const sandbox = sandboxStub(env, binding.sandboxName)
