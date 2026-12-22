@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { z } from 'zod'
 
+import { reflectionRunId } from '@shuttle/api'
 import { defineTool } from '@swirls/looms/agent'
 import {
   cleanUndefined,
@@ -369,6 +370,24 @@ async function frictionFromDurableObject(
   }
 }
 
+const REFUSED: JsonValue = {
+  available: false,
+  rows: [],
+  note: 'Only this session and its own reflection can be read here. Leave runId out to read this session.',
+}
+
+/**
+ * The run a call reads: the session, or its reflection when that is named. Null for any other
+ * run. The id comes from the model, and a run's object answers whoever holds its id, so this is
+ * what keeps one session's agents out of another's history. A session somebody points at with
+ * `@` is checked against what that person may open, and reaches the agents as a digest.
+ */
+function readableRun(sessionRunId: string, asked: string | undefined): string | null {
+  const target = present(asked) ?? sessionRunId
+
+  return target === sessionRunId || target === reflectionRunId(sessionRunId) ? target : null
+}
+
 export function createHistoryTools(env: EngineEnv, runId: string) {
   const queryEvents = defineTool({
     name: 'query_events',
@@ -381,7 +400,12 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
       includeDeltas: z.boolean().optional(),
     }),
     handler: async (input) => {
-      const targetRunId = input.runId ?? runId
+      const targetRunId = readableRun(runId, input.runId)
+
+      if (targetRunId === null) {
+        return REFUSED
+      }
+
       const limit = input.limit ?? 40
       const typePrefix = present(input.typePrefix)
       const keep = eventFilter({ typePrefix, includeDeltas: input.includeDeltas ?? false })
@@ -415,13 +439,9 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
 
   const runTree = defineTool({
     name: 'run_tree',
-    description: 'List runs that share this session correlation id',
-    input: z.object({
-      correlationId: z.string().optional(),
-    }),
-    handler: async (input) => {
-      const correlationId = input.correlationId ?? runId
-
+    description: 'List the runs that belong to this session',
+    input: z.object({}),
+    handler: async () => {
       const fromReplica = await queryReplica(
         env,
         `SELECT run_id, kind, definition_name, status, parent_run_id, correlation_id, updated_at
@@ -429,7 +449,7 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
          WHERE correlation_id = ? OR run_id = ?
          ORDER BY updated_at DESC
          LIMIT 50`,
-        [correlationId, correlationId],
+        [runId, runId],
       )
 
       if (fromReplica) {
@@ -438,8 +458,8 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
 
       return asJson({
         available: true,
-        rows: [{ run_id: correlationId, note: 'index unavailable without D1' }],
-        note: 'Run index requires D1 REPLICA; returning the requested id only.',
+        rows: [{ run_id: runId, note: 'index unavailable without D1' }],
+        note: 'Run index requires D1 REPLICA; returning this session only.',
       })
     },
   })
@@ -452,7 +472,12 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
       limit: z.number().int().min(1).max(100).optional(),
     }),
     handler: async (input) => {
-      const targetRunId = input.runId ?? runId
+      const targetRunId = readableRun(runId, input.runId)
+
+      if (targetRunId === null) {
+        return REFUSED
+      }
+
       const limit = input.limit ?? 40
 
       const fromReplica = await queryReplica(
@@ -494,7 +519,12 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
       runId: z.string().optional(),
     }),
     handler: async (input) => {
-      const targetRunId = input.runId ?? runId
+      const targetRunId = readableRun(runId, input.runId)
+
+      if (targetRunId === null) {
+        return REFUSED
+      }
+
       const now = Date.now()
       const work = await workFromDurableObject(env, targetRunId)
 
