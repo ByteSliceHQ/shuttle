@@ -179,7 +179,11 @@ export function report(teams: readonly string[], result: EvalResult): string {
     ['per judged run (median)', ...teams],
     ['model turns', ...teams.map((team) => count(median(across(of(team), turnsOf))))],
     ['input tokens', ...teams.map((team) => count(median(across(of(team), inputOf))))],
+    ['  from the cache', ...teams.map((team) => count(median(across(of(team), cachedOf))))],
     ['output tokens', ...teams.map((team) => count(median(across(of(team), outputOf))))],
+    ['  spent thinking', ...teams.map((team) => count(median(across(of(team), thinkingOf))))],
+    ['tool calls', ...teams.map((team) => count(median(across(of(team), callsOf))))],
+    ['  replies with several', ...teams.map((team) => count(median(across(of(team), batchedOf))))],
     ['agents under the lead', ...teams.map((team) => count(median(across(of(team), helpersOf))))],
     ['time', ...teams.map((team) => duration(median(across(of(team), (record) => record.wallMs))))],
   ])
@@ -218,6 +222,22 @@ function inputOf(record: RunRecord) {
 
 function outputOf(record: RunRecord) {
   return record.measured?.outputTokens
+}
+
+function cachedOf(record: RunRecord) {
+  return record.measured?.cachedTokens
+}
+
+function thinkingOf(record: RunRecord) {
+  return record.measured?.thinkingTokens
+}
+
+function callsOf(record: RunRecord) {
+  return record.measured?.toolCalls
+}
+
+function batchedOf(record: RunRecord) {
+  return record.measured?.batchedReplies
 }
 
 function helpersOf(record: RunRecord) {

@@ -113,6 +113,12 @@ const event = (seq: number) => ({
 const page = (from: number, count: number) =>
   json({ events: Array.from({ length: count }, (_, index) => event(from + index)) })
 
+const spawned = (seq: number, childThreadId: string, role: string) => ({
+  ...event(seq),
+  type: 'shuttle.agent.spawned',
+  payload: { childThreadId, role },
+})
+
 beforeEach(() => {
   received.length = 0
   answers.clear()
@@ -220,7 +226,6 @@ describe('a deployment driven over its API', () => {
 
   test('speaks to a session the way the app does', async () => {
     answers.set('POST /sessions/run_1/say', json({ ok: true }))
-    answers.set('POST /sessions/run_1/stop', json({ ok: true }))
     answers.set('PUT /sessions/run_1/llm-model', json({ model: 'cheap/model' }))
     answers.set('POST /runs/run_1/signals/approval/decision', json({ ok: true }))
 
@@ -230,7 +235,6 @@ describe('a deployment driven over its API', () => {
     await api.setModel('run_1', 'cheap/model')
     await api.answer('run_1', 'approval_1', 'The page size.')
     await api.answer('run_1', 'approval_2', null)
-    await api.stop('run_1')
 
     const said = z.object({ messageId: z.uuid(), text: z.string() }).parse(received[0]?.body)
 
@@ -259,7 +263,21 @@ describe('a deployment driven over its API', () => {
         '/runs/run_1/signals/approval/decision',
         { input: { approvalId: 'approval_2', choice: { actionId: 'defer', outcome: 'reject' } } },
       ],
-      ['POST', '/sessions/run_1/stop', {}],
+    ])
+  })
+
+  test('stops each agent the session started, and leaves its helpers to it', async () => {
+    answers.set(
+      'GET /runs/run_1/events?fromSeq=1&limit=1000',
+      json({ events: [spawned(1, 'thr_lead', 'lead'), spawned(2, 'thr_helper', 'helper')] }),
+    )
+
+    answers.set('POST /sessions/run_1/stop', json({ ok: true, threadId: 'thr_lead' }))
+
+    await deployment().stop('run_1')
+
+    expect(received.filter((request) => request.method === 'POST')).toMatchObject([
+      { path: '/sessions/run_1/stop', body: { threadId: 'thr_lead' } },
     ])
   })
 

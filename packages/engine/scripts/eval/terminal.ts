@@ -20,13 +20,18 @@ export const TIMED_OUT = 124
  * What to type into a login shell to run `command` in `dir`. The command travels as base64, so
  * nothing in it is read by the terminal, and its exit code is printed in a marker the echo of
  * this line cannot contain: the echo shows `%s` where the marker has the code.
+ *
+ * The command itself sees no terminal, as an agent's own commands do not. In one, `node --test`
+ * colours what a test's child processes print, and a test that reads it fails for that alone. Its
+ * output goes to a file, not a pipe, which a server it leaves running would hold open.
  */
 export function terminalLine(command: string, dir: string, nonce: string): string {
   const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(command)))
   const quoted = `'${dir.replaceAll("'", `'\\''`)}'`
 
   return (
-    ` (cd -- ${quoted} && bash -c "$(printf %s '${encoded}' | base64 -d)");` +
+    ` (out="$(mktemp)"; (cd -- ${quoted} && bash -c "$(printf %s '${encoded}' | base64 -d)")` +
+    ` </dev/null >"$out" 2>&1; code=$?; cat "$out"; rm -f "$out"; exit $code);` +
     ` printf '\\n<<shuttle-eval:%s:%s>>\\n' '${nonce}' "$?"; exit\n`
   )
 }

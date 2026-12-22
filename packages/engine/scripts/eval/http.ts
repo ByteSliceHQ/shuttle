@@ -49,6 +49,9 @@ const Folders = z.object({
 })
 
 const Started = z.object({ runId: z.string() })
+
+/** An agent the session itself started, not a helper one of them recruited. */
+const Lead = z.object({ childThreadId: z.string(), role: z.literal('lead') })
 const Teams = z.object({ teams: z.array(z.object({ name: z.string() })) })
 const StartInput = z.object({ team: z.string().optional() })
 
@@ -428,8 +431,18 @@ export function httpDeployment(options: HttpDeploymentOptions): Deployment {
       })
     },
 
+    // Each agent the session started for the person. A stopped lead's helpers stop with it.
     stop: async (sessionId) => {
-      await ask(Anything, 'POST', `${session(sessionId)}/stop`, {})
+      for (const event of await eventsAfter(sessionId, 0)) {
+        const spawned =
+          event.type === 'shuttle.agent.spawned' ? Lead.safeParse(event.payload) : null
+
+        if (spawned?.success === true) {
+          await ask(Anything, 'POST', `${session(sessionId)}/stop`, {
+            threadId: spawned.data.childThreadId,
+          })
+        }
+      }
     },
   }
 }

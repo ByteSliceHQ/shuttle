@@ -1,0 +1,26 @@
+{
+  "goal": "Build the booking site for Fairwater Kayaks, a small boat rental. This repository is empty but for package.json and tsconfig.json. Use Bun, strict TypeScript and bun:sqlite, with no web framework and no client build step.\n\n`bun run start` serves the site on the port in PORT (3000 when unset) and keeps its data in the SQLite file named by DATABASE (./fairwater.sqlite when unset).\n\nIt rents three kinds of boat, by the hour: `single` (8 boats, $20 an hour each), `double` (5 boats, $32) and `canoe` (3 boats, $38). It is open from 9:00 to 18:00 every day.\n\nThe API, all JSON:\n- GET /api/boats: a list of { id, name, count, pricePerHourCents }, in the order above.\n- GET /api/availability?date=YYYY-MM-DD: { date, boats }, where boats has, for each boat id, how many are free in each hour that starts from 9 to 17, such as { \"single\": { \"9\": 8, \"10\": 6 } }. A missing or impossible date is a 400.\n- POST /api/bookings with { boat, date, startHour, hours, quantity, name, email }: 201 and the booking { id, boat, date, startHour, hours, quantity, name, email, totalCents, status: \"booked\" }. Every number is a whole number of at least 1, the rental ends by 18, the date is a real one, the name is not blank and the email has an @ with something on both sides; anything else is a 400 with { error }. When any hour of the rental has too few boats left it is a 409 with { error }, and nothing is booked.\n- The total is price x hours x quantity, with 15% off a rental of 3 hours or more, rounded to the nearest cent.\n- GET /api/bookings?date=YYYY-MM-DD: that day's bookings, cancelled ones included, by start hour and then by id.\n- POST /api/bookings/<id>/cancel: 200 and the booking with status \"cancelled\", which frees its boats. Cancelling it again answers the same. An unknown id is a 404 with { error }.\n\nThe pages, which share one layout and one stylesheet at /styles.css, look finished and work on a phone:\n- / introduces the rental, lists the boats with their prices and links to /book.\n- /book is a form that shows what is free on the chosen date, books, and shows the confirmation or the error in the page.\n- /today is for staff: a day's bookings, today's by default, each with a button that cancels it. Names typed by customers are shown as text, never run as HTML.\n\nSplit it into modules a person would want to maintain. Add tests, run by `bun test`, for the pricing and availability rules. `bun run check` type-checks and passes. Finish when the checks and tests pass and you have seen the server answer.",
+  "timeLimitMinutes": 30,
+  "checks": [
+    {
+      "run": "bun install && bun run check",
+      "name": "it type-checks",
+      "timeoutSeconds": 180
+    },
+    {
+      "run": "bun test ./test ./src",
+      "name": "its own tests pass",
+      "timeoutSeconds": 120
+    },
+    {
+      "run": "bun test ./checks/api.check.ts",
+      "name": "the API keeps every rule (hidden tests)",
+      "timeoutSeconds": 120
+    },
+    {
+      "run": "bun test ./checks/pages.check.ts",
+      "name": "the pages are there and safe (hidden tests)",
+      "timeoutSeconds": 120
+    }
+  ]
+}
