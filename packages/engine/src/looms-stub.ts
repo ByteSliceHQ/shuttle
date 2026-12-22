@@ -8,6 +8,7 @@ import type { EngineEnv } from './env'
 import type { HarnessId, VendorHarnessId } from './harness'
 import type { SandboxPlacement } from './session/bind-sandbox'
 import type { NativeBrowserAnswer } from './session/browser-queries'
+import type { DefaultBranchesRefresh } from './session/default-branches'
 import type { DigestSource } from './session/digest-source'
 import type { PendingPlacement, SessionMove } from './session/handoff'
 import type { SessionSkills, SkillsRefresh } from './session/place-skills'
@@ -85,6 +86,8 @@ export interface LoomsRunStub {
   getSandboxMoves(): Promise<{ pending: PendingPlacement | null; last: SessionMove | null }>
   getSkills(): Promise<SessionSkills>
   refreshSkills(): Promise<SkillsRefresh>
+  /** Fetches each linked repository's default branch into the session's sandbox. */
+  refreshDefaultBranches(): Promise<DefaultBranchesRefresh>
   getSessionRepos(): Promise<readonly RepoRef[]>
   getDigestSource(): Promise<DigestSource>
   getSessionStacks(): Promise<SessionStacks>

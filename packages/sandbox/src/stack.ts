@@ -1,3 +1,5 @@
+import { shellQuote } from './exec-argv'
+
 /**
  * Stack layer branch naming and local metadata keys.
  *
@@ -14,6 +16,26 @@ export const BASE_CONFIG_KEY = 'shuttleBase'
 export const REVIEW_BASE_CONFIG_KEY = 'shuttleReviewBase'
 export const PARENT_CONFIG_KEY = 'shuttleParent'
 export const LAYER_CONFIG_KEY = 'shuttleLayer'
+
+/**
+ * Shell that prints the commit `branchRef`'s own changes are measured from, given the commit it
+ * started at. A branch that has merged a newer default branch is measured from what it merged:
+ * otherwise what others landed there would count as the session's work, and a pull request made
+ * of it would conflict with the very commits it carries. Both commits are ones the origin has.
+ */
+export function mergedBaseCommand(
+  started: string,
+  branchRef: string,
+  defaultBranch: string,
+): string {
+  const remote = shellQuote(`refs/remotes/origin/${defaultBranch}`)
+
+  return [
+    `started=${shellQuote(started)}`,
+    `merged=$(git merge-base ${shellQuote(branchRef)} ${remote} 2>/dev/null || true)`,
+    `if [ -n "$merged" ] && git merge-base --is-ancestor "$started" "$merged" 2>/dev/null; then echo "$merged"; else echo "$started"; fi`,
+  ].join('; ')
+}
 
 export interface LayerAddress {
   readonly stack: number

@@ -29,6 +29,7 @@ import { loomsStub, type LoomsRunStub } from '../looms-stub'
 import { resolveHost, type ShuttleHost } from '../ports/host'
 import { actorOfActing, orgOfActing, ownerOfActing, type ActingFor } from '../ports/identity'
 import { admitSessionStart } from '../ports/session-start'
+import type { DefaultBranchesRefresh } from '../session/default-branches'
 import { planItemJson, type JsonObjectBuilder } from '../session/json-object'
 import {
   refreshAndReportSkills,
@@ -685,6 +686,24 @@ export async function refreshHeadlessSkills(
   return refreshAndReportSkills(session, actor.userId)
 }
 
+/**
+ * Fetches each linked repository's default branch into a session's sandbox, as `origin/<branch>`:
+ * for a host that landed something there after the session started and is about to tell the
+ * session to build on it. The session's agents hold no credential to fetch with; once this
+ * answers they can `git merge origin/<branch>`, and what they merge is not counted as the
+ * session's own change. Safe while an agent works: nothing of the session's moves. It starts a
+ * sandbox that is asleep. A repository that could not be fetched is in `failed`, not thrown.
+ */
+export async function refreshHeadlessDefaultBranches(
+  host: ShuttleHost,
+  runId: string,
+  acting: ActingFor,
+): Promise<DefaultBranchesRefresh> {
+  const { session } = await openSession(host, runId, acting)
+
+  return session.refreshDefaultBranches()
+}
+
 const ENDED = new Set(['completed', 'failed', 'cancelled'])
 
 /** What of a Looms agent thread's state says whether it is in a turn. */
@@ -798,6 +817,7 @@ export interface HeadlessSessions {
   ): Promise<{ readonly stopped: readonly string[] }>
   skills(runId: string): Promise<SessionSkills>
   refreshSkills(runId: string, acting: ActingFor): Promise<SkillsRefresh>
+  refreshDefaultBranches(runId: string, acting: ActingFor): Promise<DefaultBranchesRefresh>
   progress(runId: string): Promise<SessionProgress>
   setPlan(runId: string, items: readonly PlanItem[], acting: ActingFor): Promise<SessionPlan>
 }
@@ -812,6 +832,7 @@ export function headlessSessions(host: ShuttleHost): HeadlessSessions {
     stop: (runId, acting, threadId) => stopHeadlessSession(host, runId, acting, threadId),
     skills: (runId) => headlessSkills(host, runId),
     refreshSkills: (runId, acting) => refreshHeadlessSkills(host, runId, acting),
+    refreshDefaultBranches: (runId, acting) => refreshHeadlessDefaultBranches(host, runId, acting),
     progress: (runId) => headlessProgress(host, runId),
     setPlan: (runId, items, acting) => setHeadlessPlan(host, runId, items, acting),
   }

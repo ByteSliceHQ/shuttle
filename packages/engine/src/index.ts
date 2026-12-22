@@ -184,6 +184,7 @@ export {
   HeadlessRequestError,
   headlessSessions,
   headlessSkills,
+  refreshHeadlessDefaultBranches,
   refreshHeadlessSkills,
   sendHeadlessMessage,
   setHeadlessPlan,
@@ -199,6 +200,8 @@ export {
   type HeadlessSessions,
   type SessionSetup,
 } from './headless/start'
+
+export type { DefaultBranchesRefresh } from './session/default-branches'
 
 export type { SessionSkills, SkillsRefresh } from './session/place-skills'
 

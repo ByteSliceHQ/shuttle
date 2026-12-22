@@ -34,7 +34,7 @@ export const STANDING = {
   secureSockets:
     'A preview is served over https at its own address, so a page must open WebSockets with wss (or follow location.protocol), never a hard-coded ws://.',
   uncommitted:
-    'Leave changes uncommitted in the worktree. Never git push or use gh: the sandbox has no remote push credentials, and Shuttle publishes changes and pull requests itself.',
+    'Leave changes uncommitted in the worktree. Never git push or use gh: the sandbox has no remote push credentials, and Shuttle publishes changes and pull requests itself. git fetch and git pull have none either: `origin/<default branch>` is as new as Shuttle last fetched it, and when you are told something landed there, `git merge origin/<default branch>` brings it in.',
   /** How publishing works and how a repository's stacks of pull requests are moved between. */
   stacks: [
     'Publishing is fully handled by Shuttle: it commits the worktree changes (committed or not, tracked or untracked), pushes a change branch, and either opens a PR on GitHub or publishes the reviewable change branch directly on a hosted Git store.',

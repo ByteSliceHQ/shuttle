@@ -83,6 +83,8 @@ export {
 export type {
   PreviewMessageResult,
   PreviewMessageSchema,
+  MarksChange,
+  PageMarks,
   PreviewSend,
 } from '../features/preview/preview-context'
 export type { ComposerMessage } from '../features/sessions/composer'

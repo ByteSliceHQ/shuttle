@@ -18,6 +18,7 @@ import {
   fromPreview,
   receive,
   type PreviewMessageSchema,
+  type MarksChange,
   type PreviewSend,
 } from './preview-context'
 import { QuiltView, type SendLabels } from './quilt-view'
@@ -131,6 +132,8 @@ export interface PreviewFrameOptions<Outgoing = never> {
    * Left out, the page can be marked but nothing can be sent.
    */
   onSend?: PreviewSend
+  /** Told the marks on the page as they change, for a host that sends them with its next message. */
+  onMarks?: MarksChange
   /** The host's own controls, in the bar above the page, before the size buttons. */
   toolbar?: ReactNode
   className?: string
@@ -236,6 +239,7 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
   width,
   onWidthChange,
   onSend,
+  onMarks,
   messageSchema,
   onMessage,
   toolbar,
@@ -308,6 +312,7 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
           width={shown}
           canUpload={canAttach}
           onSend={onSend}
+          onMarks={onMarks}
           labels={sendLabels}
           idle="Browse only · Quilt tools require a page that serves the bridge."
           title={title}
@@ -328,6 +333,7 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
           width={shown}
           canUpload={canAttach}
           onSend={onSend}
+          onMarks={onMarks}
           labels={sendLabels}
           idle="Starting the page…"
           title={title}

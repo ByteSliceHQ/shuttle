@@ -20,6 +20,7 @@ import { repoAccess, repoUrls } from './repo-access'
 import {
   BASE_CONFIG_KEY,
   LAYER_CONFIG_KEY,
+  mergedBaseCommand,
   PARENT_CONFIG_KEY,
   REVIEW_BASE_CONFIG_KEY,
 } from './stack'
@@ -259,11 +260,23 @@ export class ContainerWorkspace implements Workspace {
       { cwd, timeoutMs: GREP_TIMEOUT_MS },
     )
 
-    const baseSha = baseResult.stdout.trim().split('\n')[0] ?? ''
+    const recordedSha = baseResult.stdout.trim().split('\n')[0] ?? ''
 
-    if (baseResult.exitCode !== 0 || baseSha === '') {
+    if (baseResult.exitCode !== 0 || recordedSha === '') {
       throw new Error(orElse(baseResult.stderr.trim(), `Failed to resolve a base commit in ${cwd}`))
     }
+
+    const merged =
+      baseBranch === undefined || baseBranch === ''
+        ? ''
+        : (
+            await this.exec(mergedBaseCommand(recordedSha, 'HEAD', baseBranch), {
+              cwd,
+              timeoutMs: GREP_TIMEOUT_MS,
+            })
+          ).stdout.trim()
+
+    const baseSha = orElse(merged, recordedSha)
 
     const [diff, untracked] = await Promise.all([
       this.exec(`git diff --name-status --no-renames -z ${shellQuote(baseSha)}`, {

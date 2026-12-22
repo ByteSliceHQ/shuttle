@@ -613,7 +613,9 @@ const host = createShuttleHost({
   browser's controls sit beside the preview tools, in one bar over the page. What a person marks on
   the page goes to `onSend(text, image?)`, which is the host's to hand on: to a message box of its
   own, or to an agent of its own that talks to the session. Left out, the page can be marked and
-  nothing can be sent. `empty` is what stands there before there is a page, `readOnly` leaves out
+  nothing can be sent. `onMarks(marks)` is told the marks as they are made (`text`, `count`, and
+  the `image` of a drawing once it is captured; null when none are left), so a message box can send
+  them with whatever the person says next and then call `marks.clear()`. `empty` is what stands there before there is a page, `readOnly` leaves out
   what would change the session, and `artifactTypes` brings the host's own kinds.
   `previewAddress(target)` turns a page from the session's progress into a `target`, and
   `previewUrl(port, label, host, backend)` is the address of a sandbox port, for a host that
@@ -1220,8 +1222,15 @@ an `acting` that could not open the session: another organization, or anyone but
 shared with for a person's private session. `headlessOutcome` takes no `acting` and answers for any run id, so a host that serves it
 to callers checks first that the session is the caller's to read.
 
+`refreshHeadlessDefaultBranches(host, runId, acting)` fetches each linked repository's default
+branch into the session's sandbox, as `origin/<branch>`. Agents hold no credential, so they cannot
+`git fetch` themselves: a host that lands something on the default branch while a session is open
+calls this, then sends the message that says to `git merge` it. Nothing of the session's moves, so
+it is safe while an agent works. What the session merges is not counted among its own changes. It
+answers `refreshed` and `failed` per repository, and refuses the same `acting` the others do.
+
 `headlessSessions(host)` gives the same calls bound to a host (`start`, `outcome`, `answer`,
-`message`, `stop`, `progress`, `setPlan`), for whatever launches its sessions.
+`message`, `stop`, `progress`, `setPlan`, `refreshSkills`, `refreshDefaultBranches`), for whatever launches its sessions.
 
 The headless API calls `env.LOOMS_RUN`, so it runs in the host's Worker or anywhere that holds that
 binding. `serviceIdentity` is there for a host that puts these calls behind HTTP for a caller

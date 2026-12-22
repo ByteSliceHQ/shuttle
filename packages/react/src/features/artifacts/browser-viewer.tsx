@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from '../../components/ui/select'
 import { capabilitiesQuery, useApi, useShuttleHost } from '../../shuttle'
-import type { PreviewSend } from '../preview/preview-context'
+import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import { ScreenSizes } from '../preview/preview-frame'
 import { PageBar } from '../preview/quilt-view'
 import { previewAddress, previewName, useRunProgress } from '../sessions/session-progress'
@@ -49,6 +49,7 @@ export function BrowserViewer({
   target,
   onRetarget,
   send,
+  onMarks,
   openTab,
   address = 'editable',
   empty,
@@ -58,6 +59,8 @@ export function BrowserViewer({
   onRetarget: (title: string, nextTarget: string) => void
   /** Takes what the person marked on the page. */
   send?: PreviewSend
+  /** Told the marks on the page as they change. */
+  onMarks?: MarksChange
   openTab?: ArtifactViewProps['open']
   address?: ArtifactAddress
   /** Shown while there is no page. Left out, a way to open one. */
@@ -139,8 +142,12 @@ export function BrowserViewer({
     runId,
     width,
     // A host that takes the marks itself takes the screenshot with them: nothing is uploaded here.
-    canUpload: send !== undefined || (capabilities?.modules.includes('assets') ?? true),
+    canUpload:
+      send !== undefined ||
+      onMarks !== undefined ||
+      (capabilities?.modules.includes('assets') ?? true),
     send,
+    onMarks,
   }
 
   function reopen() {
@@ -410,6 +417,7 @@ function FilePage({
   width: number
   canUpload: boolean
   send?: PreviewSend
+  onMarks?: MarksChange
 }) {
   const api = useApi()
   const working = useRunProgress(common.runId).activity === 'working'

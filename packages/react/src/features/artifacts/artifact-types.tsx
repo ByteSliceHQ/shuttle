@@ -12,7 +12,7 @@ import type { ReactNode } from 'react'
 
 import { worktreeRoot } from '../../lib/worktree'
 import type { ShuttleCapabilities } from '../../shuttle'
-import type { PreviewSend } from '../preview/preview-context'
+import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
@@ -42,6 +42,8 @@ export interface ArtifactViewProps {
    * box, or the host's own where the artifact is embedded. Left out where nothing takes it.
    */
   readonly send?: PreviewSend
+  /** Told the marks on a page as they change, for a host that sends them with its next message. */
+  readonly onMarks?: MarksChange
   /** Opens another tab beside this one. Left out where the artifact is shown on its own. */
   readonly open?: (kind: ArtifactTabKind, target?: string) => void
   /** What the browser does with its address. Left out, a person can change it. */
@@ -153,12 +155,13 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
         'quilt preview web page html app inspect comment draw screenshot console network responsive phone tablet',
       starter: true,
     },
-    render: ({ tab, runId, retarget, readOnly, send, open, address, empty }) => (
+    render: ({ tab, runId, retarget, readOnly, send, onMarks, open, address, empty }) => (
       <BrowserViewer
         runId={runId}
         target={tab.target}
         onRetarget={retarget}
         send={readOnly === true ? undefined : send}
+        onMarks={readOnly === true ? undefined : onMarks}
         openTab={open}
         address={address}
         empty={empty}

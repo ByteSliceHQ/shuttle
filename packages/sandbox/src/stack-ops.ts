@@ -5,6 +5,7 @@ import {
   PARENT_CONFIG_KEY,
   branchForLayer,
   parseLayerBranch,
+  mergedBaseCommand,
   parentBranchForLayer,
   type LayerAddress,
   type StackSummary,
@@ -172,7 +173,10 @@ export class StackWorkspaceOps {
     return { address: parseLayerBranch(runId, repoName, branch), branch }
   }
 
-  /** Session base for a stack: the commit GitHub already has that layer 1 forks from. */
+  /**
+   * Session base for a stack: the commit the origin already has that layer 1 forks from, or the
+   * newest one of the default branch's that layer 1 has merged since.
+   */
   private async stackBaseSha(
     cwd: string,
     runId: string,
@@ -200,7 +204,9 @@ export class StackWorkspaceOps {
       throw new Error(`No session base commit recorded for ${repoName} stack ${stack}`)
     }
 
-    return sha
+    const first = branchForLayer(runId, repoName, { stack, layer: 1 })
+
+    return (await this.tryGit(cwd, mergedBaseCommand(sha, first, defaultBranch))) ?? sha
   }
 
   async stackStatus(runId: string, repoName: string, defaultBranch: string): Promise<StackStatus> {

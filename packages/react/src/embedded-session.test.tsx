@@ -190,6 +190,12 @@ describe('a host that shows a session inside its own page', () => {
 
             return true
           }}
+          onMarks={(marks) => {
+            if (marks !== null) {
+              sent.push(`${marks.count}: ${marks.text}`)
+              marks.clear()
+            }
+          }}
           empty={<p>No page yet</p>}
           className="h-96"
         />

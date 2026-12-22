@@ -189,6 +189,7 @@ export const PULL_REQUEST_INSTRUCTIONS = [
   'To ship the work as a GitHub pull request, call propose_pull_request, the tool from the shuttle MCP server, with a title and a short description. Do it whenever the user asks for a PR.',
   'Shuttle commits anything uncommitted, pushes, and opens or updates the pull request with its own GitHub access once the user approves it in Shuttle. You have no GitHub credentials here and need none: never push, run gh, or ask for a token.',
   'Commit on the branch you are on, or leave the changes uncommitted. Do not create or switch branches.',
+  'git fetch and git pull have no credential either. When you are told something landed on the default branch, Shuttle has fetched it: git merge origin/<default branch> brings it in.',
   'If propose_pull_request is not available, tell the user to press Open pull request at the top of the session instead.',
 ].join('\n')
 
