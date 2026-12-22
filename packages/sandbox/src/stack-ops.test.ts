@@ -81,6 +81,32 @@ describe('StackWorkspaceOps against a real git worktree', () => {
     ])
   })
 
+  test('a default branch the session merged is its new base, not part of its changes', async () => {
+    const { ops, runId, repoName, write, git, status, baseSha } = setup()
+
+    write('mine.txt', 'mine')
+    await ops.sealLayer(runId, repoName, 'mine')
+
+    // Something lands on the default branch, and is fetched: nothing has moved for the session yet.
+    git('git branch landing main && git worktree add -q ../landing landing')
+    git('cd ../landing && echo theirs > theirs.txt && git add -A && git commit -q -m theirs')
+    const landed = git('git rev-parse landing')
+    git(`git update-ref refs/remotes/origin/main ${landed}`)
+
+    expect((await status()).stacks[0]!.baseSha).toBe(baseSha)
+
+    git('git merge -q --no-edit origin/main')
+
+    expect((await status()).stacks[0]!.baseSha).toBe(landed)
+
+    const { files } = await ops.layerChangeset(runId, repoName, {
+      parentRef: landed,
+      layerRef: 'shuttle/session_1/glue',
+    })
+
+    expect(files.map((file) => file.path)).toEqual(['mine.txt'])
+  })
+
   test('layer changesets diff a standalone stack against the base only', async () => {
     const { ops, runId, repoName, write, baseSha } = setup()
 

@@ -416,6 +416,21 @@ export function fetchBranchScript(branch: string): string {
 }
 
 /**
+ * The script that brings `origin/<branch>` up to date with the origin, whatever the sandbox
+ * already has of it, and prints the commit it is now at. Nothing else moves: not the worktree,
+ * nor any branch of the session's. No depth is asked for, so a shallow clone gets every commit
+ * since the one it has and the branch can be merged. The credential is in the script's environment.
+ */
+export function refreshBranchScript(branch: string): string {
+  const remote = `refs/remotes/origin/${branch}`
+
+  return [
+    `git fetch --quiet --no-tags origin ${shellQuote(`+refs/heads/${branch}:${remote}`)}`,
+    `git rev-parse --verify ${shellQuote(`${remote}^{commit}`)}`,
+  ].join(' && ')
+}
+
+/**
  * The script that moves something an agent left under /workspace into a repository's worktree.
  * It refuses rather than overwrite anything.
  */

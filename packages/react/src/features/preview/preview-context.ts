@@ -16,6 +16,22 @@ import {
  */
 export type PreviewSend = (text: string, image?: File) => boolean | void
 
+/**
+ * The marks that are on a page now, as the message they make. A host that is told them as they
+ * change (`onMarks`) sends them with whatever the person says next, with no step in between.
+ */
+export interface PageMarks {
+  readonly text: string
+  /** The page with the drawing on it, once it is captured. Only a drawing has one. */
+  readonly image?: File
+  readonly count: number
+  /** Takes the marks off the page: after they were sent, or when the person drops them. */
+  readonly clear: () => void
+}
+
+/** Told the marks on the page whenever they change, and null once there are none. */
+export type MarksChange = (marks: PageMarks | null) => void
+
 /** Whether a send was taken: only an explicit `false` says it was not. */
 export function sent(send: PreviewSend | undefined, text: string, image?: File): boolean {
   return send !== undefined && send(text, image) !== false

@@ -43,6 +43,7 @@ import {
   type SandboxPlacement,
 } from './session/bind-sandbox'
 import { deliverBrowserAnswer, type NativeBrowserAnswer } from './session/browser-queries'
+import { refreshDefaultBranches, type DefaultBranchesRefresh } from './session/default-branches'
 import { readDigestSource, type DigestSource } from './session/digest-source'
 import {
   LAST_MOVE_KEY,
@@ -234,6 +235,11 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
   /** Asks the host for this session's skills anew and makes its sandbox hold those. */
   async refreshSkills(): Promise<SkillsRefresh> {
     return refreshSessionSkills(this.engineEnv(), this.ctx.storage, this.ctx.id.name ?? '')
+  }
+
+  /** Fetches each linked repository's default branch into this session's sandbox. */
+  async refreshDefaultBranches(): Promise<DefaultBranchesRefresh> {
+    return refreshDefaultBranches(this.engineEnv(), this.ctx.storage, this.ctx.id.name ?? '')
   }
 
   /** Asks for a move that happens when the session next stops working. */

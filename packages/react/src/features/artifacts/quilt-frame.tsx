@@ -13,7 +13,7 @@ import {
 import { useLiveFold, useRunStore } from '@swirls/looms/react'
 
 import { useApi } from '../../shuttle'
-import type { PreviewSend } from '../preview/preview-context'
+import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import { QuiltTool, QuiltView, useQuiltState, type SendLabels } from '../preview/quilt-view'
 import { browserRequests, browserRequestTtlMs, type BrowserRequest } from './browser-requests'
 
@@ -30,6 +30,8 @@ interface QuiltProps {
   canUpload: boolean
   /** Takes what the person marked. Left out, the page can be marked and nothing can be sent. */
   send?: PreviewSend
+  /** Told the marks on the page as they change. */
+  onMarks?: MarksChange
   onError: () => void
   onMarking?: (marking: boolean) => void
   /** The browser's own controls, when it has no address bar to hold them. */
@@ -117,6 +119,7 @@ export function QuiltFrame({
   page,
   width,
   send,
+  onMarks,
   canUpload,
   onError,
   onMarking,
@@ -138,6 +141,7 @@ export function QuiltFrame({
       width={width}
       canUpload={canUpload}
       onSend={send}
+      onMarks={onMarks}
       labels={draftLabels}
       idle={
         page.kind === 'file'

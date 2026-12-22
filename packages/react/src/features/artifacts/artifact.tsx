@@ -6,7 +6,7 @@ import { useProjection, useRunStore, useThreadTree } from '@swirls/looms/react'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import { capabilitiesQuery, useShuttleHost } from '../../shuttle'
-import type { PreviewSend } from '../preview/preview-context'
+import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import { agentIdentities, nestRecruits } from '../sessions/agents'
 import { sessionFeed } from '../sessions/session-feed'
 import { previewAddress, useRunProgress } from '../sessions/session-progress'
@@ -44,6 +44,13 @@ export interface ArtifactProps {
    * when it could not be taken, to keep the marks. Left out, nothing can be sent.
    */
   readonly onSend?: PreviewSend
+  /**
+   * Told the marks on a page as the person makes them, as the message they would be, and null once
+   * there are none. For a host whose message box sends them with whatever the person says next:
+   * it keeps the last it was told, sends that, and calls its `clear`. Nobody has to send the marks
+   * by themselves then; `onSend` is still how page data they pick by hand is handed over.
+   */
+  readonly onMarks?: MarksChange
   /** Shows the artifact without the means to change the session or to send from it. */
   readonly readOnly?: boolean
   /** What to show while a browser has no page yet. */
@@ -75,6 +82,7 @@ function ArtifactRoot({
   target,
   address = 'fixed',
   onSend,
+  onMarks,
   readOnly = false,
   empty,
   artifactTypes = defaultArtifactTypes,
@@ -118,6 +126,7 @@ function ArtifactRoot({
           identities,
           searchToken: 0,
           send: onSend,
+          onMarks,
           address,
           empty,
           retarget: (_title, next) => setMoved({ from, target: next }),

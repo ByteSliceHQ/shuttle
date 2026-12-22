@@ -45,6 +45,7 @@ import {
   findingsMessage,
   findingsOf,
   sent,
+  type MarksChange,
   type PreviewSend,
   type Shot,
 } from './preview-context'
@@ -106,6 +107,8 @@ interface QuiltViewProps {
    * whatever shows the page does not draw it again under their marks.
    */
   onMarking?: (marking: boolean) => void
+  /** Told the finished marks as they change, ready to send, for a host that sends them itself. */
+  onMarks?: MarksChange
   frameRef?: Ref<HTMLIFrameElement>
   /** Controls after the frame's own tools, once the page is connected. They read it with `useQuiltState`. */
   tools?: ReactNode
@@ -187,6 +190,7 @@ export function QuiltView({
   title,
   onError,
   onMarking,
+  onMarks,
   frameRef,
   tools,
   controls,
@@ -254,6 +258,77 @@ export function QuiltView({
 
   // Only marks the person has finished: a comment still being written is not shared.
   const finished = marks.filter((mark) => mark.tool !== 'comment' || mark.note !== undefined)
+
+  const tellMarks = useEffectEvent(onMarks ?? (() => {}))
+  const clearMarks = useEffectEvent(clear)
+  const told = useRef(false)
+  // What the marks say, so they are told again only when that changes.
+  const markKey = JSON.stringify(finished.map(({ tool, note, element }) => [tool, note, element]))
+  const tells = onMarks !== undefined
+
+  useEffect(() => {
+    const connection = live
+
+    if (!tells || connection === null || finished.length === 0) {
+      if (told.current) {
+        told.current = false
+        tellMarks(null)
+      }
+
+      return
+    }
+
+    let current = true
+
+    const tell = (found: Report, drawn: Shot) => {
+      if (current) {
+        told.current = true
+
+        tellMarks({
+          ...contextMessage({
+            report: found,
+            marks: finished,
+            include: { console: false, network: false, clicks: false },
+            where,
+            shot: drawn,
+            attach: canUpload,
+          }),
+          count: finished.length,
+          clear: () => clearMarks(),
+        })
+      }
+    }
+
+    connection.report().then(
+      (found) => {
+        tell(found, null)
+
+        // A drawing says nothing without the page under it.
+        if (canUpload && finished.some((mark) => mark.tool === 'draw')) {
+          connection.capture().then(
+            ({ image }) => tell(found, image),
+            () => {},
+          )
+        }
+      },
+      () => {},
+    )
+
+    return () => {
+      current = false
+    }
+    // oxlint-disable-next-line react/exhaustive-deps -- SAFETY: `markKey` stands for `finished`, which is a new list on every render.
+  }, [live, markKey, tells])
+
+  // A page that goes away takes its marks with it.
+  useEffect(
+    () => () => {
+      if (told.current) {
+        tellMarks(null)
+      }
+    },
+    [],
+  )
 
   function select(next: Mode) {
     setSaved(false)
