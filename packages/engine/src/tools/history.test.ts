@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { workAgentsForRead, workInitialState } from '../session/work-projection'
-import { readRecentEvents } from './history'
+import { eventFilter, readRecentEvents } from './history'
 
 describe('session_status read helpers', () => {
   test('adds long-running tool elapsed at read time', () => {
@@ -38,6 +38,27 @@ describe('session_status read helpers', () => {
 
     expect(agents[0]?.toolElapsedMs).toBe(120_000)
     expect(agents[0]?.stuckSignals).toContain('long_running_tool:bash')
+  })
+})
+
+describe('eventFilter', () => {
+  const types = ['agent.steered', 'shuttle.turn.billed', 'shuttle.turn.thinking_delta']
+
+  test.each([
+    { asked: { includeDeltas: false }, returned: ['agent.steered'] },
+    {
+      asked: { includeDeltas: true },
+      returned: ['agent.steered', 'shuttle.turn.thinking_delta'],
+    },
+    { asked: { typePrefix: 'shuttle.turn.', includeDeltas: false }, returned: [] },
+    {
+      asked: { typePrefix: 'shuttle.turn.billed', includeDeltas: false },
+      returned: ['shuttle.turn.billed'],
+    },
+  ])('$asked returns $returned', (expected) => {
+    const returned: readonly string[] = expected.returned
+
+    expect(types.filter(eventFilter(expected.asked))).toEqual([...returned])
   })
 })
 

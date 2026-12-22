@@ -21,6 +21,7 @@ type SteerMessage = {
   role: 'user'
   content: string
   name?: string
+  report?: boolean
   attachments?: AttachmentRef[]
 }
 
@@ -67,6 +68,20 @@ export function steerEvent(
   }
 
   return { type: 'agent.steered' as const, payload, threadId }
+}
+
+/**
+ * A message that tells an agent something instead of asking for it: what a helper found, or the
+ * plan the host gave. It is marked as a report, so a long conversation that is summarized keeps
+ * the person's latest request and not this in its place.
+ */
+export function reportEvent(threadId: string, content: string, messageId: string) {
+  const steer = steerEvent(threadId, content, false, messageId)
+
+  return {
+    ...steer,
+    payload: { ...steer.payload, message: { ...steer.payload.message, report: true } },
+  }
 }
 
 /**
