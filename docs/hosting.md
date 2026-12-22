@@ -279,12 +279,12 @@ const coder = defineShuttleAgent({
   label: 'Coder',
   conversational: true,
   recruit: true,
-  instructions: ({ shuttle }) => [
+  instructions: ({ shuttle, publishes }) => [
     'You are the coding agent of this session. Do the work yourself.',
     shuttle.sandbox,
     shuttle.previews,
     shuttle.uncommitted,
-    shuttle.pulls,
+    publishes ? shuttle.pulls : '',
   ],
   tools: ({ shuttle }) => [shuttle.files, shuttle.shell, shuttle.share, shuttle.pulls, lookup],
 })
@@ -304,7 +304,10 @@ const host = (env: Env): ShuttleHost => ({
   host's agent never copies either. `shuttle.preview` is the `open_preview` tool, which shows
   the person a server by its port or an HTML file from the worktree once it has checked that it
   is there; give an agent that holds it the `shuttle.openPreview` instruction in place of
-  `shuttle.previews`, which tells an agent without the tool to name the port. `shuttle.plan` is
+  `shuttle.previews`, which tells an agent without the tool to name the port. `publishes` says
+  whether the session has a repository to publish to, which is when an agent holds the pull
+  request tools: say only what is true of the session, since a model told both cases can act on
+  the wrong one. `shuttle.plan` is
   both the `update_plan` tool and the instruction to keep the session's plan current; it is for
   a lead, and a helper is never given it. A lead is `conversational`: it stays open for the next
   message.
@@ -774,6 +777,11 @@ A port is a small interface. Leave it out and Shuttle does what it does standalo
 | `snapshots`    | A repository's files at a commit, for a sandbox with no machine.                          | GitHub through `git`, a store through `store`.         |
 | `environment`  | The values of a session's environment variable names, when a process of it starts.        | None: the names get no values.                         |
 | `skills`       | The skill bundles a session gets, copied into its sandbox. See [skills](skills.md).       | None: sessions have no skills.                         |
+| `llm`          | The model adapter Shuttle's own agent loop calls.                                         | OpenRouter, with Shuttle's model picker.               |
+
+Shuttle's own adapter stops a model that thinks for 16,000 characters without replying and has it
+answer from what it had settled, except on models it runs at high effort. An adapter given as `llm`
+is used as it is. Wrap it in `boundedThinking` from `@swirls/looms/agent` to do the same.
 
 ### Repositories and the three repository ports
 

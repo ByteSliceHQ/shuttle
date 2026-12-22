@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import { Predicate } from 'effect'
 import { z } from 'zod'
 
 import { asAgentTool, defineAgent, defineTool, type Message } from '@swirls/looms/agent'
@@ -318,6 +319,17 @@ describe('a team', () => {
   })
 })
 
+/** A builder's first turn, in the mode it was started with. */
+const turnOf = (mode: 'build' | 'plan') => ({
+  runId: 'run_1',
+  threadId: 'thr_builder',
+  turn: 1,
+  ids: typeIds,
+  attributes: {},
+  secrets: {},
+  input: { text: 'go', mode },
+})
+
 describe('the session permissions, for agents a host declared', () => {
   const builder = defineShuttleAgent({ name: 'builder', instructions: () => 'Build.' })
 
@@ -376,15 +388,7 @@ describe('the session permissions, for agents a host declared', () => {
       }).define({ env: fakeEnv(), runId: 'run_1' })
 
     const toolsFor = async (readOnly: boolean, mode: 'build' | 'plan') => {
-      const resolved = await declare(readOnly).resolveTools?.({
-        runId: 'run_1',
-        threadId: 'thr_builder',
-        turn: 1,
-        ids: typeIds,
-        attributes: {},
-        secrets: {},
-        input: { text: 'go', mode },
-      })
+      const resolved = await declare(readOnly).resolveTools?.(turnOf(mode))
 
       return (resolved ?? []).map((tool) => tool.name)
     }
@@ -406,7 +410,13 @@ describe('the session permissions, for agents a host declared', () => {
 
     const { instructions } = declare(false)
 
-    expect(instructions).toStartWith('Build. Your tools start in the session worktree.')
-    expect(instructions).not.toEndWith(' ')
+    if (Predicate.isString(instructions)) {
+      throw new Error('expected instructions built from what the agent was started with')
+    }
+
+    const told = await instructions(turnOf('build'))
+
+    expect(told).toStartWith('Build. Your tools start in the session worktree.')
+    expect(told).not.toEndWith(' ')
   })
 })

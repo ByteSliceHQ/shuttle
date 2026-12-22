@@ -6,21 +6,27 @@ import {
   type FinishReason,
   type JSONSchema7,
   type LanguageModel,
+  type LanguageModelUsage,
   type ModelMessage,
   type TextStreamPart,
   type ToolSet,
 } from 'ai'
 
 import {
+  boundedThinking,
   type AgentFinishReason,
   type AgentTurnResult,
   type LlmAdapter,
   type LlmCompleteArgs,
   type LlmToolSpec,
+  type Message,
+  type ReasoningPart,
+  type TokenUsage,
   type ToolCall,
 } from '@swirls/looms/agent'
 import {
   resolveAttachments,
+  toLoomsReasoning,
   toLoomsToolCalls,
   toModelMessages,
   type AttachmentResolver,
@@ -199,14 +205,44 @@ export interface ReasoningLlmOptions {
   readonly stream?: boolean
   /** Reads the files attached to messages, for the ones the model is sent directly. */
   readonly resolveAttachment?: AttachmentResolver
+  /**
+   * How many characters the model may think before a reply. Past that it is stopped and made to
+   * answer from what it thought. Left out, it thinks for as long as it likes.
+   */
+  readonly thinkingLimit?: number
+  /** The same model with thinking turned off, for the answer it is made to give. */
+  readonly modelWithoutThinking?: LanguageModel
 }
 
 /** What one call to the model came back with. */
 interface Reply {
   readonly text: string
   readonly toolCalls: ToolCall[]
-  readonly usage: { readonly input: number; readonly output: number }
+  readonly usage: TokenUsage
+  /** What the model thought first, sent back to it on later calls. */
+  readonly reasoning: readonly ReasoningPart[]
   readonly finishReason: FinishReason
+}
+
+/** What a call used. The cache and thinking parts are there only when the provider reports them. */
+function tokenUsage(usage: LanguageModelUsage, text: string): TokenUsage {
+  const { cacheReadTokens, cacheWriteTokens } = usage.inputTokenDetails
+  const { reasoningTokens } = usage.outputTokenDetails
+
+  return {
+    input: usage.inputTokens ?? 0,
+    output: usage.outputTokens ?? text.length,
+    ...(cacheReadTokens !== undefined && { cacheRead: cacheReadTokens }),
+    ...(cacheWriteTokens !== undefined && { cacheWrite: cacheWriteTokens }),
+    ...(reasoningTokens !== undefined && { reasoning: reasoningTokens }),
+  }
+}
+
+/** The assistant message of a reply, with the thinking behind it when the model showed any. */
+function replyMessage(reply: Reply): Message {
+  const message = { role: 'assistant' as const, content: reply.text, toolCalls: reply.toolCalls }
+
+  return reply.reasoning.length === 0 ? message : { ...message, reasoning: reply.reasoning }
 }
 
 /** Why the model stopped, as Looms reads it: `length` has Looms ask it to go on. */
@@ -224,11 +260,95 @@ function agentFinishReason(reason: FinishReason): AgentFinishReason {
   }
 }
 
+/** Whether a provider refused a call for the thinking settings it came with. */
+export function rejectsReasoningParams(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause)
+  return /reasoning|effort|unsupported|invalid.*param/i.test(message)
+}
+
+/**
+ * Shows the thinking of a turn's model to the observer bound to the turn. It goes around
+ * everything that calls the model, so a turn that takes more than one call is one stretch of
+ * thinking to whoever watches.
+ */
+function observedThinking(llm: LlmAdapter): LlmAdapter {
+  return {
+    complete: async (args) => {
+      const observer = args.signal ? thinkingObservers.get(args.signal) : undefined
+
+      if (observer === undefined) {
+        return llm.complete(args)
+      }
+
+      observer.reset()
+
+      let thinking = ''
+      let startedAt = 0
+      let endedAt = 0
+
+      const result = await llm.complete({
+        ...args,
+        onThinkingDelta: async (delta) => {
+          endedAt = Date.now()
+          startedAt = thinking === '' ? endedAt : startedAt
+          thinking += delta
+          await observer.onDelta(delta)
+          await args.onThinkingDelta?.(delta)
+        },
+      })
+
+      const text = thinking.trim()
+
+      if (text !== '') {
+        observer.onComplete(text, endedAt - startedAt)
+      }
+
+      return result
+    },
+  }
+}
+
 /**
  * OpenRouter-aware LLM adapter that streams reasoning deltas to a bound observer
  * and preserves real token usage from the AI SDK.
  */
 export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
+  const { thinkingLimit, modelWithoutThinking } = options
+  const thinks = reasoningLlm(options)
+
+  if (thinkingLimit === undefined) {
+    return observedThinking(thinks)
+  }
+
+  const answers =
+    modelWithoutThinking === undefined
+      ? thinks
+      : reasoningLlm({ ...options, model: modelWithoutThinking })
+
+  const llm: LlmAdapter = {
+    complete: async (args) => {
+      if (args.thinking !== 'off') {
+        return thinks.complete(args)
+      }
+
+      try {
+        return await answers.complete(args)
+      } catch (cause) {
+        // Some models cannot be asked not to think.
+        if (answers === thinks || !rejectsReasoningParams(cause)) {
+          throw cause
+        }
+
+        return thinks.complete(args)
+      }
+    },
+  }
+
+  return observedThinking(boundedThinking(llm, { maxChars: thinkingLimit }))
+}
+
+/** The adapter itself: one call to the model per `complete`. */
+function reasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
   const streamEnabled = options.stream !== false
 
   return {
@@ -242,71 +362,28 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
       const tools =
         args.toolSpecs && args.toolSpecs.length > 0 ? toAiTools(args.toolSpecs) : undefined
 
-      const observer = args.signal ? thinkingObservers.get(args.signal) : undefined
-      observer?.reset()
-
-      let thinking = ''
-      let thinkingStartedAt: number | undefined
-      let thinkingEndedAt: number | undefined
+      let thought = false
 
       const noteThinking = async (delta: string) => {
-        if (delta === '') {
-          return
+        if (delta !== '') {
+          thought = true
+          await args.onThinkingDelta?.(delta)
         }
-
-        const now = Date.now()
-
-        thinkingStartedAt ??= now
-
-        thinkingEndedAt = now
-        thinking += delta
-        await observer?.onDelta(delta)
-      }
-
-      const finishThinking = () => {
-        const text = thinking.trim()
-
-        if (text === '' || observer === undefined) {
-          return
-        }
-
-        const endedAt = thinkingEndedAt ?? Date.now()
-
-        const durationMs =
-          thinkingStartedAt !== undefined ? Math.max(0, endedAt - thinkingStartedAt) : 0
-
-        observer.onComplete(text, durationMs)
       }
 
       const handlePart = async (part: TextStreamPart<ToolSet>): Promise<void> => {
-        if (part.type === 'reasoning-start') {
-          thinkingStartedAt ??= Date.now()
-          return
-        }
-
         if (part.type === 'reasoning-delta') {
           await noteThinking(part.text)
           return
         }
 
-        if (part.type === 'reasoning-end') {
-          thinkingEndedAt = Date.now()
-          return
-        }
-
-        if (part.type === 'text-delta') {
-          if (thinkingStartedAt !== undefined && thinkingEndedAt === undefined) {
-            thinkingEndedAt = Date.now()
-          }
-
-          if (part.text !== '') {
-            await args.onTextDelta?.(part.text)
-          }
+        if (part.type === 'text-delta' && part.text !== '') {
+          await args.onTextDelta?.(part.text)
         }
       }
 
       const ask = async (messages: ModelMessage[]): Promise<Reply> => {
-        if (streamEnabled && (args.onTextDelta || observer)) {
+        if (streamEnabled && (args.onTextDelta || args.onThinkingDelta)) {
           // A provider that stops sending without closing the stream would hold this turn open
           // forever. The guard ends the call once it has been silent too long.
           const guard = stallGuard(args.signal)
@@ -340,7 +417,7 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
           guard.done()
 
           try {
-            const [text, rawToolCalls, { reasoningText }, usage, finishReason] = await Promise.all([
+            const [text, rawToolCalls, step, usage, finishReason] = await Promise.all([
               result.text,
               result.toolCalls,
               result.finalStep,
@@ -348,11 +425,9 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
               result.finishReason,
             ])
 
-            if (
-              thinking.trim() === '' &&
-              reasoningText !== undefined &&
-              reasoningText.trim() !== ''
-            ) {
+            const { reasoningText } = step
+
+            if (!thought && reasoningText !== undefined && reasoningText.trim() !== '') {
               await noteThinking(reasoningText)
             }
 
@@ -367,10 +442,8 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
             return {
               text,
               toolCalls,
-              usage: {
-                input: usage.inputTokens ?? 0,
-                output: usage.outputTokens ?? text.length,
-              },
+              usage: tokenUsage(usage, text),
+              reasoning: toLoomsReasoning(step.reasoning),
               finishReason,
             }
           } catch (cause) {
@@ -399,7 +472,7 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
 
         const { reasoningText } = result.finalStep
 
-        if (thinking.trim() === '' && reasoningText !== undefined && reasoningText.trim() !== '') {
+        if (!thought && reasoningText !== undefined && reasoningText.trim() !== '') {
           await noteThinking(reasoningText)
         }
 
@@ -414,20 +487,16 @@ export function createReasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
         return {
           text: result.text,
           toolCalls,
-          usage: {
-            input: result.usage.inputTokens ?? 0,
-            output: result.usage.outputTokens ?? result.text.length,
-          },
+          usage: tokenUsage(result.usage, result.text),
+          reasoning: toLoomsReasoning(result.finalStep.reasoning),
           finishReason: result.finishReason,
         }
       }
 
       const reply = await ask(conversation)
 
-      finishThinking()
-
       return {
-        message: { role: 'assistant', content: reply.text, toolCalls: reply.toolCalls },
+        message: replyMessage(reply),
         toolCalls: reply.toolCalls,
         usage: reply.usage,
         finishReason: agentFinishReason(reply.finishReason),

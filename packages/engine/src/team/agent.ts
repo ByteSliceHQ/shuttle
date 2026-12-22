@@ -67,6 +67,12 @@ interface Declared {
 export interface AgentInstructionsSource {
   /** Shuttle's standing instructions, to include instead of copying. */
   readonly shuttle: ShuttleInstructions
+  /**
+   * Whether the session has a repository to publish to, which is when an agent holds the pull
+   * request tools. Say what is true of this session, not what would be true of another: a model
+   * told both has to work out which one it is in, and acts on the wrong one.
+   */
+  readonly publishes: boolean
 }
 
 /** What an agent's tools are picked from. */
@@ -137,6 +143,8 @@ const TaskInput = z.object({
   sessionThreadId: z.string().optional(),
 })
 
+type TaskInput = z.infer<typeof TaskInput>
+
 const COMPACT_AT = { inputTokens: 90_000 }
 
 function linesOf(stated: string | readonly string[]): string {
@@ -159,8 +167,13 @@ function declaredParts(declared: DeclaredAgent, run: TeamRun) {
     shuttle,
     standing,
     entries: (declared.tools?.({ shuttle }) ?? []).flat(),
-    instructions: linesOf(declared.instructions({ shuttle: standing })),
   }
+}
+
+/** What a declared agent is told, which depends on whether its session can publish. */
+function instructionsOf(declared: DeclaredAgent, standing: ShuttleInstructions) {
+  return ({ input }: { readonly input: TaskInput }) =>
+    linesOf(declared.instructions({ shuttle: standing, publishes: hasRepos(input) }))
 }
 
 function declaredHelper(declared: DeclaredAgent, label: string, run: TeamRun): AgentDefinition {
@@ -194,14 +207,12 @@ function declaredDefinition(
       conversational,
       maxTurns: declared.maxTurns ?? 3,
       input: TaskInput,
-      instructions: linesOf(
-        declared.instructions({ shuttle: shuttleInstructions(run.env, run.runId) }),
-      ),
+      instructions: instructionsOf(declared, shuttleInstructions(run.env, run.runId)),
       tools: [],
     })
   }
 
-  const { shuttle, entries, instructions } = declaredParts(declared, run)
+  const { shuttle, standing, entries } = declaredParts(declared, run)
   const readOnly = declared.readOnly === true
   const publishes = new Set(shuttle.pulls.map((entry) => entry.tool.name))
 
@@ -212,7 +223,7 @@ function declaredDefinition(
     maxTurns: declared.maxTurns ?? (conversational ? 1000 : 300),
     compactAt: COMPACT_AT,
     input: TaskInput,
-    instructions,
+    instructions: instructionsOf(declared, standing),
     // The session's permissions can change between turns, and a task can narrow them.
     resolveTools: async ({ input }) => {
       const policy = await readAgentPolicy(run.storage)

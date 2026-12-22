@@ -125,6 +125,24 @@ describe('a team of one engineer', () => {
     expect(resolved.defaultTeam).toBe('engineer')
   })
 
+  test('tells its engineer how to propose a change only where there is a repository', async () => {
+    const [engineer] = teamDefinitions([solo], run)
+
+    if (engineer === undefined || Predicate.isString(engineer.instructions)) {
+      throw new Error('expected an engineer whose instructions depend on its session')
+    }
+
+    const linked = await engineer.instructions(turnOf({ text: 'go', repos: ['acme/app'] }))
+    const unlinked = await engineer.instructions(turnOf({ text: 'go', repos: [] }))
+
+    expect(linked).toContain('Before you propose a substantial change')
+    expect(linked).not.toContain('no linked repository')
+
+    expect(unlinked).toContain('This session has no linked repository')
+    expect(unlinked).toContain('Do not recruit a helper to review it unless someone asks')
+    expect(unlinked).not.toContain('propose_pull_request')
+  })
+
   test('gives its engineer the pull request tools only where there is a repository', async () => {
     const [engineer] = teamDefinitions([solo], run)
 

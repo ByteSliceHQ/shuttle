@@ -4,7 +4,12 @@ import { orgOfRun, personalRunId, scopedRunId } from '@shuttle/api'
 import { environmentValues } from '@shuttle/sandbox/environment'
 import { isLocalSandbox, userOfSandbox } from '@shuttle/sandbox/names'
 import { sessionWorkDir } from '@shuttle/sandbox/workspace'
-import type { AgentTurnResult, LlmAdapter, LlmCompleteArgs } from '@swirls/looms/agent'
+import {
+  DEFAULT_THINKING_LIMIT,
+  type AgentTurnResult,
+  type LlmAdapter,
+  type LlmCompleteArgs,
+} from '@swirls/looms/agent'
 import type { AttachmentResolver } from '@swirls/looms/ai-vercel'
 import type { Projector } from '@swirls/looms/projectors'
 import { d1ReplicaDatabase, sqliteReplica } from '@swirls/looms/projectors/replica/sqlite'
@@ -23,6 +28,7 @@ import {
   NO_PAYER,
   reasoningEffortFor,
   recordTurnPayer,
+  rejectsReasoningParams,
   type TurnPayer,
 } from './llm'
 import { loomsStub } from './looms-stub'
@@ -128,9 +134,12 @@ function reasoningSettingsFor(modelId: string) {
   return { effort: reasoningEffortFor(modelId) }
 }
 
-function rejectsReasoningParams(cause: unknown): boolean {
-  const message = cause instanceof Error ? cause.message : String(cause)
-  return /reasoning|effort|unsupported|invalid.*param/i.test(message)
+/**
+ * How long a model may think before a reply. The ones asked for high effort are left to it. The
+ * others include models that go round in circles, most of all when a review finds nothing wrong.
+ */
+function thinkingLimitFor(modelId: string): number | undefined {
+  return reasoningEffortFor(modelId) === 'high' ? undefined : DEFAULT_THINKING_LIMIT
 }
 
 export function defaultLlmModel(env: EngineEnv): string {
@@ -562,7 +571,18 @@ function openRouterLlm(
             usage: { include: true },
           })
 
-      const llm = createReasoningLlm({ model, stream: true, resolveAttachment })
+      const llm = createReasoningLlm({
+        model,
+        stream: true,
+        resolveAttachment,
+        thinkingLimit: thinkingLimitFor(modelId),
+        modelWithoutThinking: withReasoning
+          ? openrouter.chat(modelId, {
+              reasoning: { enabled: false, effort: 'none' },
+              usage: { include: true },
+            })
+          : undefined,
+      })
 
       try {
         return await llm.complete(args)
@@ -577,6 +597,7 @@ function openRouterLlm(
           model: openrouter.chat(modelId, { usage: { include: true } }),
           stream: true,
           resolveAttachment,
+          thinkingLimit: thinkingLimitFor(modelId),
         }).complete(args)
       }
     },
