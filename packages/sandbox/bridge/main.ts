@@ -10,12 +10,12 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { listAntigravityModels, runAntigravityLogin, runAntigravityTurn } from './antigravity'
-import { runClaudeLogin, runClaudeTurn } from './claude'
-import { listCodexModels, runCodexLogin, runCodexTurn } from './codex'
-import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor'
-import { collectHomeFiles, decodeHomeFiles, seedHomeFiles } from './home'
-import { parseJson } from './json'
+import { listAntigravityModels, runAntigravityLogin, runAntigravityTurn } from './antigravity.ts'
+import { runClaudeLogin, runClaudeTurn } from './claude.ts'
+import { listCodexModels, runCodexLogin, runCodexTurn } from './codex.ts'
+import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor.ts'
+import { collectHomeFiles, decodeHomeFiles, seedHomeFiles } from './home.ts'
+import { parseJson } from './json.ts'
 import {
   serveMcp,
   shuttleMcpCommand,
@@ -24,7 +24,7 @@ import {
   takePreviews,
   takeProposals,
   takeQuestions,
-} from './mcp'
+} from './mcp.ts'
 import {
   BRIDGE_EVENTS_FILE,
   BRIDGE_INPUT_FILE,
@@ -46,7 +46,7 @@ import {
   type BridgeSteer,
   type BridgeSteerInbox,
   type BridgeTurnRequest,
-} from './protocol'
+} from './protocol.ts'
 
 /**
  * shuttle-agent-bridge: runs one vendor agent turn, or one sign-in, inside the sandbox container.

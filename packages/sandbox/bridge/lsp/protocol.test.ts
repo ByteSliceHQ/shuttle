@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { LSP_MAX_TOOL_DIAGNOSTICS, toolDiagnostics, type LspDiagnostic } from './protocol'
+import { LSP_MAX_TOOL_DIAGNOSTICS, toolDiagnostics, type LspDiagnostic } from './protocol.ts'
 
 const error = (line: number): LspDiagnostic => ({
   line,

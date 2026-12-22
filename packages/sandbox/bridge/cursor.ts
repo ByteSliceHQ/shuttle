@@ -19,7 +19,7 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
+} from './json.ts'
 import {
   clipToolOutput,
   type BridgeEmit,
@@ -27,7 +27,7 @@ import {
   type BridgeToolKind,
   type BridgeTurnRequest,
   type BridgeTurnStatus,
-} from './protocol'
+} from './protocol.ts'
 
 /**
  * Drives the unmodified Cursor Agent CLI in print mode

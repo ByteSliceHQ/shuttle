@@ -45,7 +45,7 @@ export function createWorkerAgent(env: EngineEnv, runId: string, storage?: Durab
       ...skillsLines(env, runId),
       STANDING.container,
       STANDING.bun,
-      'Be fast and economical with turns: batch independent read_file or write_file calls in parallel in the same turn, and combine related read-only shell probes into a single bash command instead of issuing one tiny command per turn.',
+      STANDING.batching,
       'Do not spend dozens of turns grepping `node_modules/` type definitions one command at a time — check installed skills and existing starter files in the worktree first, and write code directly.',
       'Do not install headless browsers (Playwright, Puppeteer, Chromium), native image pipelines (sharp), or system packages via apt-get, and do not spend turns scraping external image sites — verify running HTTP servers quickly with curl against /healthz and primary routes.',
       STANDING.servers,

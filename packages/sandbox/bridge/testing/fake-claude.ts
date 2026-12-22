@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { isJsonObject, objectField, parseJson, stringField, type JsonValue } from '../json'
+import { isJsonObject, objectField, parseJson, stringField, type JsonValue } from '../json.ts'
 
 /**
  * A stand-in for the Claude Code CLI that prints just enough of its output for the bridge tests.

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import type { JsonValue } from '../json'
+import type { JsonValue } from '../json.ts'
 
 /**
  * A stand-in for the Cursor Agent CLI that prints just enough of its output for the bridge tests.

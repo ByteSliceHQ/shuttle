@@ -1,12 +1,11 @@
 import { existsSync, unlinkSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
-import { tmpdir, userInfo } from 'node:os'
-import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import { parseJson } from './json'
-import { decodeLspRequest, type LspReply, type LspRequest } from './protocol'
-import { ServerPool } from './servers'
+import { parseJson } from './json.ts'
+import { decodeLspRequest, type LspReply, type LspRequest } from './protocol.ts'
+import { ServerPool } from './servers.ts'
+import { socketPath } from './socket.ts'
 
 /**
  * shuttle-lsp daemon: keeps language servers warm between tool calls. One per sandbox, started
@@ -17,10 +16,6 @@ import { ServerPool } from './servers'
 
 /** With nothing asked for this long, the daemon and its servers exit. The next call restarts them. */
 const IDLE_EXIT_MS = 20 * 60 * 1000
-
-export function socketPath(): string {
-  return process.env.SHUTTLE_LSP_SOCKET ?? join(tmpdir(), `shuttle-lsp-${userInfo().uid}.sock`)
-}
 
 function isLive(path: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -35,7 +30,7 @@ function isLive(path: string): Promise<boolean> {
   })
 }
 
-export async function runDaemon(): Promise<void> {
+async function runDaemon(): Promise<void> {
   const path = socketPath()
 
   if (existsSync(path)) {
@@ -120,6 +115,6 @@ export async function runDaemon(): Promise<void> {
   process.on('SIGINT', shutdown)
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  void runDaemon()
-}
+// This file is only ever a program of its own. Nothing imports it, so it needs no check of how it
+// was started: such a check is true for whatever a bundler folds it into.
+void runDaemon()

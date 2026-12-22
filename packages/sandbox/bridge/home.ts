@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path'
 
-import { isJsonObject, isString, type JsonValue } from './json'
+import { isJsonObject, isString, type JsonValue } from './json.ts'
 
 /**
  * Moves an agent's sign-in files in and out of its home directory. The container disk does not

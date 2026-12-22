@@ -104,12 +104,16 @@ describe('an eval', () => {
 
     expect(text).toContain(
       [
-        'per judged run (median)  conducted  solo',
-        'model turns              1          1',
-        'input tokens             40k        12k',
-        'output tokens            2000       800',
-        'agents under the lead    3          0',
-        'time                     1m 30s     30s',
+        'per judged run (median)  conducted     solo',
+        'model turns              1             1',
+        'input tokens             40k           12k',
+        '  from the cache         not recorded  not recorded',
+        'output tokens            2000          800',
+        '  spent thinking         not recorded  not recorded',
+        'tool calls               1             1',
+        '  replies with several   0             0',
+        'agents under the lead    3             0',
+        'time                     1m 30s        30s',
       ].join('\n'),
     )
 

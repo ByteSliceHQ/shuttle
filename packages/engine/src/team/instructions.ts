@@ -21,6 +21,9 @@ export const STANDING = {
   container:
     'Container baseline tools: bun, node, npm, git, rg, curl, bash (Debian Linux; python3 and apk are usually NOT installed).',
   bun: 'Prefer `bun install` and `bun run` when `bun` is available (it is much faster than npm). Keep project-local installs inside the app or worktree.',
+  /** Tool calls in one reply run at the same time, so a call made alone costs a whole model turn. */
+  batching:
+    'Call tools together. The calls in one reply run at the same time, and each further reply costs as much time as all of them. Before you reply, list every call you already know you need and make them all in that one reply: read every file you will need at once, write several new files at once, edit different files at once, and join shell commands into one bash call, such as the install, the type check and the tests. Make a call on its own only when its input depends on a result you do not have yet; a command that uses a file you are writing goes in the next reply. Do not read back a file you just wrote.',
   sharing:
     'When you make something worth looking at (a screenshot, a chart, a rendered image, a recording, a PDF), call share_file with its path so the people in the session see it.',
   servers:
@@ -98,6 +101,7 @@ export function shuttleInstructions(env: EngineEnv, runId: string): ShuttleInstr
       STANDING.workspaceOnly,
       STANDING.container,
       STANDING.bun,
+      STANDING.batching,
     ].join(' '),
     sharing: STANDING.sharing,
     previews: [

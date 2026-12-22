@@ -54,6 +54,38 @@ describe('a command run in a session’s terminal', () => {
     expect(readMarker(line, 'abc123')).toBeNull()
   })
 
+  test('sees no terminal itself, so nothing it runs colours its output', async () => {
+    let heard: ((text: string) => void) | null = null
+    const decoder = new TextDecoder()
+
+    const shell = Bun.spawn(['bash', '--norc', '--noprofile'], {
+      terminal: {
+        data: (_terminal, bytes) => {
+          heard?.(decoder.decode(bytes, { stream: true }))
+        },
+      },
+    })
+
+    const socket: TerminalSocket = {
+      send: (text) => {
+        shell.terminal?.write(text)
+      },
+      close: () => {
+        shell.kill()
+      },
+      onData: (listener) => {
+        heard = listener
+      },
+      onClose: () => undefined,
+    }
+
+    const command = '[ -t 0 ] || [ -t 1 ] || [ -t 2 ] || echo "in $(pwd)"; sleep 5 & exit 3'
+    const result = await runInTerminal(socket, { ...request, command, dir: '/', timeoutMs: 4000 })
+
+    expect(result.exitCode).toBe(3)
+    expect(result.output).toEndWith('in /')
+  })
+
   test('answers with its exit code and what it printed, however the output arrives', async () => {
     const terminal = fakeTerminal()
     const running = runInTerminal(terminal.socket, request)

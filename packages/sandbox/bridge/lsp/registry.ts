@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, extname, join } from 'node:path'
 
-import { isJsonObject, parseJson, stringField } from './json'
+import { isJsonObject, parseJson, stringField } from './json.ts'
 
 /**
  * The language servers `shuttle-lsp` knows how to run. Adding a language is adding an entry

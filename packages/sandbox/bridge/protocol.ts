@@ -18,7 +18,7 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
+} from './json.ts'
 
 export type BridgeHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity' | `acp:${string}`
 

@@ -4,8 +4,8 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
-import type { JsonValue } from '../json'
-import { ANTIGRAVITY_COMPANION_FILES, ANTIGRAVITY_TOKEN_FILE } from '../protocol'
+import type { JsonValue } from '../json.ts'
+import { ANTIGRAVITY_COMPANION_FILES, ANTIGRAVITY_TOKEN_FILE } from '../protocol.ts'
 
 /**
  * A stand-in for the Antigravity CLI (`agy`) that prints just enough of its output for the bridge

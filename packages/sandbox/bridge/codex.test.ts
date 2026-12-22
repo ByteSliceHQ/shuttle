@@ -1,14 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { codexSteerInput, listCodexModels, runCodexLogin, runCodexTurn, unwrapShell } from './codex'
+import {
+  codexSteerInput,
+  listCodexModels,
+  runCodexLogin,
+  runCodexTurn,
+  unwrapShell,
+} from './codex.ts'
 import type {
   BridgeDeliverSteer,
   BridgeEventBody,
   BridgeSteer,
   BridgeSteerInbox,
   BridgeTurnRequest,
-} from './protocol'
+} from './protocol.ts'
 
 const fake = [process.execPath, join(import.meta.dir, 'testing/fake-codex.ts')]
 

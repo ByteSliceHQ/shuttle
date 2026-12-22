@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { isLspDiagnosablePath } from './protocol'
-import { resolveServer, SERVERS, type ServerDefinition } from './registry'
-import { ServerPool } from './servers'
+import { isLspDiagnosablePath } from './protocol.ts'
+import { resolveServer, SERVERS, type ServerDefinition } from './registry.ts'
+import { ServerPool } from './servers.ts'
 
 /** The TypeScript this repository installs. It is its own language server. */
 const TSC = join(import.meta.dir, '../../node_modules/typescript/bin/tsc')

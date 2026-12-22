@@ -12,7 +12,7 @@ import {
   parseJson,
   stringField,
   type JsonValue,
-} from './json'
+} from './json.ts'
 
 /** Path of the `shuttle-lsp` entry point inside the sandbox. */
 export const LSP_CLI_PATH = '/opt/shuttle-bridge/lsp/cli.ts'

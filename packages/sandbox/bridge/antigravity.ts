@@ -16,7 +16,7 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
+} from './json.ts'
 import {
   ANTIGRAVITY_TOKEN_FILE,
   clipToolOutput,
@@ -25,7 +25,7 @@ import {
   type BridgeToolKind,
   type BridgeTurnRequest,
   type BridgeTurnStatus,
-} from './protocol'
+} from './protocol.ts'
 
 /**
  * Drives the unmodified Antigravity CLI (`agy`) in headless print mode

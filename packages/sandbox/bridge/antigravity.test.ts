@@ -12,14 +12,14 @@ import {
   runAntigravityLogin,
   runAntigravityTurn,
   type AntigravityOptions,
-} from './antigravity'
-import { arrayField, isJsonObject, isString, parseJson, stringField } from './json'
+} from './antigravity.ts'
+import { arrayField, isJsonObject, isString, parseJson, stringField } from './json.ts'
 import {
   ANTIGRAVITY_COMPANION_FILES,
   ANTIGRAVITY_TOKEN_FILE,
   type BridgeEventBody,
   type BridgeTurnRequest,
-} from './protocol'
+} from './protocol.ts'
 
 const bin = join(import.meta.dir, 'testing/fake-antigravity.ts')
 const request: BridgeTurnRequest = { harness: 'antigravity', prompt: 'Fix it', cwd: tmpdir() }

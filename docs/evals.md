@@ -98,6 +98,7 @@ invalid runs            0           1
 per judged run (median)  engineer   own
 model turns              14         9
 input tokens             212k       96k
+  from the cache         180k       71k
 ...
 ```
 
@@ -202,6 +203,13 @@ those up.
 | `schedule-zones` | Cron expressions in any time zone, with rules for when the clocks change  | Rules that go wrong quietly                  |
 | `query-engine`   | A SQL engine from a document: joins, groups, NULL, errors                 | One long build held to a long document       |
 | `support-queue`  | Twelve symptoms in a booking system, some of whose fixes touch each other | Many small causes, which could be shared out |
+
+`packages/engine/scripts/eval/tasks-app` builds an app from an empty repository, which is most of
+what people start a session for. `booking-site` is a Bun and TypeScript site with an API, a
+database and three pages, from a written specification; hidden tests start the server and hold it
+to every rule. It is the set to run when you change how an agent works: it writes many files, so
+it shows time lost to single tool calls, to thinking and to what a sandbox does after each write.
+Its files are a repository of their own, so Shuttle's lint and type check leave them out.
 
 ## What the API lacks
 

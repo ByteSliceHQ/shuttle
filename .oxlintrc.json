@@ -14,6 +14,7 @@
     "**/routeTree.gen.ts",
     "packages/engine/scripts/eval/tasks-hard/**",
     "packages/sandbox/src/agent-bridge.gen.ts",
+    "packages/engine/scripts/eval/tasks-app/**",
     "**/worker-configuration.d.ts",
     ".claude/**",
     ".cursor/**",

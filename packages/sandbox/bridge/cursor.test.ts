@@ -3,8 +3,8 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { cursorSignedIn, listCursorModels, runCursorLogin, runCursorTurn } from './cursor'
-import type { BridgeEventBody, BridgeTurnRequest } from './protocol'
+import { cursorSignedIn, listCursorModels, runCursorLogin, runCursorTurn } from './cursor.ts'
+import type { BridgeEventBody, BridgeTurnRequest } from './protocol.ts'
 
 const bin = join(import.meta.dir, 'testing/fake-cursor.ts')
 const request: BridgeTurnRequest = { harness: 'cursor', prompt: 'Fix it', cwd: tmpdir() }
