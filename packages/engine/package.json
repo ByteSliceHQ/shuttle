@@ -25,7 +25,7 @@
     "@shuttle/git": "workspace:*",
     "@shuttle/runner-protocol": "workspace:*",
     "@shuttle/sandbox": "workspace:*",
-    "@swirls/looms": "0.42.0",
+    "@swirls/looms": "0.43.0",
     "ai": "^7.0.0",
     "effect": "4.1.4",
     "zod": "^4.6.7"

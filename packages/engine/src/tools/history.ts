@@ -225,6 +225,25 @@ function isDeltaEventType(type: string): boolean {
   return type.endsWith('_delta')
 }
 
+/** Recorded after every model call, for a host's billing. */
+const BILLED_EVENT_TYPE = 'shuttle.turn.billed'
+
+/**
+ * Which events `query_events` returns. Billing says nothing about the work and there is one for
+ * every model call, so it is left out unless it is asked for by name.
+ */
+export function eventFilter(options: {
+  readonly typePrefix?: string
+  readonly includeDeltas: boolean
+}): (type: string) => boolean {
+  const { typePrefix = '', includeDeltas } = options
+
+  return (type) =>
+    type.startsWith(typePrefix) &&
+    (includeDeltas || !isDeltaEventType(type)) &&
+    (type !== BILLED_EVENT_TYPE || typePrefix === BILLED_EVENT_TYPE)
+}
+
 async function workFromDurableObject(
   env: EngineEnv,
   runId: string,
@@ -354,7 +373,7 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
   const queryEvents = defineTool({
     name: 'query_events',
     description:
-      'Query recent durable events for this session. Streaming delta events (types ending in _delta, including shuttle.turn.thinking_delta) are excluded by default; set includeDeltas to include them.',
+      'Query recent durable events for this session. Streaming delta events (types ending in _delta, including shuttle.turn.thinking_delta) are excluded by default; set includeDeltas to include them. Billing events are left out unless typePrefix is shuttle.turn.billed.',
     input: z.object({
       runId: z.string().optional(),
       typePrefix: z.string().optional(),
@@ -364,64 +383,32 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
     handler: async (input) => {
       const targetRunId = input.runId ?? runId
       const limit = input.limit ?? 40
-      const includeDeltas = input.includeDeltas ?? false
-      const overshoot = includeDeltas ? limit : limit * 3
-
       const typePrefix = present(input.typePrefix)
+      const keep = eventFilter({ typePrefix, includeDeltas: input.includeDeltas ?? false })
 
-      if (typePrefix !== undefined) {
-        const fromReplica = await queryReplica(
-          env,
-          `SELECT run_id, seq, type, ts, payload_json
-           FROM looms_run_events
-           WHERE run_id = ? AND type LIKE ?
-           ORDER BY seq DESC
-           LIMIT ?`,
-          [targetRunId, `${typePrefix}%`, overshoot],
-        )
+      const fromReplica = await queryReplica(
+        env,
+        `SELECT run_id, seq, type, ts, payload_json
+         FROM looms_run_events
+         WHERE run_id = ? AND type LIKE ? AND type <> ?
+         ORDER BY seq DESC
+         LIMIT ?`,
+        [
+          targetRunId,
+          `${typePrefix ?? ''}%`,
+          keep(BILLED_EVENT_TYPE) ? '' : BILLED_EVENT_TYPE,
+          input.includeDeltas === true ? limit : limit * 3,
+        ],
+      )
 
-        if (fromReplica) {
-          const rows = includeDeltas
-            ? fromReplica.rows
-            : fromReplica.rows.filter((row) => !isDeltaEventType(textOf(row.type)))
+      if (fromReplica) {
+        const rows = fromReplica.rows.filter((row) => keep(textOf(row.type)))
 
-          return asJson({
-            ...fromReplica,
-            rows: rows.slice(0, limit),
-          })
-        }
-      } else {
-        const fromReplica = await queryReplica(
-          env,
-          `SELECT run_id, seq, type, ts, payload_json
-           FROM looms_run_events
-           WHERE run_id = ?
-           ORDER BY seq DESC
-           LIMIT ?`,
-          [targetRunId, overshoot],
-        )
-
-        if (fromReplica) {
-          const rows = includeDeltas
-            ? fromReplica.rows
-            : fromReplica.rows.filter((row) => !isDeltaEventType(textOf(row.type)))
-
-          return asJson({
-            ...fromReplica,
-            rows: rows.slice(0, limit),
-          })
-        }
+        return asJson({ ...fromReplica, rows: rows.slice(0, limit) })
       }
 
       return asJson(
-        await eventsFromDurableObject(
-          env,
-          targetRunId,
-          limit,
-          (event) =>
-            (includeDeltas || !isDeltaEventType(event.type)) &&
-            (typePrefix === undefined || event.type.startsWith(typePrefix)),
-        ),
+        await eventsFromDurableObject(env, targetRunId, limit, (event) => keep(event.type)),
       )
     },
   })
@@ -502,7 +489,7 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
   const sessionStatus = defineTool({
     name: 'session_status',
     description:
-      'Read the live work projection for this session: each agent thread, task, status, recent tools, files touched, and stuck signals (with tool elapsed time computed at read time). idleMs is how long ago the session recorded anything at all.',
+      'Read the live work projection for this session: each agent thread, the task it was started with, the latest request it was sent since (latestRequest, when there is one), status, recent tools, files touched, and stuck signals (with tool elapsed time computed at read time). idleMs is how long ago the session recorded anything at all.',
     input: z.object({
       runId: z.string().optional(),
     }),

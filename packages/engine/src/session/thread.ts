@@ -68,7 +68,7 @@ import {
   decidedByPolicy,
   withPrApprovalDecision,
 } from './publish-effects'
-import { routeForEffects, steerEvent, stopReachesLead } from './route-effects'
+import { reportEvent, routeForEffects, stopReachesLead } from './route-effects'
 import {
   shuttleModule,
   type AttachmentRef,
@@ -1558,10 +1558,7 @@ export function createSessionThread(
         const notice = `plan_notice_${state.planNotice}`
 
         effects.push(
-          emit(
-            steerEvent(leadThreadId, hostPlanBrief(state.givenPlan ?? []), false, notice),
-            notice,
-          ),
+          emit(reportEvent(leadThreadId, hostPlanBrief(state.givenPlan ?? []), notice), notice),
         )
       }
 
@@ -1650,7 +1647,7 @@ export function createSessionThread(
 
         effects.push(
           emit(
-            steerEvent(reader, reportText(labelOf(team, report.agent), report), false, messageId),
+            reportEvent(reader, reportText(labelOf(team, report.agent), report), messageId),
             `helper_report_${report.childThreadId}`,
           ),
         )

@@ -281,7 +281,10 @@ describe('a session whose helper has ended', () => {
     expect(steer?.payload).toMatchObject({
       interrupt: false,
       messageId: 'helper_report_thr_helper',
-      message: { content: '[Report from Engineer helper: finished]\n\nSeven tests' },
+      message: {
+        content: '[Report from Engineer helper: finished]\n\nSeven tests',
+        report: true,
+      },
     })
 
     expect(emittedOf(state, 'shuttle.helper.reported').map((event) => event.payload)).toEqual([

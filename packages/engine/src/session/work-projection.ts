@@ -38,7 +38,10 @@ const WorkEntrySchema = Schema.Struct({
   threadId: Schema.String,
   label: Schema.String,
   role: Schema.Union([Schema.Literal('lead'), Schema.Literal('member'), Schema.Literal('aside')]),
+  /** What the agent was started with. */
   task: Schema.optional(Schema.String),
+  /** The latest message it was sent since, reports of other agents aside. */
+  latestRequest: Schema.optional(Schema.String),
   status: WorkStatusSchema,
   turnCount: Schema.Finite,
   turnsSinceWrite: Schema.Finite,
@@ -403,6 +406,17 @@ function reduceWork(
         ),
         nextWorkerIndex,
       }
+    }
+
+    case 'agent.steered': {
+      const message = asRecord(payload.message)
+      const latestRequest = asString(message.content)
+
+      if (!isPresent(threadId) || !isPresent(latestRequest) || message.report === true) {
+        return state
+      }
+
+      return patchEntry(state, threadId, (entry) => ({ ...entry, latestRequest }))
     }
 
     case 'agent.turn.started': {

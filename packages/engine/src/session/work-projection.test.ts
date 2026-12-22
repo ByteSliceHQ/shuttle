@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { EventEnvelope } from '@swirls/looms/core'
+import type { EventEnvelope, JsonObject } from '@swirls/looms/core'
 
 import { STUB_TEAMS } from '../testing/stub-team'
 import {
@@ -149,6 +149,32 @@ describe('work projection', () => {
     expect(workerSnap?.stuckSignals.some((signal) => signal.startsWith('long_running_tool:'))).toBe(
       true,
     )
+  })
+
+  test('keeps the latest request beside the first task, and a report is not one', () => {
+    const steered = (seq: number, message: JsonObject) =>
+      evt({ type: 'agent.steered', seq, threadId: 'thr_lead', payload: { turn: 0, message } })
+
+    const state = fold([
+      evt({
+        type: 'runtime.thread.started',
+        seq: 1,
+        threadId: 'thr_lead',
+        payload: {
+          threadId: 'thr_lead',
+          kind: 'agent',
+          definitionName: 'lead',
+          input: { goal: 'Make a prototype' },
+        },
+      }),
+      steered(2, { role: 'user', content: 'Build it for real' }),
+      steered(3, { role: 'user', content: '[Report from Helper: finished]', report: true }),
+    ])
+
+    expect(state.entries[0]).toMatchObject({
+      task: 'Make a prototype',
+      latestRequest: 'Build it for real',
+    })
   })
 
   test('records write_file paths and repeated tool errors', () => {
