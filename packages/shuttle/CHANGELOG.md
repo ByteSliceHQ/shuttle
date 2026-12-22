@@ -1,5 +1,32 @@
 # @swirls/shuttle
 
+## 0.35.0
+
+### Minor Changes
+
+- 234492f: A model that thinks in circles is stopped. Some reasoning models, asked to review work with nothing
+  wrong in it, went over the same ground for minutes in one turn. A turn that has thought for 16,000
+  characters without replying is now ended, and the model answers from what it had already settled.
+  Models that run at high reasoning effort have no limit. A host that brings its own model adapter
+  does the same by wrapping it in `boundedThinking` from `@swirls/looms/agent`.
+- 234492f: Agents make the tool calls they already know they need in one reply, and the engineer recruits a review only where there is a change to propose.
+
+  With no repository linked, the engineer still recruited a fresh-context review, which more than doubled how long a session took. It now checks such work by running it, and recruits a review there only when someone asks for one.
+
+  A declared agent's `instructions` are given `publishes`, whether the session has a repository to publish to, so an agent can be told only what is true of its session.
+
+- 234492f: Shuttle runs on Looms 0.42.0, which keeps a model's thinking with its messages. A host that installs Looms beside Shuttle moves to the same version.
+- 234492f: A model that thinks between tool calls is given its own earlier thinking back.
+
+  Shuttle's agents dropped it after every reply, so a model such as DeepSeek or Claude started each turn from its tool results alone. It is now kept on the message and sent back the way the provider sent it. A turn's usage also says how much of it the provider's cache served and how much went on thinking, when the provider reports it.
+
+### Patch Changes
+
+- e443f48: A command in an Archil sandbox no longer fails with `socket closed` when its connection goes away just as Shuttle sends to it. The command is followed again on a new connection, and input that had not been sent is sent there. If the connection goes away after part of a command's input was sent, the command now fails with an error that says so, since Archil does not report how much of it arrived.
+- 234492f: Diagnostics after a write come back at once, and the sandbox image's agent bridge starts under Node.
+
+  Where the generated bridge is synced into a sandbox, every write of a TypeScript file waited five seconds for the language server and got no diagnostics. The bundled command started a second language server inside itself and never exited. In an image built from the bridge's own files, neither the bridge nor the diagnostics command could start at all, because their imports had no file extension.
+
 ## 0.34.1
 
 ### Patch Changes
