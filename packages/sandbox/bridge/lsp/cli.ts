@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { socketPath } from './daemon'
-import { LSP_DEFAULT_WAIT_MS, type LspRequest } from './protocol'
+import { LSP_DEFAULT_WAIT_MS, type LspRequest } from './protocol.ts'
+import { socketPath } from './socket.ts'
 
 /**
  * shuttle-lsp: asks the sandbox's language servers about a file.

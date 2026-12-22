@@ -45,22 +45,24 @@ async function isFile(path: string): Promise<boolean> {
 
 /**
  * A relative import as Node wants it: naming the file. The sources leave the extension off,
- * and name a folder to mean its `index`.
+ * and name a folder to mean its `index`. The agent bridge's name their `.ts`, since a sandbox
+ * runs them as they are, and its declarations still do.
  */
 async function withExtension(file: string, specifier: string): Promise<string> {
   if (/\.(js|css|json)$/.test(specifier)) {
     return specifier
   }
 
-  const target = join(dirname(file), specifier)
+  const named = specifier.replace(/\.ts$/, '')
+  const target = join(dirname(file), named)
   const built = file.endsWith('.d.ts') ? '.d.ts' : '.js'
 
   if (await isFile(`${target}${built}`)) {
-    return `${specifier}.js`
+    return `${named}.js`
   }
 
   if (await isFile(join(target, `index${built}`))) {
-    return `${specifier}/index.js`
+    return `${named}/index.js`
   }
 
   throw new Error(`${file} imports ${specifier}, which was not built`)

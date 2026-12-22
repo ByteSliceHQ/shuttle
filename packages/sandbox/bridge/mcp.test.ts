@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { claudeMcpArgs } from './claude'
-import { codexMcpOverrides } from './codex'
-import { installCursorMcp } from './cursor'
+import { claudeMcpArgs } from './claude.ts'
+import { codexMcpOverrides } from './codex.ts'
+import { installCursorMcp } from './cursor.ts'
 import {
   isJsonArray,
   isJsonObject,
@@ -14,8 +14,8 @@ import {
   parseJson,
   type JsonObject,
   type JsonValue,
-} from './json'
-import { withProposals } from './main'
+} from './json.ts'
+import { withProposals } from './main.ts'
 import {
   handleMcpMessage,
   takeQuestions,
@@ -32,7 +32,7 @@ import {
   writeProposal,
   type PlanWait,
   type PortProbe,
-} from './mcp'
+} from './mcp.ts'
 import {
   BRIDGE_ASK_DIR,
   BRIDGE_BROWSER_DIR,
@@ -47,7 +47,7 @@ import {
   type BridgeEventBody,
   type BridgePlanAnswer,
   type BridgePlanItem,
-} from './protocol'
+} from './protocol.ts'
 
 function runDir(proposePullRequest: boolean, browser = false, askUser = false): string {
   const dir = mkdtempSync(join(tmpdir(), 'shuttle-mcp-'))

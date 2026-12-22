@@ -13,8 +13,8 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
-import { JsonRpcPeer } from './jsonrpc'
+} from './json.ts'
+import { JsonRpcPeer } from './jsonrpc.ts'
 import {
   clipToolOutput,
   type BridgeEmit,
@@ -25,7 +25,7 @@ import {
   type BridgeToolStatus,
   type BridgeTurnRequest,
   type BridgeTurnStatus,
-} from './protocol'
+} from './protocol.ts'
 
 /**
  * Drives the unmodified Codex CLI through `codex app-server` (JSON-RPC over stdio). Sign-in is

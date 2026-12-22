@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { collectHomeFiles, resolveHomePath, seedHomeFiles } from './home'
+import { collectHomeFiles, resolveHomePath, seedHomeFiles } from './home.ts'
 
 describe('home files', () => {
   test('seeds files owner-only and collects them back', () => {

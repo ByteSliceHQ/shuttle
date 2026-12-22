@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { JsonValue } from './json'
-import { takeSteers, watchSteers } from './main'
-import { BRIDGE_STEER_DIR, type BridgeDeliverSteer, type BridgeEventBody } from './protocol'
+import type { JsonValue } from './json.ts'
+import { takeSteers, watchSteers } from './main.ts'
+import { BRIDGE_STEER_DIR, type BridgeDeliverSteer, type BridgeEventBody } from './protocol.ts'
 
 function runDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'shuttle-steer-'))

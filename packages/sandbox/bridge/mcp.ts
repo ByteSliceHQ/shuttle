@@ -21,7 +21,7 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
+} from './json.ts'
 import {
   ASK_ANSWER_MAX_BYTES,
   BRIDGE_ASK_DIR,
@@ -57,7 +57,7 @@ import {
   type BridgePreviewTarget,
   type BridgePullProposal,
   type BridgeQuestion,
-} from './protocol'
+} from './protocol.ts'
 
 /**
  * Shuttle's own tools for a vendor coding agent, as a stdio MCP server the agent starts:

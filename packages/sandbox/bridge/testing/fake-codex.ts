@@ -11,7 +11,7 @@ import {
   parseJson,
   stringField,
   type JsonValue,
-} from '../json'
+} from '../json.ts'
 
 /**
  * A stand-in for `codex app-server` that speaks just enough of the protocol for the bridge tests.

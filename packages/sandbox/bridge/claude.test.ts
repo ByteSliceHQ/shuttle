@@ -3,13 +3,13 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { claudeSignedIn, claudeSteerText, runClaudeLogin, runClaudeTurn } from './claude'
+import { claudeSignedIn, claudeSteerText, runClaudeLogin, runClaudeTurn } from './claude.ts'
 import type {
   BridgeDeliverSteer,
   BridgeEventBody,
   BridgeSteerInbox,
   BridgeTurnRequest,
-} from './protocol'
+} from './protocol.ts'
 
 const bin = join(import.meta.dir, 'testing/fake-claude.ts')
 const request: BridgeTurnRequest = { harness: 'claude-code', prompt: 'Fix it', cwd: tmpdir() }

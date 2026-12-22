@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { JsonValue } from './json'
+import type { JsonValue } from './json.ts'
 import {
   BRIDGE_MAX_TOOL_OUTPUT,
   clipToolOutput,
@@ -16,7 +16,7 @@ import {
   readPlanItems,
   type BridgeEventBody,
   type BridgePlanItem,
-} from './protocol'
+} from './protocol.ts'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 

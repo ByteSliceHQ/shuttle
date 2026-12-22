@@ -10,7 +10,7 @@ import {
   stringField,
   type JsonObject,
   type JsonValue,
-} from './json'
+} from './json.ts'
 
 interface Pending {
   readonly resolve: (value: JsonValue) => void

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -152,4 +153,66 @@ describe('the bundled bridge', () => {
       expect(reply).toContain('inspect_browser')
     },
   )
+
+  // The command used to start the daemon inside itself once bundled, so it answered and then
+  // never ended: every write to a TypeScript file waited out its timeout.
+  test.skipIf(Bun.which('node') === null)(
+    'ends the language server command once it has answered',
+    async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agent-bridge-lsp-')))
+      const cli = join(dir, 'cli.mjs')
+
+      writeFileSync(cli, agentBridge.files['lsp/cli.ts'] ?? '')
+
+      // Asked nothing it understands, so no daemon has a part in when it ends.
+      const command = Bun.spawn(['node', cli], {
+        env: { ...process.env, SHUTTLE_LSP_SOCKET: join(dir, 'lsp.sock') },
+        stderr: 'pipe',
+        timeout: 4000,
+      })
+
+      expect(await new Response(command.stderr).text()).toContain('usage: shuttle-lsp')
+      expect(await command.exited).toBe(2)
+    },
+  )
+})
+
+/** Whether this machine's Node runs TypeScript as it is, as a sandbox's does. */
+function nodeRunsTypeScript(): boolean {
+  if (Bun.which('node') === null) {
+    return false
+  }
+
+  const probe = Bun.spawnSync(['node', '-p', 'process.features.typescript'])
+
+  return probe.stdout.toString().trim() === 'strip'
+}
+
+describe("the image's bridge", () => {
+  const source = join(import.meta.dirname, '../bridge')
+
+  // Node resolves no missing extension, and the image runs these files without a build.
+  test('names the file in every relative import', async () => {
+    const unnamed: string[] = []
+
+    for await (const path of new Bun.Glob('**/*.ts').scan(source)) {
+      const text = readFileSync(join(source, path), 'utf8')
+
+      for (const [, specifier = ''] of text.matchAll(/from '(\.\.?\/[^']+)'/g)) {
+        if (!existsSync(join(source, path, '..', specifier))) {
+          unnamed.push(`${path}: ${specifier}`)
+        }
+      }
+    }
+
+    expect(unnamed).toEqual([])
+  })
+
+  test.skipIf(!nodeRunsTypeScript())('starts under Node as it is', () => {
+    const main = Bun.spawnSync(['node', join(source, 'main.ts')])
+    const lsp = Bun.spawnSync(['node', join(source, 'lsp/cli.ts')])
+
+    expect(main.stderr.toString()).toContain('usage: shuttle-agent-bridge')
+    expect(lsp.stderr.toString()).toContain('usage: shuttle-lsp')
+  })
 })

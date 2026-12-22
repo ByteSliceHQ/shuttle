@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher 
 import { join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { LspConnection } from './framing'
+import { LspConnection } from './framing.ts'
 import {
   arrayField,
   decodeEach,
@@ -16,15 +16,15 @@ import {
   objectField,
   stringField,
   type JsonValue,
-} from './json'
+} from './json.ts'
 import {
   LSP_DEFAULT_WAIT_MS,
   LSP_SEVERITIES,
   type LspDiagnostic,
   type LspDiagnosticsReply,
   type LspStatusReply,
-} from './protocol'
-import { resolveServer, SERVERS, type LaunchCommand, type ServerDefinition } from './registry'
+} from './protocol.ts'
+import { resolveServer, SERVERS, type LaunchCommand, type ServerDefinition } from './registry.ts'
 
 /**
  * Running language servers, one per language and project root, started the first time a file
