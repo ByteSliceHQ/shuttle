@@ -22,7 +22,7 @@ import {
 } from './archil'
 import { ArchilClient } from './archil-client'
 import { archilHost } from './archil-host'
-import type { SandboxProcesses } from './archil-process'
+import { ProcessConnectionLost, type SandboxProcess, type SandboxProcesses } from './archil-process'
 import {
   personalSandboxesAllowed,
   providerIdForSandbox,
@@ -97,6 +97,56 @@ async function hostFor(personal: boolean) {
   const disk = fake.sandboxes.get(sandbox.id)?.disk ?? ''
 
   return { fake, disk, host: archilHost(client.processes(sandbox.id), { personal }) }
+}
+
+/**
+ * A host whose sandbox's connection closes as the host makes call number `at` (from 0) that sends
+ * input or end of input. The socket is closed and its close event still waiting when the call
+ * is made, so the send itself is what finds the connection gone.
+ */
+async function hostLosingInput(at: number) {
+  const { fake, processes, sandbox } = await running()
+  const attaches: number[] = []
+  let calls = 0
+
+  const lose = () => {
+    if (calls === at) {
+      fake.dropConnections(sandbox.id)
+    }
+
+    calls += 1
+  }
+
+  const losing = (process: SandboxProcess): SandboxProcess => ({
+    id: process.id,
+    write: (data) => {
+      lose()
+
+      return process.write(data)
+    },
+    closeStdin: () => {
+      lose()
+
+      return process.closeStdin()
+    },
+    wait: () => process.wait(),
+    cursor: () => process.cursor(),
+    detach: () => process.detach(),
+  })
+
+  const host = archilHost(
+    {
+      run: async (command, options) => losing(await processes.run(command, options)),
+      attach: async (id, options) => {
+        attaches.push(options.offset)
+
+        return losing(await processes.attach(id, options))
+      },
+    },
+    { personal: false },
+  )
+
+  return { host, attaches, fake }
 }
 
 /** Tests leave the image's bridge alone unless they say so: the fake runs commands on this machine. */
@@ -426,6 +476,72 @@ describe('host', () => {
     expect(decoder.decode(output.stdout)).toBe('one\ntwo\nthree\n')
     expect(output.exitCode).toBe(0)
     expect(chunks.join('')).toBe('one\ntwo\nthree\n')
+  })
+
+  test('end of input that finds the connection gone is sent once the command is followed again', async () => {
+    const { host, attaches } = await hostLosingInput(0)
+    // `cat` ends only when end of input reaches it.
+    const process = await host.exec(['sh', '-c', 'echo one; cat; echo two'])
+    const output = await process.output()
+
+    expect(decoder.decode(output.stdout)).toBe('one\ntwo\n')
+    expect(output.exitCode).toBe(0)
+    expect(attaches).toHaveLength(1)
+  })
+
+  test('input that finds the connection gone is sent once the command is followed again', async () => {
+    const { host, attaches } = await hostLosingInput(0)
+    const process = await host.exec(['cat'], { stdin: new Blob(['piped']).stream() })
+    const output = await process.output()
+
+    expect(decoder.decode(output.stdout)).toBe('piped')
+    expect(output.exitCode).toBe(0)
+    expect(attaches).toHaveLength(1)
+  })
+
+  test('a command whose input may have been lost fails instead of ending on part of it', async () => {
+    const { host, attaches, fake } = await hostLosingInput(1)
+    const process = await host.exec(['cat'], { stdin: new Blob(['piped']).stream() })
+
+    expect(await failureOf(process.output())).toContain('may not have received all of its input')
+    expect(attaches).toEqual([])
+    expect([...fake.processes.values()].map((started) => started.stdinClosed)).toEqual([false])
+
+    for (const started of fake.processes.values()) {
+      started.kill()
+    }
+  })
+
+  test('a connection lost while following a command again is followed again too', async () => {
+    const { fake, processes, sandbox } = await running()
+    let attaches = 0
+
+    const host = archilHost(
+      {
+        run: async (command, options) => {
+          const process = await processes.run(command, options)
+
+          fake.dropConnections(sandbox.id)
+
+          return process
+        },
+        attach: async (id, options) => {
+          attaches += 1
+
+          if (attaches === 1) {
+            throw new ProcessConnectionLost('Archil process connection closed before exit')
+          }
+
+          return processes.attach(id, options)
+        },
+      },
+      { personal: false },
+    )
+
+    const process = await host.exec(['sh', '-c', 'cat; echo done'])
+
+    expect(decoder.decode((await process.output()).stdout)).toBe('done\n')
+    expect(attaches).toBe(2)
   })
 
   test('stdin, files and directories work', async () => {
