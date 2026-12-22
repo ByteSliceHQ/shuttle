@@ -1,5 +1,12 @@
 # @swirls/shuttle
 
+## 0.36.0
+
+### Minor Changes
+
+- d547348: An agent in a long session keeps sight of what it was last asked for. A helper's report and the plan a host gives are marked as reports, so they no longer take the place of the person's latest request when the conversation is summarized. `session_status` returns that request as `latestRequest` beside the task the agent started with, and `query_events` leaves billing events out unless `typePrefix` names them.
+- d547348: Shuttle runs on Looms 0.43.0. A long session's log is read a page at a time, so reading its status no longer runs the session out of memory, and a summarized conversation keeps what the agent was asked to do. A host that installs Looms beside Shuttle moves to the same version.
+
 ## 0.35.0
 
 ### Minor Changes
