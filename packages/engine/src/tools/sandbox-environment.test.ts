@@ -96,3 +96,14 @@ describe('a command in a session with an environment', () => {
     expect(execs[0]?.options?.env).toBeUndefined()
   })
 })
+
+describe('a command that only waits', () => {
+  test('never reaches the sandbox, and tells the agent to end its turn', async () => {
+    const { tools, context, execs } = setup(undefined)
+
+    const result = await tools.bash.handler({ command: 'sleep 180; echo waited' }, context)
+
+    expect(execs).toHaveLength(0)
+    expect(JSON.stringify(result)).toContain('end your turn')
+  })
+})

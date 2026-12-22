@@ -322,7 +322,8 @@ const host = (env: Env): ShuttleHost => ({
   its turn or ends it and reads what people say in the meantime. When the helper ends, the
   session passes what it ended with to the recruiter as a message that begins `[Report from`,
   which waits for the recruiter's turn and wakes it when it has none; a helper that failed
-  reports why. A session runs at most eight such agents at once and refuses the next with a
+  reports why. The `bash` tool refuses a command that only sleeps for more than ten seconds, so an
+  agent ends its turn to wait rather than hold it open where no report can reach it. A session runs at most eight such agents at once and refuses the next with a
   reason, as it refuses a request from anyone but its lead. A stop that reaches the lead cancels
   every agent it started, and those report nothing; one a person stopped on its own reports that
   it was stopped. A report with no lead to read it waits for the next lead. The recruiter says
