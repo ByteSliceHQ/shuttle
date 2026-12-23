@@ -794,7 +794,8 @@ function UserMessage({
   return (
     <div className={cn('group/user flex w-full flex-col gap-1.5', className)}>
       <div className="flex flex-col items-end gap-1.5">
-        <div className="text-muted-foreground flex items-center gap-2 pr-1 text-[11px]">
+        {/* Reversed: the name keeps to the message's edge, and what shows on hover has its room beside it. */}
+        <div className="text-muted-foreground flex flex-row-reverse items-center gap-2 pr-1 text-[11px]">
           <span className="text-foreground/80 font-medium">
             {item.goal ? 'Goal' : item.author && item.author.id !== me ? item.author.name : 'You'}
           </span>
@@ -808,7 +809,7 @@ function UserMessage({
           ) : null}
         </div>
         {item.text !== '' ? (
-          <div className="bg-secondary text-secondary-foreground max-w-[85%] rounded-2xl rounded-tr-md px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+          <div className="bg-secondary text-secondary-foreground max-w-[85%] rounded-2xl rounded-tr-md px-3.5 py-2.5 text-[13.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
             {item.goal ? (
               <Brief
                 open={Boolean(context.foldOpen.get(BRIEF_FOLD))}
