@@ -428,6 +428,41 @@
   color: var(--pen);
 }
 
+.nb-question,
+.nb-question form {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.nb-question legend {
+  font-weight: 700;
+}
+
+.nb-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.1rem;
+}
+
+.nb-choices [data-picked] {
+  color: var(--pen);
+  text-decoration-color: currentColor;
+}
+
+.nb-question input {
+  width: 100%;
+  border-bottom: 1px dotted var(--faint);
+  background: none;
+  font-style: italic;
+  outline: none;
+}
+
+.nb-answered {
+  color: var(--pen);
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
 .nb-sheets {
   display: grid;
   align-content: start;

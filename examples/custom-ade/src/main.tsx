@@ -22,6 +22,7 @@ import { TooltipProvider } from '@shuttle/react/ui'
 import { Measured, profiling } from './measured'
 import { Notebook } from './notebook/notebook'
 import { PreviewPage } from './preview-page'
+import { recordedAsks } from './recorded-asks'
 import { recordedFiles, recordedPull } from './recorded-files'
 import recorded from './recording.json?raw'
 
@@ -39,12 +40,18 @@ document.documentElement.classList.toggle('dark', showsShuttle || showsPreview)
 /**
  * `?replay` plays a recorded session with no backend: `?replay=start` from its beginning,
  * `?replay=4000` from four seconds in, `?replay` from its end. `&speed=2` plays it faster and
- * `&layout=shuttle` shows it in Shuttle's own arrangement.
+ * `&layout=shuttle` shows it in Shuttle's own arrangement. `&asks` ends it with things to answer.
  */
 const replaying = params.has('replay')
 const REPLAY_RUN = 'o-acme-replay'
 const replayFrom = params.get('replay') ?? ''
 const recording = readReplay(recorded)
+const recordedAgent = recording.find((event) => event.type === 'agent.message')?.threadId
+
+const asks =
+  params.has('asks') && recordedAgent !== undefined
+    ? recordedAsks((recording.at(-1)?.at ?? 0) + 1, recordedAgent)
+    : []
 
 /**
  * What the session records after a message sent while a recording plays: that it was taken as
@@ -52,7 +59,7 @@ const recording = readReplay(recorded)
  */
 function echo(message: ReplayMessage): ReplayEvent[] {
   const session = recording.find((event) => event.type === 'shuttle.user.said')?.threadId
-  const agent = recording.find((event) => event.type === 'agent.message')?.threadId
+  const agent = recordedAgent
 
   if (session === undefined || agent === undefined) {
     return []
@@ -97,7 +104,12 @@ function echo(message: ReplayMessage): ReplayEvent[] {
 const replay = replaying
   ? createSessionReplay({
       runId: REPLAY_RUN,
-      events: [...recording.slice(0, 1), ...recordedPull(REPLAY_RUN), ...recording.slice(1)],
+      events: [
+        ...recording.slice(0, 1),
+        ...recordedPull(REPLAY_RUN),
+        ...recording.slice(1),
+        ...asks,
+      ],
       from: replayFrom === '' ? 'end' : replayFrom === 'start' ? 'start' : Number(replayFrom),
       speed: Number(params.get('speed') ?? '1'),
       answer: (request) => {

@@ -123,7 +123,7 @@ export function comparisonSentence(
           ]
         : [
             files,
-            text(' differ between this work and '),
+            text(` ${repo.changes.length === 1 ? 'differs' : 'differ'} between this work and `),
             ref(parsed.ref),
             ...(baseSha !== null && comparison.baseMode === 'merge-base'
               ? [text(', counted from where they split at '), commit(baseSha)]
