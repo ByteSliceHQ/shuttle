@@ -127,10 +127,108 @@ says the same in one line.
 - **`useMessage()` has the same facts as the parts**, and `useConversation()` what every row may need:
   whose a thread is, what opens a file or an agent's work, and what the reader has folded open.
   Neither changes with the words of another message, so a row reading them is not drawn again for them.
-- For the other kinds of row there are `useToolActivity`, `useThought`, `useQuestionAnswer` and
-  `usePullReview`. `Shuttle.QuestionCard` is a question whole, whatever it asks, for a row that only
-  wants it in another place. The other whole widgets are `AskUserForm`, `PullPublishCard`,
-  `MediaStrip` and `AgentAvatar`.
+- For the other kinds of row there are `useToolActivity` and `useThought`, and what an agent asks has
+  parts of its own (see [Questions](#questions)). The whole widgets are `MediaStrip` and
+  `AgentAvatar`.
+
+## Questions
+
+A `question` row is one of three things, and `questionKind(item)` says which: something to answer
+(`ask`), changes to publish (`publish`), or a review to submit (`review`). `Shuttle.QuestionCard` is
+all three as Shuttle draws them. For your own there is a set of parts for each, inside
+`Conversation.Root`. They stay in place once it is decided: the parts for deciding it go, and the
+ones that say what came of it are there.
+
+```tsx
+import {
+  Ask,
+  Publish,
+  PullReview,
+  questionKind,
+  type ConversationRowProps,
+} from '@swirls/shuttle/react'
+
+function MyQuestion({ item, className }: ConversationRowProps<'question'>) {
+  switch (questionKind(item)) {
+    case 'ask':
+      return (
+        <Ask.Root item={item} className={className}>
+          <Ask.Text />
+          <Ask.Form>
+            <Ask.Questions>
+              {(question) => (
+                <Ask.Question>
+                  <legend>{question.header}</legend>
+                  <Ask.Options className="my-options" />
+                  <Ask.Other />
+                </Ask.Question>
+              )}
+            </Ask.Questions>
+            <Ask.Error />
+            <Ask.Defer />
+            <Ask.Submit render={<MyButton />} />
+          </Ask.Form>
+          <Ask.Answered />
+        </Ask.Root>
+      )
+    case 'publish':
+      return (
+        <Publish.Root item={item} fallbackTitle="Changes from Larkspur" className={className}>
+          <Publish.Heading />
+          <Publish.Updates /> <Publish.StacksOn /> <Publish.ForceUpdates />
+          <Publish.Title /> <Publish.Body />
+          <Publish.OpenAs /> <Publish.ConnectGithub />
+          <Publish.Discard /> <Publish.Draft /> <Publish.Publish /> <Publish.Update />
+          <Publish.Pending />
+          <Publish.Results />
+          <Publish.Error />
+          <Publish.TryAgain /> <Publish.TryAgainError />
+        </Publish.Root>
+      )
+    case 'review':
+      return (
+        <PullReview.Root item={item} className={className}>
+          <PullReview.Summary />
+          <PullReview.Comments>
+            {(comment) => (
+              <li>
+                <PullReview.Keep comment={comment} /> {comment.path}: {comment.body}
+              </li>
+            )}
+          </PullReview.Comments>
+          <PullReview.Verdicts />
+          <PullReview.Error />
+          <PullReview.Discard /> <PullReview.Submit />
+          <PullReview.Outcome />
+        </PullReview.Root>
+      )
+  }
+}
+```
+
+- **Something to answer.** An agent asks one thing or several together, and `Submit` is off until each
+  has an answer. `Questions` draws each with the function inside. `Options` is one tab stop with the
+  arrow keys inside, and holds an `Option` for each choice, with `data-picked` on the chosen ones; give
+  it a function to draw them yourself. A question in plain words has no options, only `Other`:
+  `<Ask.Other render={<textarea />} />` for one with lines. Outside `Questions`, `Ask.Text` is what is
+  asked when that is one thing.
+- **Changes to publish.** Each part is there only where it applies, so the list above does for a new
+  pull request, an update of one, a branch, and every end of each. `data-status` on the root says where
+  it stands: `proposed`, `publishing`, `unreported` (approved long ago, and nothing came of it),
+  `published`, `failed` or `discarded`. Keep `ForceUpdates` wherever you put the buttons: it says whose
+  branches are pushed over.
+- **A title left empty** is the `fallbackTitle` you give, else the one that was proposed, else the
+  session's own.
+- **What was published** is a list of links. Give `Results` a function for your own: it has each
+  pull request (`kind: 'pull'`) and each branch (`kind: 'branch'`), whichever repository it is in.
+- **A review to submit.** Every comment goes with it until `Keep` is unticked. `Verdicts` holds a
+  `Verdict` for each of `comment`, `approve` and `request_changes`.
+- `Publish.Proposal` and `PullReview.Draft` are boxes that are gone once it is decided, as `Ask.Form` is.
+
+`useAskState()`, `useAskedQuestion()`, `usePublishState()` and `usePullReviewState()` have the same
+facts and actions for a part of your own inside the root. With no parts at all, `useAsk(item)`,
+`usePublish(item)` and `usePullReview(item)` are what the roots hold. Call each once for an item, since
+what was written is kept in it.
 
 ## Where things open
 
