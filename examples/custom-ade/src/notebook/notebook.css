@@ -1,0 +1,448 @@
+/*
+ * The notebook's look, all of it: none of the parts it dresses has a class name of its own. What a
+ * part is doing is on its element as a `data-` attribute, so the states are here too.
+ *
+ * The whole widgets it leaves as they are (the model picker, a diff, a menu) take their colours from
+ * Shuttle's tokens, set here to ink on paper.
+ */
+:root:has(.nb) {
+  color-scheme: light;
+  --radius: 2px;
+
+  --paper: #edf1ec;
+  --ink: #1c2622;
+  --faint: #5d6b64;
+  --hair: #c3cec5;
+  --rule: #d98e86;
+  --pen: #a92b20;
+
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: #f5f8f4;
+  --card-foreground: var(--ink);
+  --popover: #f8faf7;
+  --popover-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--paper);
+  --secondary: #dfe6df;
+  --secondary-foreground: var(--ink);
+  --muted: #dfe6df;
+  --muted-foreground: var(--faint);
+  --accent: #d8e1d9;
+  --accent-foreground: var(--ink);
+  --destructive: var(--pen);
+  --border: var(--hair);
+  --input: #a9b7ac;
+  --ring: var(--pen);
+  --icon: var(--faint);
+  --placeholder: var(--faint);
+  --sidebar: #e6ebe5;
+  --sidebar-foreground: var(--ink);
+  --brand: #1f5d8c;
+  --brand-foreground: var(--paper);
+
+  --status-running: #1f5d8c;
+  --status-waiting: #8a5a00;
+  --status-completed: #2c6b45;
+  --status-failed: var(--pen);
+  --status-cancelled: var(--faint);
+
+  --route-question: #1f5d8c;
+  --route-idea: #8a5a00;
+  --route-constraint: #6a3f8c;
+  --route-correction: var(--pen);
+  --route-task: #2c6b45;
+  --route-stop: var(--pen);
+
+  --json-key: #45507a;
+  --json-string: #2c6b45;
+  --json-number: #1f5d8c;
+  --json-boolean: #8a5a00;
+  --json-null: var(--faint);
+}
+
+.nb {
+  --margin: 8.5rem;
+  --gap: 2.25rem;
+  --measure: 56rem;
+
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Charter, 'Iowan Old Style', 'Source Serif 4', Georgia, serif;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.nb button:not([class*='rounded']),
+.nb-word {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--hair);
+  text-underline-offset: 0.2em;
+}
+
+.nb button:not([class*='rounded']):hover,
+.nb-word:hover {
+  text-decoration-color: currentColor;
+}
+
+.nb :disabled {
+  opacity: 0.45;
+}
+
+/* The masthead. */
+
+.nb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+  padding: 1rem 1.75rem 0.75rem;
+  border-bottom: 3px double var(--ink);
+}
+
+.nb-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-title em {
+  font-weight: 400;
+}
+
+.nb-contents {
+  display: flex;
+  gap: 1.1rem;
+  font-size: 0.85rem;
+}
+
+.nb .nb-contents button[aria-pressed='true'] {
+  color: var(--pen);
+  text-decoration-color: currentColor;
+}
+
+.nb-state {
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+.nb-state[data-status='waiting'] {
+  color: var(--pen);
+}
+
+/* The page: one column of entries, with who wrote each in the margin. */
+
+.nb-spread {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nb-spread[data-open] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+}
+
+.nb-page {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+}
+
+.nb-page::before {
+  position: absolute;
+  inset-block: 0;
+  left: calc(max(0px, 50cqw - var(--measure) / 2) + var(--margin) + var(--gap) / 2);
+  width: 1px;
+  background: var(--rule);
+  content: '';
+}
+
+.nb-scroll {
+  scrollbar-width: none;
+}
+
+.nb-row,
+.nb-prompt {
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+
+.nb-row {
+  padding-block: 0.45rem;
+}
+
+.nb-entry {
+  display: grid;
+  grid-template-columns: var(--margin) minmax(0, 1fr);
+  column-gap: var(--gap);
+  padding-right: 1.75rem;
+}
+
+.nb-entry > :first-child {
+  padding-left: 1.75rem;
+  text-align: right;
+}
+
+.nb-who {
+  display: block;
+  font-size: 0.85rem;
+  font-style: italic;
+  line-height: 1.88;
+}
+
+.nb-when {
+  display: block;
+  color: var(--faint);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.nb-asked .nb-who {
+  color: var(--pen);
+}
+
+.nb-asked .nb-words {
+  font-weight: 700;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nb-words {
+  font-size: 1rem;
+}
+
+.nb-entry[data-writing] .nb-words::after {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.1em;
+  background: var(--pen);
+  content: '';
+  vertical-align: text-bottom;
+}
+
+.nb-aside {
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+
+.nb-aside p + p {
+  margin-top: 0.4rem;
+}
+
+/* What was done, as a note in small type under what was said. */
+
+.nb-steps {
+  margin-top: 0.35rem;
+  counter-reset: step;
+}
+
+.nb-steps li {
+  display: flex;
+  gap: 0.6rem;
+  counter-increment: step;
+}
+
+.nb-steps li::before {
+  width: 1.4rem;
+  flex: none;
+  content: counter(step) '.';
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.nb-steps span {
+  overflow: hidden;
+  font-family: 'JetBrains Mono Variable', ui-monospace, Menlo, monospace;
+  font-size: 0.75rem;
+  line-height: 1.8;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-failed {
+  color: var(--pen);
+}
+
+.nb-notice {
+  padding-right: 1.75rem;
+  padding-left: calc(var(--margin) + var(--gap));
+  color: var(--faint);
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+.nb-latest {
+  position: absolute;
+  right: 1.75rem;
+  bottom: 0.75rem;
+  background: var(--paper);
+  padding-inline: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.nb-latest[data-arrived] {
+  color: var(--pen);
+}
+
+/* Where the reader writes: the next line of the page, and not a box. */
+
+.nb-prompt {
+  width: 100%;
+  padding-block: 0.75rem 1rem;
+}
+
+.nb-line {
+  border-top: 1px solid var(--ink);
+  padding-top: 0.6rem;
+}
+
+.nb-line[data-dropping] {
+  border-top: 3px solid var(--pen);
+}
+
+.nb-field {
+  display: block;
+  width: 100%;
+  max-height: 11rem;
+  resize: none;
+  background: none;
+  field-sizing: content;
+  font-weight: 700;
+  outline: none;
+}
+
+.nb-field::placeholder {
+  color: var(--faint);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.nb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1.1rem;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.nb-foot .nb-facts {
+  margin-left: auto;
+  color: var(--faint);
+}
+
+.nb-offers {
+  max-height: 14rem;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.nb-offers [role='option'] {
+  overflow: hidden;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-offers [data-active] {
+  color: var(--pen);
+}
+
+.nb-offers [data-active]::before {
+  content: '→ ';
+}
+
+/* One thing at a time beside the page, where other tools keep tabs. */
+
+.nb-leaf {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-left: 1px solid var(--ink);
+  background: var(--card);
+}
+
+.nb-leaf > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 1.25rem;
+  border-bottom: 1px solid var(--hair);
+}
+
+.nb-leaf h2 {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-leaf > div {
+  min-height: 0;
+  overflow: auto;
+}
+
+.nb-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.4rem 1.25rem;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.85rem;
+}
+
+.nb-bar form {
+  min-width: 0;
+  flex: 1;
+}
+
+.nb-bar input {
+  width: 100%;
+  border-bottom: 1px dotted var(--faint);
+  background: none;
+  outline: none;
+}
+
+.nb-bar [data-active] {
+  color: var(--pen);
+}
+
+@container (width < 44rem) {
+  .nb-row,
+  .nb-prompt {
+    --margin: 5.25rem;
+    --gap: 1.5rem;
+  }
+
+  .nb-entry > :first-child {
+    padding-left: 1rem;
+  }
+}
+
+@media (width < 60rem) {
+  .nb-spread[data-open] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nb-spread[data-open] > .nb-page {
+    display: none;
+  }
+}

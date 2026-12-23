@@ -1,14 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { Map as MapIcon } from 'lucide-react'
-import {
-  Profiler,
-  StrictMode,
-  Suspense,
-  useMemo,
-  useState,
-  type AnchorHTMLAttributes,
-  type ReactNode,
-} from 'react'
+import { StrictMode, Suspense, useMemo, type AnchorHTMLAttributes } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import {
@@ -18,9 +10,6 @@ import {
   readReplay,
   sessionReplayAnswers,
   Shuttle,
-  useRunProgress,
-  useRunSteps,
-  useSession,
   type ArtifactType,
   type ReplayEvent,
   type ReplayMessage,
@@ -30,6 +19,9 @@ import {
 } from '@shuttle/react'
 import { TooltipProvider } from '@shuttle/react/ui'
 
+import { Measured, profiling } from './measured'
+import { Notebook } from './notebook/notebook'
+import { PreviewPage } from './preview-page'
 import recorded from './recording.json?raw'
 
 import './styles.css'
@@ -131,31 +123,7 @@ const host = replay
 
 const queryClient = new QueryClient()
 
-/**
- * `&profile` counts what React renders, for comparing a change: read `__shuttleProfile` once
- * `__shuttleReplay.position()` has passed its `duration`.
- */
-const profile: Record<string, { commits: number; renderMs: number }> = {}
-
-Object.assign(window, { __shuttleProfile: profile, __shuttleReplay: replay })
-
-function onRender(id: string, _phase: string, actualDuration: number) {
-  const entry = (profile[id] ??= { commits: 0, renderMs: 0 })
-
-  entry.commits += 1
-  entry.renderMs += actualDuration
-}
-
-/** Counts what one part renders, when the page is asked to. */
-function Measured({ id, children }: { id: string; children: ReactNode }) {
-  return params.has('profile') ? (
-    <Profiler id={id} onRender={onRender}>
-      {children}
-    </Profiler>
-  ) : (
-    children
-  )
-}
+Object.assign(window, { __shuttleReplay: replay })
 
 const sessionId = replay ? REPLAY_RUN : (params.get('session') ?? '')
 
@@ -195,68 +163,7 @@ const notes: ArtifactType = {
   ),
 }
 
-/** A part of this host's own, reading the same session the stock parts do. */
-function StatusStrip() {
-  const { status, identities, events, team } = useSession()
-
-  return (
-    <div data-status-strip className="text-muted-foreground border-b px-3 py-1 text-[11px]">
-      custom strip · {status} · {team?.label ?? 'team not read yet'} · {identities.size} agents ·{' '}
-      {events.length} events
-    </div>
-  )
-}
-
-/**
- * `&view=preview` is a page that is not a session view: the session's plan and latest steps beside
- * its browser artifact, whose marks this page takes itself, with `Shuttle.Provider` above them and
- * no `Shuttle.Session`.
- */
-function PreviewPage({ id }: { id: string }) {
-  const { activity, plan } = useRunProgress(id)
-  const steps = useRunSteps(id)
-  const [note, setNote] = useState('')
-
-  return (
-    <div data-preview-page className="grid h-dvh grid-cols-[260px_minmax(0,1fr)]">
-      <aside className="overflow-auto border-r p-3 text-[13px]">
-        <p className="text-muted-foreground mb-2 text-[11px]">
-          {activity} · plan revision {plan.revision}
-        </p>
-        <ol className="space-y-1">
-          {plan.items.map((item) => (
-            <li key={item.id} data-plan-item={item.status}>
-              {item.title} <span className="text-muted-foreground">{item.status}</span>
-            </li>
-          ))}
-        </ol>
-        {plan.items.length === 0 ? <p className="text-muted-foreground">No plan yet.</p> : null}
-        <ul className="text-muted-foreground mt-3 space-y-1">
-          {steps.map((step) => (
-            <li key={step.id}>{step.label}</li>
-          ))}
-        </ul>
-      </aside>
-      <div className="flex min-h-0 flex-col">
-        <Shuttle.Artifact
-          id={id}
-          kind="browser"
-          className="min-h-0 flex-1"
-          onSend={(text) => {
-            setNote(text)
-
-            return true
-          }}
-        />
-        {note === '' ? null : (
-          <pre data-preview-note className="max-h-40 overflow-auto border-t p-3 text-[11px]">
-            {note}
-          </pre>
-        )}
-      </div>
-    </div>
-  )
-}
+const artifactTypes = [...defaultArtifactTypes, notes]
 
 function MyCustomADE() {
   const tenant = useQuery({
@@ -279,43 +186,14 @@ function MyCustomADE() {
       <Suspense fallback={<p className="p-4">Opening…</p>}>
         {params.get('view') === 'preview' ? (
           <PreviewPage id={sessionId} />
-        ) : (
-          <Shuttle.Session id={sessionId} artifactTypes={[...defaultArtifactTypes, notes]}>
-            {params.get('layout') === 'shuttle' ? (
-              <div className="flex h-dvh flex-col">
-                <Shuttle.SessionLayout />
-              </div>
-            ) : (
-              <>
-                <div className="grid h-dvh grid-cols-[minmax(0,1fr)_420px] grid-rows-[auto_auto_minmax(0,1fr)]">
-                  <div className="col-span-2">
-                    <Measured id="header">
-                      <Shuttle.SessionHeader />
-                    </Measured>
-                  </div>
-                  <div className="col-span-2">
-                    <Measured id="strip">
-                      <StatusStrip />
-                    </Measured>
-                  </div>
-                  <main className="flex min-h-0 flex-col">
-                    <Measured id="conversation">
-                      <Shuttle.Conversation />
-                    </Measured>
-                    <Measured id="composer">
-                      <Shuttle.Composer />
-                    </Measured>
-                  </main>
-                  <aside className="min-h-0 border-l">
-                    <Measured id="artifacts">
-                      <Shuttle.Artifacts />
-                    </Measured>
-                  </aside>
-                </div>
-                <Shuttle.Palette />
-              </>
-            )}
+        ) : params.get('layout') === 'shuttle' ? (
+          <Shuttle.Session id={sessionId} artifactTypes={artifactTypes}>
+            <div className="flex h-dvh flex-col">
+              <Shuttle.SessionLayout />
+            </div>
           </Shuttle.Session>
+        ) : (
+          <Notebook id={sessionId} artifactTypes={artifactTypes} />
         )}
       </Suspense>
     </Shuttle.Provider>
@@ -332,11 +210,5 @@ const page = (
 
 createRoot(document.getElementById('root')!).render(
   // Strict mode renders everything twice, which a count of renders should not include.
-  params.has('profile') ? (
-    <Profiler id="session" onRender={onRender}>
-      {page}
-    </Profiler>
-  ) : (
-    <StrictMode>{page}</StrictMode>
-  ),
+  profiling ? <Measured id="session">{page}</Measured> : <StrictMode>{page}</StrictMode>,
 )
