@@ -88,8 +88,9 @@ Its pages are put together from the parts in `packages/react` (see "React parts"
 ## React parts
 
 `packages/react` (`@shuttle/react`) is Shuttle as parts that any host puts together: this
-repository's web and desktop apps, and other products. It has three entry points: `.` (the
-`Shuttle` parts, hooks and `createShuttleHost`), `./ui` (the plain controls) and `./theme.css`.
+repository's web and desktop apps, and other products. It has four entry points: `.` (the
+`Shuttle` parts, hooks and `createShuttleHost`), `./composer` (a message box that loads nothing
+else), `./ui` (the plain controls) and `./theme.css`.
 
 - **Host boundary:** nothing in the package knows where it is running. It reaches the backend,
   the host's router, who is signed in and the machine through `src/shuttle`: `useApi()`,
@@ -106,7 +107,9 @@ repository's web and desktop apps, and other products. It has three entry points
   a new behaviour goes in a hook or a part, and its colours and icons in the look. Never add a
   prop that hides or restyles a piece of the look: a host that wants another arrangement puts
   the parts together itself. `examples/custom-ade` is one that looks nothing like Shuttle, and a
-  change to a part should leave both it and Shuttle's own page working.
+  change to a part should leave both it and Shuttle's own page working. For a test inside a
+  session, `src/testing/replayed-session.tsx` draws parts over a recorded one; give each its own
+  run id, since stores are kept by id.
 - **A part** takes `render` and a `className`, merges its handlers after the host's, says what
   it is doing in `data-` attributes, and draws nothing where it has nothing to do. What would be
   silly to take apart (a diff, a terminal, the model picker) is one part and stays whole.
@@ -116,7 +119,9 @@ repository's web and desktop apps, and other products. It has three entry points
   say in where a file, a page or an agent's events open.
 - **Artifact types:** a kind of tab in the artifacts pane is an `ArtifactType` in
   `features/artifacts/artifact-types.tsx` (label, icon, launcher, `render`). The pane, the tab
-  strip and the command palette read that list and name no kind themselves.
+  strip and the command palette read that list and name no kind themselves. The bar over a browser
+  is the look's: whoever draws an artifact passes `toolbar`, and the type puts it inside its own
+  `Browser.Root`.
   A host's own type names its kind `<namespace>:<name>` (`acme:designs`), which the contract
   (`CustomArtifactTabKind` in `@shuttle/api`) and the workspace run (`TabKindSchema`) both
   accept; the two patterns must stay the same. The run keeps such a tab without reading it.
