@@ -15,9 +15,25 @@ export {
 // Until each is split into parts, with its look in `src/look`.
 export { SessionHeader } from '../features/sessions/session-header'
 export { SessionLayout, type SessionLayoutProps } from '../features/sessions/session-layout'
-export { SessionComposer, SessionConversation } from '../features/sessions/session-parts'
+export { SessionConversation } from '../features/sessions/session-parts'
 
+export * from './composer'
 export { mergeProps, useRender, type PartProps } from './part'
+export { SessionComposer, useSessionComposerState } from './session-composer'
+export type {
+  AppendDraft,
+  ComposerAgentChoice,
+  ComposerCapture,
+  ComposerMember,
+  ComposerMessage,
+  ComposerModelChoice,
+  ComposerRecipient,
+  ComposerSignIn,
+  SessionComposerOptions,
+  SessionComposerValue,
+} from '../features/sessions/use-session-composer'
+export type { MentionGroup, MentionOption } from '../features/sessions/mentions/mention-options'
+export type { MentionMenuState } from '../features/sessions/mentions/use-composer-mentions'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
@@ -43,7 +59,6 @@ export type {
   PageMarks,
   PreviewSend,
 } from '../features/preview/preview-context'
-export type { ComposerMessage } from '../features/sessions/composer'
 export {
   useSession,
   useSessionProgress,

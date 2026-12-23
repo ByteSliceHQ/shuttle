@@ -22,7 +22,6 @@ import {
   Session,
   SessionAgents,
   SessionArtifacts,
-  SessionComposer,
   SessionConversation,
   SessionEvents,
   SessionHeader,
@@ -30,6 +29,7 @@ import {
   SessionPalette,
   ShuttleProvider,
 } from '../public'
+import { ShuttleComposer } from './composer'
 
 export const Shuttle = {
   Provider: ShuttleProvider,
@@ -45,7 +45,7 @@ export const Shuttle = {
   SessionHeader,
   Agents: SessionAgents,
   Conversation: SessionConversation,
-  Composer: SessionComposer,
+  Composer: ShuttleComposer,
   Artifacts: SessionArtifacts,
   Events: SessionEvents,
   Palette: SessionPalette,

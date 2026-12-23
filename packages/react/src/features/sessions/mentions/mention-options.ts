@@ -1,7 +1,5 @@
-import { AtSign, FileText, MessagesSquare } from 'lucide-react'
 import { useMemo } from 'react'
 
-import { cn } from '../../../lib/cn'
 import { compactRelativeTime } from '../../../lib/time'
 import { useNow } from '../../../lib/use-now'
 import { useOptionalWorkspace, useWorkspaceSessions } from '../../workspace/workspace-context'
@@ -166,86 +164,7 @@ function describeFiles(paths: SessionPaths, query: string): string {
   return query === '' ? `Type to search ${count}` : `Searching ${count}`
 }
 
-const ICONS = { agent: AtSign, session: MessagesSquare, file: FileText } as const
-
-/** The menu itself, drawn above the message box. The text box keeps the focus throughout. */
-export function MentionMenu({
-  id,
-  groups,
-  activeIndex,
-  filesNote,
-  onPick,
-  onHover,
-}: {
-  id: string
-  groups: readonly MentionGroup[]
-  /** Position of the highlighted option among all of them, in the order they are shown. */
-  activeIndex: number
-  filesNote: string | null
-  onPick: (option: MentionOption) => void
-  onHover: (index: number) => void
-}) {
-  // Where each group's options start among all of them.
-  const starts = groups.map((_, at) =>
-    groups.slice(0, at).reduce((count, group) => count + group.options.length, 0),
-  )
-
-  return (
-    <div
-      id={id}
-      role="listbox"
-      aria-label="Add to the message"
-      className="bg-popover text-popover-foreground absolute inset-x-0 bottom-full z-20 mb-2 max-h-80 overflow-y-auto rounded-lg border p-1 shadow-lg shadow-black/20"
-    >
-      {groups.map((group, groupAt) => (
-        <div key={group.label} role="group" aria-label={group.label}>
-          <div className="text-muted-foreground px-2 pt-1.5 pb-1 text-[11px] font-medium">
-            {group.label}
-          </div>
-          {group.options.map((option, optionAt) => {
-            const index = (starts[groupAt] ?? 0) + optionAt
-
-            const Icon = ICONS[option.kind]
-            const active = index === activeIndex
-
-            return (
-              <div
-                key={`${option.kind}:${option.id}`}
-                id={mentionOptionId(id, index)}
-                role="option"
-                aria-selected={active}
-                ref={active ? scrollIntoViewIfNeeded : undefined}
-                // Keeps the focus in the text box, so typing carries on after a click.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onPick(option)}
-                onMouseMove={() => onHover(index)}
-                className={cn(
-                  'flex cursor-default items-center gap-2 rounded-md px-2 py-1 text-[12.5px]',
-                  active && 'bg-accent text-accent-foreground',
-                )}
-              >
-                <Icon className="text-muted-foreground size-3.5 shrink-0" />
-                <span className="shrink-0 truncate">{option.label}</span>
-                <span className="text-muted-foreground min-w-0 truncate text-[11px]">
-                  {option.detail}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-      ))}
-      {filesNote !== null ? (
-        <div className="text-muted-foreground px-2 pt-1 pb-0.5 text-[11px]">{filesNote}</div>
-      ) : null}
-    </div>
-  )
-}
-
 /** The element id of the option at `index`, for `aria-activedescendant`. */
 export function mentionOptionId(menuId: string, index: number): string {
   return `${menuId}-option-${index}`
-}
-
-function scrollIntoViewIfNeeded(element: HTMLDivElement | null) {
-  element?.scrollIntoView({ block: 'nearest' })
 }

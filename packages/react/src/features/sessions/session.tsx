@@ -43,7 +43,6 @@ import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
 import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
-import type { AppendDraft } from './composer'
 import { followPreview, readFollowed, writeFollowed } from './preview-tab'
 import { rememberSession } from './recent-sessions'
 import {
@@ -63,6 +62,7 @@ import { useAgentsOpen, useArtifactsChoice, useEventsOpen } from './session-pane
 import { sessionProgress, type OpenedPreview, type SessionProgress } from './session-progress'
 import { sessionQueries } from './session-queries'
 import { threadParents, threadPath } from './timeline'
+import type { AppendDraft } from './use-session-composer'
 import { useSessionTabs, type SessionTabsController } from './use-session-tabs'
 
 /**

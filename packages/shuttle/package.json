@@ -64,6 +64,10 @@
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js"
     },
+    "./react/composer": {
+      "types": "./dist/react/parts/composer/index.d.ts",
+      "import": "./dist/react/parts/composer/index.js"
+    },
     "./react/ui": {
       "types": "./dist/react/ui.d.ts",
       "import": "./dist/react/ui.js"

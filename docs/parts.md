@@ -26,3 +26,48 @@ page that looks nothing like it can do.
 
 A part for a whole widget (the model picker, the diff viewer, the terminal, a page in its frame) stays
 whole. It takes `className`, and `render` for what opens it.
+
+## The message box
+
+`Composer` is a message box and nothing more: what is written, the files with it, sending, and stopping. It knows nothing of sessions, so any page can have one, and it has an entry point of its own (`@swirls/shuttle/react/composer`) so that such a page does not load the rest.
+
+```tsx
+import { Composer, useComposer } from '@swirls/shuttle/react/composer'
+
+function Reply({ send }: { send: (text: string) => Promise<void> }) {
+  const composer = useComposer({ onSend: ({ text }) => send(text) })
+
+  return (
+    <Composer.Root composer={composer}>
+      <Composer.Form className="reply data-[dropping]:reply-target">
+        <Composer.Input placeholder="Reply…" />
+        <Composer.Submit render={<MyButton />}>Send</Composer.Submit>
+      </Composer.Form>
+      <Composer.Error />
+    </Composer.Root>
+  )
+}
+```
+
+The box is emptied as a message goes. If `onSend` answers with a promise that fails, what was written comes back with the reason, unless something new was written since. Given `text` and `onTextChange`, the host keeps the text. Given `files`, the box takes files dropped, pasted or chosen, and the host uploads them.
+
+A key handler on `Composer.Input` has the key first. One that uses it calls `event.preventDefault()`, and the box leaves it alone: that is how a menu of commands takes Enter while it is open.
+
+`SessionComposer` is what a session adds, for use with the same parts. `SessionComposer.Root` takes the place of `Composer.Root`: it keeps the draft, uploads to the session, and sends.
+
+```tsx
+<SessionComposer.Root>
+  <Composer.Form>
+    <SessionComposer.SignIn />
+    <Composer.Files>
+      {(file, remove) => <MyFile key={file.key} file={file} onRemove={remove} />}
+    </Composer.Files>
+    <Composer.Input />
+    <SessionComposer.ModelPicker />
+    <Composer.Stop>Stop</Composer.Stop>
+    <Composer.Submit>Send</Composer.Submit>
+  </Composer.Form>
+</SessionComposer.Root>
+```
+
+`useSessionComposerState()` has the rest for a part of the host's own: who the message is for (`recipient`), asking beside the work (`aside`), what was taken from a page (`capture`), what `@` offers (`mentions`), and what the session runs on (`agentChoice`, `modelChoice`).
