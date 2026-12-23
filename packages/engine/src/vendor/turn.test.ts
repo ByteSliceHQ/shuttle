@@ -23,7 +23,7 @@ import {
 } from '@shuttle/sandbox/skills'
 import { defineTool } from '@swirls/looms/agent'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
-import type { EventInput } from '@swirls/looms/core'
+import type { EventInput, JsonObject } from '@swirls/looms/core'
 
 import { createUpdatePlanTool } from '../agents/tools/plan'
 import type { CredentialPayload } from '../credentials/store'
@@ -1069,6 +1069,20 @@ describe("runVendorTurn in a person's own sandbox", () => {
   })
 })
 
+/** The conversation once the proposal's call ended with `content`. */
+const settledWith = (id: string, content: JsonObject): LlmCompleteArgs['messages'] => [
+  { role: 'user', content: 'Add a note to both' },
+  {
+    role: 'assistant',
+    content: '',
+    toolCalls: [{ id: `vendor_pr_${id}`, name: 'propose_pull_request', arguments: {} }],
+  },
+  { role: 'tool', toolCallId: `vendor_pr_${id}`, content: JSON.stringify(content) },
+]
+
+const idsOf = (result: { readonly toolCalls?: readonly { readonly id: string }[] }) =>
+  result.toolCalls?.map((call) => call.id)
+
 describe('pull requests from a vendor agent', () => {
   const proposeTool = defineTool({
     name: 'propose_pull_request',
@@ -1213,6 +1227,112 @@ describe('pull requests from a vendor agent', () => {
     expect(result.message.toolCalls).toEqual(result.toolCalls)
   })
 
+  const twoRepositories: BridgeEventBody[][] = [
+    [
+      { type: 'pr_proposed', id: 'p1', title: 'Notes', body: '', draft: true, repo: 'app' },
+      { type: 'pr_proposed', id: 'p2', title: 'Notes', body: '', draft: true, repo: 'docs' },
+      // Said again for the first: it replaces what was proposed for it.
+      { type: 'pr_proposed', id: 'p3', title: 'Better notes', body: '', draft: true, repo: 'app' },
+      { type: 'turn_done', status: 'completed', text: 'Both are proposed.' },
+    ],
+  ]
+
+  test('one for each repository is published in turn', async () => {
+    const storage = memoryStorage()
+    const tools = [proposeTool]
+
+    const first = await runVendorTurn(
+      deps(fakeSandbox(twoRepositories).sandbox, { storage }),
+      args({ tools }),
+    )
+
+    expect(idsOf(first)).toEqual(['vendor_pr_p2'])
+
+    const quiet = fakeSandbox([])
+    const messages = settledWith('p2', { message: 'The user discarded it' })
+    const second = await runVendorTurn(deps(quiet.sandbox, { storage }), args({ tools, messages }))
+
+    expect(idsOf(second)).toEqual(['vendor_pr_p3'])
+    expect(second.toolCalls?.[0]?.arguments).toMatchObject({ title: 'Better notes', repo: 'app' })
+
+    // The same call made again, as after a restart that lost its result, says the same.
+    const again = await runVendorTurn(deps(quiet.sandbox, { storage }), args({ tools, messages }))
+
+    expect(idsOf(again)).toEqual(['vendor_pr_p3'])
+
+    const last = await runVendorTurn(
+      deps(quiet.sandbox, { storage }),
+      args({ tools, messages: settledWith('p3', { error: 'branch protected' }) }),
+    )
+
+    expect(last.toolCalls).toBeUndefined()
+    expect(quiet.started).toEqual([])
+  })
+
+  test('one still waiting for its turn outlives a message sent before it', async () => {
+    const storage = memoryStorage()
+    const tools = [proposeTool]
+
+    await runVendorTurn(
+      deps(fakeSandbox(twoRepositories).sandbox, { storage }),
+      args({ tools, messages: [{ role: 'user', content: 'Add a note to both' }] }),
+    )
+
+    const next = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'Hello.' }]])
+
+    const result = await runVendorTurn(
+      deps(next.sandbox, { storage }),
+      args({
+        tools,
+        messages: [
+          ...settledWith('p2', { pulls: [] }),
+          { role: 'user', content: 'How is it going?' },
+        ],
+      }),
+    )
+
+    expect(next.started).toHaveLength(1)
+    expect(idsOf(result)).toEqual(['vendor_pr_p3'])
+  })
+
+  test('one made before the turn lost its run is still there when the turn rejoins it', async () => {
+    const storage = memoryStorage()
+    const lost = fakeSandbox([twoRepositories[0]?.slice(0, 1) ?? []])
+    let reads = 0
+
+    await runVendorTurn(
+      deps(
+        {
+          ...lost.sandbox,
+          readAgentEvents: async (...asked) => {
+            reads += 1
+
+            if (reads > 1) {
+              throw new Error('the sandbox is unreachable')
+            }
+
+            return lost.sandbox.readAgentEvents(...asked)
+          },
+        },
+        { storage },
+      ),
+      args({ tools: [proposeTool] }),
+    ).then(
+      () => expect.unreachable(),
+      () => {},
+    )
+
+    const rejoined = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'Done.' }]])
+
+    const result = await runVendorTurn(
+      deps(rejoined.sandbox, { storage }),
+      args({ tools: [proposeTool] }),
+    )
+
+    expect(rejoined.started).toEqual([])
+    expect(idsOf(result)).toEqual(['vendor_pr_p1'])
+  })
+
   test("a team member's proposal is not handed on: the lead proposes for the team", async () => {
     const { sandbox } = fakeSandbox(proposed)
 
@@ -1307,6 +1427,33 @@ describe('pull requests from a vendor agent', () => {
       describeProposalOutcome(JSON.stringify({ approvalId: 'a', message: 'The user discarded it' }))
         .forAgent,
     ).toContain('discarded')
+  })
+
+  test('says which branch was published where there are no pull requests', () => {
+    const layer = { layer: 1, branch: 'agent/one', parentBranch: 'main', remoteSha: 'abcdef0123' }
+
+    const published = {
+      approvalId: 'a',
+      pulls: [],
+      repoLabel: 'notes',
+      layers: [
+        { ...layer, review: { kind: 'branch' }, outcome: 'opened' },
+        // A layer below that this publish did not touch.
+        { ...layer, branch: 'agent/zero', review: { kind: 'branch' } },
+      ],
+    }
+
+    const outcome = describeProposalOutcome(JSON.stringify(published))
+
+    expect(outcome.forPerson).toBe('Published the branch `agent/one` of notes at abcdef0.')
+    expect(outcome.forAgent).toContain('agent/one')
+  })
+
+  test('never shows a person the data of a result it does not know', () => {
+    const outcome = describeProposalOutcome(JSON.stringify({ approvalId: 'a', later: true }))
+
+    expect(outcome.forPerson).toBe('The pull request proposal ended.')
+    expect(outcome.forAgent).toContain('later')
   })
 })
 

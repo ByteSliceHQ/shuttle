@@ -663,7 +663,9 @@ export function resolveProjectors(env: EngineEnv, context?: ProjectorContext): P
     )
 
     // Hands a vendor agent the messages and answers meant for it while it works.
-    projectors.push(createVendorRelayProjector(context.runId))
+    if (context.storage) {
+      projectors.push(createVendorRelayProjector(context.runId, context.storage))
+    }
   }
 
   return projectors

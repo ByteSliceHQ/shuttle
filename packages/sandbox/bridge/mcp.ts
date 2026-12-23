@@ -100,7 +100,8 @@ export const PROPOSE_PULL_REQUEST_TOOL = {
       draft: { type: 'boolean', description: 'Open it as a draft. Defaults to true.' },
       repo: {
         type: 'string',
-        description: 'Only for a session with several repositories: the one this PR is for.',
+        description:
+          'Only for a session with several repositories: the one this PR is for. Call the tool once for each repository you changed.',
       },
     },
     required: ['title', 'body'],

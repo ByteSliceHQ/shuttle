@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { AskUserAnswers } from '@shuttle/api'
-import type { BridgeAskAnswer, BridgeQuestion, BridgeSteer } from '@shuttle/sandbox/bridge/protocol'
+import type { BridgeAskAnswer, BridgeSteer } from '@shuttle/sandbox/bridge/protocol'
 import type { EventEnvelope } from '@swirls/looms/core'
 import type { Projector } from '@swirls/looms/projectors'
 
@@ -13,9 +13,14 @@ import type { Projector } from '@swirls/looms/projectors'
  * A vendor turn runs inside one model call of its Looms thread, so Looms never shows the agent a
  * message that arrives meanwhile: it keeps it for the thread's next turn. A turn that follows a
  * run registers it here for its thread, and the session's projector (`createVendorRelayProjector`),
- * which sees every event the run commits, hands the run the message or answer through its
- * sandbox. The turn and the projector both run in the session's own Durable Object, so they meet
- * in this isolate, as a browser question and its answer do (`session/browser-queries.ts`).
+ * which sees every event the run commits, hands the run the message through its sandbox. The turn
+ * and the projector both run in the session's own Durable Object, so they meet in this isolate, as
+ * a browser question and its answer do (`session/browser-queries.ts`).
+ *
+ * An answer is worth more than that: the agent waits for it, and a message it never gets is only
+ * read later. So the projector writes it to the object's storage, and the turn that follows the
+ * run takes it from there, tries again when the sandbox cannot be reached, and finds an answer
+ * given while no turn was following the run.
  */
 
 /** The prefix of the approval id of a vendor agent's questions. */
@@ -37,28 +42,16 @@ export interface LiveVendorRun {
   readonly since: number
   /** Leaves a message for the agent. Resolves false when it was not written (seen before, gone). */
   readonly steer: (steer: BridgeSteer) => Promise<boolean>
-  /** Hands the agent the answer to its questions. */
-  readonly answer: (questionId: string, answer: BridgeAskAnswer) => Promise<boolean>
-}
-
-interface Registered {
-  readonly run: LiveVendorRun
-  /** The agent's open questions, by their id, with what they asked. */
-  readonly questions: Map<string, readonly BridgeQuestion[]>
 }
 
 /** Runs being followed in this isolate, by Looms run and thread. */
-const live = new Map<string, Registered>()
+const live = new Map<string, LiveVendorRun>()
 
 function liveKey(runId: string, threadId: string): string {
   return `${runId}\n${threadId}`
 }
 
 export interface LiveRunHandle {
-  /** Records a question the agent asked, so its answer finds the run. */
-  readonly asked: (questionId: string, questions: readonly BridgeQuestion[]) => void
-  /** The questions asked and not answered yet. */
-  readonly openQuestions: () => readonly string[]
   /** The run is no longer followed here. */
   readonly release: () => void
 }
@@ -70,17 +63,12 @@ export function registerLiveVendorRun(
   run: LiveVendorRun,
 ): LiveRunHandle {
   const key = liveKey(runId, threadId)
-  const entry: Registered = { run, questions: new Map() }
 
-  live.set(key, entry)
+  live.set(key, run)
 
   return {
-    asked: (questionId, questions) => {
-      entry.questions.set(questionId, questions)
-    },
-    openQuestions: () => [...entry.questions.keys()],
     release: () => {
-      if (live.get(key) === entry) {
+      if (live.get(key) === run) {
         live.delete(key)
       }
     },
@@ -89,7 +77,7 @@ export function registerLiveVendorRun(
 
 /** The run a vendor turn on the thread is following, if one is. */
 export function liveVendorRun(runId: string, threadId: string): LiveVendorRun | undefined {
-  return live.get(liveKey(runId, threadId))?.run
+  return live.get(liveKey(runId, threadId))
 }
 
 const SteeredPayload = z.object({
@@ -122,8 +110,35 @@ export function askAnswerOf(decision: z.infer<typeof DecidedPayload>): BridgeAsk
   }
 }
 
+/** Where the answers to vendor agents' questions wait for the turn that hands them over. */
+export type AskAnswerStorage = Pick<DurableObjectStorage, 'get' | 'put' | 'delete'>
+
+function askAnswerKey(questionId: string): string {
+  return `shuttle:vendor-answer:${questionId}`
+}
+
+/** The person's answer to a vendor agent's question, once there is one. */
+export function readAskAnswer(
+  storage: AskAnswerStorage,
+  questionId: string,
+): Promise<BridgeAskAnswer | undefined> {
+  return storage.get<BridgeAskAnswer>(askAnswerKey(questionId))
+}
+
+/** Forgets the answer to a question whose agent has it, or no longer waits for one. */
+export async function forgetAskAnswer(
+  storage: AskAnswerStorage,
+  questionId: string,
+): Promise<void> {
+  await storage.delete(askAnswerKey(questionId))
+}
+
 /** What the relay does with one committed event. Exported for tests. */
-export async function relayEvent(runId: string, event: EventEnvelope): Promise<void> {
+export async function relayEvent(
+  runId: string,
+  storage: AskAnswerStorage,
+  event: EventEnvelope,
+): Promise<void> {
   if (event.ephemeral === true) {
     return
   }
@@ -144,7 +159,11 @@ export async function relayEvent(runId: string, event: EventEnvelope): Promise<v
       return
     }
 
-    await run.steer({ messageId: steered.data.messageId, text: steered.data.message.content })
+    // A message that cannot be left for the agent waits for its next turn, as it would without this.
+    await run
+      .steer({ messageId: steered.data.messageId, text: steered.data.message.content })
+      .catch(() => false)
+
     return
   }
 
@@ -157,28 +176,22 @@ export async function relayEvent(runId: string, event: EventEnvelope): Promise<v
 
     const questionId = decided.data.approvalId.slice(VENDOR_ASK_PREFIX.length)
 
-    for (const entry of live.values()) {
-      if (entry.questions.has(questionId)) {
-        entry.questions.delete(questionId)
-        await entry.run.answer(questionId, askAnswerOf(decided.data))
-        return
-      }
-    }
+    await storage.put(askAnswerKey(questionId), askAnswerOf(decided.data))
   }
 }
 
 /**
- * The session's projector that relays messages and answers to its live vendor runs. A failure to
- * reach the sandbox is left at that: the message waits for the agent's next turn, as it would
- * have without this, and a question stays open.
+ * The session's projector that relays messages and answers to its vendor runs. It fails only when
+ * an answer could not be stored, and Looms then projects the same events again: a message already
+ * left for the agent is left once.
  */
-export function createVendorRelayProjector(runId: string): Projector {
+export function createVendorRelayProjector(runId: string, storage: AskAnswerStorage): Projector {
   return {
     name: 'vendor-relay',
     version: '1',
     async project(events: ReadonlyArray<EventEnvelope>): Promise<void> {
       for (const event of events) {
-        await relayEvent(runId, event).catch(() => {})
+        await relayEvent(runId, storage, event)
       }
     },
   }
