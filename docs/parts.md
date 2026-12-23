@@ -4,8 +4,8 @@ Shuttle's React package has three layers. Take the highest one that gives you th
 
 1. **Shuttle's look** (`Shuttle.Conversation`, `Shuttle.Composer`, `Shuttle.SessionHeader`,
    `Shuttle.SessionLayout`): whole, styled, for a page that should look like Shuttle.
-2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Header.*`, `Browser.*`): what each thing
-   does, with no styling at all. Put them in any order, leave them out, and dress them yourself.
+2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Header.*`, `Browser.*`, `Agents.*`,
+   `Events.*`): what each thing does, with no styling at all. Put them in any order, leave them out, and dress them yourself.
 3. **Hooks** (`useSessionComposer`, `useConversation`, `useSteadySession`): the state and the actions
    alone, for something the parts do not draw.
 
@@ -224,3 +224,120 @@ or in a bar of the host's own. It works inside a session and outside one, with `
 `useBrowser()` has all of it for a part of your own. Shuttle's two bars are made of these:
 `<Shuttle.BrowserBar />`, with an address to type, and `<Shuttle.PageBar />`, with the page's name.
 Either goes in `Browser.Root`, or in the `toolbar` of `Shuttle.Artifact`.
+
+## Agents
+
+`Agents.Root` holds the agents of the session around it: which are folded away, and which is selected.
+`Agents.Rows` draws each one that shows with your `row`, or with a function, and puts nothing around
+them, so they can be a tree, a flat list or cards.
+
+```tsx
+import { Agents, type AgentRowProps } from '@swirls/shuttle/react'
+
+function MyAgent({ agent }: AgentRowProps) {
+  return (
+    <Agents.Row agent={agent} style={{ paddingLeft: agent.level * 12 }}>
+      <Agents.Toggle />
+      <Agents.Item className="data-[selected]:font-bold">
+        <Agents.Avatar /> <Agents.Name />
+      </Agents.Item>
+      <Agents.Activity className="data-[activity=working]:text-green-600" />
+      <Agents.Stop />
+    </Agents.Row>
+  )
+}
+
+function MyAgents() {
+  return (
+    <Agents.Root>
+      <Agents.Tree>
+        <Agents.All>Everyone</Agents.All>
+        <Agents.Rows row={MyAgent} empty="Nobody yet" />
+        <Agents.System />
+        <Agents.Rows system row={MyAgent} />
+      </Agents.Tree>
+    </Agents.Root>
+  )
+}
+```
+
+- **`Agents.Tree` is for the keyboard and for assistive technology.** It is one tab stop, the arrow keys
+  walk and fold the rows, and each `All`, `Item` and `System` in it is an item of the tree. Leave it out
+  for a flat list or cards, and each is a plain button.
+- **`Item` opens the agent's timeline**, and `All` goes back to the whole session. `onPick` on
+  `Agents.Root` is told of either, for a list in something that closes then.
+- **A card that is all one button** is `<Agents.Row agent={agent} render={<Agents.Item />}>`. A button
+  cannot hold another, so it has no `Toggle` or `Stop` in it.
+- **What a row can say:** `Name`, `Role`, `Icon`, `Avatar`, `Activity` and `EventCount`, which outside a
+  row counts everyone's. `Agents.Count` is how many agents there are.
+- **`Stop` stops the agent and those under it.** It is not there for one that has ended, for the
+  session's own thread, or in a session that is `readOnly`. `data-failed` says it could not be stopped.
+- **`System` opens the agents that keep the session's house**, such as the one that learns from it.
+  `<Agents.Rows system>` lists them while it is open. Leave both out and they are not shown.
+
+`useAgents()` has the agents and `useAgent()` the one of a row. A `row` is drawn again only when its own
+agent changes.
+
+## Events
+
+`Events.Root` holds what happened in the session around it: which events are listed, whose they are,
+and the one that is picked. `Events.Rows` lists them. It follows the newest until the reader scrolls up
+or picks one, and draws only what is in view.
+
+```tsx
+import { Events, type EventRowProps } from '@swirls/shuttle/react'
+
+function MyEvent({ event }: EventRowProps) {
+  return (
+    <Events.Row event={event} render={<Events.Item />} className="data-[selected]:bg-blue-50">
+      <Events.Time /> <Events.Summary /> <Events.Agent />
+    </Events.Row>
+  )
+}
+
+function MyEvents() {
+  return (
+    <Events.Root className="flex h-full flex-col">
+      <Events.Search />
+      <Events.Families />
+      <Events.Scope />
+      <Events.Rows row={MyEvent} className="min-h-0" empty="Nothing yet">
+        <Events.Latest />
+      </Events.Rows>
+      <Events.Detail>
+        <Events.Type /> <Events.CloseDetail />
+        <Events.Payload />
+      </Events.Detail>
+    </Events.Root>
+  )
+}
+```
+
+- **Which events:** `Search`, `Families` (a `ToggleFamily` for each, or what your function draws), and
+  `ToggleDeltas` for text as it is written. Effects and that text start hidden. For a menu of your own,
+  `useEventFilter()` has the same, and does not change with each event.
+- **Whose events:** `Scope` says so while they are one agent's, with `Everyone` in it as the way back.
+- **Following:** `Follow` turns it on and off, and `Latest`, inside `Events.Rows`, goes back to the
+  newest.
+- **What a row can say:** `Seq`, `Time`, `Type`, `Family`, `Summary` and `Agent`. `familyColor` has
+  Shuttle's colour for each family. A row that is not all one button has an `Events.Item` inside.
+- **`Detail` is the picked event.** The same parts go in it, and `Payload` and `Envelope`, which are
+  whole: JSON that folds and can be copied.
+
+`useEvents()` has everything, and changes with each event. A row reads `useEvent()`, which does not.
+
+Given `events`, `Events.Root` needs no session, only `Shuttle.Provider` above it: a log of many
+sessions, or one kept somewhere else.
+
+```tsx
+<Events.Root events={log} labelFor={nameOfAgent} searchText={nameOfSession}>
+  <Events.Rows row={Shuttle.EventRow} />
+  <Shuttle.EventDetail />
+</Events.Root>
+```
+
+`startedAt` has their times count from then. Without it each has the time of day. `labelFor` names an
+agent from its thread, and `searchText` adds words to find an event by. Give the same functions each
+time, since a new one goes through the events again.
+
+`Shuttle.EventRow` and `Shuttle.EventDetail` are Shuttle's own row and details, for a list of yours.
