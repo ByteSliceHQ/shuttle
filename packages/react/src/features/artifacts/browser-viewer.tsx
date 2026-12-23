@@ -10,6 +10,7 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { quiltDocument } from '@shuttle/quilt'
 
@@ -84,6 +85,8 @@ export function BrowserViewer({
   const [history, setHistory] = useState<string[]>(() => (target !== '' ? [target] : []))
   const [index, setIndex] = useState(target === '' ? -1 : 0)
   const [blocked, setBlocked] = useState(false)
+  /** The end of the address bar, where the page puts its Comment button. */
+  const [barEnd, setBarEnd] = useState<HTMLElement | null>(null)
 
   // The tab may be pointed at another page from outside, as when an agent opens one. The address
   // bar follows, and the page before it is one step back.
@@ -180,8 +183,8 @@ export function BrowserViewer({
     </>
   )
 
-  // An address bar is a row of its own. Without one, what is left goes on the page's own bar, so
-  // the page keeps the height.
+  // One bar either way, so the page keeps the height: the address bar has a place at its end for
+  // what the page adds, and without one what is left goes on the page's own.
   const bar =
     address === 'editable' ? (
       <>
@@ -236,6 +239,8 @@ export function BrowserViewer({
       </>
     )
 
+  const slot = address === 'editable' ? barEnd : undefined
+
   // Where there is no page for the controls to sit over, they have a bar to themselves.
   const alone = controls === undefined ? null : <PageBar controls={controls} />
 
@@ -245,6 +250,7 @@ export function BrowserViewer({
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
           {bar}
           {view}
+          <div ref={setBarEnd} className="flex shrink-0 items-center gap-0.5 empty:hidden" />
         </div>
       )}
 
@@ -253,9 +259,9 @@ export function BrowserViewer({
           key={file}
           file={file}
           reload={reload}
-          named={address === 'editable'}
           openTab={openTab}
           controls={controls}
+          slot={slot}
           {...common}
         />
       ) : target.trim() === '' ? (
@@ -287,6 +293,7 @@ export function BrowserViewer({
           page={{ kind: 'url', src, port: loopbackPreviewPort(target) }}
           onError={() => setBlocked(true)}
           controls={controls}
+          slot={slot}
           {...common}
         />
       )}
@@ -401,18 +408,18 @@ function Start({
 function FilePage({
   file,
   reload,
-  named,
   openTab,
   controls,
+  slot,
   ...common
 }: {
   file: string
   reload: number
-  /** Whether the file's source and its download are offered above the page. */
-  named: boolean
   openTab?: ArtifactViewProps['open']
   /** The browser's own controls, when it has no address bar to hold them. */
   controls?: ReactNode
+  /** The place at the end of its address bar, when it has one. */
+  slot: HTMLElement | null | undefined
   runId: string
   width: number
   canUpload: boolean
@@ -452,40 +459,41 @@ function FilePage({
     [html, bridge.data],
   )
 
-  // The address bar already says which file it is, so what else there is to know of it, and to do
-  // with it, goes on the page's own bar.
-  const tools = named ? (
-    <>
-      {source.data?.source === 'saved' ? (
-        <span className="text-muted-foreground px-1 text-[11px]">Last saved copy</span>
-      ) : null}
-      {openTab !== undefined ? (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Open source"
-          title="Open source"
-          onClick={() => openTab('file', file)}
-        >
-          <CodeXml />
-        </Button>
-      ) : null}
-      {html !== null ? (
-        <Button size="icon-sm" variant="ghost" asChild>
-          <a
-            aria-label="Download HTML"
-            title="Download HTML"
-            download={file.split('/').pop()}
-            href={'data:text/html;charset=utf-8,' + encodeURIComponent(html)}
+  // The address bar already says which file it is. What else there is to know of it, and to do
+  // with it, goes at the end of it.
+  const tools =
+    slot !== undefined ? (
+      <>
+        {source.data?.source === 'saved' ? (
+          <span className="text-muted-foreground px-1 text-[11px]">Last saved copy</span>
+        ) : null}
+        {openTab !== undefined ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Open source"
+            title="Open source"
+            onClick={() => openTab('file', file)}
           >
-            <Download />
-          </a>
-        </Button>
-      ) : null}
-    </>
-  ) : (
-    controls
-  )
+            <CodeXml />
+          </Button>
+        ) : null}
+        {html !== null ? (
+          <Button size="icon-sm" variant="ghost" asChild>
+            <a
+              aria-label="Download HTML"
+              title="Download HTML"
+              download={file.split('/').pop()}
+              href={'data:text/html;charset=utf-8,' + encodeURIComponent(html)}
+            >
+              <Download />
+            </a>
+          </Button>
+        ) : null}
+      </>
+    ) : (
+      controls
+    )
 
   return (
     <>
@@ -509,11 +517,13 @@ function FilePage({
           onError={() => {}}
           onMarking={(marking) => setHeld(marking ? html : null)}
           controls={tools}
+          slot={slot}
           {...common}
         />
       ) : (
         <>
-          {tools === undefined ? null : <PageBar controls={tools} />}
+          {slot != null ? createPortal(tools, slot) : null}
+          {controls === undefined ? null : <PageBar controls={controls} />}
           <div
             className="text-muted-foreground m-auto max-w-xs p-4 text-center text-xs"
             role="status"

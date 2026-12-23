@@ -36,6 +36,8 @@ interface QuiltProps {
   onMarking?: (marking: boolean) => void
   /** The browser's own controls, when it has no address bar to hold them. */
   controls?: ReactNode
+  /** The place on its address bar for what the page's own bar would hold. See `QuiltView`. */
+  slot?: HTMLElement | null
 }
 
 const draftLabels: SendLabels = {
@@ -124,6 +126,7 @@ export function QuiltFrame({
   onError,
   onMarking,
   controls,
+  slot,
 }: QuiltProps) {
   // Kept across the page's reconnects, so a question is answered once by this frame.
   const [answered] = useState(() => new Set<string>())
@@ -154,6 +157,7 @@ export function QuiltFrame({
       onError={onError}
       onMarking={onMarking}
       controls={controls}
+      slot={slot}
       tools={<AgentAccess runId={runId} port={port} where={where} answered={answered} />}
     />
   )
