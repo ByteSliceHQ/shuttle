@@ -31,6 +31,7 @@ import { ShuttleConversation } from './conversation'
 import { MentionMenu } from './mention-menu'
 import { RecipientPicker } from './recipient-picker'
 import { rows } from './rows'
+import { QuestionCard } from './rows/question'
 import { SessionHeader } from './session-header'
 import { SessionLayout } from './session-layout'
 
@@ -55,6 +56,8 @@ export const Shuttle = {
    * start from: `<Conversation.Rows rows={{ ...Shuttle.rows, user: MyMessage }} />`.
    */
   rows,
+  /** What an agent asks, and the means to answer it, for a row of your own to put in its place. */
+  QuestionCard,
   Composer: ShuttleComposer,
   /** What `@` offers and who a message is for, as `Composer` has them, for a message box of your own. */
   MentionMenu,

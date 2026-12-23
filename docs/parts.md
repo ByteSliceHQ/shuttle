@@ -126,7 +126,8 @@ says the same in one line.
   whose a thread is, what opens a file or an agent's work, and what the reader has folded open.
   Neither changes with the words of another message, so a row reading them is not drawn again for them.
 - For the other kinds of row there are `useToolActivity`, `useThought`, `useQuestionAnswer` and
-  `usePullReview`, and the whole widgets they are made with: `AskUserForm`, `PullPublishCard`,
+  `usePullReview`. `Shuttle.QuestionCard` is a question whole, whatever it asks, for a row that only
+  wants it in another place. The other whole widgets are `AskUserForm`, `PullPublishCard`,
   `MediaStrip` and `AgentAvatar`.
 
 ## Where things open

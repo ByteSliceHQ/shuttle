@@ -199,10 +199,10 @@ function Remark({ item }: ConversationRowProps<'notice'>) {
 }
 
 /** Shuttle's own card, in this page's column: a form to fill in is worth taking whole. */
-function Question(props: ConversationRowProps<'question'>) {
+function Question({ item }: ConversationRowProps<'question'>) {
   return (
-    <Entry who={<Name threadId={props.item.threadId} />}>
-      <Shuttle.rows.question {...props} first={false} />
+    <Entry who={<Name threadId={item.threadId} />}>
+      <Shuttle.QuestionCard item={item} />
     </Entry>
   )
 }
