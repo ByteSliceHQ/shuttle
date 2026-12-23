@@ -21,6 +21,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   connectQuilt,
@@ -116,7 +117,15 @@ interface QuiltViewProps {
   tools?: ReactNode
   /** Controls of whatever shows the page, on the bar's far side, whether or not it is connected. */
   controls?: ReactNode
+  /**
+   * A place on the bar of whatever shows the page, for the Comment button and `controls`. The page
+   * then has no bar of its own until the tools are out. Null while that place is not there yet.
+   */
+  slot?: HTMLElement | null
 }
+
+/** What the bar says once a file's frame shows something else. */
+const STRAYED = 'Browse only · The page left the file. Reload to show the file again.'
 
 const modeTools: [Mode, string, LucideIcon][] = [
   ['browse', 'Browse', MousePointer2],
@@ -197,6 +206,7 @@ export function QuiltView({
   frameRef,
   tools,
   controls,
+  slot,
 }: QuiltViewProps) {
   const channel = useRef<QuiltConnection | null>(null)
   // The connection, once the page says it is ready.
@@ -240,10 +250,10 @@ export function QuiltView({
 
   useEffect(() => () => channel.current?.close(), [])
 
-  const marking = marks.length > 0 || report !== null
+  const marked = marks.length > 0 || report !== null
   const tellMarking = useEffectEvent((now: boolean) => onMarking?.(now))
 
-  useEffect(() => tellMarking(marking), [marking])
+  useEffect(() => tellMarking(marked), [marked])
 
   useEffect(() => {
     if (saved) {
@@ -461,78 +471,114 @@ export function QuiltView({
 
   const full = marks.length >= markLimit
   const busy = pending !== null || report !== null
-  const toolsOut = opened || marking
+  const toolsOut = opened || marked
+
+  const marking = (
+    <>
+      {modeTools.map(([id, label, icon]) => (
+        <QuiltTool
+          key={id}
+          label={label}
+          icon={icon}
+          active={id === (full ? 'browse' : mode)}
+          disabled={busy || (id !== 'browse' && full)}
+          action={() => pick(id === mode ? 'browse' : id)}
+        />
+      ))}
+      <div className="bg-border mx-1 h-4 w-px" />
+      <QuiltTool
+        label="Take screenshot"
+        icon={Camera}
+        disabled={busy}
+        action={() => review(true)}
+      />
+      <QuiltTool label="Undo last mark" icon={Undo2} disabled={busy || !last} action={undo} />
+      <QuiltTool label="Clear marks and diagnostics" icon={Trash2} disabled={busy} action={clear} />
+    </>
+  )
+
+  // It puts the tools away again too, as Browse does. Marks keep them out.
+  const comment = (
+    <Button
+      variant={toolsOut ? 'secondary' : 'ghost'}
+      size="sm"
+      disabled={busy}
+      aria-pressed={toolsOut}
+      onClick={() => pick(toolsOut && !(marked && mode === 'browse') ? 'browse' : 'comment')}
+    >
+      {saved ? (
+        <>
+          <Check /> {labels.done}
+        </>
+      ) : (
+        <>
+          <MessageSquarePlus /> Comment
+        </>
+      )}
+    </Button>
+  )
+
+  const contextButton = (
+    <Button
+      variant={last ? 'brand' : 'secondary'}
+      size="sm"
+      disabled={busy}
+      title="Review marks, console, network and clicks"
+      onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
+    >
+      Context{last ? ' · ' + marks.length : ''}
+    </Button>
+  )
+
+  const agents =
+    live === null ? null : (
+      <QuiltStateContext value={{ connection: live, marks: finished, marking: toolsOut }}>
+        {tools}
+      </QuiltStateContext>
+    )
+
   const findings = checked === null || dismissed ? [] : findingsOf(checked)
   return (
     <>
-      {live !== null ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
-          {toolsOut ? (
-            <>
-              {modeTools.map(([id, label, icon]) => (
-                <QuiltTool
-                  key={id}
-                  label={label}
-                  icon={icon}
-                  active={id === (full ? 'browse' : mode)}
-                  disabled={busy || (id !== 'browse' && full)}
-                  action={() => pick(id === mode ? 'browse' : id)}
-                />
-              ))}
-              <div className="bg-border mx-1 h-4 w-px" />
-              <QuiltTool
-                label="Take screenshot"
-                icon={Camera}
-                disabled={busy}
-                action={() => review(true)}
-              />
-              <QuiltTool
-                label="Undo last mark"
-                icon={Undo2}
-                disabled={busy || !last}
-                action={undo}
-              />
-              <QuiltTool
-                label="Clear marks and diagnostics"
-                icon={Trash2}
-                disabled={busy}
-                action={clear}
-              />
-            </>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={() => pick('comment')}>
-              {saved ? (
+      {slot !== undefined ? (
+        <>
+          {slot === null
+            ? null
+            : createPortal(
                 <>
-                  <Check /> {labels.done}
-                </>
-              ) : (
-                <>
-                  <MessageSquarePlus /> Comment
-                </>
+                  {controls}
+                  {agents}
+                  {live === null ? (
+                    <span title={idle}>
+                      <Button variant="ghost" size="sm" disabled>
+                        <MessageSquarePlus /> Comment
+                      </Button>
+                    </span>
+                  ) : (
+                    comment
+                  )}
+                </>,
+                slot,
               )}
-            </Button>
-          )}
-          <QuiltStateContext value={{ connection: live, marks: finished, marking: toolsOut }}>
-            {tools}
-          </QuiltStateContext>
+          {live !== null && toolsOut ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
+              {marking}
+              <span className="ml-auto" />
+              {contextButton}
+            </div>
+          ) : null}
+          {strayed ? <PageBar>{STRAYED}</PageBar> : null}
+        </>
+      ) : live !== null ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
+          {toolsOut ? marking : comment}
+          {agents}
           <span className="ml-auto" />
           {controls}
-          {toolsOut ? (
-            <Button
-              variant={last ? 'brand' : 'secondary'}
-              size="sm"
-              disabled={busy}
-              title="Review marks, console, network and clicks"
-              onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
-            >
-              Context{last ? ' · ' + marks.length : ''}
-            </Button>
-          ) : null}
+          {toolsOut ? contextButton : null}
         </div>
       ) : (
-        <PageBar controls={controls}>
-          {strayed ? 'Browse only · The page left the file. Reload to show the file again.' : idle}
-        </PageBar>
+        <PageBar controls={controls}>{strayed ? STRAYED : idle}</PageBar>
       )}
       {findings.length > 0 && checked !== null && report === null ? (
         <div
