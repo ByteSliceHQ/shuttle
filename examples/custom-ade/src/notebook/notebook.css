@@ -428,6 +428,39 @@
   color: var(--pen);
 }
 
+.nb-sheets {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+
+.nb-sheets li {
+  margin-left: 1rem;
+  list-style: '– ';
+}
+
+.nb-sheets [data-active] {
+  color: var(--pen);
+}
+
+.nb-sheets small {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.nb-sheets code {
+  font-style: italic;
+}
+
+.nb-sheet {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--hair);
+}
+
 @container (width < 44rem) {
   .nb-row,
   .nb-prompt {

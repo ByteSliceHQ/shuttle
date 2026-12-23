@@ -13,6 +13,7 @@ import {
 import { Measured } from '../measured'
 import { AtWork, entries } from './entries'
 import { Prompt } from './prompt'
+import { Sheets } from './sheets'
 
 import './notebook.css'
 
@@ -150,6 +151,7 @@ function Leaf({ id, leaf, onClose }: { id: string; leaf: SessionOpening; onClose
             target={leaf.target}
             artifactTypes={artifactTypes}
             toolbar={<PageLine />}
+            files={<Sheets />}
             className="h-full"
           />
         )}

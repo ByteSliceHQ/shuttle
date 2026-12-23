@@ -22,6 +22,7 @@ import { TooltipProvider } from '@shuttle/react/ui'
 import { Measured, profiling } from './measured'
 import { Notebook } from './notebook/notebook'
 import { PreviewPage } from './preview-page'
+import { recordedFiles, recordedPull } from './recorded-files'
 import recorded from './recording.json?raw'
 
 import './styles.css'
@@ -96,11 +97,11 @@ function echo(message: ReplayMessage): ReplayEvent[] {
 const replay = replaying
   ? createSessionReplay({
       runId: REPLAY_RUN,
-      events: recording,
+      events: [...recording.slice(0, 1), ...recordedPull(REPLAY_RUN), ...recording.slice(1)],
       from: replayFrom === '' ? 'end' : replayFrom === 'start' ? 'start' : Number(replayFrom),
       speed: Number(params.get('speed') ?? '1'),
       answer: (request) => {
-        const answer = sessionReplayAnswers(request)
+        const answer = sessionReplayAnswers(request) ?? recordedFiles(request)
 
         if (answer === undefined) {
           console.info(`[replay] nothing answers ${request.method} ${request.path}`)
@@ -141,7 +142,8 @@ const replayIdentity: ShuttleIdentity = {
     runs: {
       workspace: 'o-acme-shuttle-workspace',
       personal: 'o-acme-member-user_replay-shuttle-workspace',
-      pulls: null,
+      // The recording has its pull request in it, so it is the inbox too.
+      pulls: REPLAY_RUN,
       playbook: 'o-acme-shuttle-playbook',
     },
   },

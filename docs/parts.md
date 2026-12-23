@@ -4,7 +4,7 @@ Shuttle's React package has three layers. Take the highest one that gives you th
 
 1. **Shuttle's look** (`Shuttle.Conversation`, `Shuttle.Composer`, `Shuttle.SessionHeader`,
    `Shuttle.SessionLayout`): whole, styled, for a page that should look like Shuttle.
-2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Header.*`, `Browser.*`): what each thing
+2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Header.*`, `Browser.*`, `Files.*`): what each thing
    does, with no styling at all. Put them in any order, leave them out, and dress them yourself.
 3. **Hooks** (`useSessionComposer`, `useConversation`, `useSteadySession`): the state and the actions
    alone, for something the parts do not draw.
@@ -162,7 +162,7 @@ page with places of its own takes the press instead:
 
 A page that wants Shuttle's tabs and only draws them its own way reads `useArtifactTabs()` (each with
 its `label`, `icon`, `active`, `show` and `close`, and the `launchers` that open one) and puts
-`<Artifacts.Panel toolbar={…} empty={…} />` where the active one goes.
+`<Artifacts.Panel toolbar={…} files={…} empty={…} />` where the active one goes.
 
 ## Header
 
@@ -224,3 +224,56 @@ or in a bar of the host's own. It works inside a session and outside one, with `
 `useBrowser()` has all of it for a part of your own. Shuttle's two bars are made of these:
 `<Shuttle.BrowserBar />`, with an address to type, and `<Shuttle.PageBar />`, with the page's name.
 Either goes in `Browser.Root`, or in the `toolbar` of `Shuttle.Artifact`.
+
+## Files
+
+What a session did to its repositories: the changed files, what they are compared with, and the one
+being read. The parts of `Files` stand anywhere inside `Files.Root`, and those of `OpenFile` inside
+`OpenFile.Root`, which goes in it too. This is a whole page of changes with one line over it:
+
+```tsx
+;<Files.Root id={sessionId} filter="changed" className="grid h-full grid-cols-[16rem_1fr]">
+  <nav>
+    <Files.Compare render={<MyButton />} />
+    <Files.Nothing />
+    <Files.Tree row={MyRow} />
+  </nav>
+  <OpenFile.Root empty={<p>Pick a file.</p>} className="flex min-h-0 flex-col">
+    <header>
+      <OpenFile.Status /> <OpenFile.Note />
+      <OpenFile.View value="diff" /> <OpenFile.View value="file" />
+      <OpenFile.Edit /> <OpenFile.Cancel /> <OpenFile.Save />
+    </header>
+    <OpenFile.Code className="flex-1" />
+  </OpenFile.Root>
+  <Files.QuickOpen />
+</Files.Root>
+
+function MyRow({ node, depth }: FileRowProps) {
+  return <Files.Item style={{ paddingLeft: depth * 12 }}>{node.name}</Files.Item>
+}
+```
+
+- **Which files:** `Repos` has a `Repo` for each repository, and `Pulls` a `Pull` for each pull request,
+  which shows what it changes. `Filter` lists the changed files or all of them. `Source` says whether
+  they are live or a saved copy.
+- **Compared with what:** `Compare` opens the choice, which is whole. `CompareAll` goes back to
+  everything the session changed. `Comparison` names it in a line, `Count` counts it, `Summary` says it
+  in a sentence, and `CompareError` why it could not be measured. A branch or a commit in those words is
+  a `code`, and a count a `b`.
+- **The history** is `History`, with a `Stop` for the start, each commit and the working tree.
+  `useFilesHistory()` has the same stops, and where the pull requests are among them.
+- **The list:** `Tree` is one tab stop, walked with the arrow keys, and draws each file and folder with
+  the `row` it is given. For a flat list, map the `changes` of `useFiles().repo` and put an `Open` in each.
+- **The files open:** `Tabs`, with a `Tab` and a `CloseTab` for each. Without them there is one file at a
+  time. `ToggleTree` keeps whether the list is wanted. It is the page's to leave the list out while
+  `useFiles().treeShown` is false.
+- **The file in front:** `OpenFile.Code` is whole: the text, what changed in it, and the editor.
+  `View` and `Layout` choose how it is shown, and `Note` says how an edit stands or why there can be none.
+- **`Files.Strays`** has what an agent wrote where nobody would see it, with the way to move it in.
+
+Leave parts out freely. What is open, compared and unsaved is kept by the roots, and an unsaved edit is
+asked about before it is thrown away, whatever the page looks like.
+
+`Shuttle.Workspace` is Shuttle's own arrangement. Give `Shuttle.Artifact` or `Artifacts.Panel` your own as
+`files`, and it is what a `files`, `changes` or `file` artifact shows.

@@ -34,6 +34,7 @@ import { rows } from './rows'
 import { QuestionCard } from './rows/question'
 import { SessionHeader } from './session-header'
 import { SessionLayout } from './session-layout'
+import { Workspace } from './workspace'
 
 export type { SessionLayoutProps } from './session-layout'
 
@@ -81,4 +82,6 @@ export const Shuttle = {
   BrowserBar,
   /** The bar of a page that is only looked at: its name, and the way to mark it. */
   PageBar,
+  /** Every file of a session, what changed and the one in front: for `files`, or a `Files.Root`. */
+  Workspace,
 }

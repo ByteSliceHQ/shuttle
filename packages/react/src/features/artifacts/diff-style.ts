@@ -11,21 +11,23 @@ declare module 'react' {
 
 /** How Pierre's Diffs is drawn wherever the app shows code: the file pane and the review tab. */
 
-/** The one drawn goes by the page's `color-scheme`, which the viewer inherits (`system`). */
+/** The one drawn goes by the page's `color-scheme`, which `ON_PAGE` has the viewer inherit. */
 const THEME = { light: 'github-light-default', dark: 'github-dark-default' } as const
 
 /**
  * The theme sets its own background on the code. This puts the app's surface there instead, so
- * the code sits on the same colour as everything around it.
+ * the code sits on the same colour as everything around it. Left to itself the viewer also goes by
+ * the computer's setting, which a page that is always light or always dark does not.
  */
-const ON_APP_SURFACE = ':host, pre { --diffs-bg: var(--background) !important; }'
+const ON_PAGE =
+  ':host, pre { --diffs-bg: var(--background) !important; color-scheme: inherit !important; }'
 
 export const FILE_OPTIONS = {
   theme: THEME,
   themeType: 'system',
   disableFileHeader: true,
   overflow: 'scroll',
-  unsafeCSS: ON_APP_SURFACE,
+  unsafeCSS: ON_PAGE,
 } as const
 
 /** Diffs draws inside a shadow root, so it is styled through its own variables, not classes. */

@@ -33,6 +33,32 @@ export {
   type ArtifactTabView,
 } from './artifacts'
 export { Browser } from './browser'
+export { Files, OpenFile, type FileRowProps, type Stray } from './files'
+export {
+  useFiles,
+  useFilesHistory,
+  useFilesSource,
+  type FilesComparison,
+  type FilesPull,
+  type FilesRootProps,
+  type FilesSource,
+  type FilesValue,
+  type FileTab,
+} from '../features/artifacts/files-root'
+export {
+  useOpenFile,
+  type FileLayout,
+  type FileView,
+  type OpenFileRootProps,
+  type OpenFileValue,
+} from '../features/artifacts/open-file-root'
+export type { Word } from '../features/artifacts/comparison-words'
+export type { FilesHistory, HistoryPull, HistoryStop } from '../features/artifacts/files-history'
+export type { PullFact } from '../features/artifacts/pull-facts'
+export { changeLabels } from '../features/artifacts/change-status'
+export { quickOpenShortcut } from '../features/artifacts/file-quick-open'
+export type { WorkspaceRepo } from '../features/artifacts/sandbox'
+export type { WorkspaceFilter, WorkspaceNode } from '../features/workspace/workspace-tree'
 export { Header, type TrailStep } from './header'
 export { mergeProps, useRender, type PartProps } from './part'
 export type { TriggerProps } from './trigger'

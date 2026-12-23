@@ -19,11 +19,11 @@ import { tabTitleForKind } from '../sessions/session-tabs'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
 import { BrowserPage } from './browser-page'
 import { BrowserRoot } from './browser-root'
+import { FilesRoot } from './files-root'
 import { MediaViewer } from './media-viewer'
 import { PlanViewer } from './plan-viewer'
 import { ReviewViewer } from './review-viewer'
 import { TerminalViewer } from './terminal-viewer'
-import { WorkspaceViewer } from './workspace-viewer'
 
 /** What an artifact type is given to draw one of its tabs. */
 export interface ArtifactViewProps {
@@ -53,6 +53,11 @@ export interface ArtifactViewProps {
    * its own `Browser.Root`. Left out, or null, there is none.
    */
   readonly toolbar?: ReactNode
+  /**
+   * The session's files, put together from the parts of `Files` and `OpenFile`. Each kind of tab
+   * that shows them draws it inside its own `Files.Root`. Left out, there is nothing in them.
+   */
+  readonly files?: ReactNode
   /** What to show while the browser has no page. Left out, that there is none yet. */
   readonly empty?: ReactNode
 }
@@ -110,16 +115,18 @@ function worktreePath(runId: string, target: string): string {
 
 // One tab shows the workspace. Tabs saved under its earlier names open it too: a Changes tab on
 // what changed, a single-file tab on that file.
-function workspace({ tab, runId, searchToken, readOnly }: ArtifactViewProps): ReactNode {
+function workspace({ tab, runId, searchToken, readOnly, files }: ArtifactViewProps): ReactNode {
   return (
-    <WorkspaceViewer
-      key={runId}
-      runId={runId}
+    <FilesRoot
+      id={runId}
       searchToken={searchToken}
       readOnly={readOnly}
-      initialFilter={tab.kind === 'changes' ? 'changed' : undefined}
-      initialPath={tab.kind === 'file' ? worktreePath(runId, tab.target) : undefined}
-    />
+      filter={tab.kind === 'changes' ? 'changed' : undefined}
+      file={tab.kind === 'file' ? worktreePath(runId, tab.target) : undefined}
+      className="flex h-full min-h-0 flex-col"
+    >
+      {files}
+    </FilesRoot>
   )
 }
 

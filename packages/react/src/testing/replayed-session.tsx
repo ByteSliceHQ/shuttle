@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AnchorHTMLAttributes, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
+import type { SandboxWorkspace } from '@shuttle/api'
+
 import {
   createSessionReplay,
   createShuttleHost,
@@ -105,7 +107,12 @@ export function sessionEvents(...more: ReplayEvent[]): ReplayEvent[] {
  * needs a run id of its own, since what a run recorded is kept by it for as long as the page is.
  * Nothing after the first drawing happens: there is no document, so no effect runs.
  */
-export async function replayedSession(id: string, events: readonly ReplayEvent[]) {
+export async function replayedSession(
+  id: string,
+  events: readonly ReplayEvent[],
+  /** What the session's sandbox has said of its files. Left out, they are still being read. */
+  workspace?: SandboxWorkspace,
+) {
   const replay = createSessionReplay({
     runId: id,
     events: [...events],
@@ -131,6 +138,10 @@ export async function replayedSession(id: string, events: readonly ReplayEvent[]
     client.query(queries.llmModel),
     client.query(queries.vendorModels),
   ])
+
+  if (workspace !== undefined) {
+    client.setQueryData(host.api.sandbox.workspace.queryKey({ input: { id } }), workspace)
+  }
 
   /** Draws on a page with the provider alone, given the session's id. */
   const page = (draw: (id: string) => ReactNode) =>
