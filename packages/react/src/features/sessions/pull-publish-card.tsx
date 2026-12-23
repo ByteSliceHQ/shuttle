@@ -12,8 +12,8 @@ import { cn } from '../../lib/cn'
 import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useApi, useShuttleHost } from '../../shuttle'
+import { AgentAvatar } from './agent-avatar'
 import type { AgentIdentity } from './agents'
-import { agentRole } from './agents'
 import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
 import type { FeedItem, PublishedBranch, PublishedPull, SessionFeed } from './session-feed'
 import { decideStructuredApproval } from './signals'
@@ -733,21 +733,4 @@ function openerLabel(pulls: readonly PublishedPull[]): string | null {
   }
 
   return login.endsWith('[bot]') ? 'Shuttle' : `@${login}`
-}
-
-function AgentAvatar({ identity, threadId }: { identity?: AgentIdentity; threadId: string }) {
-  const role = identity?.role ?? agentRole(undefined)
-  const Icon = role.icon
-
-  return (
-    <span
-      className={cn(
-        'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/10 ring-1 ring-current/15 ring-inset',
-        role.tone,
-      )}
-      title={threadId}
-    >
-      <Icon className="size-3.5" />
-    </span>
-  )
 }

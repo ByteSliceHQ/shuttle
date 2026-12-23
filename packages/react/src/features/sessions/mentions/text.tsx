@@ -1,9 +1,7 @@
-import { Check, Copy, FileText, MessagesSquare } from 'lucide-react'
-import { useState } from 'react'
+import { FileText, MessagesSquare } from 'lucide-react'
 
 import { cn } from '../../../lib/cn'
 import { Link } from '../../../shuttle'
-import { copyMentionedText } from './clipboard'
 import { splitMentions, type MentionReference } from './tokens'
 
 const MENTION =
@@ -11,19 +9,27 @@ const MENTION =
 
 /**
  * A person's message with what it points at with `@` marked. A file opens in the artifacts pane,
- * where the session has one to open it in; a session is a link to it.
+ * where the session has one to open it in; a session is a link to it. `data-mention` says which.
  */
 export function MentionText({
   text,
   references,
   onOpenFile,
+  bare = false,
 }: {
   text: string
   references: readonly MentionReference[] | undefined
   /** Opens a file of the session's worktree. Absent where nothing can show one. */
   onOpenFile?: (path: string) => void
+  /** Leaves out the icons and Shuttle's styles, for a host that marks mentions its own way. */
+  bare?: boolean
 }) {
   const spans = splitMentions(text, references ?? [])
+  const className = bare ? undefined : MENTION
+
+  const fileIcon = bare ? null : (
+    <FileText className="mr-1 inline size-3 -translate-y-px opacity-70" />
+  )
 
   // Where a run starts in the text keys it: the same mention can appear twice.
   return spans.map((span) => {
@@ -40,9 +46,12 @@ export function MentionText({
           key={key}
           to={{ page: 'session', sessionId: reference.sessionId }}
           title={`Open the session “${reference.title}”`}
-          className={MENTION}
+          className={className}
+          data-mention="session"
         >
-          <MessagesSquare className="mr-1 inline size-3 -translate-y-px opacity-70" />
+          {bare ? null : (
+            <MessagesSquare className="mr-1 inline size-3 -translate-y-px opacity-70" />
+          )}
           {span.text.slice(1)}
         </Link>
       )
@@ -50,8 +59,12 @@ export function MentionText({
 
     if (onOpenFile === undefined) {
       return (
-        <span key={key} className={cn(MENTION, 'hover:bg-brand/15')}>
-          <FileText className="mr-1 inline size-3 -translate-y-px opacity-70" />
+        <span
+          key={key}
+          className={bare ? undefined : cn(MENTION, 'hover:bg-brand/15')}
+          data-mention="file"
+        >
+          {fileIcon}
           {span.text.slice(1)}
         </span>
       )
@@ -63,50 +76,12 @@ export function MentionText({
         type="button"
         onClick={() => onOpenFile(reference.path)}
         title={`Open ${reference.path}`}
-        className={cn(MENTION, 'cursor-pointer text-left')}
+        className={bare ? undefined : cn(MENTION, 'cursor-pointer text-left')}
+        data-mention="file"
       >
-        <FileText className="mr-1 inline size-3 -translate-y-px opacity-70" />
+        {fileIcon}
         {span.text.slice(1)}
       </button>
     )
   })
-}
-
-/**
- * Copies a message, keeping its mentions for pasting back into the message box. Shown while the
- * pointer is over the message, or when it has the keyboard focus.
- */
-export function CopyMessageButton({
-  text,
-  references,
-  className,
-}: {
-  text: string
-  references: readonly MentionReference[] | undefined
-  className?: string
-}) {
-  const [copied, setCopied] = useState(false)
-
-  return (
-    <button
-      type="button"
-      aria-label={copied ? 'Copied' : 'Copy message'}
-      title={copied ? 'Copied' : 'Copy message'}
-      onClick={() => {
-        // A copy the browser refused leaves the icon as it was, so nothing claims it worked.
-        copyMentionedText(text, references ?? []).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        )
-      }}
-      onPointerLeave={() => setCopied(false)}
-      onBlur={() => setCopied(false)}
-      className={cn(
-        'text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring/50 inline-flex size-5 items-center justify-center rounded-md transition-[opacity,background-color,color] duration-150 outline-none focus-visible:opacity-100 focus-visible:ring-[3px]',
-        className,
-      )}
-    >
-      {copied ? <Check className="text-status-completed size-3" /> : <Copy className="size-3" />}
-    </button>
-  )
 }

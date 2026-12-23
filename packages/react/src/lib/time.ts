@@ -79,3 +79,19 @@ export function fullDateTime(ts: number): string {
 export function clockTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
+
+/** A length of time as a line of work says it: `0.4s`, `4.2s`, `12s`, `3m 5s`. */
+export function shortDuration(durationMs: number): string {
+  if (durationMs >= 60_000) {
+    const minutes = Math.floor(durationMs / 60_000)
+    const seconds = Math.round((durationMs % 60_000) / 1000)
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+  }
+
+  if (durationMs >= 10_000) {
+    return `${Math.round(durationMs / 1000)}s`
+  }
+
+  const fixed = Math.max(0.1, durationMs / 1000).toFixed(1)
+  return fixed.endsWith('.0') ? `${fixed.slice(0, -2)}s` : `${fixed}s`
+}

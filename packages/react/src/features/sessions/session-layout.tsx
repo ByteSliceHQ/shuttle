@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/pop
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../components/ui/resizable'
 import { cn } from '../../lib/cn'
 import { useWidthBucket } from '../../lib/use-width-bucket'
+import { ShuttleConversation } from '../../look/conversation'
 import { useSteadySession } from './session'
 import { PaneToggle, SessionHeader } from './session-header'
 import {
@@ -23,7 +24,6 @@ import {
   SessionAgents,
   SessionArtifacts,
   SessionComposer,
-  SessionConversation,
   SessionEvents,
   SessionPalette,
 } from './session-parts'
@@ -248,7 +248,7 @@ export function SessionLayout({
                 />
                 {/* Artifacts open over this area in the one-pane layout, under the title bar. */}
                 <div className="relative flex min-h-0 flex-1 flex-col">
-                  <SessionConversation />
+                  <ShuttleConversation />
                   {composer === undefined ? <SessionComposer /> : composer}
                   {layout === 'one' && panes.artifactsOverlay ? (
                     <aside className="bg-background absolute inset-0 z-20 min-h-0">

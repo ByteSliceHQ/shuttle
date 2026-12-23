@@ -15,8 +15,9 @@ export {
 // Until each is split into parts, with its look in `src/look`.
 export { SessionHeader } from '../features/sessions/session-header'
 export { SessionLayout, type SessionLayoutProps } from '../features/sessions/session-layout'
-export { SessionComposer, SessionConversation } from '../features/sessions/session-parts'
+export { SessionComposer } from '../features/sessions/session-parts'
 
+export * from './conversation'
 export { mergeProps, useRender, type PartProps } from './part'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
@@ -55,6 +56,18 @@ export {
   type SteadySession,
 } from '../features/sessions/session'
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
+// The whole widgets a row of the conversation is made with, for a row of the host's own.
+export { AgentAvatar } from '../features/sessions/agent-avatar'
+export { agentRole, type AgentIdentity } from '../features/sessions/agents'
+export { AskUserForm } from '../features/sessions/ask-user-form'
+export { MediaStrip, MediaTile } from '../features/sessions/media-strip'
+export { MentionText } from '../features/sessions/mentions/text'
+export { PullPublishCard } from '../features/sessions/pull-publish-card'
+export {
+  callProgress,
+  type RecruitedAgent,
+  type ToolCallItem,
+} from '../features/sessions/session-feed'
 export type { SessionActivity } from '../features/sessions/session-activity'
 export {
   previewAddress,

@@ -23,13 +23,14 @@ import {
   SessionAgents,
   SessionArtifacts,
   SessionComposer,
-  SessionConversation,
   SessionEvents,
   SessionHeader,
   SessionLayout,
   SessionPalette,
   ShuttleProvider,
 } from '../public'
+import { ShuttleConversation } from './conversation'
+import { rows } from './rows'
 
 export const Shuttle = {
   Provider: ShuttleProvider,
@@ -44,7 +45,12 @@ export const Shuttle = {
   SessionLayout,
   SessionHeader,
   Agents: SessionAgents,
-  Conversation: SessionConversation,
+  Conversation: ShuttleConversation,
+  /**
+   * What `Conversation` draws each kind of row with, whole, for a conversation of the host's own to
+   * start from: `<Conversation.Rows rows={{ ...Shuttle.rows, user: MyMessage }} />`.
+   */
+  rows,
   Composer: SessionComposer,
   Artifacts: SessionArtifacts,
   Events: SessionEvents,

@@ -2,8 +2,11 @@
  * The plain controls and helpers Shuttle's parts are drawn with, for a host that wants its own
  * pages to match.
  */
-export { FollowList } from './components/follow-list'
+export { FollowList, JumpToLatest, useFollow, type FollowState } from './components/follow-list'
+export { Markdown } from './components/markdown'
 export { ShuttleMark } from './components/shuttle-mark'
+export { statusClass, statusLabel } from './components/status'
+export { StatusDot } from './components/status-dot'
 export { Button } from './components/ui/button'
 export {
   Dialog,
@@ -41,8 +44,9 @@ export { Textarea } from './components/ui/textarea'
 export { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
 export { Tree, TreeItem } from './components/ui/tree'
-export { cn, errorMessage, shortId } from './lib/cn'
-export { compactRelativeTime, fullDateTime } from './lib/time'
+export { cn, compactJson, errorMessage, shortId } from './lib/cn'
+export { firstLine, latestLine } from './lib/text'
+export { clockTime, compactRelativeTime, fullDateTime, shortDuration } from './lib/time'
 export { useMediaQuery } from './lib/use-media-query'
 export { useNow } from './lib/use-now'
 export { useWidthBucket } from './lib/use-width-bucket'
