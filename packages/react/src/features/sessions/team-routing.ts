@@ -65,8 +65,6 @@ export interface ComposerAffordances {
   readonly placeholder: string
 }
 
-const ATTACH = 'type @ to add files and sessions'
-
 /** What the message box of a session on `team` offers. `asking` is true while asking beside the work. */
 export function composerAffordances(
   team: AgentTeam | null | undefined,
@@ -78,13 +76,13 @@ export function composerAffordances(
   if (askAside && asking) {
     return {
       askAside,
-      placeholder: `Ask about the session. The ${lead} keeps working and does not see the question.`,
+      placeholder: `Ask while the ${lead} works…`,
     }
   }
 
   return {
     askAside,
-    placeholder: `Message the ${lead}, or ${ATTACH}. It reads each message before its next step.`,
+    placeholder: `Message the ${lead}…`,
   }
 }
 

@@ -63,6 +63,8 @@ export interface QuiltState {
   readonly connection: QuiltConnection
   /** The marks the person finished: a comment still being written is not among them. */
   readonly marks: readonly Annotation[]
+  /** Whether the person has the marking tools out. The bar is quiet until they do. */
+  readonly marking: boolean
 }
 
 const QuiltStateContext = createContext<QuiltState | null>(null)
@@ -177,7 +179,8 @@ type Held = Annotation & { client: [number, number] }
 
 /**
  * A page in a frame with Quilt's tools over it: inspect, comment, draw and browse, a screenshot,
- * a findings bar and a review of what is sent. It knows nothing of runs or sessions.
+ * a findings bar and a review of what is sent. Most of the time a page is only looked at, so the
+ * tools are behind one button until they are wanted. It knows nothing of runs or sessions.
  */
 export function QuiltView({
   page,
@@ -199,6 +202,8 @@ export function QuiltView({
   // The connection, once the page says it is ready.
   const [live, setLive] = useState<QuiltConnection | null>(null)
   const [mode, setMode] = useState<Mode>('browse')
+  /** Whether the person took the tools out. Marks keep them out until the marks are gone. */
+  const [opened, setOpened] = useState(false)
   const [marks, setMarks] = useState<Held[]>([])
   const [report, setReport] = useState<Report | null>(null)
   const [shot, setShot] = useState<Shot>(null)
@@ -336,6 +341,12 @@ export function QuiltView({
     channel.current?.send(next)
   }
 
+  /** Takes a tool, or puts them all away by going back to browsing. */
+  function pick(next: Mode) {
+    setOpened(next !== 'browse')
+    select(next)
+  }
+
   function close() {
     setReport(null)
     setShot(null)
@@ -345,6 +356,7 @@ export function QuiltView({
   function clear() {
     close()
     setMode('browse')
+    setOpened(false)
     setMarks([])
     channel.current?.send('clear')
   }
@@ -406,6 +418,7 @@ export function QuiltView({
           break
         case 'escape':
           setMode('browse')
+          setOpened(false)
           break
         // Answers to questions, which the connection hands to whoever asked.
         case 'report':
@@ -448,55 +461,73 @@ export function QuiltView({
 
   const full = marks.length >= markLimit
   const busy = pending !== null || report !== null
+  const toolsOut = opened || marking
   const findings = checked === null || dismissed ? [] : findingsOf(checked)
   return (
     <>
       {live !== null ? (
         <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
-          {modeTools.map(([id, label, icon]) => (
-            <QuiltTool
-              key={id}
-              label={label}
-              icon={icon}
-              active={id === (full ? 'browse' : mode)}
-              disabled={busy || (id !== 'browse' && full)}
-              action={() => select(id === mode ? 'browse' : id)}
-            />
-          ))}
-          <div className="bg-border mx-1 h-4 w-px" />
-          <QuiltTool
-            label="Take screenshot"
-            icon={Camera}
-            disabled={busy}
-            action={() => review(true)}
-          />
-          <QuiltTool label="Undo last mark" icon={Undo2} disabled={busy || !last} action={undo} />
-          <QuiltTool
-            label="Clear marks and diagnostics"
-            icon={Trash2}
-            disabled={busy}
-            action={clear}
-          />
-          <QuiltStateContext value={{ connection: live, marks: finished }}>
+          {toolsOut ? (
+            <>
+              {modeTools.map(([id, label, icon]) => (
+                <QuiltTool
+                  key={id}
+                  label={label}
+                  icon={icon}
+                  active={id === (full ? 'browse' : mode)}
+                  disabled={busy || (id !== 'browse' && full)}
+                  action={() => pick(id === mode ? 'browse' : id)}
+                />
+              ))}
+              <div className="bg-border mx-1 h-4 w-px" />
+              <QuiltTool
+                label="Take screenshot"
+                icon={Camera}
+                disabled={busy}
+                action={() => review(true)}
+              />
+              <QuiltTool
+                label="Undo last mark"
+                icon={Undo2}
+                disabled={busy || !last}
+                action={undo}
+              />
+              <QuiltTool
+                label="Clear marks and diagnostics"
+                icon={Trash2}
+                disabled={busy}
+                action={clear}
+              />
+            </>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => pick('comment')}>
+              {saved ? (
+                <>
+                  <Check /> {labels.done}
+                </>
+              ) : (
+                <>
+                  <MessageSquarePlus /> Comment
+                </>
+              )}
+            </Button>
+          )}
+          <QuiltStateContext value={{ connection: live, marks: finished, marking: toolsOut }}>
             {tools}
           </QuiltStateContext>
           <span className="ml-auto" />
           {controls}
-          <Button
-            variant={last ? 'brand' : 'secondary'}
-            size="sm"
-            disabled={busy}
-            title="Review marks, console, network and clicks"
-            onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
-          >
-            {saved ? (
-              <>
-                <Check /> {labels.done}
-              </>
-            ) : (
-              <>Context{last ? ' · ' + marks.length : ''}</>
-            )}
-          </Button>
+          {toolsOut ? (
+            <Button
+              variant={last ? 'brand' : 'secondary'}
+              size="sm"
+              disabled={busy}
+              title="Review marks, console, network and clicks"
+              onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
+            >
+              Context{last ? ' · ' + marks.length : ''}
+            </Button>
+          ) : null}
         </div>
       ) : (
         <PageBar controls={controls}>

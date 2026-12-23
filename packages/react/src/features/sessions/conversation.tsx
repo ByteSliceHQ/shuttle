@@ -156,8 +156,8 @@ interface ConversationContext {
   readonly threadNodes: ReadonlyMap<string, ThreadNode>
   /** Agent messages that repeat an earlier one, which fold to a line. */
   readonly repeats: ReadonlySet<string>
-  readonly thoughtOpen: ReadonlyMap<string, boolean>
-  readonly setThoughtOpen: (key: string, open: boolean) => void
+  readonly foldOpen: ReadonlyMap<string, boolean>
+  readonly setFoldOpen: (key: string, open: boolean) => void
   readonly inlineAsideByMessageId: ReadonlyMap<
     string,
     readonly Extract<FeedItem, { kind: 'agent' }>[]
@@ -466,10 +466,10 @@ export function Conversation({
   // History replayed on load renders still; live arrivals settle in once, even if virtualization remounts them.
   const [mountedAt] = useState(() => Date.now())
   const animated = useRef(new Set<string>())
-  const [thoughtOpen, setThoughtOpenState] = useState(() => new Map<string, boolean>())
+  const [foldOpen, setFoldOpenState] = useState(() => new Map<string, boolean>())
 
-  const setThoughtOpen = useCallback((key: string, open: boolean) => {
-    setThoughtOpenState((prev) => {
+  const setFoldOpen = useCallback((key: string, open: boolean) => {
+    setFoldOpenState((prev) => {
       if (prev.get(key) === open) {
         return prev
       }
@@ -523,8 +523,8 @@ export function Conversation({
       onOpenThread,
       threadNodes,
       repeats,
-      thoughtOpen,
-      setThoughtOpen,
+      foldOpen,
+      setFoldOpen,
       inlineAsideByMessageId,
     }),
     [
@@ -542,8 +542,8 @@ export function Conversation({
       onOpenThread,
       threadNodes,
       repeats,
-      thoughtOpen,
-      setThoughtOpen,
+      foldOpen,
+      setFoldOpen,
       inlineAsideByMessageId,
     ],
   )
@@ -561,8 +561,9 @@ export function Conversation({
           overscan={6}
           paddingStart={16}
           paddingEnd={28}
-          viewportClassName="conversation-fade"
-          itemClassName="px-4 sm:px-6"
+          viewportClassName="conversation-fade @container"
+          // By the width of the pane, not the window's: the conversation can be a narrow column.
+          itemClassName="px-4 @3xl:px-6"
           empty={
             openThreadId === undefined ? (
               <EmptyState icon={<MessageSquareDashed />} title="Connecting to the session">
@@ -701,6 +702,63 @@ function humanize(text: string, identities: ReadonlyMap<string, AgentIdentity>):
   return result
 }
 
+/** The brief's place among the folds the conversation remembers. A session has one brief. */
+const BRIEF_FOLD = 'brief'
+
+/**
+ * What the session was asked to do, as its first two lines. A brief can be a page long, and
+ * whoever comes back to a session comes back for what happened since. The rest is one press
+ * away, where there is more.
+ */
+function Brief({
+  open,
+  onToggle,
+  children,
+}: {
+  open: boolean
+  onToggle: (open: boolean) => void
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [cut, setCut] = useState(false)
+
+  // Whether two lines hold all of it depends on how wide the conversation is. Open, there is
+  // nothing to measure, and what was last seen stands.
+  useEffect(() => {
+    const element = ref.current
+
+    if (element === null || open) {
+      return
+    }
+
+    const observer = new ResizeObserver(() => {
+      setCut(element.scrollHeight > element.clientHeight + 1)
+    })
+
+    observer.observe(element)
+
+    return () => observer.disconnect()
+  }, [open])
+
+  return (
+    <>
+      <div ref={ref} className={open ? undefined : 'line-clamp-2'}>
+        {children}
+      </div>
+      {cut || open ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => onToggle(!open)}
+          className="text-muted-foreground hover:text-foreground mt-1 block text-[12px] underline-offset-2 hover:underline"
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      ) : null}
+    </>
+  )
+}
+
 function UserMessage({
   item,
   route,
@@ -723,6 +781,16 @@ function UserMessage({
     (item.author === undefined || item.author.id === me) &&
     canWithdraw(context.feed, item)
 
+  const words = (
+    <MentionText
+      text={item.text}
+      references={item.references}
+      onOpenFile={
+        context.onOpenArtifact ? (path) => context.onOpenArtifact?.('file', path) : undefined
+      }
+    />
+  )
+
   return (
     <div className={cn('group/user flex w-full flex-col gap-1.5', className)}>
       <div className="flex flex-col items-end gap-1.5">
@@ -740,23 +808,17 @@ function UserMessage({
           ) : null}
         </div>
         {item.text !== '' ? (
-          <div
-            className={cn(
-              'max-w-[85%] rounded-2xl rounded-tr-md px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap',
-              item.goal
-                ? 'bg-brand/12 text-foreground ring-brand/25 ring-1 ring-inset'
-                : 'bg-secondary text-secondary-foreground',
+          <div className="bg-secondary text-secondary-foreground max-w-[85%] rounded-2xl rounded-tr-md px-3.5 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+            {item.goal ? (
+              <Brief
+                open={Boolean(context.foldOpen.get(BRIEF_FOLD))}
+                onToggle={(open) => context.setFoldOpen(BRIEF_FOLD, open)}
+              >
+                {words}
+              </Brief>
+            ) : (
+              words
             )}
-          >
-            <MentionText
-              text={item.text}
-              references={item.references}
-              onOpenFile={
-                context.onOpenArtifact
-                  ? (path) => context.onOpenArtifact?.('file', path)
-                  : undefined
-              }
-            />
           </div>
         ) : null}
         {item.attachments ? (
@@ -1161,7 +1223,7 @@ function AgentBubble({
         ? thoughtKey(threadId, thought.turn)
         : null
 
-  const open = key !== null && context ? Boolean(context.thoughtOpen.get(key)) : false
+  const open = key !== null && context ? Boolean(context.foldOpen.get(key)) : false
   // A finished thought of a second or so is routine, and is left out.
   const [repeatShown, setRepeatShown] = useState(false)
   const folded = repeat && !repeatShown
@@ -1211,7 +1273,7 @@ function AgentBubble({
             durationMs={activelyThinking ? undefined : durationMs}
             activelyThinking={activelyThinking}
             open={open}
-            onToggle={() => context.setThoughtOpen(key, !open)}
+            onToggle={() => context.setFoldOpen(key, !open)}
           />
         ) : null}
         {replyText !== '' && !folded ? (
@@ -1398,7 +1460,7 @@ function ThoughtWhisper({
 }) {
   const identity = context.identities.get(item.threadId)
   const key = thoughtKey(item.threadId, item.turn)
-  const open = Boolean(context.thoughtOpen.get(key))
+  const open = Boolean(context.foldOpen.get(key))
   const label = formatThoughtLabel(item.durationMs)
   return (
     <div className={cn('pl-10', className)}>
@@ -1421,7 +1483,7 @@ function ThoughtWhisper({
         <button
           type="button"
           aria-expanded={open}
-          onClick={() => context.setThoughtOpen(key, !open)}
+          onClick={() => context.setFoldOpen(key, !open)}
           className="text-muted-foreground/80 hover:text-foreground inline-flex min-w-0 items-center gap-1 text-left transition-colors duration-100"
         >
           <ChevronRight
@@ -1619,7 +1681,7 @@ function ToolActivity({
   const showThoughtHeader = hasThoughts || liveThinking.length > 0
   const showIdentityInCard = showIdentity && !showThoughtHeader
   const thoughtToggleKey = `tools_thought:${item.id}`
-  const thoughtExpanded = Boolean(context.thoughtOpen.get(thoughtToggleKey))
+  const thoughtExpanded = Boolean(context.foldOpen.get(thoughtToggleKey))
   const totalThoughtDurationMs = sumThoughtDuration(item.thoughts)
 
   const changed = useMemo(() => changedPaths(item.calls), [item.calls])
@@ -1664,7 +1726,7 @@ function ToolActivity({
           <button
             type="button"
             aria-expanded={thoughtExpanded}
-            onClick={() => context.setThoughtOpen(thoughtToggleKey, !thoughtExpanded)}
+            onClick={() => context.setFoldOpen(thoughtToggleKey, !thoughtExpanded)}
             className="text-muted-foreground/80 hover:text-foreground inline-flex min-w-0 items-center gap-1 text-left transition-colors duration-100"
           >
             <ChevronRight
@@ -1931,7 +1993,7 @@ function AskUserCard({
 
   const error = answer.error?.message
   const key = item.thought ? thoughtKey(item.threadId, item.thought.turn) : null
-  const thoughtExpanded = key !== null ? Boolean(context.thoughtOpen.get(key)) : false
+  const thoughtExpanded = key !== null ? Boolean(context.foldOpen.get(key)) : false
 
   return (
     <div className={cn('flex gap-3', className)}>
@@ -1966,7 +2028,7 @@ function AskUserCard({
             durationMs={item.thought.durationMs}
             activelyThinking={false}
             open={thoughtExpanded}
-            onToggle={() => context.setThoughtOpen(key, !thoughtExpanded)}
+            onToggle={() => context.setFoldOpen(key, !thoughtExpanded)}
           />
         ) : null}
         {item.asks !== undefined && item.asks.questions.length > 1 ? null : (

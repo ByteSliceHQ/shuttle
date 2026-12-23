@@ -10,7 +10,7 @@ import { splitMentions } from './tokens'
  * takes them from here.
  */
 export const MESSAGE_TEXT_METRICS =
-  'px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:break-word]'
+  'px-3.5 pt-2.5 pb-1 text-[13.5px] leading-[1.45] whitespace-pre-wrap [overflow-wrap:break-word] pointer-coarse:text-[16px]'
 
 /**
  * The message box's text again, behind it and invisible, with the mentions it has picked marked.

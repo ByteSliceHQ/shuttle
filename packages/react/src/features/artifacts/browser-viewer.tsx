@@ -408,7 +408,7 @@ function FilePage({
 }: {
   file: string
   reload: number
-  /** Whether the file's name and its source are offered above the page. */
+  /** Whether the file's source and its download are offered above the page. */
   named: boolean
   openTab?: ArtifactViewProps['open']
   /** The browser's own controls, when it has no address bar to hold them. */
@@ -452,39 +452,43 @@ function FilePage({
     [html, bridge.data],
   )
 
+  // The address bar already says which file it is, so what else there is to know of it, and to do
+  // with it, goes on the page's own bar.
+  const tools = named ? (
+    <>
+      {source.data?.source === 'saved' ? (
+        <span className="text-muted-foreground px-1 text-[11px]">Last saved copy</span>
+      ) : null}
+      {openTab !== undefined ? (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Open source"
+          title="Open source"
+          onClick={() => openTab('file', file)}
+        >
+          <CodeXml />
+        </Button>
+      ) : null}
+      {html !== null ? (
+        <Button size="icon-sm" variant="ghost" asChild>
+          <a
+            aria-label="Download HTML"
+            title="Download HTML"
+            download={file.split('/').pop()}
+            href={'data:text/html;charset=utf-8,' + encodeURIComponent(html)}
+          >
+            <Download />
+          </a>
+        </Button>
+      ) : null}
+    </>
+  ) : (
+    controls
+  )
+
   return (
     <>
-      {named ? (
-        <div className="text-muted-foreground flex h-7 shrink-0 items-center gap-1 border-b px-2 text-[11px]">
-          <span className="min-w-0 flex-1 truncate font-mono" title={file}>
-            {file}
-            {source.data?.source === 'saved' ? ' · last saved copy' : ''}
-          </span>
-          {openTab !== undefined ? (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label="Open source"
-              title="Open source"
-              onClick={() => openTab('file', file)}
-            >
-              <CodeXml />
-            </Button>
-          ) : null}
-          {html !== null ? (
-            <Button size="icon-xs" variant="ghost" asChild>
-              <a
-                aria-label="Download HTML"
-                title="Download HTML"
-                download={file.split('/').pop()}
-                href={'data:text/html;charset=utf-8,' + encodeURIComponent(html)}
-              >
-                <Download />
-              </a>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
       {outdated ? (
         <div
           role="status"
@@ -504,12 +508,12 @@ function FilePage({
           page={{ kind: 'file', doc, file }}
           onError={() => {}}
           onMarking={(marking) => setHeld(marking ? html : null)}
-          controls={controls}
+          controls={tools}
           {...common}
         />
       ) : (
         <>
-          {controls === undefined ? null : <PageBar controls={controls} />}
+          {tools === undefined ? null : <PageBar controls={tools} />}
           <div
             className="text-muted-foreground m-auto max-w-xs p-4 text-center text-xs"
             role="status"

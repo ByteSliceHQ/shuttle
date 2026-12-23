@@ -574,7 +574,7 @@ const host = createShuttleHost({
   for a page that explains it.
 - **A preview outside a session.** `Shuttle.PreviewFrame` shows any page on a preview origin
   that serves the Quilt bridge, with the Browser tab's tools (inspect, comment, draw, browse,
-  screenshot) and its fit, tablet and phone widths, and needs no session, backend or
+  screenshot), which come out when the person presses Comment, and its fit, tablet and phone widths, and needs no session, backend or
   `Shuttle.Provider`, only a `TooltipProvider` from `@swirls/shuttle/react/ui`.
   `onSend(text, image)` gets what the person sends: their numbered marks with each element's description and
   comment, the page data they chose, and a PNG when the screenshot stays attached; returning
@@ -705,9 +705,10 @@ const host = createShuttleHost({
 - **What the message box does by itself.** It keeps what is being written for each session in
   this browser (`shuttle.composer-drafts` in local storage), so it is there after leaving the
   page and coming back. Up in an empty box brings back the last message the reader sent, and Up
-  again the one before. While an agent is in the middle of a turn it shows a stop button beside
-  Send; `stop={false}` on `Shuttle.Composer` leaves that out for a page that stops the session
-  some other way.
+  again the one before. While an agent is in the middle of a turn and nothing is written, Send
+  is a stop button; `stop={false}` on `Shuttle.Composer` leaves that out for a page that stops the
+  session some other way. `context` is what stands under the box on the left, and `null` leaves it
+  out: with one model and no other agents to offer, the box then has no line under it.
 - **A part of your own that does not draw with every word.** `useSession()` gives the whole
   session, and a part that reads it draws again with every word an agent writes. A part that
   shows neither the turns being written nor the raw log (a status, a title, a toolbar) reads

@@ -36,6 +36,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-icon: var(--icon);
+  --color-placeholder: var(--placeholder);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-brand: var(--brand);
@@ -92,6 +94,9 @@
   --border: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 11%);
   --ring: oklch(0.62 0.12 250);
+  /* The message box's buttons at rest, and what an empty one says. */
+  --icon: oklch(0.66 0.012 265);
+  --placeholder: oklch(0.66 0.012 265 / 70%);
   --sidebar: oklch(0.17 0.004 265);
   --sidebar-foreground: oklch(0.94 0.006 265);
   --brand: oklch(0.74 0.13 245);

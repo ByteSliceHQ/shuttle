@@ -124,7 +124,7 @@ export function SessionComposer({
 }: {
   /**
    * What the session works from, shown under the box on the left. Left out, it is the
-   * repositories the session started with and the brief.
+   * repositories the session started with and the brief. `null` shows nothing there.
    */
   context?: ReactNode
   /**
@@ -192,11 +192,13 @@ export function SessionComposer({
       working={session.activity.activity === 'working' && stopThreadId !== undefined}
       onStop={offersStop ? stop : undefined}
       context={
-        context ?? (
+        context === undefined ? (
           <>
             <SessionRepos repos={session.feed.repos} folder={folder} align="start" />
             <SessionContextButtons feed={session.feed} />
           </>
+        ) : (
+          context
         )
       }
     />

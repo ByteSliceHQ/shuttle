@@ -171,7 +171,7 @@ function AgentAccess({
   where: Where
   answered: Set<string>
 }) {
-  const { connection, marks } = useQuiltState()
+  const { connection, marks, marking } = useQuiltState()
   const api = useApi()
   const [agentsAllowed, setAgentsAllowed] = useState(readAgentsAllowed)
   const [agentRead, setAgentRead] = useState<string | null>(null)
@@ -260,17 +260,22 @@ function AgentAccess({
 
   return (
     <>
-      <div className="bg-border mx-1 h-4 w-px" />
-      <QuiltTool
-        label={
-          agentsAllowed
-            ? 'Agents can inspect this page. Turn off'
-            : 'Agents cannot inspect this page. Turn on'
-        }
-        icon={Bot}
-        active={agentsAllowed}
-        action={allowAgents}
-      />
+      {/* With the other tools, and always once it is off, so nobody forgets that they did it. */}
+      {marking || !agentsAllowed ? (
+        <>
+          <div className="bg-border mx-1 h-4 w-px" />
+          <QuiltTool
+            label={
+              agentsAllowed
+                ? 'Agents can inspect this page. Turn off'
+                : 'Agents cannot inspect this page. Turn on'
+            }
+            icon={Bot}
+            active={agentsAllowed}
+            action={allowAgents}
+          />
+        </>
+      ) : null}
       <span role="status" className="text-muted-foreground ml-1 truncate text-[11px]">
         {agentRead === null ? '' : `An agent read ${agentRead}`}
       </span>
