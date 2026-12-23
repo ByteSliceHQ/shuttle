@@ -28,6 +28,13 @@ import './styles.css'
 
 const params = new URLSearchParams(location.search)
 
+/** Which page this is: the notebook, Shuttle's own look, or a page that is not a session view. */
+const showsShuttle = params.get('layout') === 'shuttle'
+const showsPreview = params.get('view') === 'preview'
+
+// The notebook is on paper. The other two are Shuttle's, which are dark.
+document.documentElement.classList.toggle('dark', showsShuttle || showsPreview)
+
 /**
  * `?replay` plays a recorded session with no backend: `?replay=start` from its beginning,
  * `?replay=4000` from four seconds in, `?replay` from its end. `&speed=2` plays it faster and
@@ -184,9 +191,9 @@ function MyCustomADE() {
   return (
     <Shuttle.Provider host={host} router={router} identity={identity}>
       <Suspense fallback={<p className="p-4">Opening…</p>}>
-        {params.get('view') === 'preview' ? (
+        {showsPreview ? (
           <PreviewPage id={sessionId} />
-        ) : params.get('layout') === 'shuttle' ? (
+        ) : showsShuttle ? (
           <Shuttle.Session id={sessionId} artifactTypes={artifactTypes}>
             <div className="flex h-dvh flex-col">
               <Shuttle.SessionLayout />

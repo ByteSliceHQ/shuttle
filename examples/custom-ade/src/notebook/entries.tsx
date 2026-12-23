@@ -30,10 +30,11 @@ function Name({ threadId }: { threadId: string }) {
   return <span className="nb-who">{useConversation().identity(threadId)?.label ?? 'Agent'}</span>
 }
 
-function Signature() {
+/** Who said it, unless what is above it was theirs too, and when. */
+function Signature({ named = true }: { named?: boolean }) {
   return (
     <div>
-      <Message.Author className="nb-who" />
+      {named ? <Message.Author className="nb-who" /> : null}
       <Message.Time className="nb-when" />
     </div>
   )
@@ -64,10 +65,10 @@ function Asked({ item, className }: ConversationRowProps<'user'>) {
   )
 }
 
-function Answered({ item, className }: ConversationRowProps<'agent'>) {
+function Answered({ item, first, className }: ConversationRowProps<'agent'>) {
   return (
     <Message.Root item={item} className={['nb-entry', className].filter(Boolean).join(' ')}>
-      <Signature />
+      <Signature named={first} />
       <div>
         <Message.Thinking className="nb-aside">
           {(thinking) => <Thought thinking={thinking} />}

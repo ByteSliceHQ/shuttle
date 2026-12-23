@@ -15,8 +15,10 @@ import type { ShuttleCapabilities } from '../../shuttle'
 import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import type { AgentIdentity } from '../sessions/agents'
 import type { SessionMedia } from '../sessions/media'
+import { tabTitleForKind } from '../sessions/session-tabs'
 import type { ArtifactTab, ArtifactTabKind } from '../workspace/workspace'
-import { BrowserViewer } from './browser-viewer'
+import { BrowserPage } from './browser-page'
+import { BrowserRoot } from './browser-root'
 import { MediaViewer } from './media-viewer'
 import { PlanViewer } from './plan-viewer'
 import { ReviewViewer } from './review-viewer'
@@ -46,17 +48,14 @@ export interface ArtifactViewProps {
   readonly onMarks?: MarksChange
   /** Opens another tab beside this one. Left out where the artifact is shown on its own. */
   readonly open?: (kind: ArtifactTabKind, target?: string) => void
-  /** What the browser does with its address. Left out, a person can change it. */
-  readonly address?: ArtifactAddress
-  /** What to show while the browser has no page. Left out, a way to open one. */
+  /**
+   * The bar over a browser's page, put together from `Browser`'s parts. A browser draws it inside
+   * its own `Browser.Root`. Left out, or null, there is none.
+   */
+  readonly toolbar?: ReactNode
+  /** What to show while the browser has no page. Left out, that there is none yet. */
   readonly empty?: ReactNode
 }
-
-/**
- * What a browser does with its address: `editable` is a whole address bar, `fixed` names the
- * page and lets nobody change it, and `hidden` leaves it out.
- */
-export type ArtifactAddress = 'editable' | 'fixed' | 'hidden'
 
 /**
  * One kind of tab in the artifacts pane: what it is called, and how it is drawn. The pane knows
@@ -155,17 +154,20 @@ export const defaultArtifactTypes: readonly ArtifactType[] = [
         'quilt preview web page html app inspect comment draw screenshot console network responsive phone tablet',
       starter: true,
     },
-    render: ({ tab, runId, retarget, readOnly, send, onMarks, open, address, empty }) => (
-      <BrowserViewer
-        runId={runId}
+    render: ({ tab, runId, retarget, readOnly, send, onMarks, open, toolbar, empty }) => (
+      <BrowserRoot
+        id={runId}
         target={tab.target}
-        onRetarget={retarget}
-        send={readOnly === true ? undefined : send}
-        onMarks={readOnly === true ? undefined : onMarks}
-        openTab={open}
-        address={address}
-        empty={empty}
-      />
+        onTarget={(target) => retarget(tabTitleForKind('browser', target), target)}
+        onSend={send}
+        onMarks={onMarks}
+        onSource={open === undefined ? undefined : (file) => open('file', file)}
+        readOnly={readOnly}
+        className="flex h-full min-h-0 flex-col"
+      >
+        {toolbar}
+        <BrowserPage empty={empty} />
+      </BrowserRoot>
     ),
   },
   {

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 
 import { useProjection, useRunStore, useThreadTree } from '@swirls/looms/react'
 
@@ -9,16 +9,15 @@ import { capabilitiesQuery, useShuttleHost } from '../../shuttle'
 import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import { agentIdentities, nestRecruits } from '../sessions/agents'
 import { sessionFeed } from '../sessions/session-feed'
-import { previewAddress, useRunProgress } from '../sessions/session-progress'
 import { tabTitleForKind } from '../sessions/session-tabs'
 import type { ArtifactTabKind } from '../workspace/workspace'
 import {
   artifactTypeFor,
   defaultArtifactTypes,
   servedArtifactTypes,
-  type ArtifactAddress,
   type ArtifactType,
 } from './artifact-types'
+import { useFollowedPage } from './browser-root'
 import { useFreshWorktree } from './use-fresh-worktree'
 import { worktreeRevision } from './worktree-revision'
 
@@ -34,10 +33,12 @@ export interface ArtifactProps {
    */
   readonly target?: string
   /**
-   * What a browser does with its address. Left out, it is `fixed`: the page is the session's to
-   * choose, and the person looks at it.
+   * The bar over a browser's page: Shuttle's `<Shuttle.BrowserBar />`, or one put together from
+   * `Browser`'s parts, which it stands inside a `Browser.Root` for. Null for none. Left out of
+   * `Shuttle.Artifact`, it is `<Shuttle.PageBar />`: the page is the session's to choose, and the
+   * person looks at it.
    */
-  readonly address?: ArtifactAddress
+  readonly toolbar?: ReactNode
   /**
    * Takes what the person marked on a page: the words, and a screenshot when they keep it. It is
    * the host's to hand on, to a message box of its own or to an agent of its own. Return `false`
@@ -60,12 +61,6 @@ export interface ArtifactProps {
   readonly className?: string
 }
 
-/** Where the person took the artifact, and what it was on: once that changes, it follows again. */
-interface Moved {
-  readonly from: string
-  readonly target: string
-}
-
 /**
  * One of a session's artifacts on a page of the host's own: the same panel the session shows in a
  * tab, with no tabs and no session around it. It needs `<Shuttle.Provider>` above it and no
@@ -80,7 +75,7 @@ function ArtifactRoot({
   id,
   kind,
   target,
-  address = 'fixed',
+  toolbar,
   onSend,
   onMarks,
   readOnly = false,
@@ -92,8 +87,7 @@ function ArtifactRoot({
   const store = useRunStore(id)
   const feed = useProjection(store, sessionFeed)
   const tree = useThreadTree(store)
-  const latest = useRunProgress(id).previews.at(-1)
-  const [moved, setMoved] = useState<Moved | null>(null)
+  const [shown, moveTo] = useFollowedPage(id, target, kind === 'browser')
 
   useFreshWorktree(id, useProjection(store, worktreeRevision))
 
@@ -101,11 +95,6 @@ function ArtifactRoot({
     () => agentIdentities(nestRecruits(tree.root, feed.recruiters), null, undefined),
     [tree.root, feed.recruiters],
   )
-
-  const followed = kind === 'browser' && latest !== undefined ? previewAddress(latest.target) : ''
-
-  const from = target ?? `${latest?.seq ?? ''}`
-  const shown = moved?.from === from ? moved.target : (target ?? followed)
 
   const type = artifactTypeFor(servedArtifactTypes(artifactTypes, capabilities, readOnly), kind)
 
@@ -127,9 +116,9 @@ function ArtifactRoot({
           searchToken: 0,
           send: onSend,
           onMarks,
-          address,
+          toolbar,
           empty,
-          retarget: (_title, next) => setMoved({ from, target: next }),
+          retarget: (_title, next) => moveTo(next),
         })}
       </div>
     </TooltipProvider>

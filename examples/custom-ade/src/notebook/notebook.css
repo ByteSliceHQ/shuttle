@@ -76,7 +76,7 @@
   line-height: 1.6;
 }
 
-.nb button:not([class*='rounded']),
+:where(.nb button:not([class*='rounded'])),
 .nb-word {
   font: inherit;
   color: inherit;
@@ -85,7 +85,7 @@
   text-underline-offset: 0.2em;
 }
 
-.nb button:not([class*='rounded']):hover,
+:where(.nb button:not([class*='rounded'])):hover,
 .nb-word:hover {
   text-decoration-color: currentColor;
 }
@@ -126,7 +126,7 @@
   font-size: 0.85rem;
 }
 
-.nb .nb-contents button[aria-pressed='true'] {
+.nb-contents button[aria-pressed='true'] {
   color: var(--pen);
   text-decoration-color: currentColor;
 }
@@ -198,9 +198,12 @@
 
 .nb-who {
   display: block;
+  margin-left: auto;
   font-size: 0.85rem;
   font-style: italic;
   line-height: 1.88;
+  text-align: right;
+  text-decoration: none;
 }
 
 .nb-when {

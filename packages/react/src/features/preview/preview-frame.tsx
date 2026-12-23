@@ -21,6 +21,7 @@ import {
   type MarksChange,
   type PreviewSend,
 } from './preview-context'
+import { QuiltBar, type QuiltControl } from './quilt-tools'
 import { QuiltView, type SendLabels } from './quilt-view'
 
 /** Widths to try a page at, in CSS pixels. Fit (0) fills the space. */
@@ -144,6 +145,10 @@ export interface PreviewFrameOptions<Outgoing = never> {
   ref?: Ref<PreviewFrameHandle<Outgoing>>
 }
 
+/** What the bar says until the page has said where it stands. */
+const UNBRIDGED = 'Browse only · Quilt tools require a page that serves the bridge.'
+const STARTING = 'Starting the page…'
+
 const sendLabels: SendLabels = {
   send: 'Send',
   done: 'Sent',
@@ -250,6 +255,7 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
 }: PreviewFrameProps<Incoming, Outgoing>) {
   const [ownWidth, setOwnWidth] = useState(0)
   const [loads, setLoads] = useState(0)
+  const [control, setControl] = useState<QuiltControl | null>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const url = src === undefined ? null : URL.parse(src)
   const origin = url === null || url.origin === 'null' ? null : url.origin
@@ -305,40 +311,48 @@ export function PreviewFrame<Incoming = never, Outgoing = never>({
         </div>
       ) : null}
       {file === undefined ? (
-        <QuiltView
-          key={JSON.stringify([src, loads])}
-          page={{ kind: 'url', src, bridged: origin !== null }}
-          where={{ host: url?.host ?? '' }}
-          width={shown}
-          canUpload={canAttach}
-          onSend={onSend}
-          onMarks={onMarks}
-          labels={sendLabels}
-          idle="Browse only · Quilt tools require a page that serves the bridge."
-          title={title}
-          frameRef={frame}
-        />
+        <>
+          <QuiltBar control={control} idle={UNBRIDGED} done={sendLabels.done} />
+          <QuiltView
+            key={JSON.stringify([src, loads])}
+            page={{ kind: 'url', src, bridged: origin !== null }}
+            where={{ host: url?.host ?? '' }}
+            width={shown}
+            canUpload={canAttach}
+            onSend={onSend}
+            onMarks={onMarks}
+            labels={sendLabels}
+            idle={UNBRIDGED}
+            title={title}
+            frameRef={frame}
+            onControl={setControl}
+          />
+        </>
       ) : page.state !== 'ready' ? (
         <div
           className="text-muted-foreground m-auto max-w-xs p-4 text-center text-xs"
           role="status"
         >
-          {page.state === 'loading' ? 'Starting the page…' : 'Couldn’t load the page tools.'}
+          {page.state === 'loading' ? STARTING : 'Couldn’t load the page tools.'}
         </div>
       ) : (
-        <QuiltView
-          key={JSON.stringify([file.name, loads, file.html])}
-          page={{ kind: 'file', doc: page.doc, file: file.name }}
-          where={{ file: file.name }}
-          width={shown}
-          canUpload={canAttach}
-          onSend={onSend}
-          onMarks={onMarks}
-          labels={sendLabels}
-          idle="Starting the page…"
-          title={title}
-          frameRef={frame}
-        />
+        <>
+          <QuiltBar control={control} idle={STARTING} done={sendLabels.done} />
+          <QuiltView
+            key={JSON.stringify([file.name, loads, file.html])}
+            page={{ kind: 'file', doc: page.doc, file: file.name }}
+            where={{ file: file.name }}
+            width={shown}
+            canUpload={canAttach}
+            onSend={onSend}
+            onMarks={onMarks}
+            labels={sendLabels}
+            idle={STARTING}
+            title={title}
+            frameRef={frame}
+            onControl={setControl}
+          />
+        </>
       )}
     </div>
   )

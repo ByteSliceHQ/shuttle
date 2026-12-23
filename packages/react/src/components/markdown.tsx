@@ -1,4 +1,5 @@
 import pierreDark from '@pierre/highlights/themes/pierre-dark'
+import pierreLight from '@pierre/highlights/themes/pierre-light'
 import { createHighlightsPlugin } from '@pierre/words/highlights'
 import { type Components, Markdown as Words } from '@pierre/words/react'
 import { memo } from 'react'
@@ -18,9 +19,15 @@ const controls = { code: { copy: true, download: false } }
 
 /**
  * Code fences use `@pierre/highlights`, the highlighter `@pierre/diffs` runs on, with the diff
- * viewer's theme. An open fence keeps a live tokenizer, so a streamed line re-highlights alone.
+ * viewer's themes: the light or the dark one, by the page's `color-scheme`. An open fence keeps a
+ * live tokenizer, so a streamed line re-highlights alone.
  */
-const plugins = { code: createHighlightsPlugin({ theme: pierreDark }) }
+const plugins = {
+  code: createHighlightsPlugin({
+    themes: { light: pierreLight, dark: pierreDark },
+    defaultColor: 'light-dark()',
+  }),
+}
 
 /**
  * Agent output as markdown, with no classes of its own: `@pierre/words` marks each element with

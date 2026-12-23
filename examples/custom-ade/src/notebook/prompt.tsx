@@ -58,11 +58,12 @@ export function Prompt() {
 
 /** Who a message goes to, in the margin where the names are. */
 function Addressee() {
-  const { agentName } = useSessionComposerState()
+  const { recipient } = useSessionComposerState()
+  const to = recipient.agent?.label ?? recipient.member?.label ?? recipient.lead
 
   return (
     <div>
-      <span className="nb-who">to {agentName}</span>
+      <span className="nb-who">to {to}</span>
     </div>
   )
 }

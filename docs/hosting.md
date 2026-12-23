@@ -608,13 +608,18 @@ const host = createShuttleHost({
   that artifact in the pane: the page a link named, or a tab a button of the host's own shows.
   Each new object asks again. A person who arrives with one stays on it, whatever pages were
   opened before they came.
+- **Opening things somewhere else.** `onOpen` on `Shuttle.Session` is told what a person asked to
+  see, an artifact or an agent's events, and the session then opens no tab or pane of its own. See
+  "Where things open" in [Composing Shuttle's parts](parts.md).
 - **One artifact on a page that is not a session view.** `Shuttle.Artifact` shows one of a
   session's artifacts, by its `kind`, with no tabs and no session around it. It needs
   `Shuttle.Provider` above it and no `Shuttle.Session`. A `browser` left without a `target`
   follows the pages the session's agents open, and offers a choice between them once there are
-  several. `address` says what it does with its address: `fixed` (the default) names the page,
-  `hidden` leaves the name out, and `editable` is the whole address bar. Without an address bar the
-  browser's controls sit beside the preview tools, in one bar over the page. What a person marks on
+  several. `toolbar` is the bar over it: left out, `<Shuttle.PageBar />`, which names the page and
+  has its controls beside the preview tools (`name={null}` leaves the name out);
+  `<Shuttle.BrowserBar />` has an address to type, and goes with `empty={<Browser.Start />}`, which
+  asks what to open; a bar of the host's own is put together from `Browser`'s parts
+  ([Composing Shuttle's parts](parts.md)); and `null` is none. What a person marks on
   the page goes to `onSend(text, image?)`, which is the host's to hand on: to a message box of its
   own, or to an agent of its own that talks to the session. Left out, the page can be marked and
   nothing can be sent. `onMarks(marks)` is told the marks as they are made (`text`, `count`, and
@@ -630,7 +635,7 @@ const host = createShuttleHost({
     <Shuttle.Artifact
       id={runId}
       kind="browser"
-      address="hidden"
+      toolbar={<Shuttle.PageBar name={null} />}
       onSend={(text, image) => addToMessage(text, image)}
       empty={<p>Your page is on its way.</p>}
     />
@@ -679,7 +684,7 @@ const host = createShuttleHost({
     <Shuttle.SessionLayout
       agents={false}
       events={false}
-      title={false}
+      header={<MyHeader />}
       shortcuts={false}
       composer={<Shuttle.Composer send={carryOn} disabled={false} />}
     />
@@ -688,9 +693,11 @@ const host = createShuttleHost({
 
   `agents` and `events` leave those panes out. Where the session's area is under 980 CSS pixels
   wide the agents pane has no room to dock, and the header has an Agents button in its place:
-  choosing a timeline there closes the picker and shows that conversation. `title={false}` is
-  for a page that names the session in a header of its own. `shortcuts={false}` is for a page whose own keys are the same
-  ones (⌘K, ⌘J); everything stays reachable from the header. `composer` is what stands in the
+  choosing a timeline there closes the picker and shows that conversation. `header` is what stands
+  in the header's place: one put together from `Header`'s parts, or `null` for a page with a header
+  of its own. The buttons that show the panes are in Shuttle's, so another brings its own, with
+  `useSteadySession().panes`. `shortcuts={false}` is for a page whose own keys are the same
+  ones (⌘K, ⌘J); everything stays reachable from Shuttle's header. `composer` is what stands in the
   message box's place.
 
 - **Messages that go through the host.** `send` on `Shuttle.Composer` sends a message in place of

@@ -7,7 +7,7 @@ export { Markdown } from './components/markdown'
 export { ShuttleMark } from './components/shuttle-mark'
 export { statusClass, statusLabel } from './components/status'
 export { StatusDot } from './components/status-dot'
-export { Button } from './components/ui/button'
+export { Button, buttonVariants } from './components/ui/button'
 export {
   Dialog,
   DialogContent,
@@ -30,7 +30,10 @@ export {
 } from './components/ui/dropdown-menu'
 export { Input } from './components/ui/input'
 export { EmptyState, Kbd, PanelHeader, PanelTitle } from './components/ui/panel'
+export { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover'
 export { RadioGroup, RadioGroupItem } from './components/ui/radio-group'
+export { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable'
+export { ScrollArea } from './components/ui/scroll-area'
 export { SegmentedControl } from './components/ui/segmented-control'
 export {
   Select,

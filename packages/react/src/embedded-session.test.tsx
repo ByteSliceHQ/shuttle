@@ -146,7 +146,7 @@ describe('a host that shows a session inside its own page', () => {
         <Shuttle.SessionLayout
           agents={false}
           events={false}
-          title={false}
+          header={null}
           shortcuts={false}
           composer={
             <Shuttle.Composer
@@ -184,7 +184,7 @@ describe('a host that shows a session inside its own page', () => {
           id={RUN_ID}
           kind="browser"
           target={previewAddress({ file: 'shop/mock.html' })}
-          address="hidden"
+          toolbar={<Shuttle.PageBar name={null} />}
           onSend={(text) => {
             sent.push(text)
 

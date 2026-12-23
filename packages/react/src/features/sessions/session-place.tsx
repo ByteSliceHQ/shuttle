@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import {
   type DeviceRunnerStatus,
   isolationLabel,
@@ -89,9 +90,12 @@ function Row({
 /**
  * Where a session runs, in the session's title bar: on this machine or in the cloud, with a way
  * to move it. It appears in the desktop app, and anywhere for a session that is on a machine.
- * Give it the session as its `key` so it starts fresh when the page moves to another session.
  */
-export function SessionPlace({ runId, working }: { runId: string; working: boolean }) {
+export function SessionPlace({
+  runId,
+  working,
+  ...trigger
+}: TriggerProps & { runId: string; working: boolean }) {
   const host = useShuttleHost()
   const api = useApi()
   const app = useDevice()
@@ -195,13 +199,19 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
       }}
     >
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
+        <Trigger
+          {...trigger}
+          own={
+            <button
+              type="button"
+              className={cn(
+                'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors duration-100 outline-none focus-visible:ring-2',
+                local && place.sandbox.online === false && 'border-amber-500/40 text-amber-600',
+                trigger.className,
+              )}
+            />
+          }
           aria-label={`Runs ${local ? `on ${onThisMachine ? 'this machine' : deviceName}` : 'in the cloud'}. Change where this session runs`}
-          className={cn(
-            'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors duration-100 outline-none focus-visible:ring-2',
-            local && place.sandbox.online === false && 'border-amber-500/40 text-amber-600',
-          )}
         >
           {moving !== null ? (
             <LoaderCircle className="size-3 animate-spin" />
@@ -219,7 +229,7 @@ export function SessionPlace({ runId, working }: { runId: string; working: boole
                   : deviceName
                 : 'Cloud'}
           </span>
-        </button>
+        </Trigger>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="w-80 rounded-xl p-1.5">
         <DropdownMenuLabel className="pt-1.5 font-normal">

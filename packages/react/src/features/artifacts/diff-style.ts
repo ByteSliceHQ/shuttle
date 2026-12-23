@@ -11,7 +11,8 @@ declare module 'react' {
 
 /** How Pierre's Diffs is drawn wherever the app shows code: the file pane and the review tab. */
 
-const THEME = 'github-dark-default'
+/** The one drawn goes by the page's `color-scheme`, which the viewer inherits (`system`). */
+const THEME = { light: 'github-light-default', dark: 'github-dark-default' } as const
 
 /**
  * The theme sets its own background on the code. This puts the app's surface there instead, so
@@ -21,7 +22,7 @@ const ON_APP_SURFACE = ':host, pre { --diffs-bg: var(--background) !important; }
 
 export const FILE_OPTIONS = {
   theme: THEME,
-  themeType: 'dark',
+  themeType: 'system',
   disableFileHeader: true,
   overflow: 'scroll',
   unsafeCSS: ON_APP_SURFACE,

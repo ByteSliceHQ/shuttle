@@ -1,27 +1,15 @@
-import {
-  Camera,
-  Check,
-  Download,
-  MessageSquarePlus,
-  MousePointer2,
-  Pencil,
-  SquareDashedMousePointer,
-  Trash2,
-  Undo2,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Download, X } from 'lucide-react'
 import {
   createContext,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
   type Ref,
 } from 'react'
-import { createPortal } from 'react-dom'
 
 import {
   connectQuilt,
@@ -39,7 +27,6 @@ import {
 } from '@shuttle/quilt'
 
 import { Button } from '../../components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import {
   contextMessage,
@@ -50,6 +37,7 @@ import {
   type PreviewSend,
   type Shot,
 } from './preview-context'
+import type { QuiltControl } from './quilt-tools'
 
 /**
  * A page on a preview origin, or a document in a sandboxed frame. `bridged` says whether the
@@ -59,23 +47,21 @@ export type QuiltPage =
   | { readonly kind: 'url'; readonly src: string; readonly bridged: boolean }
   | { readonly kind: 'file'; readonly doc: string; readonly file: string }
 
-/** What a toolbar extension sees once the page is connected. */
+/** What works with a page beside its tools sees of it, once the page is connected. */
 export interface QuiltState {
   readonly connection: QuiltConnection
   /** The marks the person finished: a comment still being written is not among them. */
   readonly marks: readonly Annotation[]
-  /** Whether the person has the marking tools out. The bar is quiet until they do. */
-  readonly marking: boolean
 }
 
 const QuiltStateContext = createContext<QuiltState | null>(null)
 
-/** The connected page, for controls given to `QuiltView` as `tools`. */
+/** The connected page, for what is given to `QuiltView` as `attached`. */
 export function useQuiltState(): QuiltState {
   const state = useContext(QuiltStateContext)
 
   if (state === null) {
-    throw new Error('useQuiltState is for the tools of a connected QuiltView')
+    throw new Error('useQuiltState is for what is attached to a connected QuiltView')
   }
 
   return state
@@ -101,7 +87,7 @@ interface QuiltViewProps {
   canUpload: boolean
   onSend?: PreviewSend
   labels: SendLabels
-  /** What the bar says while the page is not connected. */
+  /** What to say while the page is not connected. */
   idle: string
   title: string
   onError?: () => void
@@ -113,83 +99,26 @@ interface QuiltViewProps {
   /** Told the finished marks as they change, ready to send, for a host that sends them itself. */
   onMarks?: MarksChange
   frameRef?: Ref<HTMLIFrameElement>
-  /** Controls after the frame's own tools, once the page is connected. They read it with `useQuiltState`. */
-  tools?: ReactNode
-  /** Controls of whatever shows the page, on the bar's far side, whether or not it is connected. */
-  controls?: ReactNode
+  /** What works with the page once it is connected. It reads the page with `useQuiltState`. */
+  attached?: ReactNode
   /**
-   * A place on the bar of whatever shows the page, for the Comment button and `controls`. The page
-   * then has no bar of its own until the tools are out. Null while that place is not there yet.
+   * Told where the page's tools stand, for the bar that holds them: this draws none. Null once
+   * the page is gone.
    */
-  slot?: HTMLElement | null
+  onControl: (control: QuiltControl | null) => void
 }
 
-/** What the bar says once a file's frame shows something else. */
+/** What is said once a file's frame shows something else. */
 const STRAYED = 'Browse only · The page left the file. Reload to show the file again.'
-
-const modeTools: [Mode, string, LucideIcon][] = [
-  ['browse', 'Browse', MousePointer2],
-  ['inspect', 'Inspect element', SquareDashedMousePointer],
-  ['comment', 'Comment on element', MessageSquarePlus],
-  ['draw', 'Draw on page', Pencil],
-]
-
-export function QuiltTool({
-  label,
-  icon: Icon,
-  active,
-  disabled,
-  action,
-}: {
-  label: string
-  icon: LucideIcon
-  active?: boolean
-  disabled?: boolean
-  action: () => void
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          size="icon-sm"
-          variant={active === true ? 'secondary' : 'ghost'}
-          className={active === true ? 'text-brand bg-brand/15' : ''}
-          disabled={disabled}
-          onClick={action}
-          aria-label={label}
-          aria-pressed={active}
-        >
-          <Icon />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-/** The bar over a page that Quilt is not connected to: a line about it, and the same controls. */
-export function PageBar({ children, controls }: { children?: ReactNode; controls?: ReactNode }) {
-  return (
-    <div
-      className={cn(
-        'text-muted-foreground flex shrink-0 items-center gap-0.5 border-b px-3 text-[11px]',
-        // As tall as the bar it becomes, so the page does not move when it connects.
-        controls == null ? 'py-1.5' : 'min-h-9 py-1 pr-2',
-      )}
-    >
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {controls}
-    </div>
-  )
-}
 
 /** A mark as the host keeps it, with where the comment box goes while it is being written. */
 type Held = Annotation & { client: [number, number] }
 
 /**
- * A page in a frame with Quilt's tools over it: inspect, comment, draw and browse, a screenshot,
- * a findings bar and a review of what is sent. Most of the time a page is only looked at, so the
- * tools are behind one button until they are wanted. It knows nothing of runs or sessions.
+ * A page in a frame that can be marked: inspect, comment, draw and browse, a screenshot, a
+ * findings bar and a review of what is sent. Most of the time a page is only looked at, so the
+ * tools are put away until they are wanted. They are drawn by whatever shows the page, on a bar of
+ * its own, from what it is told through `onControl`. It knows nothing of runs or sessions.
  */
 export function QuiltView({
   page,
@@ -204,9 +133,8 @@ export function QuiltView({
   onMarking,
   onMarks,
   frameRef,
-  tools,
-  controls,
-  slot,
+  attached,
+  onControl,
 }: QuiltViewProps) {
   const channel = useRef<QuiltConnection | null>(null)
   // The connection, once the page says it is ready.
@@ -473,112 +401,55 @@ export function QuiltView({
   const busy = pending !== null || report !== null
   const toolsOut = opened || marked
 
-  const marking = (
-    <>
-      {modeTools.map(([id, label, icon]) => (
-        <QuiltTool
-          key={id}
-          label={label}
-          icon={icon}
-          active={id === (full ? 'browse' : mode)}
-          disabled={busy || (id !== 'browse' && full)}
-          action={() => pick(id === mode ? 'browse' : id)}
-        />
-      ))}
-      <div className="bg-border mx-1 h-4 w-px" />
-      <QuiltTool
-        label="Take screenshot"
-        icon={Camera}
-        disabled={busy}
-        action={() => review(true)}
-      />
-      <QuiltTool label="Undo last mark" icon={Undo2} disabled={busy || !last} action={undo} />
-      <QuiltTool label="Clear marks and diagnostics" icon={Trash2} disabled={busy} action={clear} />
-    </>
-  )
+  const connected = live !== null
+  const why = connected ? null : strayed ? STRAYED : idle
+  const marking = connected && toolsOut
+  const tool = full ? 'browse' : mode
+  const count = marks.length
+
+  const tellControl = useEffectEvent(onControl)
+  const onPick = useEffectEvent(pick)
+  const onUndo = useEffectEvent(undo)
+  const onReview = useEffectEvent(review)
 
   // It puts the tools away again too, as Browse does. Marks keep them out.
-  const comment = (
-    <Button
-      variant={toolsOut ? 'secondary' : 'ghost'}
-      size="sm"
-      disabled={busy}
-      aria-pressed={toolsOut}
-      onClick={() => pick(toolsOut && !(marked && mode === 'browse') ? 'browse' : 'comment')}
-    >
-      {saved ? (
-        <>
-          <Check /> {labels.done}
-        </>
-      ) : (
-        <>
-          <MessageSquarePlus /> Comment
-        </>
-      )}
-    </Button>
+  const onToggle = useEffectEvent(() =>
+    pick(toolsOut && !(marked && mode === 'browse') ? 'browse' : 'comment'),
   )
 
-  const contextButton = (
-    <Button
-      variant={last ? 'brand' : 'secondary'}
-      size="sm"
-      disabled={busy}
-      title="Review marks, console, network and clicks"
-      onClick={() => review(marks.some((mark) => mark.tool === 'draw'))}
-    >
-      Context{last ? ' · ' + marks.length : ''}
-    </Button>
-  )
+  const onReviewMarks = useEffectEvent(() => review(marks.some((mark) => mark.tool === 'draw')))
 
-  const agents =
-    live === null ? null : (
-      <QuiltStateContext value={{ connection: live, marks: finished, marking: toolsOut }}>
-        {tools}
-      </QuiltStateContext>
-    )
+  // Before the page is painted, so a bar is never a moment behind the page.
+  useLayoutEffect(() => {
+    tellControl({
+      connected,
+      note: why,
+      strayed,
+      marking,
+      mode: tool,
+      busy,
+      full,
+      marks: count,
+      sent: saved,
+      toggle: () => onToggle(),
+      pick: (next) => onPick(next),
+      screenshot: () => onReview(true),
+      undo: () => onUndo(),
+      clear: () => clearMarks(),
+      review: () => onReviewMarks(),
+    })
+  }, [connected, why, strayed, marking, tool, busy, full, count, saved])
+
+  useLayoutEffect(() => () => tellControl(null), [])
 
   const findings = checked === null || dismissed ? [] : findingsOf(checked)
+
   return (
     <>
-      {slot !== undefined ? (
-        <>
-          {slot === null
-            ? null
-            : createPortal(
-                <>
-                  {controls}
-                  {agents}
-                  {live === null ? (
-                    <span title={idle}>
-                      <Button variant="ghost" size="sm" disabled>
-                        <MessageSquarePlus /> Comment
-                      </Button>
-                    </span>
-                  ) : (
-                    comment
-                  )}
-                </>,
-                slot,
-              )}
-          {live !== null && toolsOut ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
-              {marking}
-              <span className="ml-auto" />
-              {contextButton}
-            </div>
-          ) : null}
-          {strayed ? <PageBar>{STRAYED}</PageBar> : null}
-        </>
-      ) : live !== null ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b px-2 py-1">
-          {toolsOut ? marking : comment}
-          {agents}
-          <span className="ml-auto" />
-          {controls}
-          {toolsOut ? contextButton : null}
-        </div>
-      ) : (
-        <PageBar controls={controls}>{strayed ? STRAYED : idle}</PageBar>
+      {live === null ? null : (
+        <QuiltStateContext value={{ connection: live, marks: finished }}>
+          {attached}
+        </QuiltStateContext>
       )}
       {findings.length > 0 && checked !== null && report === null ? (
         <div

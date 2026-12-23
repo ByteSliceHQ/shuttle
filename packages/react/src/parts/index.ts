@@ -6,18 +6,10 @@
 export { Artifact } from '../features/artifacts/artifact'
 export { PreviewFrame } from '../features/preview/preview-frame'
 export { Session } from '../features/sessions/session'
-export {
-  SessionAgents,
-  SessionArtifacts,
-  SessionEvents,
-  SessionPalette,
-} from '../features/sessions/session-parts'
+export { SessionAgents, SessionEvents, SessionPalette } from '../features/sessions/session-parts'
 // Until each is split into parts, with its look in `src/look`.
-export { SessionHeader } from '../features/sessions/session-header'
-export { SessionLayout, type SessionLayoutProps } from '../features/sessions/session-layout'
 export * from './composer'
 export * from './conversation'
-export { mergeProps, useRender, type PartProps } from './part'
 export { SessionComposer, useSessionComposerState } from './session-composer'
 export type {
   AppendDraft,
@@ -33,13 +25,28 @@ export type {
 } from '../features/sessions/use-session-composer'
 export type { MentionGroup, MentionOption } from '../features/sessions/mentions/mention-options'
 export type { MentionMenuState } from '../features/sessions/mentions/use-composer-mentions'
+export {
+  Artifacts,
+  useArtifactTabs,
+  type ArtifactLauncher,
+  type ArtifactTabs,
+  type ArtifactTabView,
+} from './artifacts'
+export { Browser } from './browser'
+export { Header, type TrailStep } from './header'
+export { mergeProps, useRender, type PartProps } from './part'
+export type { TriggerProps } from './trigger'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
-  type ArtifactAddress,
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export {
+  useBrowser,
+  type BrowserRootProps,
+  type BrowserValue,
+} from '../features/artifacts/browser-root'
 export { planStanding, type PlanStanding } from '../features/artifacts/plan-viewer'
 export { previewUrl, type PreviewBackend } from '../features/artifacts/sandbox'
 export {
@@ -58,16 +65,21 @@ export type {
   PageMarks,
   PreviewSend,
 } from '../features/preview/preview-context'
+export type { QuiltControl } from '../features/preview/quilt-tools'
+export type { Command as PaletteCommand } from '../components/command-palette'
+export type { ArtifactTabKind } from '../features/workspace/workspace'
 export {
   useSession,
   useSessionProgress,
   useSteadySession,
   useStreamingTurns,
   type ArtifactFocus,
+  type SessionOpening,
   type SessionProps,
   type SessionValue,
   type SteadySession,
 } from '../features/sessions/session'
+export { useSessionPulls, type SessionPulls } from '../features/sessions/session-pulls'
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
 // The whole widgets a row of the conversation is made with, for a row of the host's own.
 export { AgentAvatar } from '../features/sessions/agent-avatar'

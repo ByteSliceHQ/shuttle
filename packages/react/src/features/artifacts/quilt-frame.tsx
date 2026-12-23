@@ -1,6 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { Bot } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   answerBrowserQuery,
@@ -14,7 +13,9 @@ import { useLiveFold, useRunStore } from '@swirls/looms/react'
 
 import { useApi } from '../../shuttle'
 import type { MarksChange, PreviewSend } from '../preview/preview-context'
-import { QuiltTool, QuiltView, useQuiltState, type SendLabels } from '../preview/quilt-view'
+import type { QuiltControl } from '../preview/quilt-tools'
+import { QuiltView, useQuiltState, type SendLabels } from '../preview/quilt-view'
+import { useAgentsAllowed } from './agent-access'
 import { browserRequests, browserRequestTtlMs, type BrowserRequest } from './browser-requests'
 
 /** A server's page on a preview origin, or a workspace file in a sandboxed frame. */
@@ -34,10 +35,10 @@ interface QuiltProps {
   onMarks?: MarksChange
   onError: () => void
   onMarking?: (marking: boolean) => void
-  /** The browser's own controls, when it has no address bar to hold them. */
-  controls?: ReactNode
-  /** The place on its address bar for what the page's own bar would hold. See `QuiltView`. */
-  slot?: HTMLElement | null
+  /** Told where the page's tools stand, for the bar that holds them. */
+  onControl: (control: QuiltControl | null) => void
+  /** Told what an agent has just read of the page. */
+  onAgentRead: (read: string) => void
 }
 
 const draftLabels: SendLabels = {
@@ -47,25 +48,6 @@ const draftLabels: SendLabels = {
   review: 'Check for private data before adding.',
   failed: 'Check that the message box is editable and has room for the attachment.',
   unavailable: 'There is no message box here to add to.',
-}
-
-const agentsKey = 'shuttle.quilt.agents'
-
-/** Whether agents may inspect previews. A person turns it off for every preview at once. */
-function readAgentsAllowed(): boolean {
-  try {
-    return localStorage.getItem(agentsKey) !== 'off'
-  } catch {
-    return true
-  }
-}
-
-function writeAgentsAllowed(allowed: boolean) {
-  try {
-    localStorage.setItem(agentsKey, allowed ? 'on' : 'off')
-  } catch {
-    // Private mode: the choice lasts as long as the tab.
-  }
 }
 
 /** The largest screenshot an answer carries, as base64. */
@@ -125,8 +107,8 @@ export function QuiltFrame({
   canUpload,
   onError,
   onMarking,
-  controls,
-  slot,
+  onControl,
+  onAgentRead,
 }: QuiltProps) {
   // Kept across the page's reconnects, so a question is answered once by this frame.
   const [answered] = useState(() => new Set<string>())
@@ -156,38 +138,42 @@ export function QuiltFrame({
       title="Browser preview"
       onError={onError}
       onMarking={onMarking}
-      controls={controls}
-      slot={slot}
-      tools={<AgentAccess runId={runId} port={port} where={where} answered={answered} />}
+      onControl={onControl}
+      attached={
+        <AgentAnswers
+          runId={runId}
+          port={port}
+          where={where}
+          answered={answered}
+          onRead={onAgentRead}
+        />
+      }
     />
   )
 }
 
-/** Answers the run's agents while the page is connected, and lets the person turn that off. */
-function AgentAccess({
+/**
+ * Answers the run's agents while the page is connected, or says that the person has turned that
+ * off. It draws nothing: whether it is on is for the bar to show.
+ */
+function AgentAnswers({
   runId,
   port,
   where,
   answered,
+  onRead,
 }: {
   runId: string
   port: number | null
   where: Where
   answered: Set<string>
+  onRead: (read: string) => void
 }) {
-  const { connection, marks, marking } = useQuiltState()
+  const { connection, marks } = useQuiltState()
   const api = useApi()
-  const [agentsAllowed, setAgentsAllowed] = useState(readAgentsAllowed)
-  const [agentRead, setAgentRead] = useState<string | null>(null)
+  const agentsAllowed = useAgentsAllowed()
   const requests = useLiveFold(useRunStore(runId), browserRequests)
   const answer = useMutation(api.sandbox.browserAnswer.mutationOptions())
-
-  useEffect(() => {
-    if (agentRead !== null) {
-      const timer = setTimeout(() => setAgentRead(null), 5000)
-      return () => clearTimeout(timer)
-    }
-  }, [agentRead])
 
   /** Answers one question, and says what the agent read when it read the page. */
   async function respond(page: QuiltConnection, request: BrowserRequest): Promise<string | null> {
@@ -251,38 +237,11 @@ function AgentAccess({
 
       void respond(connection, request).then((read) => {
         if (read !== null) {
-          setAgentRead(read)
+          onRead(read)
         }
       })
     }
   })
 
-  function allowAgents() {
-    writeAgentsAllowed(!agentsAllowed)
-    setAgentsAllowed(!agentsAllowed)
-  }
-
-  return (
-    <>
-      {/* With the other tools, and always once it is off, so nobody forgets that they did it. */}
-      {marking || !agentsAllowed ? (
-        <>
-          <div className="bg-border mx-1 h-4 w-px" />
-          <QuiltTool
-            label={
-              agentsAllowed
-                ? 'Agents can inspect this page. Turn off'
-                : 'Agents cannot inspect this page. Turn on'
-            }
-            icon={Bot}
-            active={agentsAllowed}
-            action={allowAgents}
-          />
-        </>
-      ) : null}
-      <span role="status" className="text-muted-foreground ml-1 truncate text-[11px]">
-        {agentRead === null ? '' : `An agent read ${agentRead}`}
-      </span>
-    </>
-  )
+  return null
 }
