@@ -23,11 +23,11 @@ const controls = { code: { copy: true, download: false } }
 const plugins = { code: createHighlightsPlugin({ theme: pierreDark }) }
 
 /**
- * Agent output is markdown; render it with the conversation's type scale. `@pierre/words`
- * renders it, and `theme.css` styles its `data-markdown` elements. While `streaming` is true,
- * unfinished syntax is completed as it arrives, new text fades in, and a caret follows it.
+ * Agent output as markdown, with no classes of its own: `@pierre/words` marks each element with
+ * `data-markdown`, which `theme.css` or a host's own stylesheet goes by. While `streaming` is
+ * true, unfinished syntax is completed as it arrives, new text fades in, and a caret follows it.
  */
-export const Markdown = memo(function Markdown({
+export const Prose = memo(function Prose({
   text,
   className,
   streaming = false,
@@ -38,7 +38,7 @@ export const Markdown = memo(function Markdown({
 }) {
   return (
     <Words
-      className={cn('break-words', className)}
+      className={className}
       isAnimating={streaming}
       animated={streaming}
       caret={streaming ? 'block' : undefined}
@@ -50,4 +50,17 @@ export const Markdown = memo(function Markdown({
       {text}
     </Words>
   )
+})
+
+/** Agent output as Shuttle draws it, with the conversation's type scale. */
+export const Markdown = memo(function Markdown({
+  text,
+  className,
+  streaming,
+}: {
+  text: string
+  className?: string
+  streaming?: boolean
+}) {
+  return <Prose text={text} streaming={streaming} className={cn('break-words', className)} />
 })

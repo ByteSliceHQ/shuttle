@@ -22,7 +22,6 @@ import {
   Session,
   SessionAgents,
   SessionArtifacts,
-  SessionConversation,
   SessionEvents,
   SessionHeader,
   SessionLayout,
@@ -30,8 +29,10 @@ import {
   ShuttleProvider,
 } from '../public'
 import { ShuttleComposer } from './composer'
+import { ShuttleConversation } from './conversation'
 import { MentionMenu } from './mention-menu'
 import { RecipientPicker } from './recipient-picker'
+import { rows } from './rows'
 
 export const Shuttle = {
   Provider: ShuttleProvider,
@@ -46,7 +47,12 @@ export const Shuttle = {
   SessionLayout,
   SessionHeader,
   Agents: SessionAgents,
-  Conversation: SessionConversation,
+  Conversation: ShuttleConversation,
+  /**
+   * What `Conversation` draws each kind of row with, whole, for a conversation of the host's own to
+   * start from: `<Conversation.Rows rows={{ ...Shuttle.rows, user: MyMessage }} />`.
+   */
+  rows,
   Composer: ShuttleComposer,
   /** What `@` offers and who a message is for, as `Composer` has them, for a message box of your own. */
   MentionMenu,

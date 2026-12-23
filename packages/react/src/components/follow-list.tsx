@@ -2,9 +2,12 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown } from 'lucide-react'
 import {
   useCallback,
+  createContext,
+  useContext,
   useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
@@ -19,6 +22,49 @@ import { ScrollArea } from './ui/scroll-area'
 const FOLLOW_THRESHOLD = 24
 const USER_INPUT_WINDOW = 400
 const FOLLOW_SETTLE_MS = 50
+
+/** Where the reader of a following list is, for whatever is drawn over it. */
+export interface FollowState {
+  /** Whether the reader has gone up from the newest item, so the list no longer follows it. */
+  readonly away: boolean
+  /** How many items have arrived since they did. */
+  readonly arrived: number
+  /** Goes back to the newest item and follows it again. */
+  readonly resume: () => void
+}
+
+/** Shuttle's button for going back to the newest item of a list. */
+export function JumpToLatest({
+  arrived,
+  ...props
+}: Omit<ComponentProps<'button'>, 'children' | 'className'> & { arrived: number }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className="float-in bg-popover/95 text-foreground hover:bg-accent absolute bottom-3 left-1/2 z-20 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium shadow-lg shadow-black/30 backdrop-blur active:scale-[0.97]"
+    >
+      <ArrowDown className="size-3" />
+      Jump to latest
+      {arrived > 0 ? (
+        <span className="text-muted-foreground tabular-nums">{arrived} new</span>
+      ) : null}
+    </button>
+  )
+}
+
+const FollowContext = createContext<FollowState>({ away: false, arrived: 0, resume: () => {} })
+
+/** Where the reader of the list is, for what is given to it as its `overlay`. */
+export function useFollow(): FollowState {
+  return useContext(FollowContext)
+}
+
+function ShuttleOverlay() {
+  const { away, arrived, resume } = useFollow()
+
+  return away ? <JumpToLatest arrived={arrived} onClick={resume} /> : null
+}
 
 /**
  * A virtualized list that stays pinned to its newest item while following, stops following
@@ -40,6 +86,7 @@ export function FollowList<T>({
   viewportClassName,
   itemClassName,
   empty,
+  overlay = <ShuttleOverlay />,
 }: {
   items: readonly T[]
   getKey: (item: T, index: number) => string | number
@@ -59,6 +106,11 @@ export function FollowList<T>({
   viewportClassName?: string
   itemClassName?: string
   empty?: ReactNode
+  /**
+   * Drawn over the list, with `useFollow` to read. Left out, it is Shuttle's button for going back
+   * to the newest item.
+   */
+  overlay?: ReactNode
 }) {
   const [ownFollow, setOwnFollow] = useState(true)
   const follow = controlledFollow ?? ownFollow
@@ -262,19 +314,11 @@ export function FollowList<T>({
           </div>
         )}
       </ScrollArea>
-      {!follow && items.length > 0 ? (
-        <button
-          type="button"
-          onClick={() => setFollow(true)}
-          className="float-in bg-popover/95 text-foreground hover:bg-accent absolute bottom-3 left-1/2 z-20 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 text-[11px] font-medium shadow-lg shadow-black/30 backdrop-blur active:scale-[0.97]"
-        >
-          <ArrowDown className="size-3" />
-          Jump to latest
-          {arrived > 0 ? (
-            <span className="text-muted-foreground tabular-nums">{arrived} new</span>
-          ) : null}
-        </button>
-      ) : null}
+      <FollowContext
+        value={{ away: !follow && items.length > 0, arrived, resume: () => setFollow(true) }}
+      >
+        {overlay}
+      </FollowContext>
     </div>
   )
 }

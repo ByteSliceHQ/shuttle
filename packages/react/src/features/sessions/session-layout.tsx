@@ -8,6 +8,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../comp
 import { cn } from '../../lib/cn'
 import { useWidthBucket } from '../../lib/use-width-bucket'
 import { ShuttleComposer } from '../../look/composer'
+import { ShuttleConversation } from '../../look/conversation'
 import { useSteadySession } from './session'
 import { PaneToggle, SessionHeader } from './session-header'
 import {
@@ -20,13 +21,7 @@ import {
   usePaneShortcuts,
   type PaneShortcut,
 } from './session-panes'
-import {
-  SessionAgents,
-  SessionArtifacts,
-  SessionConversation,
-  SessionEvents,
-  SessionPalette,
-} from './session-parts'
+import { SessionAgents, SessionArtifacts, SessionEvents, SessionPalette } from './session-parts'
 
 /**
  * Session-area widths, in CSS pixels, at which a pane can dock. Below the first only the
@@ -248,7 +243,7 @@ export function SessionLayout({
                 />
                 {/* Artifacts open over this area in the one-pane layout, under the title bar. */}
                 <div className="relative flex min-h-0 flex-1 flex-col">
-                  <SessionConversation />
+                  <ShuttleConversation />
                   {composer === undefined ? <ShuttleComposer /> : composer}
                   {layout === 'one' && panes.artifactsOverlay ? (
                     <aside className="bg-background absolute inset-0 z-20 min-h-0">
