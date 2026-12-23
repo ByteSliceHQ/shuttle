@@ -18,7 +18,7 @@ import {
 import { Button, cn, Kbd, Tooltip, TooltipContent, TooltipTrigger } from '../ui'
 import { FileChip } from './file-chip'
 import { MentionMenu } from './mention-menu'
-import { RecipientPill, SteerMenu } from './steer-menu'
+import { RecipientPicker } from './recipient-picker'
 
 /** A button of the box's bottom row: quiet until it is pointed at. */
 const ROW_BUTTON =
@@ -69,9 +69,6 @@ export function ShuttleComposer({
 }
 
 function Box() {
-  const { recipient } = useSessionComposerState()
-  const { member, agent } = recipient
-
   return (
     <Composer.Form className="border-input bg-card focus-within:border-ring data-[dropping]:border-ring relative rounded-2xl border transition-colors duration-150 data-[disabled]:opacity-60">
       <Composer.DropHint className="bg-card/90 text-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-2xl text-[13px] font-medium">
@@ -108,22 +105,8 @@ function Box() {
               Attach files, or type @ for files and sessions
             </TooltipContent>
           </Tooltip>
-          <SteerMenu />
-          {member !== null ? (
-            <RecipientPill
-              label={`@${member.id}`}
-              clearLabel={`Stop addressing ${member.label}`}
-              onClear={() => recipient.handTo(null)}
-            />
-          ) : null}
+          <RecipientPicker />
           <AskAside />
-          {agent !== null ? (
-            <RecipientPill
-              label={agent.label}
-              clearLabel={`Reset target from ${agent.label}`}
-              onClear={() => recipient.aimAt(null)}
-            />
-          ) : null}
         </div>
         <div className="flex min-w-0 items-center gap-1">
           <SessionComposer.Usage />

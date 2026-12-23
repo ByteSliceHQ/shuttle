@@ -30,6 +30,8 @@ import {
   ShuttleProvider,
 } from '../public'
 import { ShuttleComposer } from './composer'
+import { MentionMenu } from './mention-menu'
+import { RecipientPicker } from './recipient-picker'
 
 export const Shuttle = {
   Provider: ShuttleProvider,
@@ -46,6 +48,9 @@ export const Shuttle = {
   Agents: SessionAgents,
   Conversation: SessionConversation,
   Composer: ShuttleComposer,
+  /** What `@` offers and who a message is for, as `Composer` has them, for a message box of your own. */
+  MentionMenu,
+  RecipientPicker,
   Artifacts: SessionArtifacts,
   Events: SessionEvents,
   Palette: SessionPalette,

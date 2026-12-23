@@ -19,8 +19,36 @@ import {
 /** The choice that leaves it to the session. */
 const AUTO = 'auto'
 
-/** Chooses who the message is for: a member to hand it to, or an agent at work to aim it at. */
-export function SteerMenu() {
+/**
+ * Who the message is for: a member to hand it to, or an agent at work to aim it at, and whoever was
+ * chosen. Not there while there is nobody but the lead.
+ */
+export function RecipientPicker() {
+  const { recipient } = useSessionComposerState()
+  const { member, agent } = recipient
+
+  return (
+    <>
+      <RecipientMenu />
+      {member !== null ? (
+        <RecipientPill
+          label={`@${member.id}`}
+          clearLabel={`Stop addressing ${member.label}`}
+          onClear={() => recipient.handTo(null)}
+        />
+      ) : null}
+      {agent !== null ? (
+        <RecipientPill
+          label={agent.label}
+          clearLabel={`Reset target from ${agent.label}`}
+          onClear={() => recipient.aimAt(null)}
+        />
+      ) : null}
+    </>
+  )
+}
+
+function RecipientMenu() {
   const { recipient, disabled } = useSessionComposerState()
   const { lead, members, member, agents, agent } = recipient
   const [open, setOpen] = useState(false)
@@ -112,7 +140,7 @@ export function SteerMenu() {
 }
 
 /** Who was chosen, with a way to take it back. */
-export function RecipientPill({
+function RecipientPill({
   label,
   clearLabel,
   onClear,
