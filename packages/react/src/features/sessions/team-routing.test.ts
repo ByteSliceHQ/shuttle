@@ -97,8 +97,8 @@ describe('what the message box offers', () => {
     expect(offers).toMatchObject({ askAside: true })
     // Every message reaches the engineer, so the box does not promise that a question will not.
     expect(offers.placeholder).not.toContain("don't interrupt")
-    expect(offers.placeholder).toContain('Message the engineer')
-    expect(composerAffordances(solo, true).placeholder).toContain('does not see the question')
+    expect(offers.placeholder).toBe('Message the engineer…')
+    expect(composerAffordances(solo, true).placeholder).toBe('Ask while the engineer works…')
   })
 
   test('is no asking where nobody answers beside the work, or the team is not known yet', () => {

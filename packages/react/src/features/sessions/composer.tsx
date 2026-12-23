@@ -176,7 +176,7 @@ export interface ComposerProps {
    * someone else.
    */
   targetThreadId?: string
-  /** What the session works from (repos, brief), shown under the composer on the left. */
+  /** What the session works from (repos, brief), shown under the composer on the left. None: no line. */
   context?: ReactNode
   /**
    * Messages the reader already sent to the session, oldest first. Up in an empty box brings
@@ -202,6 +202,14 @@ export function Composer(props: ComposerProps) {
 }
 
 const NO_HISTORY: readonly string[] = []
+
+/** A button of the box's bottom row: quiet until it is pointed at. */
+const ROW_BUTTON =
+  'text-icon hover:bg-secondary hover:text-foreground focus-visible:ring-ring/50 ease-snappy inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50'
+
+/** The round button at the end of that row, which sends or stops. */
+const ROUND_BUTTON =
+  'focus-visible:ring-ring/50 ease-snappy inline-flex size-7 shrink-0 items-center justify-center rounded-full transition-[background-color,opacity,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-30'
 
 /** The key that with Enter interrupts and sends: Cmd on a Mac, Ctrl elsewhere. */
 const MOD_KEY =
@@ -267,6 +275,12 @@ function ComposerBox({
         ) ??
         hostProvider.models[0] ??
         null)
+
+  // What there is to choose about where the session runs. A host with one model and no other
+  // agents leaves nothing, and the box then has no line for it.
+  const choosesHarness = hostProvider === null || hostProvider.allowOtherHarnesses !== false
+  const choosesModel = hostProvider === null || hostProvider.models.length > 1
+  const choices = !llmModelQuery.isPending && (choosesHarness || choosesModel)
 
   // Each change below shows at once: it is written to the session's query before the Worker
   // answers, and taken back if the Worker refuses it.
@@ -674,13 +688,18 @@ function ComposerBox({
     setVendorModel.mutate({ id: runId, harness: agent, ...choice })
   }
 
+  // What the button does turns on this: with nothing written there is nothing to send.
+  const written = text.trim() !== '' || browserContext !== '' || files.attachments.length > 0
+  const hasContext = context !== undefined && context !== null
+
   return (
-    <div className="relative z-10 -mt-5 shrink-0 px-4 pt-5 pb-2.5 sm:px-6">
+    <div className="@container relative z-10 -mt-5 shrink-0">
       <div
         aria-hidden
         className="from-background via-background/85 pointer-events-none absolute inset-x-0 top-0 bottom-0 -z-10 bg-linear-to-t via-65% to-transparent"
       />
-      <div className="@container mx-auto w-full max-w-3xl">
+      {/* By the width of the pane it is in, not the window's: the box can be in a narrow column. */}
+      <div className="mx-auto w-full max-w-[51rem] px-3 pt-5 pb-3 @3xl:px-6">
         <form
           onSubmit={submit}
           onDragEnter={onDragEnter}
@@ -693,12 +712,13 @@ function ComposerBox({
           onDragLeave={onDragLeave}
           onDrop={onDrop}
           className={cn(
-            'bg-card focus-within:border-ring/60 focus-within:ring-ring/20 relative rounded-xl border shadow-lg shadow-black/20 transition-[border-color,box-shadow] duration-150 focus-within:ring-[3px]',
-            dropping && 'border-brand/70 ring-brand/25 ring-[3px]',
+            'border-input bg-card focus-within:border-ring relative rounded-2xl border transition-colors duration-150',
+            dropping && 'border-ring',
+            disabled && 'opacity-60',
           )}
         >
           {dropping ? (
-            <div className="bg-card/90 text-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl text-[13px] font-medium">
+            <div className="bg-card/90 text-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-2xl text-[13px] font-medium">
               <Paperclip className="size-4" />
               Drop files to attach
             </div>
@@ -771,15 +791,19 @@ function ComposerBox({
               onBlur={() => setInputFocused(false)}
               rows={1}
               disabled={disabled}
-              placeholder={offers.placeholder}
+              placeholder={
+                selectedTarget === undefined || asking
+                  ? offers.placeholder
+                  : `Message ${selectedTarget.label}…`
+              }
               aria-label="Message the session"
               className={cn(
                 MESSAGE_TEXT_METRICS,
-                'placeholder:text-muted-foreground/70 relative block field-sizing-content max-h-48 min-h-11 w-full resize-none bg-transparent outline-none disabled:opacity-50',
+                'text-foreground placeholder:text-placeholder relative block field-sizing-content max-h-[156px] w-full min-w-0 resize-none bg-transparent outline-none',
               )}
             />
           </div>
-          <div className="flex items-center justify-between gap-1.5 px-2 pb-2">
+          <div className="flex min-w-0 items-center justify-between gap-1.5 px-2 pb-2">
             <div className="flex min-w-0 items-center gap-1">
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -788,13 +812,13 @@ function ComposerBox({
                     disabled={disabled}
                     onClick={() => fileInputRef.current?.click()}
                     aria-label="Attach files"
-                    className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 ease-snappy inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50"
+                    className={ROW_BUTTON}
                   >
                     <Paperclip className="size-3.5" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" align="start">
-                  Attach images, video, audio or files
+                  Attach files, or type @ for files and sessions
                 </TooltipContent>
               </Tooltip>
               <SteerMenu
@@ -828,21 +852,20 @@ function ComposerBox({
                         inputRef.current?.focus()
                       }}
                       className={cn(
-                        'hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 ease-snappy inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50',
-                        asking
-                          ? 'text-route-question bg-current/10 ring-1 ring-current/15 ring-inset'
-                          : 'text-muted-foreground',
+                        ROW_BUTTON,
+                        asking &&
+                          'text-route-question w-auto gap-1.5 bg-current/10 px-2 text-[11px] font-medium whitespace-nowrap',
                       )}
                     >
                       <MessageCircleQuestion className="size-3.5 shrink-0" />
-                      {/* Icon only where the composer is narrow, so the row stays on one line. */}
-                      <span className="hidden @md:inline">Ask without interrupting</span>
+                      {/* It says what it does only once it is on: that changes the next message. */}
+                      {asking ? <span>Asking beside the work</span> : null}
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="top" align="start">
                     {asking
                       ? 'This message is answered beside the work, which goes on'
-                      : 'Have the next message answered beside the work, which goes on'}
+                      : 'Ask without interrupting: the next message is answered beside the work'}
                   </TooltipContent>
                 </Tooltip>
               ) : null}
@@ -857,39 +880,24 @@ function ComposerBox({
             </div>
 
             <div className="flex min-w-0 items-center gap-1">
-              {onStop !== undefined && (working || stopping) ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      disabled={stopping}
-                      onClick={stop}
-                      aria-label={stopping ? 'Stopping' : 'Stop the agent'}
-                      className="rounded-lg"
-                    >
-                      {stopping ? <LoaderCircle className="animate-spin" /> : <Square />}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" align="end">
-                    {stopping ? 'Stopping…' : 'Stop what the agent is doing'}
-                  </TooltipContent>
-                </Tooltip>
+              {harness === 'shuttle' && !llmModelQuery.isPending ? (
+                <ContextUsage
+                  runId={runId}
+                  modelId={model}
+                  contextWindow={activeHostModel?.contextWindow}
+                />
               ) : null}
-              {working && !disabled && !gate.blocked ? (
+              {working && written && !disabled && !gate.blocked ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button
+                    <button
                       type="button"
-                      variant="outline"
-                      size="icon-sm"
                       onClick={() => submit(undefined, true)}
                       aria-label="Interrupt and send"
-                      className="rounded-lg"
+                      className={ROW_BUTTON}
                     >
-                      <Zap />
-                    </Button>
+                      <Zap className="size-3.5" />
+                    </button>
                   </TooltipTrigger>
                   <TooltipContent side="top" align="end">
                     <span className="inline-flex items-center gap-1">
@@ -899,30 +907,52 @@ function ComposerBox({
                   </TooltipContent>
                 </Tooltip>
               ) : null}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="submit"
-                    variant={disabled || gate.blocked ? 'secondary' : 'brand'}
-                    size="icon-sm"
-                    disabled={disabled || gate.blocked}
-                    aria-label="Send message"
-                    className="rounded-lg"
-                  >
-                    <ArrowUp />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top" align="end">
-                  <span className="inline-flex items-center gap-1">
-                    {working
-                      ? holdsUntilRunEnds(sessionTeam)
-                        ? 'Send for when the run ends'
-                        : 'Send for its next step'
-                      : 'Send'}{' '}
-                    <Kbd>↵</Kbd>
-                  </span>
-                </TooltipContent>
-              </Tooltip>
+              {/* One round button: it stops the work until there is a message to send. */}
+              {onStop !== undefined && (stopping || (working && !written)) ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={stopping}
+                      onClick={stop}
+                      aria-label={stopping ? 'Stopping' : 'Stop the agent'}
+                      className={cn(ROUND_BUTTON, 'bg-secondary text-foreground hover:bg-accent')}
+                    >
+                      {stopping ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Square className="size-2.5 fill-current" />
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="end">
+                    {stopping ? 'Stopping…' : 'Stop what the agent is doing'}
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="submit"
+                      disabled={disabled || gate.blocked || !written}
+                      aria-label="Send message"
+                      className={cn(ROUND_BUTTON, 'bg-primary text-primary-foreground')}
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" align="end">
+                    <span className="inline-flex items-center gap-1">
+                      {working
+                        ? holdsUntilRunEnds(sessionTeam)
+                          ? 'Send for when the run ends'
+                          : 'Send for its next step'
+                        : 'Send'}{' '}
+                      <Kbd>↵</Kbd>
+                    </span>
+                  </TooltipContent>
+                </Tooltip>
+              )}
             </div>
           </div>
         </form>
@@ -938,13 +968,13 @@ function ComposerBox({
           </p>
         ) : null}
         {/* One line at any width: the model name truncates before anything wraps. */}
-        {/* Inset so its first and last icons sit under the steer and send buttons. */}
-        <div className="mt-1.5 flex items-center justify-between gap-2 px-1.5">
-          <div className="flex shrink-0 items-center gap-0.5">{context}</div>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">
-            {llmModelQuery.isPending ? null : hostProvider !== null && activeHostModel !== null ? (
-              <>
-                {hostProvider.allowOtherHarnesses !== false ? (
+        {/* Inset so its first and last icons sit under the box's own first and last buttons. */}
+        {hasContext || choices ? (
+          <div className="mt-1.5 flex items-center justify-between gap-2 px-1.5">
+            <div className="flex shrink-0 items-center gap-0.5">{context}</div>
+            {choices ? (
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">
+                {choosesHarness ? (
                   <HarnessSwitcher
                     value={harness}
                     onChange={onHarnessChange}
@@ -952,47 +982,31 @@ function ComposerBox({
                     onTeamChange={handsOn ? onTeamChange : undefined}
                     disabled={disabled}
                     place={runsAt.place}
+                    provider={hostProvider ?? undefined}
+                  />
+                ) : null}
+                {hostProvider === null ? (
+                  <ModelSwitcher
+                    harness={harness}
+                    team={activeTeam}
+                    value={model}
+                    onChange={onModelChange}
+                    vendorChoices={vendorChoices}
+                    onVendorChoiceChange={onVendorChoiceChange}
+                    disabled={disabled}
+                  />
+                ) : choosesModel && activeHostModel !== null ? (
+                  <HostModelControl
                     provider={hostProvider}
+                    value={activeHostModel.id}
+                    onChange={onHostModelChange}
+                    disabled={disabled}
                   />
                 ) : null}
-                <HostModelControl
-                  provider={hostProvider}
-                  value={activeHostModel.id}
-                  onChange={onHostModelChange}
-                  disabled={disabled}
-                />
-                {harness === 'shuttle' ? (
-                  <ContextUsage
-                    runId={runId}
-                    modelId={model}
-                    contextWindow={activeHostModel.contextWindow}
-                  />
-                ) : null}
-              </>
-            ) : (
-              <>
-                <HarnessSwitcher
-                  value={harness}
-                  onChange={onHarnessChange}
-                  team={handsOn ? team : undefined}
-                  onTeamChange={handsOn ? onTeamChange : undefined}
-                  disabled={disabled}
-                  place={runsAt.place}
-                />
-                <ModelSwitcher
-                  harness={harness}
-                  team={activeTeam}
-                  value={model}
-                  onChange={onModelChange}
-                  vendorChoices={vendorChoices}
-                  onVendorChoiceChange={onVendorChoiceChange}
-                  disabled={disabled}
-                />
-                {harness === 'shuttle' ? <ContextUsage runId={runId} modelId={model} /> : null}
-              </>
-            )}
+              </div>
+            ) : null}
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   )
@@ -1023,7 +1037,7 @@ function SteerMenu({
   const hasOverride = target !== AUTO || mention !== null
 
   // With nobody but the lead to aim a message at, there is nothing to steer.
-  if (mentions.length === 0 && targets.length === 0) {
+  if (mentions.length === 0 && targets.length < 2) {
     return null
   }
 
@@ -1133,10 +1147,7 @@ function OverridePill({
   )
 }
 
-/**
- * Renders the host-supplied inference provider in the composer footer. When only one model is
- * offered, shows a crisp informational pill; when several are offered, opens a clean picker.
- */
+/** Picks among the models of the host's own inference provider, where it offers several. */
 function HostModelControl({
   provider,
   value,
@@ -1151,25 +1162,6 @@ function HostModelControl({
   const active = provider.models.find((entry) => entry.id === value) ?? provider.models[0]
 
   const label = active?.shortLabel ?? active?.label ?? provider.providerLabel
-
-  if (provider.models.length <= 1) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            aria-label={`Inference provider: ${provider.providerLabel}`}
-            className="text-muted-foreground inline-flex h-7 max-w-44 min-w-0 shrink items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap select-none sm:max-w-56"
-          >
-            <Sparkles className="size-3 shrink-0 opacity-75" />
-            <span className="truncate">{label}</span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="top" align="end">
-          {active?.description ?? provider.providerLabel}
-        </TooltipContent>
-      </Tooltip>
-    )
-  }
 
   return (
     <DropdownMenu>
