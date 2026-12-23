@@ -1,74 +1,52 @@
-import { Artifact } from '../features/artifacts/artifact'
-import { PreviewFrame } from '../features/preview/preview-frame'
-import { Session } from '../features/sessions/session'
-import { SessionHeader } from '../features/sessions/session-header'
-import { SessionLayout } from '../features/sessions/session-layout'
 /**
- * Shuttle, as parts. A host puts them together however it likes:
+ * The parts a session is made of, and what a host reads to write its own. See `docs/parts.md`.
  *
- *     <Shuttle.Provider host={host} router={router} identity={identity}>
- *       <Shuttle.Session id={sessionId}>
- *         <Shuttle.SessionHeader />
- *         <Shuttle.Conversation />
- *         <Shuttle.Composer />
- *         <Shuttle.Artifacts />
- *       </Shuttle.Session>
- *     </Shuttle.Provider>
- *
- * `Shuttle.SessionLayout` is Shuttle's own arrangement of the session's parts, for a host that
- * wants the whole thing. A part reads the session from `useSession()`, so anything a host
- * writes itself can sit beside them and read the same.
+ * These draw whole widgets, which Shuttle's look and a host both place as they are.
  */
-import {
-  SessionAgents,
-  SessionArtifacts,
-  SessionComposer,
-  SessionConversation,
-  SessionEvents,
-  SessionPalette,
-} from '../features/sessions/session-parts'
-import { AppSidebarShell } from '../features/workspace/app-sidebar'
-import { ShuttleProvider } from '../shuttle'
-
-export const Shuttle = {
-  Provider: ShuttleProvider,
-  /**
-   * The frame Shuttle's pages sit in: folders and sessions down the side, the page beside
-   * them. A host with its own navigation leaves it out.
-   */
-  Shell: AppSidebarShell,
-  /** Follows one session and gives it to the parts inside. */
-  Session,
-  /** Shuttle's own arrangement of everything below. */
-  SessionLayout,
-  SessionHeader,
-  Agents: SessionAgents,
-  Conversation: SessionConversation,
-  Composer: SessionComposer,
-  Artifacts: SessionArtifacts,
-  Events: SessionEvents,
-  Palette: SessionPalette,
-  /**
-   * A web page with Quilt's tools and screen sizes, outside a session: one on a preview origin,
-   * or an HTML file given inline. It needs no session and no provider, only a `TooltipProvider`
-   * above it.
-   */
-  PreviewFrame,
-  /**
-   * One of a session's artifacts on a page that is not a session view: its browser, say, which
-   * follows the pages its agents open and hands what a person marks to the host. It needs
-   * `Shuttle.Provider` and no `Shuttle.Session`.
-   */
-  Artifact,
-}
-
+export { Artifact } from '../features/artifacts/artifact'
+export { PreviewFrame } from '../features/preview/preview-frame'
+export { Session } from '../features/sessions/session'
+export { SessionAgents, SessionEvents, SessionPalette } from '../features/sessions/session-parts'
+// Until each is split into parts, with its look in `src/look`.
+export * from './composer'
+export * from './conversation'
+export { SessionComposer, useSessionComposerState } from './session-composer'
+export type {
+  AppendDraft,
+  ComposerAgentChoice,
+  ComposerCapture,
+  ComposerMember,
+  ComposerMessage,
+  ComposerModelChoice,
+  ComposerRecipient,
+  ComposerSignIn,
+  SessionComposerOptions,
+  SessionComposerValue,
+} from '../features/sessions/use-session-composer'
+export type { MentionGroup, MentionOption } from '../features/sessions/mentions/mention-options'
+export type { MentionMenuState } from '../features/sessions/mentions/use-composer-mentions'
+export {
+  Artifacts,
+  useArtifactTabs,
+  type ArtifactLauncher,
+  type ArtifactTabs,
+  type ArtifactTabView,
+} from './artifacts'
+export { Browser } from './browser'
+export { Header, type TrailStep } from './header'
+export { mergeProps, useRender, type PartProps } from './part'
+export type { TriggerProps } from './trigger'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
-  type ArtifactAddress,
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export {
+  useBrowser,
+  type BrowserRootProps,
+  type BrowserValue,
+} from '../features/artifacts/browser-root'
 export { planStanding, type PlanStanding } from '../features/artifacts/plan-viewer'
 export { previewUrl, type PreviewBackend } from '../features/artifacts/sandbox'
 export {
@@ -87,18 +65,34 @@ export type {
   PageMarks,
   PreviewSend,
 } from '../features/preview/preview-context'
-export type { ComposerMessage } from '../features/sessions/composer'
+export type { QuiltControl } from '../features/preview/quilt-tools'
+export type { Command as PaletteCommand } from '../components/command-palette'
+export type { ArtifactTabKind } from '../features/workspace/workspace'
 export {
   useSession,
   useSessionProgress,
   useSteadySession,
   useStreamingTurns,
   type ArtifactFocus,
+  type SessionOpening,
   type SessionProps,
   type SessionValue,
   type SteadySession,
 } from '../features/sessions/session'
+export { useSessionPulls, type SessionPulls } from '../features/sessions/session-pulls'
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
+// The whole widgets a row of the conversation is made with, for a row of the host's own.
+export { AgentAvatar } from '../features/sessions/agent-avatar'
+export { agentRole, type AgentIdentity } from '../features/sessions/agents'
+export { AskUserForm } from '../features/sessions/ask-user-form'
+export { MediaStrip, MediaTile } from '../features/sessions/media-strip'
+export { MentionText } from '../features/sessions/mentions/text'
+export { PullPublishCard } from '../features/sessions/pull-publish-card'
+export {
+  callProgress,
+  type RecruitedAgent,
+  type ToolCallItem,
+} from '../features/sessions/session-feed'
 export type { SessionActivity } from '../features/sessions/session-activity'
 export {
   previewAddress,
@@ -114,4 +108,3 @@ export {
   type SessionProgressKey,
   type SessionPullRequest,
 } from '../features/sessions/session-progress'
-export type { SessionLayoutProps } from '../features/sessions/session-layout'

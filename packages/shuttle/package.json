@@ -64,6 +64,10 @@
       "types": "./dist/react/index.d.ts",
       "import": "./dist/react/index.js"
     },
+    "./react/composer": {
+      "types": "./dist/react/parts/composer/index.d.ts",
+      "import": "./dist/react/parts/composer/index.js"
+    },
     "./react/ui": {
       "types": "./dist/react/ui.d.ts",
       "import": "./dist/react/ui.js"
@@ -113,6 +117,7 @@
     "build": "bun run scripts/assemble.ts"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@openrouter/ai-sdk-provider": "^3.0.0",
     "@orpc/client": "1.16.2",
     "@orpc/contract": "1.16.2",

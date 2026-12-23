@@ -13,7 +13,6 @@ import { clockTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { Link, useApi, useShuttleHost } from '../../shuttle'
 import type { AgentIdentity } from './agents'
-import { agentRole } from './agents'
 import { openAsChoice, type OpenAs, type PullRequestOpeners } from './pull-request-opener'
 import type { FeedItem, PublishedBranch, PublishedPull, SessionFeed } from './session-feed'
 import { decideStructuredApproval } from './signals'
@@ -145,137 +144,154 @@ export function PullPublishCard({
   const restackLabel = proposal.restackLabel
 
   return (
-    <div className={cn('flex gap-3', className)} data-approval-id={item.approvalId}>
-      <AgentAvatar identity={identity} threadId={item.threadId} />
-      <div
-        className={cn(
-          'min-w-0 flex-1 rounded-xl border p-3',
-          item.decision ? 'bg-card/40' : 'border-brand/30 bg-brand/6',
-        )}
-      >
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-          {branchOnly ||
-          (item.publish?.status === 'published' &&
-            item.publish.pulls.length === 0 &&
-            (item.publish.branches?.length ?? 0) > 0) ? (
-            <GitBranch
-              className={cn(
-                'size-3.5 shrink-0',
-                !item.decision && 'text-brand',
-                item.publish?.status === 'published' && 'text-status-completed',
-              )}
-            />
-          ) : (
-            <GitPullRequest
-              className={cn(
-                'size-3.5 shrink-0',
-                !item.decision && 'text-brand',
-                item.publish?.status === 'published' && 'text-status-completed',
-              )}
-            />
-          )}
-          <span className="text-foreground/90 font-medium whitespace-nowrap">
-            {publishHeading(item)}
-          </span>
-          <span className="message-time shrink-0 whitespace-nowrap tabular-nums">
-            {clockTime(item.ts)}
-          </span>
-          {item.decision ? null : (
-            <span className="text-brand ml-auto shrink-0">Needs approval</span>
-          )}
-        </div>
-        {item.decision ? (
-          <PublishOutcome
-            item={item}
-            agentLabel={identity?.label ?? 'this agent'}
-            onInspect={() => context.onInspect(item.threadId, item.seq)}
-            tryAgain={tryAgain}
+    <div
+      data-approval-id={item.approvalId}
+      className={cn(
+        'min-w-0 flex-1 rounded-xl border p-3',
+        item.decision ? 'bg-card/40' : 'border-brand/30 bg-brand/6',
+        className,
+      )}
+    >
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+        {branchOnly ||
+        (item.publish?.status === 'published' &&
+          item.publish.pulls.length === 0 &&
+          (item.publish.branches?.length ?? 0) > 0) ? (
+          <GitBranch
+            className={cn(
+              'size-3.5 shrink-0',
+              !item.decision && 'text-brand',
+              item.publish?.status === 'published' && 'text-status-completed',
+            )}
           />
         ) : (
-          <div className="mt-3 flex flex-col gap-2">
-            {existing !== null ? (
-              <p className="text-muted-foreground text-[11px]">
-                Pushes this layer’s changes to{' '}
-                {existing.url !== null ? (
-                  <a
-                    href={existing.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-foreground/90 font-mono underline-offset-2 hover:underline"
-                  >
-                    {existing.label}
-                  </a>
-                ) : (
-                  <span className="text-foreground/90 font-mono">{existing.label}</span>
-                )}
-                {existing.draft ? ', which stays a draft' : ''}, and replaces its title and
-                description with these.
-              </p>
-            ) : existingBranchName !== null ? (
-              <p className="text-muted-foreground text-[11px]">
-                Pushes this layer’s changes to{' '}
-                <span className="text-foreground/90 font-mono">{existingBranchName}</span>.
-              </p>
-            ) : null}
-            {parentLabel !== undefined && parentLabel !== '' ? (
-              <p className="text-muted-foreground text-[11px]">
-                Stacks on <span className="text-foreground/90 font-mono">{parentLabel}</span>
-              </p>
-            ) : null}
-            {restackLabel !== undefined && restackLabel !== '' ? (
-              <p className="text-muted-foreground text-[11px]">
-                Will force-update{' '}
-                <span className="text-foreground/90 font-mono">{restackLabel}</span>
-              </p>
-            ) : null}
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
+          <GitPullRequest
+            className={cn(
+              'size-3.5 shrink-0',
+              !item.decision && 'text-brand',
+              item.publish?.status === 'published' && 'text-status-completed',
+            )}
+          />
+        )}
+        <span className="text-foreground/90 font-medium whitespace-nowrap">
+          {publishHeading(item)}
+        </span>
+        <span className="message-time shrink-0 whitespace-nowrap tabular-nums">
+          {clockTime(item.ts)}
+        </span>
+        {item.decision ? null : <span className="text-brand ml-auto shrink-0">Needs approval</span>}
+      </div>
+      {item.decision ? (
+        <PublishOutcome
+          item={item}
+          agentLabel={identity?.label ?? 'this agent'}
+          onInspect={() => context.onInspect(item.threadId, item.seq)}
+          tryAgain={tryAgain}
+        />
+      ) : (
+        <div className="mt-3 flex flex-col gap-2">
+          {existing !== null ? (
+            <p className="text-muted-foreground text-[11px]">
+              Pushes this layer’s changes to{' '}
+              {existing.url !== null ? (
+                <a
+                  href={existing.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-foreground/90 font-mono underline-offset-2 hover:underline"
+                >
+                  {existing.label}
+                </a>
+              ) : (
+                <span className="text-foreground/90 font-mono">{existing.label}</span>
+              )}
+              {existing.draft ? ', which stays a draft' : ''}, and replaces its title and
+              description with these.
+            </p>
+          ) : existingBranchName !== null ? (
+            <p className="text-muted-foreground text-[11px]">
+              Pushes this layer’s changes to{' '}
+              <span className="text-foreground/90 font-mono">{existingBranchName}</span>.
+            </p>
+          ) : null}
+          {parentLabel !== undefined && parentLabel !== '' ? (
+            <p className="text-muted-foreground text-[11px]">
+              Stacks on <span className="text-foreground/90 font-mono">{parentLabel}</span>
+            </p>
+          ) : null}
+          {restackLabel !== undefined && restackLabel !== '' ? (
+            <p className="text-muted-foreground text-[11px]">
+              Will force-update <span className="text-foreground/90 font-mono">{restackLabel}</span>
+            </p>
+          ) : null}
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            disabled={context.readOnly || pending}
+            className="border-input bg-background text-foreground h-9 rounded-md border px-3 text-[13px]"
+            placeholder="Pull request title"
+          />
+          <Textarea
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            disabled={context.readOnly || pending}
+            placeholder="Summary, testing, risks…"
+            className="min-h-24 resize-none text-[13px]"
+          />
+          {opensPull ? (
+            <OpenAsChoice
+              openers={openers}
+              value={openAs}
               disabled={context.readOnly || pending}
-              className="border-input bg-background text-foreground h-9 rounded-md border px-3 text-[13px]"
-              placeholder="Pull request title"
+              onChange={setPicked}
             />
-            <Textarea
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              disabled={context.readOnly || pending}
-              placeholder="Summary, testing, risks…"
-              className="min-h-24 resize-none text-[13px]"
-            />
-            {opensPull ? (
-              <OpenAsChoice
-                openers={openers}
-                value={openAs}
-                disabled={context.readOnly || pending}
-                onChange={setPicked}
-              />
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {error !== undefined && error !== '' ? (
+              <span className="text-status-failed mr-auto min-w-0 text-xs break-words">
+                {error}
+              </span>
             ) : null}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {error !== undefined && error !== '' ? (
-                <span className="text-status-failed mr-auto min-w-0 text-xs break-words">
-                  {error}
-                </span>
-              ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={context.readOnly || pending}
+              onClick={() => decide.mutate('discard')}
+            >
+              Discard
+            </Button>
+            {existing !== null || existingBranchName !== null ? (
               <Button
                 type="button"
-                variant="ghost"
+                variant="brand"
                 size="sm"
                 disabled={context.readOnly || pending}
-                onClick={() => decide.mutate('discard')}
+                onClick={() => decide.mutate('update')}
               >
-                Discard
+                Push update
               </Button>
-              {existing !== null || existingBranchName !== null ? (
+            ) : branchOnly ? (
+              <Button
+                type="button"
+                variant="brand"
+                size="sm"
+                disabled={context.readOnly || pending}
+                onClick={() => decide.mutate('publish')}
+              >
+                Publish
+              </Button>
+            ) : (
+              <>
                 <Button
                   type="button"
-                  variant="brand"
+                  variant="outline"
                   size="sm"
                   disabled={context.readOnly || pending}
-                  onClick={() => decide.mutate('update')}
+                  onClick={() => decide.mutate('draft')}
                 >
-                  Push update
+                  Publish as draft
                 </Button>
-              ) : branchOnly ? (
                 <Button
                   type="button"
                   variant="brand"
@@ -285,32 +301,11 @@ export function PullPublishCard({
                 >
                   Publish
                 </Button>
-              ) : (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={context.readOnly || pending}
-                    onClick={() => decide.mutate('draft')}
-                  >
-                    Publish as draft
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="brand"
-                    size="sm"
-                    disabled={context.readOnly || pending}
-                    onClick={() => decide.mutate('publish')}
-                  >
-                    Publish
-                  </Button>
-                </>
-              )}
-            </div>
+              </>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -733,21 +728,4 @@ function openerLabel(pulls: readonly PublishedPull[]): string | null {
   }
 
   return login.endsWith('[bot]') ? 'Shuttle' : `@${login}`
-}
-
-function AgentAvatar({ identity, threadId }: { identity?: AgentIdentity; threadId: string }) {
-  const role = identity?.role ?? agentRole(undefined)
-  const Icon = role.icon
-
-  return (
-    <span
-      className={cn(
-        'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/10 ring-1 ring-current/15 ring-inset',
-        role.tone,
-      )}
-      title={threadId}
-    >
-      <Icon className="size-3.5" />
-    </span>
-  )
 }

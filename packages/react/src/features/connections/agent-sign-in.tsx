@@ -6,6 +6,7 @@ import type { Connection, SandboxPlace } from '@shuttle/api'
 
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
+import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import {
   type DeviceRunnerStatus,
@@ -345,6 +346,7 @@ export function SignInGate({
   onSignedIn,
   onMoveToCloud,
   upcoming = false,
+  className,
 }: {
   connection: Connection
   place: SignInPlace
@@ -354,13 +356,20 @@ export function SignInGate({
   onSignedIn?: () => Promise<void> | void
   /** Offered when the agent is signed in in the cloud and the session can move there. */
   onMoveToCloud?: () => void
+  /** Added to the classes it has. */
+  className?: string | undefined
 }) {
   const { label } = connection
   const flow = useSignIn(connection.harness, place, onSignedIn)
   const cloudInstead = place === 'local' && connection.cloud && onMoveToCloud !== undefined
 
   return (
-    <div className="bg-muted/40 mx-1 mt-1 mb-1.5 flex flex-col gap-2 rounded-lg border px-3 py-2.5">
+    <div
+      className={cn(
+        'bg-muted/40 mx-1 mt-1 mb-1.5 flex flex-col gap-2 rounded-lg border px-3 py-2.5',
+        className,
+      )}
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="text-foreground flex min-w-0 flex-1 items-start gap-2 text-xs leading-relaxed text-pretty">
           <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-500" />

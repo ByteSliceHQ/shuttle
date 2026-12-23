@@ -106,6 +106,7 @@ export function HarnessSwitcher({
   side = 'top',
   place,
   provider,
+  className,
 }: {
   value: HarnessId
   onChange: (harness: HarnessId) => void
@@ -119,6 +120,8 @@ export function HarnessSwitcher({
   place?: SignInPlace | null
   /** Optional host-supplied inference provider overriding the built-in Shuttle / OpenRouter labels. */
   provider?: HostLlmProvider | null
+  /** Added to the button that opens it. */
+  className?: string | undefined
 }) {
   const host = useShuttleHost()
   const { data: state, refetch } = useQuery(connectionsQuery(host))
@@ -143,7 +146,10 @@ export function HarnessSwitcher({
       <DropdownMenuTrigger
         disabled={disabled}
         aria-label="Agent"
-        className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50"
+        className={cn(
+          'text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50',
+          className,
+        )}
       >
         <span className="truncate">
           {value === 'shuttle' ? teamLabel(shown, shuttleLabel) : label}

@@ -2,7 +2,7 @@
   "name": "@shuttle/example-custom-ade",
   "version": "0.0.1",
   "private": true,
-  "description": "A development environment put together from Shuttle's parts, in one file",
+  "description": "A development environment put together from Shuttle's parts, with a look of its own",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

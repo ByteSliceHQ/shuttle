@@ -88,8 +88,9 @@ Its pages are put together from the parts in `packages/react` (see "React parts"
 ## React parts
 
 `packages/react` (`@shuttle/react`) is Shuttle as parts that any host puts together: this
-repository's web and desktop apps, and other products. It has three entry points: `.` (the
-`Shuttle` parts, hooks and `createShuttleHost`), `./ui` (the plain controls) and `./theme.css`.
+repository's web and desktop apps, and other products. It has four entry points: `.` (the
+`Shuttle` parts, hooks and `createShuttleHost`), `./composer` (a message box that loads nothing
+else), `./ui` (the plain controls) and `./theme.css`.
 
 - **Host boundary:** nothing in the package knows where it is running. It reaches the backend,
   the host's router, who is signed in and the machine through `src/shuttle`: `useApi()`,
@@ -99,15 +100,28 @@ repository's web and desktop apps, and other products. It has three entry points
   sign-in client, `window.shuttleDesktop`, or anything from `apps/`, other than types from
   the Worker's source through `@worker/*` (until those live in a package of their own).
 - **Imports are relative** inside the package, so it resolves the same under any bundler.
-- **Parts:** `src/parts` is `Shuttle`. `<Shuttle.Session>` follows one session and folds its
-  run once; the parts inside (`SessionHeader`, `Agents`, `Conversation`, `Composer`,
-  `Artifacts`, `Events`, `Palette`) read it with `useSession()` and take no session props.
-  `Shuttle.SessionLayout` is Shuttle's own arrangement of them, and `Shuttle.Shell` the frame
-  with the sidebar, which takes the host's own pieces as slots. Session logic goes in
-  `features/sessions/session.tsx` or a part, never in a host's route.
+- **Three layers**, described for hosts in `docs/parts.md`: hooks, then `src/parts` (what each thing
+  does, one element each, with no class names), then `src/look` (Shuttle's own arrangement and
+  dress of them). `src/public.ts` is everything a host can import besides the look, and lint
+  keeps `src/look` to that and `./ui`: if Shuttle's page needs something, a host gets it too. So
+  a new behaviour goes in a hook or a part, and its colours and icons in the look. Never add a
+  prop that hides or restyles a piece of the look: a host that wants another arrangement puts
+  the parts together itself. `examples/custom-ade` is one that looks nothing like Shuttle, and a
+  change to a part should leave both it and Shuttle's own page working. For a test inside a
+  session, `src/testing/replayed-session.tsx` draws parts over a recorded one; give each its own
+  run id, since stores are kept by id.
+- **A part** takes `render` and a `className`, merges its handlers after the host's, says what
+  it is doing in `data-` attributes, and draws nothing where it has nothing to do. What would be
+  silly to take apart (a diff, a terminal, the model picker) is one part and stays whole.
+- **`<Shuttle.Session>`** follows one session and folds its run once; everything inside reads it
+  with `useSession()` and takes no session props. Session logic goes in
+  `features/sessions/session.tsx` or a hook, never in a host's route. `onOpen` gives a host the
+  say in where a file, a page or an agent's events open.
 - **Artifact types:** a kind of tab in the artifacts pane is an `ArtifactType` in
   `features/artifacts/artifact-types.tsx` (label, icon, launcher, `render`). The pane, the tab
-  strip and the command palette read that list and name no kind themselves.
+  strip and the command palette read that list and name no kind themselves. The bar over a browser
+  is the look's: whoever draws an artifact passes `toolbar`, and the type puts it inside its own
+  `Browser.Root`.
   A host's own type names its kind `<namespace>:<name>` (`acme:designs`), which the contract
   (`CustomArtifactTabKind` in `@shuttle/api`) and the workspace run (`TabKindSchema`) both
   accept; the two patterns must stay the same. The run keeps such a tab without reading it.

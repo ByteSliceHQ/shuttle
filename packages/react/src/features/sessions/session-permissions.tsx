@@ -5,6 +5,8 @@ import type { AgentPolicy } from '@shuttle/api'
 
 import { Button } from '../../components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
+import { cn } from '../../lib/cn'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import { useApi } from '../../shuttle'
 import { useSteadySession } from './session'
 
@@ -14,7 +16,8 @@ const modes = [
   { mode: 'review', label: 'Review', detail: 'Inspect files and report issues in the changes.' },
 ] as const
 
-export function SessionPermissions() {
+/** What the session's agents may do, and a way to change it. */
+export function SessionPermissions(trigger: TriggerProps) {
   const { runId, activity, readOnly, summary } = useSteadySession()
   const api = useApi()
   const cache = useQueryClient()
@@ -43,18 +46,23 @@ export function SessionPermissions() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
+        <Trigger
+          {...trigger}
+          own={
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn('data-[state=open]:bg-accent', trigger.className)}
+            />
+          }
           aria-label={`Agent permissions, ${label}`}
           title="Agent permissions"
-          className="data-[state=open]:bg-accent"
         >
           <ShieldCheck />
           <span className={policy?.mode === 'build' ? 'hidden @lg:inline' : undefined}>
             {label}
           </span>
-        </Button>
+        </Trigger>
       </PopoverTrigger>
       <PopoverContent
         align="end"

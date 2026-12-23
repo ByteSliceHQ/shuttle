@@ -134,6 +134,7 @@ export function ModelSwitcher({
   vendorChoices,
   onVendorChoiceChange,
   disabled = false,
+  className,
 }: {
   harness: HarnessId
   team: Team
@@ -142,6 +143,8 @@ export function ModelSwitcher({
   vendorChoices: VendorModelChoices
   onVendorChoiceChange: (harness: VendorHarnessId, choice: VendorModelChoice) => void
   disabled?: boolean
+  /** Added to the button that opens it. */
+  className?: string | undefined
 }) {
   const api = useApi()
   const queryClient = useQueryClient()
@@ -186,7 +189,10 @@ export function ModelSwitcher({
       <DropdownMenuTrigger
         disabled={disabled}
         aria-label={`${sectionLabel(primary)} model`}
-        className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 max-w-40 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50 sm:max-w-56"
+        className={cn(
+          'text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 data-[state=open]:bg-accent data-[state=open]:text-foreground ease-snappy flex h-7 max-w-40 min-w-0 shrink items-center gap-1 rounded-md px-2 text-xs whitespace-nowrap transition-[background-color,color,transform] duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97] disabled:opacity-50 sm:max-w-56',
+          className,
+        )}
       >
         <span className="truncate">{summary(primary)}</span>
         <ChevronDown className="size-3 shrink-0 opacity-60" />

@@ -43,7 +43,6 @@ import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
 import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
-import type { AppendDraft } from './composer'
 import { followPreview, readFollowed, writeFollowed } from './preview-tab'
 import { rememberSession } from './recent-sessions'
 import {
@@ -63,6 +62,7 @@ import { useAgentsOpen, useArtifactsChoice, useEventsOpen } from './session-pane
 import { sessionProgress, type OpenedPreview, type SessionProgress } from './session-progress'
 import { sessionQueries } from './session-queries'
 import { threadParents, threadPath } from './timeline'
+import type { AppendDraft } from './use-session-composer'
 import { useSessionTabs, type SessionTabsController } from './use-session-tabs'
 
 /**
@@ -119,7 +119,7 @@ export interface SessionValue {
   readonly inspected: { readonly threadId: string | undefined; readonly seq: number | undefined }
   readonly selectThread: (threadId: string | undefined) => void
   readonly selectEvent: (seq: number | undefined) => void
-  /** Opens event history on an agent, or on one of its steps. */
+  /** Opens event history on an agent, or on one of its steps. A host with `onOpen` is asked to. */
   readonly inspect: (threadId: string, seq?: number) => void
 
   /** The kinds of tab the artifacts pane can show: the ones given, less what the backend cannot serve. */
@@ -129,7 +129,10 @@ export interface SessionValue {
   /** Whether the session is only being watched: nothing in it sends, decides or answers. */
   readonly readOnly: boolean
   readonly tabs: SessionTabsController
-  /** Shows something in the artifacts pane, bringing the pane out if it is away. */
+  /**
+   * Shows something in the artifacts pane, bringing the pane out if it is away. A host with
+   * `onOpen` is asked to show it instead.
+   */
   readonly openArtifact: (kind: ArtifactTabKind, target?: string) => void
 
   /**
@@ -242,6 +245,21 @@ export interface ArtifactFocus {
   readonly target?: string
 }
 
+/** Something a person asked to see: one of the session's artifacts, or the events of an agent. */
+export type SessionOpening =
+  | {
+      readonly kind: 'artifact'
+      readonly artifact: ArtifactTabKind
+      /** What the artifact is to show: a file, a page's address. Left out, the artifact as it is. */
+      readonly target?: string
+    }
+  | {
+      readonly kind: 'events'
+      readonly threadId: string
+      /** The step that was pressed. Left out, all of the agent's events. */
+      readonly seq?: number
+    }
+
 export interface SessionProps {
   /** The session's run. */
   readonly id: string
@@ -257,8 +275,18 @@ export interface SessionProps {
   /**
    * An artifact to bring forward, such as the page a link named: its kind, and what it is on. Each
    * new object asks again, so a button of the host's own can open a tab the person has closed.
+   * It is about Shuttle's own tabs, so a host with `onOpen` has no use for it.
    */
   readonly focusArtifact?: ArtifactFocus | undefined
+  /**
+   * Decides where things open. A press in any part (a file in a message, a link to a page, an
+   * agent's name, a step) is told to it, and the session opens none of its own tabs or panes, not
+   * for a press and not by itself: a host that follows the pages agents open reads
+   * `useSessionProgress().previews`. The thread and event that were pressed are still the ones
+   * `Shuttle.Events` shows. Left out, things open in Shuttle's artifacts pane and event history.
+   * It need not be the same function from one render to the next.
+   */
+  readonly onOpen?: ((opening: SessionOpening) => void) | undefined
   /** The kinds of tab the artifacts pane can show. Shuttle's own, unless given others. */
   readonly artifactTypes?: readonly ArtifactType[]
   /**
@@ -292,6 +320,7 @@ function SessionRoot({
   onThreadChange,
   focusThread,
   focusArtifact,
+  onOpen,
   artifactTypes: givenArtifactTypes = defaultArtifactTypes,
   readOnly = false,
   onActivity,
@@ -348,8 +377,21 @@ function SessionRoot({
   // opening a second time.
   const { tabs: tabSet, openTab, setActiveTabId } = tabs
 
+  // The host is asked with the function it gave last, and a new one redraws nothing.
+  const hostOpens = onOpen !== undefined
+  const askHost = useRef(onOpen)
+
+  useEffect(() => {
+    askHost.current = onOpen
+  }, [onOpen])
+
   const openArtifact = useCallback(
     (kind: ArtifactTabKind, target?: string) => {
+      if (hostOpens) {
+        askHost.current?.({ kind: 'artifact', artifact: kind, target })
+        return
+      }
+
       revealArtifacts()
 
       const existing =
@@ -365,7 +407,7 @@ function SessionRoot({
         void openTab({ kind, target }).catch(() => {})
       }
     },
-    [revealArtifacts, tabSet, openTab, setActiveTabId],
+    [hostOpens, revealArtifacts, tabSet, openTab, setActiveTabId],
   )
 
   // The page an agent opens is the session's preview, and the Browser tab is where it shows. It
@@ -373,13 +415,14 @@ function SessionRoot({
   const workspace = useOptionalWorkspace()
   const { retargetTab } = tabs
   const latestPreview = progress.previews.at(-1)
-  // A watcher may not change tabs the workspace keeps for everyone.
-  const follows = summary.synced && !(readOnly && workspace !== null)
+  // A watcher may not change tabs the workspace keeps for everyone, and where the host decides
+  // what opens, nothing does by itself.
+  const follows = summary.synced && !hostOpens && !(readOnly && workspace !== null)
 
   const focus = useEffectEvent((asked: ArtifactFocus) => openArtifact(asked.kind, asked.target))
 
   useEffect(() => {
-    if (focusArtifact === undefined) {
+    if (focusArtifact === undefined || hostOpens) {
       return
     }
 
@@ -387,7 +430,7 @@ function SessionRoot({
     const asked = setTimeout(() => focus(focusArtifact))
 
     return () => clearTimeout(asked)
-  }, [focusArtifact])
+  }, [focusArtifact, hostOpens])
 
   const caughtUp = useRef(false)
 
@@ -436,7 +479,7 @@ function SessionRoot({
   const reviewTabOffered = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!reviewing || reviewTabOffered.current === runId) {
+    if (!reviewing || hostOpens || reviewTabOffered.current === runId) {
       return
     }
 
@@ -456,7 +499,7 @@ function SessionRoot({
 
     // The pane shows itself once it has a tab, unless it was deliberately hidden.
     void openTab({ kind: 'review' }).catch(() => {})
-  }, [reviewing, runId, openTab])
+  }, [reviewing, hostOpens, runId, openTab])
 
   // The open timeline is the host's to keep when it asks to hear of changes, and otherwise ours.
   const [ownThread, setOwnThread] = useState<string | undefined>()
@@ -586,9 +629,14 @@ function SessionRoot({
     (threadId: string, seq?: number) => {
       setSelectedThreadId(threadId)
       setSelectedSeq(seq)
-      setEventsOpen(true)
+
+      if (hostOpens) {
+        askHost.current?.({ kind: 'events', threadId, seq })
+      } else {
+        setEventsOpen(true)
+      }
     },
-    [setEventsOpen],
+    [hostOpens, setEventsOpen],
   )
 
   const focusThreadKnown = focusThread !== undefined && identities.has(focusThread)
@@ -598,7 +646,10 @@ function SessionRoot({
     setFocusedThreadId(focusThread)
     setSelectedThreadId(focusThread)
     setSelectedSeq(undefined)
-    setEventsOpen(true)
+
+    if (!hostOpens) {
+      setEventsOpen(true)
+    }
   }
 
   const draftRef = useRef<AppendDraft | null>(null)

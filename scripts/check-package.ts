@@ -105,6 +105,8 @@ const shuttle: PublishedPackage = {
     'dist/react/index.js',
     'dist/react/index.d.ts',
     'dist/react/ui.js',
+    'dist/react/parts/composer/index.js',
+    'dist/react/parts/composer/index.d.ts',
     'dist/react/theme.css',
     'dist/engine/index.js',
     'dist/engine/index.d.ts',

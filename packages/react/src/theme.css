@@ -450,7 +450,7 @@
 
 :where([data-markdown='code']) {
   border-radius: 0.25rem;
-  background: rgb(255 255 255 / 0.06);
+  background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
   padding: 1px 0.25rem;
   color: var(--foreground);
   font-family: var(--font-mono);
@@ -462,7 +462,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: rgb(0 0 0 / 0.25);
+  background: light-dark(rgb(0 0 0 / 0.03), rgb(0 0 0 / 0.25));
 }
 
 :where([data-markdown='code-header']) {

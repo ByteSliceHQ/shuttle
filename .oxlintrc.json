@@ -111,6 +111,33 @@
       }
     },
     {
+      "files": ["packages/react/src/look/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../features/**",
+                  "../components/**",
+                  "../lib/**",
+                  "../parts/**",
+                  "../parts",
+                  "../shuttle/**",
+                  "../shuttle",
+                  "../replay/**",
+                  "../testing/**",
+                  "@swirls/looms/**"
+                ],
+                "message": "Shuttle's look uses what a host can: import from ../public or ../ui, and export what is missing there."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "packages/react/src/lib/json.ts",
         "packages/react/src/features/events/global-events.ts"

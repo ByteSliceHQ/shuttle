@@ -1,18 +1,27 @@
 # A custom ADE
 
-One file, [`src/main.tsx`](src/main.tsx), that puts a development environment together from
-Shuttle's parts instead of using Shuttle's own app:
+A development environment put together from Shuttle's parts that looks nothing like Shuttle: a session
+as a page of a notebook. Names are in the margin, work is a sentence under what was said, the message
+box is the next line of the page, and one thing at a time opens beside it, with no tabs.
 
-- its own layout (a grid) around `Shuttle.SessionHeader`, `Conversation`, `Composer` and
-  `Artifacts`, with no sidebar and no folders
-- a part of its own, `StatusStrip`, that reads the session with `useSession()` like the stock
-  parts do
-- an artifact type of its own, `acme:notes`, offered in the artifacts pane's menu
-- a team of its own, in [`worker/team.ts`](worker/team.ts): one agent, the `cartographer`,
-  declared with `defineShuttleAgent` and put on a team with `defineTeam`. Its label and
-  description come from that declaration, and its icon from the page
-  (`createShuttleHost({ agents })`)
-- a router adapter for a host with a single page
+It is here to show what a host can change, and to keep that true. It hides nothing of Shuttle's
+page and sets no options on it. It uses only what `@swirls/shuttle/react` exports.
+
+- [`src/notebook/notebook.tsx`](src/notebook/notebook.tsx): the page. `Header`'s parts make the
+  masthead, `Conversation`'s the list, and `Shuttle.Session onOpen` says where things open.
+- [`src/notebook/entries.tsx`](src/notebook/entries.tsx): what each kind of row looks like. The ones
+  it has no opinion on are `Shuttle.rows`.
+- [`src/notebook/prompt.tsx`](src/notebook/prompt.tsx): the message box, with everything Shuttle's
+  has: files, `@`, asking beside the work, interrupting and the model.
+- [`src/notebook/notebook.css`](src/notebook/notebook.css): all of its styling. States are the parts'
+  `data-` attributes, and the widgets taken whole get their colours from Shuttle's tokens.
+- [`src/main.tsx`](src/main.tsx): the host. A router for a single page, an artifact type of its own
+  (`acme:notes`), and the recorded session.
+- [`worker/team.ts`](worker/team.ts): a team of its own, with one agent, the `cartographer`, declared
+  with `defineShuttleAgent` and put on a team with `defineTeam`. Its label and description come from
+  that declaration, and its icon from the page (`createShuttleHost({ agents })`).
+
+[Composing Shuttle's parts](../../docs/parts.md) explains the parts.
 
 It talks to a Shuttle Worker on this machine and is signed in as whoever is signed in to
 Shuttle's own app there.
@@ -53,8 +62,8 @@ way to see a change to a part:
 
 - `http://127.0.0.1:5190/?replay` shows the session finished
 - `?replay=start` plays it from its beginning, and `?replay=12000` from twelve seconds in
-- `&speed=2` plays it faster, `&layout=shuttle` shows it in `Shuttle.SessionLayout` instead of
-  this example's own grid
+- `&speed=2` plays it faster, and `&layout=shuttle` shows the same session in Shuttle's own look
+  (`Shuttle.SessionLayout`), to compare
 - `&profile` counts what React renders: read `__shuttleProfile` in the console once
   `__shuttleReplay.position()` has passed `__shuttleReplay.duration`
 

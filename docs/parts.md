@@ -1,0 +1,226 @@
+# Composing Shuttle's parts
+
+Shuttle's React package has three layers. Take the highest one that gives you the page you want.
+
+1. **Shuttle's look** (`Shuttle.Conversation`, `Shuttle.Composer`, `Shuttle.SessionHeader`,
+   `Shuttle.SessionLayout`): whole, styled, for a page that should look like Shuttle.
+2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Header.*`, `Browser.*`): what each thing
+   does, with no styling at all. Put them in any order, leave them out, and dress them yourself.
+3. **Hooks** (`useSessionComposer`, `useConversation`, `useSteadySession`): the state and the actions
+   alone, for something the parts do not draw.
+
+Shuttle's look is made from the parts and hooks, and may use nothing a host cannot: lint refuses an
+import of the package's insides from `packages/react/src/look`. So whatever Shuttle's own page does, a
+page that looks nothing like it can do.
+
+## What every part does
+
+- It draws one element, with that element's props, and carries **no class names or styles**.
+- **`render`** draws something else in its place, as in Base UI: `<Composer.Submit render={<MyButton />} />`,
+  or a function of the props and the part's state.
+- **State is on the element** as `data-` attributes (`data-dropping`, `data-working`), for a stylesheet.
+- **Handlers are merged.** Yours runs first; `event.preventBaseUIHandler()` stops the part's own.
+- **It draws nothing where it has nothing to do.** A stop button is not there while nothing runs, so a
+  host lists the parts it wants and needs no conditions.
+- It has a name for assistive technology that suits what it does, which the host may replace.
+
+A part for a whole widget (the model picker, the diff viewer, the terminal, a page in its frame) stays
+whole. It takes `className`, and `render` for what opens it.
+
+## The message box
+
+`Composer` is a message box and nothing more: what is written, the files with it, sending, and stopping. It knows nothing of sessions, so any page can have one, and it has an entry point of its own (`@swirls/shuttle/react/composer`) so that such a page does not load the rest.
+
+```tsx
+import { Composer, useComposer } from '@swirls/shuttle/react/composer'
+
+function Reply({ send }: { send: (text: string) => Promise<void> }) {
+  const composer = useComposer({ onSend: ({ text }) => send(text) })
+
+  return (
+    <Composer.Root composer={composer}>
+      <Composer.Form className="reply data-[dropping]:reply-target">
+        <Composer.Input placeholder="Reply…" />
+        <Composer.Submit render={<MyButton />}>Send</Composer.Submit>
+      </Composer.Form>
+      <Composer.Error />
+    </Composer.Root>
+  )
+}
+```
+
+The box is emptied as a message goes. If `onSend` answers with a promise that fails, what was written comes back with the reason, unless something new was written since. Given `text` and `onTextChange`, the host keeps the text. Given `files`, the box takes files dropped, pasted or chosen, and the host uploads them.
+
+A key handler on `Composer.Input` has the key first. One that uses it calls `event.preventDefault()`, and the box leaves it alone: that is how a menu of commands takes Enter while it is open.
+
+`SessionComposer` is what a session adds, for use with the same parts. `SessionComposer.Root` takes the place of `Composer.Root`: it keeps the draft, uploads to the session, and sends.
+
+```tsx
+<SessionComposer.Root>
+  <Composer.Form>
+    <SessionComposer.SignIn />
+    <Composer.Files>
+      {(file, remove) => <MyFile key={file.key} file={file} onRemove={remove} />}
+    </Composer.Files>
+    <Composer.Input />
+    <SessionComposer.ModelPicker />
+    <Composer.Stop>Stop</Composer.Stop>
+    <Composer.Submit>Send</Composer.Submit>
+  </Composer.Form>
+</SessionComposer.Root>
+```
+
+`useSessionComposerState()` has the rest for a part of the host's own: who the message is for (`recipient`), asking beside the work (`aside`), what was taken from a page (`capture`), what `@` offers (`mentions`), and what the session runs on (`agentChoice`, `modelChoice`).
+
+## Conversation
+
+`Conversation.Root` holds the conversation of the session around it, or of the agent whose own
+timeline is open. `Conversation.Rows` lists it: it follows the newest row until the reader scrolls
+up, and draws only what is in view. What a row looks like is up to a component for each kind of row,
+given the `item`, whether it is the `first` of its speaker's, and a `className` to pass on.
+
+`Shuttle.rows` has Shuttle's own for every kind, so a page replaces the ones it cares about:
+
+```tsx
+import { Conversation, Message, Shuttle, type ConversationRowProps } from '@swirls/shuttle/react'
+
+function MyMessage({ item, className }: ConversationRowProps<'user'>) {
+  return (
+    <Message.Root item={item} className={className}>
+      <Message.Author /> <Message.Time />
+      <Message.Text className="my-words" />
+      <Message.Attachments>
+        {({ asset, url }) => <a href={url}>{asset.name}</a>}
+      </Message.Attachments>
+      <Message.Unread>
+        <Message.Edit /> <Message.Withdraw />
+      </Message.Unread>
+      <Message.Replies />
+    </Message.Root>
+  )
+}
+
+const rows = { ...Shuttle.rows, user: MyMessage }
+
+function MyConversation() {
+  return (
+    <Conversation.Root>
+      <Conversation.Rows rows={rows} className="my-scroller" empty="Nothing yet">
+        <Conversation.Latest className="my-button" />
+      </Conversation.Rows>
+    </Conversation.Root>
+  )
+}
+```
+
+To keep Shuttle's list and change only some rows, `<Shuttle.Conversation rows={{ user: MyMessage }} />`
+says the same in one line.
+
+- **One `agent` component draws a message from its first word to its last.** While it is written its
+  `item.kind` is `writing`, and `Message.Root` has `data-writing` from its first word.
+- **Parts of which there may be several take a function**: `Attachments`, `Links`, `Recipients`. So does
+  `Thinking`, which gives the thought, whether it is `open`, and `setOpen`.
+- **`working` on `Conversation.Rows` fills a silence.** It is drawn under the last row while the agent
+  works and no row says so, as when it has a message and has not begun to answer.
+- **`Message.Replies` draws answers given beside the work** with the list's own `agent` component, or
+  with the `row` it is given.
+- **`useMessage()` has the same facts as the parts**, and `useConversation()` what every row may need:
+  whose a thread is, what opens a file or an agent's work, and what the reader has folded open.
+  Neither changes with the words of another message, so a row reading them is not drawn again for them.
+- For the other kinds of row there are `useToolActivity`, `useThought`, `useQuestionAnswer` and
+  `usePullReview`. `Shuttle.QuestionCard` is a question whole, whatever it asks, for a row that only
+  wants it in another place. The other whole widgets are `AskUserForm`, `PullPublishCard`,
+  `MediaStrip` and `AgentAvatar`.
+
+## Where things open
+
+A press in a part often wants something shown: a file named in a message, a page an agent opened,
+an agent's steps. In Shuttle's page those are tabs beside the conversation and a drawer under it. A
+page with places of its own takes the press instead:
+
+```tsx
+<Shuttle.Session
+  id={sessionId}
+  onOpen={(opening) => {
+    switch (opening.kind) {
+      case 'artifact':
+        // 'browser', 'files', 'file', 'media', or a kind of your own, and what it is to show.
+        return show(opening.artifact, opening.target)
+      case 'events':
+        return showSteps(opening.threadId, opening.seq)
+    }
+  }}
+>
+```
+
+- With `onOpen` the session opens none of its own tabs or panes, for a press or by itself. A page
+  that follows what agents open reads `useSessionProgress().previews`.
+- The agent and step that were pressed are kept all the same: `Shuttle.Events`, wherever it is put,
+  shows them.
+- A part of your own asks the same way, with `openArtifact` and `inspect` from `useSteadySession()`.
+- `Shuttle.Artifact` draws any one artifact, in any place, from its kind and target.
+
+A page that wants Shuttle's tabs and only draws them its own way reads `useArtifactTabs()` (each with
+its `label`, `icon`, `active`, `show` and `close`, and the `launchers` that open one) and puts
+`<Artifacts.Panel toolbar={…} empty={…} />` where the active one goes.
+
+## Header
+
+```tsx
+<Header.Root className="flex items-center gap-3 p-4">
+  <Header.Title className="text-xl" />
+  <Header.Trail />
+  <Header.Status className="text-sm data-[status=needs_input]:text-amber-600" />
+  <Header.Pulls />
+  <Header.Publish render={<MyButton />} />
+  <Header.Menu>
+    <Header.CopyId />
+  </Header.Menu>
+</Header.Root>
+```
+
+- **Where you are:** `Folder`, `Title`, and inside an agent's timeline `Trail`, which has `Leave` and a
+  `Step` for each level above. Give `Trail` a function to draw the steps yourself:
+  `{(steps) => steps.map((step) => step.current ? step.label : <Header.Step step={step} />)}`.
+- **How it is going:** `Status` (nothing while idle), `Connection` (nothing while live), `Reviewed`.
+- **Whole widgets:** `Pulls`, `Permissions`, `Worktree`, `Publish`, `Place`, `Share` and `Menu`. They
+  keep Shuttle's look in what they open. `className` is added to their button, and `render` puts
+  yours in its place, with none of Shuttle's classes.
+- **In the menu or out of it:** `OpenCommands`, `ToggleEvents` and `CopyId` are menu items inside
+  `Header.Menu` and plain buttons anywhere else.
+
+`useSessionPulls()` has the pull request the session reviews and the ones it opened. To change
+Shuttle's arrangement and not its header, give `Shuttle.SessionLayout` a `header`.
+
+## Browser
+
+A page of the session's, in parts that stand anywhere inside `Browser.Root`: over the page, beside it,
+or in a bar of the host's own. It works inside a session and outside one, with `Shuttle.Provider` above.
+
+```tsx
+<Browser.Root id={sessionId} onSend={addToMessage} className="flex h-full flex-col">
+  <Browser.Page empty={<p>Your page is on its way.</p>} className="flex-1" />
+  <footer>
+    <Browser.PageName />
+    <Browser.Reload />
+    <Browser.Comment render={<MyButton />} />
+  </footer>
+</Browser.Root>
+```
+
+- **What is shown.** Left alone, the page the session's agents opened last. `target` says which, and
+  with `onTarget` the host keeps where the person went.
+- **Getting about:** `Back`, `Forward`, `Reload`, `Address` (a form, with `AddressInput` in it), `Pages`
+  (a choice once agents have opened two), `PageName`, `OpenExternally`.
+- **How wide:** `Sizes`, with a `Size` for each width, in CSS pixels.
+- **A workspace file:** `Source` (with `onSource`), `Download`, and `Saved` for a copy from a sandbox that
+  is not running.
+- **Marking it:** `Comment` takes the tools out. `Page` draws them over itself, unless `Tools` is
+  somewhere else, which then wants `Review` (what sends the marks) with it. `Note` says why a page can
+  only be looked at, and `AgentAccess` and `AgentRead` are about the agents that look at it.
+- **The page:** `Page` is whole: the frame, the tools, what was found on it and the review. `Start`,
+  given as its `empty`, asks what to open.
+
+`useBrowser()` has all of it for a part of your own. Shuttle's two bars are made of these:
+`<Shuttle.BrowserBar />`, with an address to type, and `<Shuttle.PageBar />`, with the page's name.
+Either goes in `Browser.Root`, or in the `toolbar` of `Shuttle.Artifact`.

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import { useApi } from '../../shuttle'
 import type { SessionFeed } from './session-feed'
 
@@ -56,7 +57,8 @@ export function OpenPullRequestButton({
   feed,
   hasPulls,
   working,
-}: {
+  ...trigger
+}: TriggerProps & {
   runId: string
   feed: SessionFeed
   /** The session already opened a pull request, so this one updates it. */
@@ -135,19 +137,25 @@ export function OpenPullRequestButton({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button
-          type="button"
+        <Trigger
+          {...trigger}
+          own={
+            <button
+              type="button"
+              className={cn(
+                'focus-visible:ring-ring/50 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors duration-100 outline-none focus-visible:ring-2 disabled:opacity-50',
+                awaiting !== null
+                  ? 'border-brand/50 text-brand hover:bg-brand/10'
+                  : error !== null
+                    ? 'border-status-failed/50 text-status-failed'
+                    : 'text-muted-foreground hover:text-foreground',
+                trigger.className,
+              )}
+            />
+          }
           onClick={onClick}
           disabled={opening || disabledReason !== null}
           aria-label={awaiting !== null ? 'Show the pull request waiting for approval' : label}
-          className={cn(
-            'focus-visible:ring-ring/50 inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors duration-100 outline-none focus-visible:ring-2 disabled:opacity-50',
-            awaiting !== null
-              ? 'border-brand/50 text-brand hover:bg-brand/10'
-              : error !== null
-                ? 'border-status-failed/50 text-status-failed'
-                : 'text-muted-foreground hover:text-foreground',
-          )}
         >
           {opening || publishing ? (
             <LoaderCircle className="size-3 animate-spin" />
@@ -163,7 +171,7 @@ export function OpenPullRequestButton({
                   ? 'Review PR'
                   : label}
           </span>
-        </button>
+        </Trigger>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="end" className="max-w-64">
         {tip}

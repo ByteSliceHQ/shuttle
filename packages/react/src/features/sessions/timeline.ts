@@ -2,7 +2,7 @@ import { changedPaths } from '../artifacts/artifact-links'
 import type { FeedItem } from './session-feed'
 
 /** Thoughts shorter than this are routine and say nothing, so the timeline leaves them out. */
-const BRIEF_THOUGHT_MS = 2000
+export const BRIEF_THOUGHT_MS = 2000
 
 /** A thread and the threads under it, as far as the timeline needs to know them. */
 export interface TimelineThread {

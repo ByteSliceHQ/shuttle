@@ -5,14 +5,17 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
-  type ReactNode,
   type RefObject,
   type TextareaHTMLAttributes,
 } from 'react'
 
 import { fitPastedMentions, mentionClipboard, readMentionClipboard } from './clipboard'
-import { MentionHighlights } from './highlights'
-import { MentionMenu, mentionOptionId, useMentionOptions, type MentionOption } from './menu'
+import {
+  mentionOptionId,
+  useMentionOptions,
+  type MentionGroup,
+  type MentionOption,
+} from './mention-options'
 import { labelsInUse, pickOf, picksIn, type MentionPick } from './picks'
 import { findMentionQuery, insertMention } from './search'
 import { mentionToken, uniqueMentionLabel } from './tokens'
@@ -23,11 +26,26 @@ import { mentionToken, uniqueMentionLabel } from './tokens'
  * and hands this the text and a way to change it.
  */
 
+/** What `@` offers while its menu is open. The text box keeps the focus throughout. */
+export interface MentionMenuState {
+  readonly id: string
+  readonly groups: readonly MentionGroup[]
+  /** The option Enter picks. */
+  readonly active: MentionOption | undefined
+  /** What there is to say about the files: still reading, could not, or how many. */
+  readonly note: string | null
+  readonly pick: (option: MentionOption) => void
+  /** Makes an option the one Enter picks, as the pointer does. */
+  readonly point: (option: MentionOption) => void
+  /** The element id of an option, which the text box names as its active one. */
+  readonly idOf: (option: MentionOption) => string
+}
+
 export interface ComposerMentions {
-  /** The menu, to draw above the text box. Null while it is closed. */
-  readonly menu: ReactNode
-  /** The highlight layer, to draw behind the text box in the same positioned box. */
-  readonly highlights: ReactNode
+  /** Null while the menu is closed. */
+  readonly menu: MentionMenuState | null
+  /** The layer that marks what is picked, behind the text box, which scrolls it along. */
+  readonly highlightRef: RefObject<HTMLDivElement | null>
   /** Props for the text box: its combobox role, and its caret, scroll, copy and cut handlers. */
   readonly inputProps: TextareaHTMLAttributes<HTMLTextAreaElement>
   /** Call from the text box's change handler, after taking the new text. */
@@ -242,17 +260,18 @@ export function useComposerMentions({
   }
 
   return {
-    menu: open ? (
-      <MentionMenu
-        id={menuId}
-        groups={options.groups}
-        activeIndex={highlighted}
-        filesNote={options.filesNote}
-        onPick={pick}
-        onHover={setActiveIndex}
-      />
-    ) : null,
-    highlights: <MentionHighlights ref={highlightRef} text={text} picks={picks} />,
+    menu: open
+      ? {
+          id: menuId,
+          groups: options.groups,
+          active: options.options[highlighted],
+          note: options.filesNote,
+          pick,
+          point: (option) => setActiveIndex(options.options.indexOf(option)),
+          idOf: (option) => mentionOptionId(menuId, options.options.indexOf(option)),
+        }
+      : null,
+    highlightRef,
     inputProps: {
       role: 'combobox',
       'aria-autocomplete': 'list',
