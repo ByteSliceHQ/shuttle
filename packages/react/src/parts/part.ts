@@ -11,9 +11,10 @@ import type { ElementType } from 'react'
  * A handler given to a part runs before the part's own, which leaves alone an event it prevented
  * (`event.preventBaseUIHandler()`).
  */
-export type PartProps<Tag extends ElementType, State = object> = useRender.ComponentProps<
-  Tag,
-  State
->
+export type PartProps<Tag extends ElementType, State = object> = ReturnType<
+  // The element's props, with `preventBaseUIHandler` on the events its handlers are given.
+  typeof mergeProps<Tag>
+> &
+  Pick<useRender.ComponentProps<Tag, State>, 'render'>
 
 export { mergeProps, useRender }
