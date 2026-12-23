@@ -409,7 +409,8 @@ const FormDefaults = z.object({
   properties: z.record(z.string(), z.looseObject({ default: z.json().optional() })),
 })
 
-const ReviewDefaults = z.object({
+/** The summary and verdict a review was proposed with, among a gate's defaults. */
+export const ReviewDefaults = z.object({
   summary: z.string().optional().catch(undefined),
   verdict: z.enum(['approve', 'request_changes', 'comment']).optional().catch(undefined),
 })

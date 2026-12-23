@@ -12,9 +12,14 @@ import {
 
 import { Measured } from '../measured'
 import { AtWork, entries } from './entries'
+import { Log } from './log'
 import { Prompt } from './prompt'
+import { Sheets } from './sheets'
 
 import './notebook.css'
+
+/** What may lie beside the page: what Shuttle asks to open, and the whole log. */
+type Beside = SessionOpening | { readonly kind: 'log' }
 
 /**
  * A session as a page of a notebook. It has everything Shuttle's own page has and looks like none of
@@ -29,7 +34,7 @@ export function Notebook({
   artifactTypes: readonly ArtifactType[]
 }) {
   // Where a file, a page or a step opens is this page's to say: one at a time, beside the entries.
-  const [leaf, setLeaf] = useState<SessionOpening | null>(null)
+  const [leaf, setLeaf] = useState<Beside | null>(null)
 
   return (
     <Shuttle.Session id={id} artifactTypes={artifactTypes} onOpen={setLeaf}>
@@ -75,8 +80,8 @@ function Masthead({
   leaf,
   onOpen,
 }: {
-  leaf: SessionOpening | null
-  onOpen: (leaf: SessionOpening | null) => void
+  leaf: Beside | null
+  onOpen: (leaf: Beside | null) => void
 }) {
   const { artifactTypes } = useSteadySession()
 
@@ -116,21 +121,30 @@ function Masthead({
               </button>
             )
           })}
+        <button
+          type="button"
+          aria-pressed={leaf?.kind === 'log'}
+          onClick={() => onOpen(leaf?.kind === 'log' ? null : { kind: 'log' })}
+        >
+          Log
+        </button>
       </nav>
     </Header.Root>
   )
 }
 
-/** What is open beside the page: an artifact, or the events of an agent. */
-function Leaf({ id, leaf, onClose }: { id: string; leaf: SessionOpening; onClose: () => void }) {
+/** What is open beside the page: an artifact, or the log. */
+function Leaf({ id, leaf, onClose }: { id: string; leaf: Beside; onClose: () => void }) {
   const { artifactTypes, labelFor } = useSteadySession()
 
   const title =
-    leaf.kind === 'events'
-      ? `What ${labelFor(leaf.threadId) ?? 'the agent'} did`
-      : (leaf.target ??
-        artifactTypes.find((type) => type.kind === leaf.artifact)?.label ??
-        leaf.artifact)
+    leaf.kind === 'log'
+      ? 'Log'
+      : leaf.kind === 'events'
+        ? `What ${labelFor(leaf.threadId) ?? 'the agent'} did`
+        : (leaf.target ??
+          artifactTypes.find((type) => type.kind === leaf.artifact)?.label ??
+          leaf.artifact)
 
   return (
     <aside className="nb-leaf">
@@ -141,8 +155,8 @@ function Leaf({ id, leaf, onClose }: { id: string; leaf: SessionOpening; onClose
         </button>
       </header>
       <div>
-        {leaf.kind === 'events' ? (
-          <Shuttle.Events />
+        {leaf.kind !== 'artifact' ? (
+          <Log />
         ) : (
           <Shuttle.Artifact
             id={id}
@@ -150,6 +164,7 @@ function Leaf({ id, leaf, onClose }: { id: string; leaf: SessionOpening; onClose
             target={leaf.target}
             artifactTypes={artifactTypes}
             toolbar={<PageLine />}
+            files={<Sheets />}
             className="h-full"
           />
         )}

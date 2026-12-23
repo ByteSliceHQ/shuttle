@@ -225,6 +225,20 @@ export function useStreamingTurns(): Readonly<Record<string, StreamingTurn>> {
 }
 
 /**
+ * The session's raw log, and how many events each thread has in it. It changes with every word an
+ * agent writes, so only what shows events or counts them reads it.
+ */
+export function useSessionLog(): Pick<SessionValue, 'events' | 'eventCounts'> {
+  const value = useContext(LiveContext)
+
+  if (!value) {
+    throw new Error(OUTSIDE)
+  }
+
+  return value
+}
+
+/**
  * Follows what changes with every word, apart from the rest of the session, so that the parts
  * that do not show it are not drawn again for it.
  */

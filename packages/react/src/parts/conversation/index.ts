@@ -28,14 +28,6 @@ export const Message = {
 export { useConversation, type ConversationFolds, type ConversationValue } from './context'
 export type { ConversationRowsProps } from './list'
 export type { MessageState } from './message'
-export {
-  questionKind,
-  usePullReview,
-  useQuestionAnswer,
-  type PullReview,
-  type PullReviewDecision,
-  type QuestionAnswer,
-} from './questions'
 export type {
   AgentMessage,
   ConversationItems,

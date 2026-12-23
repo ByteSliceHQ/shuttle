@@ -2,6 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AnchorHTMLAttributes, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
+import type { SandboxWorkspace } from '@shuttle/api'
+import type { JsonObject } from '@swirls/looms/core'
+
 import {
   createSessionReplay,
   createShuttleHost,
@@ -11,6 +14,7 @@ import {
   type ReplayEvent,
   type SessionProps,
   type ShuttleDestination,
+  type ShuttleHost,
   type ShuttleIdentity,
   type ShuttleRouter,
 } from '../index'
@@ -40,6 +44,11 @@ const identity: ShuttleIdentity = {
     runs: { workspace: 'workspace', personal: 'personal', pulls: null, playbook: 'playbook' },
   },
   listPeople: () => Promise.resolve([]),
+}
+
+export interface ReplaySignal {
+  readonly name: string
+  readonly input: JsonObject
 }
 
 /** A session with a goal and one agent at work, and whatever a test adds. */
@@ -105,18 +114,31 @@ export function sessionEvents(...more: ReplayEvent[]): ReplayEvent[] {
  * needs a run id of its own, since what a run recorded is kept by it for as long as the page is.
  * Nothing after the first drawing happens: there is no document, so no effect runs.
  */
-export async function replayedSession(id: string, events: readonly ReplayEvent[]) {
+export async function replayedSession(
+  id: string,
+  events: readonly ReplayEvent[],
+  /** What the session's sandbox has said of its files. Left out, they are still being read. */
+  workspace?: SandboxWorkspace,
+) {
   const replay = createSessionReplay({
     runId: id,
     events: [...events],
     answer: sessionReplayAnswers,
   })
 
-  const host = createShuttleHost({
-    baseUrl: 'https://engine.example',
-    fetch: replay.fetch,
-    runStore: replay.runStore,
-  })
+  /** What the parts told the run, in order. */
+  const signals: ReplaySignal[] = []
+
+  const host: ShuttleHost = {
+    ...createShuttleHost({
+      baseUrl: 'https://engine.example',
+      fetch: replay.fetch,
+      runStore: replay.runStore,
+    }),
+    signalRun: async (_runId, name, input) => {
+      signals.push({ name, input })
+    },
+  }
 
   await host.whenRunSynced(id, 'user_1')
 
@@ -132,6 +154,10 @@ export async function replayedSession(id: string, events: readonly ReplayEvent[]
     client.query(queries.vendorModels),
   ])
 
+  if (workspace !== undefined) {
+    client.setQueryData(host.api.sandbox.workspace.queryKey({ input: { id } }), workspace)
+  }
+
   /** Draws on a page with the provider alone, given the session's id. */
   const page = (draw: (id: string) => ReactNode) =>
     renderToStaticMarkup(
@@ -144,6 +170,9 @@ export async function replayedSession(id: string, events: readonly ReplayEvent[]
 
   return {
     page,
+    host,
+    client,
+    signals,
     /** Draws inside the session. */
     session: (children: ReactNode, props: Omit<SessionProps, 'id' | 'children'> = {}) =>
       page(() => (

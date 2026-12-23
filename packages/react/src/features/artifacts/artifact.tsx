@@ -40,6 +40,11 @@ export interface ArtifactProps {
    */
   readonly toolbar?: ReactNode
   /**
+   * How the session's files are laid out, for `files`, `changes` and `file`: the parts of `Files` and
+   * `OpenFile`, which it stands inside a `Files.Root` for. Left out, it is `<Shuttle.Workspace />`.
+   */
+  readonly files?: ReactNode
+  /**
    * Takes what the person marked on a page: the words, and a screenshot when they keep it. It is
    * the host's to hand on, to a message box of its own or to an agent of its own. Return `false`
    * when it could not be taken, to keep the marks. Left out, nothing can be sent.
@@ -76,6 +81,7 @@ function ArtifactRoot({
   kind,
   target,
   toolbar,
+  files,
   onSend,
   onMarks,
   readOnly = false,
@@ -117,6 +123,7 @@ function ArtifactRoot({
           send: onSend,
           onMarks,
           toolbar,
+          files,
           empty,
           retarget: (_title, next) => moveTo(next),
         })}

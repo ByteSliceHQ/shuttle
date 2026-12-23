@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 
 import {
+  Ask,
+  questionKind,
   Message,
   Shuttle,
   toolDetail,
@@ -198,11 +200,37 @@ function Remark({ item }: ConversationRowProps<'notice'>) {
   )
 }
 
-/** Shuttle's own card, in this page's column: a form to fill in is worth taking whole. */
+/**
+ * A question, answered in the margin of the page: what may be chosen is in a line, to underline.
+ * What asks for leave is a form to fill in, so that is Shuttle's own card.
+ */
 function Question({ item }: ConversationRowProps<'question'>) {
   return (
     <Entry who={<Name threadId={item.threadId} />}>
-      <Shuttle.QuestionCard item={item} />
+      {questionKind(item) === 'ask' ? (
+        <Ask.Root item={item} className="nb-question">
+          <Ask.Text render={<p />} />
+          <Ask.Form>
+            <Ask.Questions>
+              {({ text }) => (
+                <Ask.Question>
+                  <legend>{text}</legend>
+                  <Ask.Options className="nb-choices" />
+                  <Ask.Other placeholder="or in your own words" />
+                </Ask.Question>
+              )}
+            </Ask.Questions>
+            <p className="nb-contents">
+              <Ask.Submit>Answer</Ask.Submit>
+              <Ask.Defer>You decide</Ask.Defer>
+              <Ask.Error />
+            </p>
+          </Ask.Form>
+          <Ask.Answered className="nb-answered" />
+        </Ask.Root>
+      ) : (
+        <Shuttle.QuestionCard item={item} />
+      )}
     </Entry>
   )
 }

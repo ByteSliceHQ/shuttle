@@ -7,4 +7,4 @@
  * `@shuttle/react/theme.css` the tokens and styles they need.
  */
 export * from './public'
-export { Shuttle, type SessionLayoutProps } from './look'
+export { Shuttle, type EventRowColumns, type SessionLayoutProps } from './look'

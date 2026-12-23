@@ -5,9 +5,11 @@ import { agentRole, type AgentIdentity } from './agents'
 export function AgentAvatar({
   identity,
   threadId,
+  className,
 }: {
   identity?: AgentIdentity
   threadId: string
+  className?: string
 }) {
   const role = identity?.role ?? agentRole(undefined)
   const Icon = role.icon
@@ -17,6 +19,7 @@ export function AgentAvatar({
       className={cn(
         'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-current/10 ring-1 ring-current/15 ring-inset',
         role.tone,
+        className,
       )}
       title={threadId}
     >

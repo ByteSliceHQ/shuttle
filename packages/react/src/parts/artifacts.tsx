@@ -16,6 +16,7 @@ import type { PreviewSend } from '../features/preview/preview-context'
 import { useSteadySession, type SteadySession } from '../features/sessions/session'
 import type { ArtifactTab, ArtifactTabKind } from '../features/workspace/workspace'
 import { cn } from '../lib/cn'
+import { Files, OpenFile } from './files'
 
 /** One of the session's open artifacts, for a host that draws its own tabs. */
 export interface ArtifactTabView {
@@ -91,6 +92,7 @@ function openedTabs({ tabs }: SteadySession['tabs']): readonly ArtifactTab[] {
 function ArtifactsPanel({
   className,
   toolbar,
+  files = <PlainFiles />,
   empty,
 }: {
   className?: string
@@ -99,6 +101,11 @@ function ArtifactsPanel({
    * parts. Left out, there is none.
    */
   toolbar?: ReactNode
+  /**
+   * How the session's files are laid out: `<Shuttle.Workspace />`, or the parts of `Files` and
+   * `OpenFile`. Left out, a plain list with the file in front under it.
+   */
+  files?: ReactNode
   /** What to show while nothing is open. Left out, nothing. */
   empty?: ReactNode
 }) {
@@ -172,11 +179,34 @@ function ArtifactsPanel({
             className={cn('absolute inset-0 flex min-h-0 flex-col', !active && 'hidden')}
             aria-hidden={!active}
           >
-            <OpenArtifact tab={tab} searchToken={searchToken} toolbar={toolbar} send={send} />
+            <OpenArtifact
+              tab={tab}
+              searchToken={searchToken}
+              toolbar={toolbar}
+              files={files}
+              send={send}
+            />
           </div>
         )
       })}
     </div>
+  )
+}
+
+/** The session's files with nothing said of how they should look. */
+function PlainFiles() {
+  return (
+    <>
+      <Files.Repos />
+      <Files.Compare />
+      <Files.Nothing />
+      <Files.Tree />
+      <Files.Tabs />
+      <OpenFile.Root>
+        <OpenFile.Code />
+      </OpenFile.Root>
+      <Files.QuickOpen />
+    </>
   )
 }
 
@@ -185,11 +215,13 @@ function OpenArtifact({
   tab,
   searchToken,
   toolbar,
+  files,
   send,
 }: {
   tab: ArtifactTab
   searchToken: number
   toolbar: ReactNode
+  files: ReactNode
   send: PreviewSend
 }) {
   const session = useSteadySession()
@@ -208,6 +240,7 @@ function OpenArtifact({
       send,
       open: session.openArtifact,
       toolbar,
+      files,
       // A tab with no page in it was opened by hand, by someone with a page in mind.
       empty: <BrowserStart />,
       retarget: (title, target) => void retargetTab(tab.tabId, title, target).catch(() => {}),
