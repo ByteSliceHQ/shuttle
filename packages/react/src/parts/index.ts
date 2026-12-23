@@ -6,7 +6,7 @@
 export { Artifact } from '../features/artifacts/artifact'
 export { PreviewFrame } from '../features/preview/preview-frame'
 export { Session } from '../features/sessions/session'
-export { SessionAgents, SessionEvents, SessionPalette } from '../features/sessions/session-parts'
+export { SessionPalette } from '../features/sessions/session-parts'
 // Until each is split into parts, with its look in `src/look`.
 export * from './composer'
 export * from './conversation'
@@ -60,6 +60,10 @@ export { changeLabels } from '../features/artifacts/change-status'
 export { quickOpenShortcut } from '../features/artifacts/file-quick-open'
 export type { WorkspaceRepo } from '../features/artifacts/sandbox'
 export type { WorkspaceFilter, WorkspaceNode } from '../features/workspace/workspace-tree'
+export * from './agents'
+export * from './events'
+export type { SessionEvent } from '../features/events/event-catalog'
+export type { ThreadActivityTone } from '../features/sessions/session-activity'
 export { Header, type TrailStep } from './header'
 export { mergeProps, useRender, type PartProps } from './part'
 export type { TriggerProps } from './trigger'
@@ -110,7 +114,7 @@ export { useSessionPulls, type SessionPulls } from '../features/sessions/session
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
 // The whole widgets a row of the conversation is made with, for a row of the host's own.
 export { AgentAvatar } from '../features/sessions/agent-avatar'
-export { agentRole, type AgentIdentity } from '../features/sessions/agents'
+export { agentRole, type AgentIdentity, type AgentRole } from '../features/sessions/agents'
 export { MediaStrip, MediaTile } from '../features/sessions/media-strip'
 export { MentionText } from '../features/sessions/mentions/text'
 export {

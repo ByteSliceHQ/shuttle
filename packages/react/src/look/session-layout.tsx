@@ -1,13 +1,7 @@
 import { PanelBottom, PanelRight, Users } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
-import {
-  SessionAgents,
-  SessionEvents,
-  SessionPalette,
-  useSteadySession,
-  type PaletteCommand,
-} from '../public'
+import { SessionPalette, useSteadySession, type PaletteCommand } from '../public'
 import {
   Button,
   cn,
@@ -19,10 +13,12 @@ import {
   ResizablePanelGroup,
   useWidthBucket,
 } from '../ui'
+import { AgentsPanel } from './agents'
 import { SessionArtifacts } from './artifacts'
 import { useCollapsiblePanel } from './collapsible-panel'
 import { ShuttleComposer } from './composer'
 import { ShuttleConversation } from './conversation'
+import { EventsPanel } from './events'
 import { MoreActions, PaneToggle, SessionHeader } from './session-header'
 import {
   AGENTS_SHORTCUT,
@@ -203,7 +199,7 @@ export function SessionLayout({
               collisionPadding={12}
               className="h-[min(26rem,var(--radix-popover-content-available-height))] max-w-[calc(100vw-24px)] overflow-hidden"
             >
-              <SessionAgents
+              <AgentsPanel
                 onClose={() => setPickerOpen(false)}
                 onPick={() => {
                   setPickerOpen(false)
@@ -246,7 +242,7 @@ export function SessionLayout({
                   maxSize="30"
                 >
                   <div inert={!panes.agents} className="h-full min-h-0">
-                    <SessionAgents onClose={() => panes.setAgents(false)} />
+                    <AgentsPanel onClose={() => panes.setAgents(false)} />
                   </div>
                 </ResizablePanel>
                 <ResizableHandle className={panes.agents ? undefined : 'hidden'} />
@@ -310,7 +306,7 @@ export function SessionLayout({
                 aria-label="Event history"
                 className="bg-sidebar h-full min-h-0"
               >
-                <SessionEvents onClose={() => panes.setEvents(false)} />
+                <EventsPanel onClose={() => panes.setEvents(false)} />
               </section>
             </ResizablePanel>
           </>

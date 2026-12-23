@@ -15,19 +15,13 @@
  * the same `Shuttle.Session`. Nothing here may use what a host cannot: import from `../public` and
  * `../ui` only.
  */
-import {
-  AppSidebarShell,
-  PreviewFrame,
-  Session,
-  SessionAgents,
-  SessionEvents,
-  SessionPalette,
-  ShuttleProvider,
-} from '../public'
+import { AppSidebarShell, PreviewFrame, Session, SessionPalette, ShuttleProvider } from '../public'
+import { AgentsPanel } from './agents'
 import { Artifact, SessionArtifacts } from './artifacts'
 import { BrowserBar, PageBar } from './browser-bar'
 import { ShuttleComposer } from './composer'
 import { ShuttleConversation } from './conversation'
+import { EventDetail, EventRow, EventsPanel } from './events'
 import { MentionMenu } from './mention-menu'
 import { RecipientPicker } from './recipient-picker'
 import { rows } from './rows'
@@ -36,6 +30,7 @@ import { SessionHeader } from './session-header'
 import { SessionLayout } from './session-layout'
 import { Workspace } from './workspace'
 
+export type { EventRowColumns } from './events'
 export type { SessionLayoutProps } from './session-layout'
 
 export const Shuttle = {
@@ -50,7 +45,7 @@ export const Shuttle = {
   /** Shuttle's own arrangement of everything below. */
   SessionLayout,
   SessionHeader,
-  Agents: SessionAgents,
+  Agents: AgentsPanel,
   Conversation: ShuttleConversation,
   /**
    * What `Conversation` draws each kind of row with, whole, for a conversation of the host's own to
@@ -64,7 +59,13 @@ export const Shuttle = {
   MentionMenu,
   RecipientPicker,
   Artifacts: SessionArtifacts,
-  Events: SessionEvents,
+  Events: EventsPanel,
+  /**
+   * One event as `Events` has it, for `<Events.Rows row={Shuttle.EventRow} />`, and the details of the
+   * picked one. They go in an `Events.Root`, which may be of any log.
+   */
+  EventRow,
+  EventDetail,
   Palette: SessionPalette,
   /**
    * A web page with Quilt's tools and screen sizes, outside a session: one on a preview origin,
