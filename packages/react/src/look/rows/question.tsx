@@ -1,16 +1,8 @@
-import {
-  AgentAvatar,
-  PullPublishCard,
-  questionKind,
-  useConversation,
-  useSteadySession,
-  type ConversationRowProps,
-} from '../../public'
+import { AgentAvatar, questionKind, useConversation, type ConversationRowProps } from '../../public'
 import { cn } from '../../ui'
 import { AskCard } from './ask-card'
+import { PublishCard } from './publish-card'
 import { ReviewCard } from './review-card'
-
-type QuestionCardProps = Pick<ConversationRowProps<'question'>, 'item' | 'className'>
 
 /** Something an agent asks of the reader, beside who asks it. */
 export function Question({ item, className }: ConversationRowProps<'question'>) {
@@ -25,7 +17,7 @@ export function Question({ item, className }: ConversationRowProps<'question'>) 
 }
 
 /** The question by itself: an answer it wants, or leave to publish or to review. */
-export function QuestionCard(props: QuestionCardProps) {
+export function QuestionCard(props: Pick<ConversationRowProps<'question'>, 'item' | 'className'>) {
   switch (questionKind(props.item)) {
     case 'ask':
       return <AskCard {...props} />
@@ -34,18 +26,4 @@ export function QuestionCard(props: QuestionCardProps) {
     case 'review':
       return <ReviewCard {...props} />
   }
-}
-
-/** A proposal to publish reads the whole feed, to know whether it is the session's latest. */
-function PublishCard({ item, className }: QuestionCardProps) {
-  const { runId, readOnly, inspect } = useConversation()
-  const { feed, identities } = useSteadySession()
-
-  return (
-    <PullPublishCard
-      item={item}
-      context={{ runId, readOnly, identities, onInspect: inspect, feed }}
-      className={className}
-    />
-  )
 }
