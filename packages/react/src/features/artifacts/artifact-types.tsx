@@ -10,7 +10,6 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import { worktreeRoot } from '../../lib/worktree'
 import type { ShuttleCapabilities } from '../../shuttle'
 import type { MarksChange, PreviewSend } from '../preview/preview-context'
 import type { AgentIdentity } from '../sessions/agents'
@@ -106,13 +105,6 @@ export interface ArtifactType {
   readonly render: (props: ArtifactViewProps) => ReactNode
 }
 
-/** A file tab's target as a path under the session's worktree, which is how the workspace names files. */
-function worktreePath(runId: string, target: string): string {
-  const root = `${worktreeRoot(runId)}/`
-
-  return target.startsWith(root) ? target.slice(root.length) : target
-}
-
 // One tab shows the workspace. Tabs saved under its earlier names open it too: a Changes tab on
 // what changed, a single-file tab on that file.
 function workspace({ tab, runId, searchToken, readOnly, files }: ArtifactViewProps): ReactNode {
@@ -122,7 +114,7 @@ function workspace({ tab, runId, searchToken, readOnly, files }: ArtifactViewPro
       searchToken={searchToken}
       readOnly={readOnly}
       filter={tab.kind === 'changes' ? 'changed' : undefined}
-      file={tab.kind === 'file' ? worktreePath(runId, tab.target) : undefined}
+      file={tab.kind === 'file' ? tab.target : undefined}
       className="flex h-full min-h-0 flex-col"
     >
       {files}

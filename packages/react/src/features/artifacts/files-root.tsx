@@ -17,6 +17,7 @@ import { hasText } from '../../lib/text'
 import { fullDateTime, relativeTime } from '../../lib/time'
 import { useNow } from '../../lib/use-now'
 import { useWidthBucket } from '../../lib/use-width-bucket'
+import { worktreeRoot } from '../../lib/worktree'
 import { mergeProps, useRender, type PartProps } from '../../parts/part'
 import { useApi, useOrgPeople, useTenant } from '../../shuttle'
 import { pullInbox, usePullsRunId } from '../pulls/pulls'
@@ -80,8 +81,8 @@ function focusFirst(container: HTMLElement, targets: readonly FocusTarget[]) {
   }
 }
 
-/** Below this width the tree and the file take turns instead of standing side by side. */
-const SIDE_BY_SIDE = [420] as const
+/** Below this width the list and the file take turns instead of standing side by side. */
+const SIDE_BY_SIDE = 420
 
 /** How recent a search request must be for files that have just appeared to act on it. */
 const SEARCH_REQUEST_FRESH_MS = 1_500
@@ -91,6 +92,13 @@ const NO_REPOS: readonly WorkspaceRepo[] = []
 /** The repository a workspace path such as `web/src/app.ts` is in. */
 function repoOfPath(path: string): string {
   return path.split('/')[0] ?? path
+}
+
+/** A file as the workspace names it: without the session's worktree, where the path has it. */
+function worktreePath(runId: string, path: string): string {
+  const root = `${worktreeRoot(runId)}/`
+
+  return path.startsWith(root) ? path.slice(root.length) : path
 }
 
 /** One of the files open, as a tab says it. */
@@ -217,12 +225,19 @@ export function useFiles(): FilesValue {
 export interface FilesRootProps extends PartProps<'div', { status: FilesValue['state'] }> {
   /** The session's run. */
   id: string
-  /** A file to open, as `<repository>/<path>`, and the next when it changes. */
+  /**
+   * A file to open, and the next when it changes: `<repository>/<path>`, or its whole path in the
+   * session's sandbox, as agents name it.
+   */
   file?: string | undefined
+  /** Changed each time `file` is asked for, to bring it back once the person has opened another. */
+  fileToken?: number | undefined
   /** What to list to begin with. Left out, the changes when there are any. */
   filter?: WorkspaceFilter | undefined
   /** When going to a file was last asked for from outside, in milliseconds. */
   searchToken?: number | undefined
+  /** The width, in pixels, from which the list has room beside a file. Left out, 420. */
+  sideBySideFrom?: number | undefined
   /** Shows the files without the means to change them. */
   readOnly?: boolean | undefined
 }
@@ -239,14 +254,17 @@ export function FilesRoot(props: FilesRootProps) {
 
 function SessionFiles({
   id: runId,
-  file,
+  file: asked,
+  fileToken = 0,
   filter: initialFilter,
   searchToken = 0,
+  sideBySideFrom = SIDE_BY_SIDE,
   readOnly = false,
   render,
   ...props
 }: FilesRootProps) {
   const api = useApi()
+  const file = asked === undefined ? undefined : worktreePath(runId, asked)
 
   const [compared, setCompared] = useState<CompareState>(() => {
     const stored = readCompare(runId)
@@ -292,10 +310,10 @@ function SessionFiles({
 
   // The host may name another file later. An edit not saved keeps its place: the file is among
   // the ones open, and not in front.
-  const [seenFile, setSeenFile] = useState(file)
+  const [seen, setSeen] = useState({ file, fileToken })
 
-  if (seenFile !== file) {
-    setSeenFile(file)
+  if (seen.file !== file || seen.fileToken !== fileToken) {
+    setSeen({ file, fileToken })
 
     if (hasText(file)) {
       setOpened((current) => {
@@ -328,7 +346,8 @@ function SessionFiles({
     setSearching(true)
   }
 
-  const [containerRef, bucket] = useWidthBucket(SIDE_BY_SIDE)
+  const widths = useMemo(() => [sideBySideFrom], [sideBySideFrom])
+  const [containerRef, bucket] = useWidthBucket(widths)
   const sideBySide = bucket > 0
 
   const setRoot = useCallback(
