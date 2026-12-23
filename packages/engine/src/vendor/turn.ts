@@ -33,7 +33,14 @@ import { reportPlan, reportPreview } from '../session/signals'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
 import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
-import { registerLiveVendorRun, vendorAskApprovalId, type LiveRunHandle } from './relay'
+import {
+  forgetAskAnswer,
+  readAskAnswer,
+  registerLiveVendorRun,
+  vendorAskApprovalId,
+  type AskAnswerStorage,
+  type LiveRunHandle,
+} from './relay'
 import { runKeyPrefix } from './run-key'
 
 /**
@@ -58,7 +65,7 @@ type SandboxForTurn = Pick<
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] }
 
-type TurnStorage = Pick<DurableObjectStorage, 'get' | 'put'>
+type TurnStorage = AskAnswerStorage
 
 export interface VendorTurnDeps {
   readonly harness: VendorHarnessId
@@ -171,6 +178,13 @@ interface VendorConversation {
   readonly deliveredMidRun?: readonly string[]
   /** What Shuttle has to tell the agent at the start of its next turn, such as a PR's fate. */
   readonly notes?: readonly string[]
+  /**
+   * The pull requests the agent proposed, one for each repository, in the order it did. A session
+   * publishes one at a time, so each becomes the lead's own call once the one before it is settled.
+   */
+  readonly proposals?: readonly BridgePullProposal[]
+  /** The id of the proposal that was made a call last. */
+  readonly raisedProposal?: string
   /** A turn that has started but whose result has not been returned yet. */
   readonly pending?: {
     readonly runKey: string
@@ -190,6 +204,7 @@ export const PULL_REQUEST_INSTRUCTIONS = [
   'Shuttle commits anything uncommitted, pushes, and opens or updates the pull request with its own GitHub access once the user approves it in Shuttle. You have no GitHub credentials here and need none: never push, run gh, or ask for a token.',
   'Commit on the branch you are on, or leave the changes uncommitted. Do not create or switch branches.',
   'git fetch and git pull have no credential either. When you are told something landed on the default branch, Shuttle has fetched it: git merge origin/<default branch> brings it in.',
+  'A pull request is for one repository. When you changed several, call propose_pull_request once for each and name it in repo. Calling it again for the same one replaces what you proposed for it.',
   'If propose_pull_request is not available, tell the user to press Open pull request at the top of the session instead.',
 ].join('\n')
 
@@ -417,25 +432,40 @@ export async function runVendorTurn(
     await storage.put(conversationKey, next)
   }
 
-  // Shuttle ran the pull request the agent proposed, and the person approved, published or
-  // discarded it. That is the end of this turn: the agent hears how it went next time.
-  const proposalResult = proposalToolResult(args)
-
-  if (proposalResult !== null) {
-    const outcome = describeProposalOutcome(proposalResult)
-
-    await save({ ...conversation, notes: [...(conversation.notes ?? []), outcome.forAgent] })
-
-    return {
-      message: { role: 'assistant', content: outcome.forPerson },
-      usage: { input: 0, output: 0 },
-    }
-  }
-
   // Only the agent running the session proposes pull requests, and only where the session has a
   // repository to open them on: then the lead has the tool this hands the proposal to.
   const canPropose =
     !deps.member && args.tools.some((tool) => tool.name === SHUTTLE_PROPOSE_PULL_REQUEST)
+
+  // Shuttle ran the pull request the agent proposed, and the person approved, published or
+  // discarded it. The next one it proposed follows. With none left that is the end of this turn:
+  // the agent hears how it went next time.
+  const settled = proposalToolResult(args)
+
+  if (settled !== null) {
+    const outcome = describeProposalOutcome(settled.result)
+
+    const proposals = (conversation.proposals ?? []).filter(
+      (proposal) => proposal.id !== settled.proposalId,
+    )
+
+    const next = canPropose ? proposals[0] : undefined
+
+    const told = {
+      ...withoutProposals(conversation),
+      notes: [...(conversation.notes ?? []), outcome.forAgent],
+    }
+
+    await save(next === undefined ? told : { ...told, proposals, raisedProposal: next.id })
+
+    return withProposal(
+      {
+        message: { role: 'assistant', content: outcome.forPerson },
+        usage: { input: 0, output: 0 },
+      },
+      next,
+    )
+  }
 
   const inspects = deps.browser !== false
   // The agent asks through a gate on the session's log, which only a turn that can write to it
@@ -534,9 +564,18 @@ export async function runVendorTurn(
       const through = unread.through ?? present(conversation.promptedThrough)
 
       const prompted: Writable<VendorConversation> = {
-        ...withoutNotes(conversation),
+        ...withoutNotes(withoutProposals(conversation)),
         pending,
         deliveredMidRun: [],
+      }
+
+      // A person wrote before the agent's other proposals had their turn. They still stand.
+      const unraised = (conversation.proposals ?? []).filter(
+        (proposal) => proposal.id !== conversation.raisedProposal,
+      )
+
+      if (unraised.length > 0) {
+        prompted.proposals = unraised
       }
 
       if (through !== undefined) {
@@ -641,20 +680,36 @@ export async function runVendorTurn(
     const delivered: string[] = []
     let questions = [...(followed.questions ?? [])]
 
-    // The session's messages for this thread, and the answers to the agent's questions, reach
-    // the run while this turn follows it.
+    // The session's messages for this thread reach the run while this turn follows it.
     if (threadId !== undefined) {
       live = registerLiveVendorRun(deps.runId, threadId, {
         runKey,
         midRunSteer: info.midRunSteer,
         since: followed.startedAt ?? Date.now(),
         steer: async (steer) => (await sandbox.sendAgentSteer(runKey, steer)).written,
-        answer: async (questionId, answer) =>
-          (await sandbox.sendAskAnswer(runKey, questionId, answer)).delivered,
       })
+    }
 
+    /**
+     * Hands the agent the answers people have given to its questions since the last look. One that
+     * could not be left in the sandbox is tried again at the next.
+     */
+    const passOnAnswers = async () => {
       for (const questionId of questions) {
-        live.asked(questionId, [])
+        const answer = await readAskAnswer(storage, questionId)
+
+        const left =
+          answer !== undefined &&
+          (await sandbox.sendAskAnswer(runKey, questionId, answer).then(
+            () => true,
+            () => false,
+          ))
+
+        if (left) {
+          questions = questions.filter((open) => open !== questionId)
+          await save({ ...conversation, pending: { ...followed, offset, questions } })
+          await forgetAskAnswer(storage, questionId)
+        }
       }
     }
 
@@ -681,7 +736,18 @@ export async function runVendorTurn(
      * Closes the gates of questions nobody answered before the run ended: the agent no longer
      * waits on them, so an answer would reach no one.
      */
-    const closeQuestions = async (open: readonly string[]) => {
+    const closeQuestions = async () => {
+      const open: string[] = []
+
+      for (const questionId of questions) {
+        // One answered as the run ended is decided already.
+        if ((await readAskAnswer(storage, questionId)) === undefined) {
+          open.push(questionId)
+        }
+
+        await forgetAskAnswer(storage, questionId)
+      }
+
       if (deps.signalRun === undefined || threadId === undefined || open.length === 0) {
         return
       }
@@ -773,8 +839,6 @@ export async function runVendorTurn(
     let quietReads = 0
     let stopRequestedAt: number | undefined
     let announced = false
-    /** What the agent proposed with Shuttle's tool. The last one stands. */
-    let proposal: BridgePullProposal | undefined
 
     thinking?.reset()
 
@@ -898,7 +962,6 @@ export async function runVendorTurn(
         case 'user_question': {
           if (await ask(event.id, event.questions)) {
             questions = [...questions, event.id]
-            live?.asked(event.id, event.questions)
             await save({ ...conversation, pending: { ...followed, offset, questions } })
           } else {
             await sandbox
@@ -937,7 +1000,15 @@ export async function runVendorTurn(
         case 'pr_proposed': {
           const { type: _type, seq: _seq, at: _at, ...proposed } = event
 
-          proposal = proposed
+          // Kept with the conversation, so a turn that rejoins its run still has it.
+          await save({
+            ...conversation,
+            proposals: [
+              ...(conversation.proposals ?? []).filter((other) => other.repo !== proposed.repo),
+              proposed,
+            ],
+          })
+
           break
         }
 
@@ -958,6 +1029,8 @@ export async function runVendorTurn(
         stopRequestedAt = Date.now()
         await sandbox.stopAgentRun(runKey)
       }
+
+      await passOnAnswers()
 
       const page = await sandbox.readAgentEvents(runKey, offset)
 
@@ -997,8 +1070,20 @@ export async function runVendorTurn(
     }
 
     live?.release()
-    await closeQuestions(live?.openQuestions() ?? [])
-    await save(resumable(conversation))
+    await closeQuestions()
+
+    // A turn that failed or was stopped proposes nothing.
+    const proposals =
+      canPropose && done?.status !== 'failed' && signal?.aborted !== true
+        ? (conversation.proposals ?? [])
+        : []
+
+    const proposal = proposals[0]
+
+    const kept = resumable(conversation)
+
+    await save(proposal === undefined ? kept : { ...kept, proposals, raisedProposal: proposal.id })
+
     ended = true
 
     // Agents refresh their sign-in while they work. Keep the newest copy, or the next container
@@ -1070,27 +1155,10 @@ export async function runVendorTurn(
 
     const content = text === '' ? `${info.label} finished without a message.` : text
 
-    // Handed to Looms as the lead's own call, so the person gets the same publish card a
-    // Shuttle agent's proposal makes, and Shuttle publishes it the same way.
-    if (proposal !== undefined && canPropose) {
-      const base = { title: proposal.title, body: proposal.body, draft: proposal.draft }
-      const repo = present(proposal.repo)
-
-      const toolCalls = [
-        {
-          id: `vendor_pr_${proposal.id}`,
-          name: SHUTTLE_PROPOSE_PULL_REQUEST,
-          arguments: repo === undefined ? base : { ...base, repo },
-        },
-      ]
-
-      return withDeliveredMessages(
-        { message: { role: 'assistant', content, toolCalls }, toolCalls, usage },
-        delivered,
-      )
-    }
-
-    return withDeliveredMessages({ message: { role: 'assistant', content }, usage }, delivered)
+    return withDeliveredMessages(
+      withProposal({ message: { role: 'assistant', content }, usage }, proposal),
+      delivered,
+    )
   } finally {
     live?.release()
 
@@ -1153,6 +1221,40 @@ function withoutNotes(conversation: VendorConversation): VendorConversation {
   return rest
 }
 
+function withoutProposals(conversation: VendorConversation): VendorConversation {
+  const { proposals: _proposals, raisedProposal: _raised, ...rest } = conversation
+
+  return rest
+}
+
+const PROPOSAL_CALL_PREFIX = 'vendor_pr_'
+
+/**
+ * Hands Looms the agent's proposal as the lead's own call, so the person gets the same publish
+ * card a Shuttle agent's proposal makes, and Shuttle publishes it the same way.
+ */
+function withProposal(
+  result: AgentTurnResult,
+  proposal: BridgePullProposal | undefined,
+): AgentTurnResult {
+  if (proposal === undefined) {
+    return result
+  }
+
+  const base = { title: proposal.title, body: proposal.body, draft: proposal.draft }
+  const repo = present(proposal.repo)
+
+  const toolCalls = [
+    {
+      id: `${PROPOSAL_CALL_PREFIX}${proposal.id}`,
+      name: SHUTTLE_PROPOSE_PULL_REQUEST,
+      arguments: repo === undefined ? base : { ...base, repo },
+    },
+  ]
+
+  return { ...result, message: { ...result.message, toolCalls }, toolCalls }
+}
+
 /** Puts what Shuttle has to tell the agent ahead of the person's words. */
 export function withNotes(notes: readonly string[] | undefined, prompt: string): string {
   if (!notes || notes.length === 0) {
@@ -1168,7 +1270,9 @@ export function withNotes(notes: readonly string[] | undefined, prompt: string):
  * The result of the pull request this agent proposed, when the conversation ends with it: Looms
  * calls the model again with the tool's result. Null for any other turn.
  */
-export function proposalToolResult(args: Pick<LlmCompleteArgs, 'messages'>): string | null {
+export function proposalToolResult(
+  args: Pick<LlmCompleteArgs, 'messages'>,
+): { readonly proposalId: string; readonly result: string } | null {
   const last = args.messages.at(-1)
 
   if (last?.role !== 'tool' || last.toolCallId === undefined || last.toolCallId === '') {
@@ -1184,8 +1288,8 @@ export function proposalToolResult(args: Pick<LlmCompleteArgs, 'messages'>): str
     )
     ?.toolCalls?.find((entry) => entry.id === last.toolCallId)
 
-  return call?.name === SHUTTLE_PROPOSE_PULL_REQUEST && call.id.startsWith('vendor_pr_')
-    ? last.content
+  return call?.name === SHUTTLE_PROPOSE_PULL_REQUEST && call.id.startsWith(PROPOSAL_CALL_PREFIX)
+    ? { proposalId: call.id.slice(PROPOSAL_CALL_PREFIX.length), result: last.content }
     : null
 }
 
@@ -1206,11 +1310,24 @@ const ProposalResultSchema = z.object({
       }),
     )
     .catch([]),
+  /** What was published, layer by layer: a branch where the repository has no pull requests. */
+  layers: z
+    .array(
+      z.object({
+        branch: z.string().catch(''),
+        remoteSha: z.string().catch(''),
+        /** Absent for a layer this publish did not touch. */
+        outcome: z.string().optional().catch(undefined),
+        review: z.object({ kind: z.string() }).nullish().catch(undefined),
+      }),
+    )
+    .catch([]),
+  repoLabel: z.string().catch(''),
   error: z.string().catch(''),
   message: z.string().catch(''),
 })
 
-const NO_PROPOSAL_RESULT = { pulls: [], error: '', message: '' }
+const NO_PROPOSAL_RESULT = { pulls: [], layers: [], repoLabel: '', error: '', message: '' }
 
 /** What became of a proposed pull request, for the person and for the agent. */
 export function describeProposalOutcome(result: string): ProposalOutcome {
@@ -1238,6 +1355,31 @@ export function describeProposalOutcome(result: string): ProposalOutcome {
     }
   }
 
+  const branches = value.layers.filter(
+    (layer) =>
+      layer.review?.kind === 'branch' && layer.outcome !== undefined && layer.branch !== '',
+  )
+
+  if (branches.length > 0) {
+    const repository = value.repoLabel === '' ? '' : ` of ${value.repoLabel}`
+
+    const list = branches
+      .map(({ branch, remoteSha, outcome }) => {
+        const verb =
+          outcome === 'updated' ? 'Updated' : outcome === 'unchanged' ? 'No change to' : 'Published'
+
+        const at = remoteSha === '' ? '' : ` at ${remoteSha.slice(0, 7)}`
+
+        return `${verb} the branch \`${branch}\`${repository}${at}.`
+      })
+      .join('\n')
+
+    return {
+      forPerson: list,
+      forAgent: `The change you proposed was published for review. ${list.replaceAll('\n', ' ')}`,
+    }
+  }
+
   if (value.error !== '') {
     return {
       forPerson: `The pull request could not be published: ${value.error}`,
@@ -1252,11 +1394,21 @@ export function describeProposalOutcome(result: string): ProposalOutcome {
     }
   }
 
-  const said = result.trim().slice(0, 500)
+  // Data is for the agent to read, not for the person.
+  const said = isJson(result) ? '' : result.trim().slice(0, 500)
 
   return {
     forPerson: said === '' ? 'The pull request proposal ended.' : said,
-    forAgent: `Your pull request proposal ended: ${said}`,
+    forAgent: `Your pull request proposal ended: ${result.trim().slice(0, 500)}`,
+  }
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
   }
 }
 

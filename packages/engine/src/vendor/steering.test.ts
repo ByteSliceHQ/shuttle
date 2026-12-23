@@ -11,7 +11,7 @@ import type {
   BridgeSteer,
 } from '@shuttle/sandbox/bridge/protocol'
 import type { LlmCompleteArgs } from '@swirls/looms/agent'
-import type { EventEnvelope, EventInput } from '@swirls/looms/core'
+import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
 
 import { bindStepObserver, bindTurnThread, type VendorStep } from '../llm'
 import { memoryStorage } from '../testing/memory-storage'
@@ -142,6 +142,8 @@ function committed(
   }
 }
 
+type Decision = Readonly<Record<string, JsonValue>>
+
 const steered = (messageId: string, content: string, extra: Record<string, boolean> = {}) =>
   committed('agent.steered', { messageId, message: { role: 'user', content }, ...extra })
 
@@ -154,6 +156,24 @@ const question: BridgeQuestion = {
   ],
   multiSelect: false,
 }
+
+/** A run whose agent asks its question, works on, and ends. */
+const asksThenDone: BridgeEventBody[][] = [
+  [{ type: 'user_question', id: QUESTION_ID, questions: [question] }],
+  [],
+  [],
+  [{ type: 'turn_done', status: 'completed', text: 'Done.' }],
+]
+
+const redis = {
+  actionId: 'answer',
+  outcome: 'approve',
+  payload: { answers: [{ question: question.question, selected: ['Redis'] }] },
+} satisfies Decision
+
+/** The person's decision on the agent's question. */
+const decided = (decision: Decision) =>
+  committed('approval.decided', { approvalId: vendorAskApprovalId(QUESTION_ID), ...decision })
 
 const user = (content: string, messageId?: string) =>
   messageId === undefined
@@ -214,6 +234,7 @@ describe('unreadUserText', () => {
 describe('mid-run messages', () => {
   test('go to a Codex run that is working, and the turn reports them as delivered', async () => {
     const steps: VendorStep[] = []
+    const storage = memoryStorage()
 
     const fake = fakeSandbox(
       [
@@ -233,15 +254,14 @@ describe('mid-run messages', () => {
       async (read) => {
         if (read === 1) {
           // Sent before the run started: it is in the prompt or waits, and is not relayed.
-          await relayEvent(RUN_ID, { ...steered('msg_1', 'Too early'), ts: 0 })
+          await relayEvent(RUN_ID, storage, { ...steered('msg_1', 'Too early'), ts: 0 })
           // Interrupting messages stop the run instead.
-          await relayEvent(RUN_ID, steered('msg_3', 'Stop', { interrupt: true }))
-          await relayEvent(RUN_ID, steered('msg_2', 'Use bun'))
+          await relayEvent(RUN_ID, storage, steered('msg_3', 'Stop', { interrupt: true }))
+          await relayEvent(RUN_ID, storage, steered('msg_2', 'Use bun'))
         }
       },
     )
 
-    const storage = memoryStorage()
     const logged: unknown[] = []
 
     const result = await runVendorTurn(
@@ -289,6 +309,7 @@ describe('mid-run messages', () => {
 
   test("wait for the agent's next turn where it cannot take them mid-run", async () => {
     const heard: BridgeSteer[] = []
+    const storage = memoryStorage()
 
     const live = registerLiveVendorRun(RUN_ID, THREAD_ID, {
       runKey: 'run_1_cursor',
@@ -298,16 +319,14 @@ describe('mid-run messages', () => {
         heard.push(steer)
         return true
       },
-      answer: async () => true,
     })
 
-    await relayEvent(RUN_ID, steered('msg_1', 'Also lint'))
+    await relayEvent(RUN_ID, storage, steered('msg_1', 'Also lint'))
     live.release()
 
     expect(heard).toEqual([])
 
     // The message sits before the reply it arrived during; the next turn prompts with it.
-    const storage = memoryStorage()
     const first = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'Done.' }]])
 
     await runVendorTurn(deps(first.sandbox, { storage }), args([user('Add a README')]))
@@ -327,6 +346,8 @@ describe('ask_user from a vendor agent', () => {
   test("raises the session's question gate and hands the agent the person's answer", async () => {
     const signalled: EventInput[] = []
 
+    const storage = memoryStorage()
+
     const fake = fakeSandbox(
       [
         [{ type: 'user_question', id: QUESTION_ID, questions: [question] }],
@@ -337,6 +358,7 @@ describe('ask_user from a vendor agent', () => {
         if (read === 1) {
           await relayEvent(
             RUN_ID,
+            storage,
             committed('approval.decided', {
               approvalId: vendorAskApprovalId(QUESTION_ID),
               actionId: 'answer',
@@ -354,6 +376,7 @@ describe('ask_user from a vendor agent', () => {
 
     await runVendorTurn(
       deps(fake.sandbox, {
+        storage,
         signalRun: async (events) => {
           signalled.push(...events)
         },
@@ -438,44 +461,91 @@ describe('ask_user from a vendor agent', () => {
   })
 
   test('a decision the person leaves to the agent tells it to use its judgment', async () => {
-    const answers: BridgeAskAnswer[] = []
+    const storage = memoryStorage()
 
-    const live = registerLiveVendorRun(RUN_ID, THREAD_ID, {
-      runKey: 'run_1_key',
-      midRunSteer: true,
-      since: 0,
-      steer: async () => true,
-      answer: async (_questionId, answer) => {
-        answers.push(answer)
-        return true
-      },
+    const fake = fakeSandbox(asksThenDone, async (read) => {
+      if (read === 1) {
+        await relayEvent(RUN_ID, storage, decided({ actionId: 'defer', outcome: 'reject' }))
+      }
     })
 
-    live.asked(QUESTION_ID, [question])
-
-    await relayEvent(
-      RUN_ID,
-      committed('approval.decided', {
-        approvalId: vendorAskApprovalId(QUESTION_ID),
-        actionId: 'defer',
-        outcome: 'reject',
-      }),
+    await runVendorTurn(
+      deps(fake.sandbox, { storage, signalRun: async () => {} }),
+      args([user('Add a cache')]),
     )
 
-    // An answer is passed on once.
-    await relayEvent(
-      RUN_ID,
-      committed('approval.decided', {
-        approvalId: vendorAskApprovalId(QUESTION_ID),
-        actionId: 'answer',
-        outcome: 'approve',
-      }),
+    expect(fake.answers.map(({ answer }) => answer)).toEqual([{ kind: 'deferred' }])
+  })
+
+  test('an answer the sandbox could not take is tried again, and handed over once', async () => {
+    const storage = memoryStorage()
+
+    const fake = fakeSandbox(asksThenDone, async (read) => {
+      if (read === 1) {
+        await relayEvent(RUN_ID, storage, decided(redis))
+      }
+    })
+
+    let attempts = 0
+
+    await runVendorTurn(
+      deps(
+        {
+          ...fake.sandbox,
+          sendAskAnswer: async (...sent) => {
+            attempts += 1
+
+            if (attempts === 1) {
+              throw new Error('the sandbox is unreachable')
+            }
+
+            return fake.sandbox.sendAskAnswer(...sent)
+          },
+        },
+        { storage, signalRun: async () => {} },
+      ),
+      args([user('Add a cache')]),
     )
 
-    live.release()
+    expect(attempts).toBe(2)
+    expect(fake.answers).toHaveLength(1)
+    // Nothing of it is left once the agent has it.
+    expect([...storage.values.keys()].filter((key) => key.includes('answer'))).toEqual([])
+  })
 
-    expect(answers).toEqual([{ kind: 'deferred' }])
-    expect(live.openQuestions()).toEqual([])
+  test('an answer given while no turn follows the run reaches it when one rejoins', async () => {
+    const storage = memoryStorage()
+    const signalled: EventInput[] = []
+
+    const signalRun = async (events: readonly EventInput[]) => {
+      signalled.push(...events)
+    }
+
+    // The first turn is lost once the agent has asked.
+    const first = fakeSandbox(asksThenDone, async (read) => {
+      if (read === 1) {
+        throw new Error('the sandbox is unreachable')
+      }
+    })
+
+    await runVendorTurn(
+      deps(first.sandbox, { storage, signalRun }),
+      args([user('Add a cache')]),
+    ).then(
+      () => expect.unreachable(),
+      () => {},
+    )
+
+    await relayEvent(RUN_ID, storage, decided(redis))
+
+    const second = fakeSandbox([[], [{ type: 'turn_done', status: 'completed', text: 'Done.' }]])
+
+    await runVendorTurn(deps(second.sandbox, { storage, signalRun }), args([user('Add a cache')]))
+
+    expect(second.started).toEqual([])
+    expect(second.answers.map(({ questionId }) => questionId)).toEqual([QUESTION_ID])
+    // The gate was decided, so the end of the run does not close it as unanswered.
+    expect(signalled.map((event) => event.type)).toEqual(['approval.requested'])
   })
 })
 

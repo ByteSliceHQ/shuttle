@@ -21,7 +21,7 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@swirls/looms": "0.43.0",
+    "@swirls/looms": "0.43.1",
     "effect": "4.1.4"
   },
   "devDependencies": {
