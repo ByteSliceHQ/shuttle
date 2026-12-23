@@ -1,67 +1,23 @@
-import { Artifact } from '../features/artifacts/artifact'
-import { PreviewFrame } from '../features/preview/preview-frame'
-import { Session } from '../features/sessions/session'
-import { SessionHeader } from '../features/sessions/session-header'
-import { SessionLayout } from '../features/sessions/session-layout'
 /**
- * Shuttle, as parts. A host puts them together however it likes:
+ * The parts a session is made of, and what a host reads to write its own. See `docs/parts.md`.
  *
- *     <Shuttle.Provider host={host} router={router} identity={identity}>
- *       <Shuttle.Session id={sessionId}>
- *         <Shuttle.SessionHeader />
- *         <Shuttle.Conversation />
- *         <Shuttle.Composer />
- *         <Shuttle.Artifacts />
- *       </Shuttle.Session>
- *     </Shuttle.Provider>
- *
- * `Shuttle.SessionLayout` is Shuttle's own arrangement of the session's parts, for a host that
- * wants the whole thing. A part reads the session from `useSession()`, so anything a host
- * writes itself can sit beside them and read the same.
+ * These draw whole widgets, which Shuttle's look and a host both place as they are.
  */
-import {
+export { Artifact } from '../features/artifacts/artifact'
+export { PreviewFrame } from '../features/preview/preview-frame'
+export { Session } from '../features/sessions/session'
+export {
   SessionAgents,
   SessionArtifacts,
-  SessionComposer,
-  SessionConversation,
   SessionEvents,
   SessionPalette,
 } from '../features/sessions/session-parts'
-import { AppSidebarShell } from '../features/workspace/app-sidebar'
-import { ShuttleProvider } from '../shuttle'
+// Until each is split into parts, with its look in `src/look`.
+export { SessionHeader } from '../features/sessions/session-header'
+export { SessionLayout, type SessionLayoutProps } from '../features/sessions/session-layout'
+export { SessionComposer, SessionConversation } from '../features/sessions/session-parts'
 
-export const Shuttle = {
-  Provider: ShuttleProvider,
-  /**
-   * The frame Shuttle's pages sit in: folders and sessions down the side, the page beside
-   * them. A host with its own navigation leaves it out.
-   */
-  Shell: AppSidebarShell,
-  /** Follows one session and gives it to the parts inside. */
-  Session,
-  /** Shuttle's own arrangement of everything below. */
-  SessionLayout,
-  SessionHeader,
-  Agents: SessionAgents,
-  Conversation: SessionConversation,
-  Composer: SessionComposer,
-  Artifacts: SessionArtifacts,
-  Events: SessionEvents,
-  Palette: SessionPalette,
-  /**
-   * A web page with Quilt's tools and screen sizes, outside a session: one on a preview origin,
-   * or an HTML file given inline. It needs no session and no provider, only a `TooltipProvider`
-   * above it.
-   */
-  PreviewFrame,
-  /**
-   * One of a session's artifacts on a page that is not a session view: its browser, say, which
-   * follows the pages its agents open and hands what a person marks to the host. It needs
-   * `Shuttle.Provider` and no `Shuttle.Session`.
-   */
-  Artifact,
-}
-
+export { mergeProps, useRender, type PartProps } from './part'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
@@ -114,4 +70,3 @@ export {
   type SessionProgressKey,
   type SessionPullRequest,
 } from '../features/sessions/session-progress'
-export type { SessionLayoutProps } from '../features/sessions/session-layout'

@@ -16,6 +16,7 @@
     "test": "bun test src"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@orpc/client": "1.16.2",
     "@orpc/contract": "1.16.2",
     "@orpc/openapi-client": "1.16.2",
