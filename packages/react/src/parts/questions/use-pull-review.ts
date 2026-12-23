@@ -1,7 +1,11 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { DraftReviewComment, ReviewVerdict } from '../../features/sessions/session-feed'
+import {
+  ReviewDefaults,
+  type DraftReviewComment,
+  type ReviewVerdict,
+} from '../../features/sessions/session-feed'
 import { decideStructuredApproval } from '../../features/sessions/signals'
 import { useShuttleHost } from '../../shuttle'
 import { useConversation, useRowFacts } from '../conversation/context'
@@ -47,13 +51,10 @@ export function usePullReview(item: QuestionItem): PullReviewValue {
   const { runId, readOnly } = useConversation()
   const { draftReviewComments } = useRowFacts().feed
 
-  const [summary, setSummary] = useState(() => {
-    const stripped = item.title.replace(/^Submit pull request review\?\s*/i, '')
-
-    return stripped === '' ? item.title : stripped
-  })
-
-  const [verdict, setVerdict] = useState<ReviewVerdict>('comment')
+  // What the agent proposed is where the person starts from.
+  const [proposed] = useState(() => ReviewDefaults.safeParse(item.defaults ?? {}).data)
+  const [summary, setSummary] = useState(proposed?.summary ?? '')
+  const [verdict, setVerdict] = useState<ReviewVerdict>(proposed?.verdict ?? 'comment')
   const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set())
 
   const comments = draftReviewComments.map((comment) => ({

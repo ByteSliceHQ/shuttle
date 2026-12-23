@@ -26,7 +26,14 @@ const asked: ReplayEvent = {
   threadId: ENGINEER,
   payload: {
     approvalId: 'pr_review_1',
-    title: 'Submit pull request review? Fine work',
+    title: 'Submit pull request review?',
+    schema: {
+      type: 'object',
+      properties: {
+        summary: { type: 'string', default: 'Fine work' },
+        verdict: { type: 'string', default: 'request_changes' },
+      },
+    },
     actions: [],
   },
 }
@@ -80,9 +87,9 @@ describe('PullReview', () => {
         '<ul><li><input type="checkbox" aria-label="Keep the comment on src/a.ts:3" checked=""/>' +
         'Look here</li></ul>' +
         '<div role="group" aria-label="Verdict">' +
-        '<button type="button" data-active="" aria-pressed="true">Comment</button>' +
+        '<button type="button" aria-pressed="false">Comment</button>' +
         '<button type="button" aria-pressed="false">Approve</button>' +
-        '<button type="button" aria-pressed="false">Request changes</button></div>' +
+        '<button type="button" data-active="" aria-pressed="true">Request changes</button></div>' +
         '<button type="button">Discard</button><button type="button">Submit review</button></div>',
     )
   })
@@ -114,7 +121,7 @@ describe('PullReview', () => {
       {
         actionId: 'submit',
         outcome: 'approve',
-        payload: { summary: 'Fine work', verdict: 'comment', comments },
+        payload: { summary: 'Fine work', verdict: 'request_changes', comments },
       },
       {
         actionId: 'submit',
