@@ -63,7 +63,7 @@ export const sessionActivity: ProjectionDefinition<SessionActivityState> = {
   },
 }
 
-/** Resolve a single thread node's true live status for AgentTree. */
+/** Resolve a single thread node's true live status for the list of agents. */
 export function resolveThreadActivityTone(
   state: SessionActivityState,
   node: Pick<ThreadNode, 'threadId' | 'kind' | 'status'>,

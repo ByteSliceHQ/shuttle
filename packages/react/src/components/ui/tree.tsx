@@ -3,6 +3,7 @@ import {
   useState,
   type ComponentProps,
   type CSSProperties,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -26,7 +27,7 @@ function rowOf(item: HTMLElement): TreeRow {
 }
 
 /** Does what a key means from the row that has focus. */
-function move(event: KeyboardEvent<HTMLUListElement>) {
+function move(event: KeyboardEvent<HTMLElement>) {
   const from = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(ITEM) : null
 
   if (from === null || event.altKey || event.ctrlKey || event.metaKey) {
@@ -51,12 +52,18 @@ function move(event: KeyboardEvent<HTMLUListElement>) {
   }
 }
 
+interface TreeKeys {
+  readonly tabIndex: number
+  readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
+  readonly onFocus: (event: FocusEvent<HTMLElement>) => void
+  readonly onBlur: (event: FocusEvent<HTMLElement>) => void
+}
+
 /**
- * A tree of rows that open and close, such as files in folders. It is one tab stop: Up and Down
- * walk the rows on screen, Right opens a folder or steps into it, Left closes it or steps out
- * to its folder, Home and End go to the ends, and Enter or Space does what a click does.
+ * What makes any element holding `role="treeitem"` rows one tab stop that the arrow keys walk. It is
+ * the whole of `Tree`'s keyboard, for a tree that draws its own element.
  */
-function Tree({ onKeyDown, onFocus, onBlur, ...props }: ComponentProps<'ul'>) {
+function useTreeKeys(): TreeKeys {
   // The row Tab comes back to: the one last focused, while it is still on screen.
   const stop = useRef<HTMLElement | null>(null)
   // The tree is the tab stop and hands focus to a row, so Shift+Tab from a row has to get past it.
@@ -71,44 +78,62 @@ function Tree({ onKeyDown, onFocus, onBlur, ...props }: ComponentProps<'ul'>) {
     first?.focus()
   }
 
+  return {
+    tabIndex: leaving ? -1 : 0,
+    onKeyDown: (event) => {
+      if (event.defaultPrevented) {
+        return
+      }
+
+      if (event.key === 'Tab' && event.shiftKey) {
+        setLeaving(true)
+      } else {
+        move(event)
+      }
+    },
+    onFocus: (event) => {
+      if (event.target === event.currentTarget) {
+        enter(event.currentTarget)
+      } else {
+        // A button beside a row is not a row, and leaves the one Tab comes back to as it was.
+        stop.current = event.target.closest<HTMLElement>(ITEM) ?? stop.current
+      }
+    },
+    onBlur: (event) => {
+      if (
+        !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+      ) {
+        setLeaving(false)
+      }
+    },
+  }
+}
+
+/**
+ * A tree of rows that open and close, such as files in folders. It is one tab stop: Up and Down
+ * walk the rows on screen, Right opens a folder or steps into it, Left closes it or steps out
+ * to its folder, Home and End go to the ends, and Enter or Space does what a click does.
+ */
+function Tree({ onKeyDown, onFocus, onBlur, ...props }: ComponentProps<'ul'>) {
+  const keys = useTreeKeys()
+
   return (
     <ul
       {...props}
       role="tree"
       data-slot="tree"
-      tabIndex={leaving ? -1 : 0}
+      tabIndex={keys.tabIndex}
       onKeyDown={(event) => {
         onKeyDown?.(event)
-
-        if (event.defaultPrevented) {
-          return
-        }
-
-        if (event.key === 'Tab' && event.shiftKey) {
-          setLeaving(true)
-        } else {
-          move(event)
-        }
+        keys.onKeyDown(event)
       }}
       onFocus={(event) => {
         onFocus?.(event)
-
-        if (event.target === event.currentTarget) {
-          enter(event.currentTarget)
-        } else {
-          stop.current = event.target.closest<HTMLElement>(ITEM)
-        }
+        keys.onFocus(event)
       }}
       onBlur={(event) => {
         onBlur?.(event)
-
-        if (
-          !(
-            event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
-          )
-        ) {
-          setLeaving(false)
-        }
+        keys.onBlur(event)
       }}
     />
   )
@@ -164,4 +189,4 @@ function TreeItem({
   )
 }
 
-export { Tree, TreeItem }
+export { Tree, TreeItem, useTreeKeys }

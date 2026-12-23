@@ -216,7 +216,8 @@ export const Row = memo(function Row({
 
 /**
  * Goes back to the newest row and follows it again. There only while the reader has gone up from
- * it. `data-arrived` is how many rows have come since. It goes inside `Conversation.Rows`.
+ * it. `data-arrived` is how many rows have come since. It goes inside `Conversation.Rows`, or
+ * `Events.Rows`.
  */
 export function Latest({ render, ...props }: PartProps<'button', { arrived: number }>) {
   const { away, arrived, resume } = useFollow()

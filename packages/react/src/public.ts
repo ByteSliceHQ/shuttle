@@ -27,8 +27,6 @@ export { GithubAccessPanel } from './features/github/github-access-panel'
 export { githubAccessQuery } from './features/github/queries'
 export { forgetEventCache } from './features/events/event-cache'
 export { eventFamilies, eventMeta, familyColor } from './features/events/event-catalog'
-export { EventInspector } from './features/events/event-inspector'
-export { EventRow, type EventRowColumns } from './features/events/event-row'
 export {
   type GlobalEventFrame,
   type GlobalRunKind,
