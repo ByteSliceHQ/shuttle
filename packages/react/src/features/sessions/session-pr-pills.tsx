@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu'
 import { cn } from '../../lib/cn'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import { RepoDot, repoShortName } from '../pulls/pull-glyphs'
 import { groupSessionPulls } from '../pulls/session-pull-groups'
 import type { PublishedPull } from './session-feed'
@@ -45,7 +46,8 @@ export function SessionPrPills({
   pulls,
   labelFor,
   onInspect,
-}: {
+  ...trigger
+}: TriggerProps & {
   pulls: readonly PublishedPull[]
   labelFor: (threadId: string | null) => string | undefined
   onInspect: (threadId: string) => void
@@ -69,47 +71,56 @@ export function SessionPrPills({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        title={
-          single
-            ? `${first.fullName}#${first.number}`
-            : pulls.map((pull) => `${pull.fullName}#${pull.number}`).join('\n')
-        }
-        className={cn(
-          'text-muted-foreground hover:text-foreground data-[state=open]:text-foreground data-[state=open]:bg-accent inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors duration-100 outline-none',
-          allDraft && 'border-dashed',
-        )}
-      >
-        {stacks.length > 0 ? (
-          <Layers className="size-3 shrink-0" />
-        ) : (
-          <GitPullRequest className="size-3 shrink-0" />
-        )}
-        {single ? (
-          <>
-            <span className="min-w-0 truncate font-mono">
-              {repoShortName(first.fullName)}#{first.number}
-            </span>
-            {first.draft ? <span className="text-[9px] uppercase opacity-70">draft</span> : null}
-          </>
-        ) : onlyStack ? (
-          <span className="tabular-nums">Stack · {pulls.length}</span>
-        ) : (
-          <>
-            {multiRepo ? (
-              <span aria-hidden className="flex items-center">
-                {repos.slice(0, STACKED_DOTS).map((fullName) => (
-                  <RepoDot
-                    key={fullName}
-                    fullName={fullName}
-                    className="ring-background -ml-0.5 size-2 ring-2 first:ml-0"
-                  />
-                ))}
+      <DropdownMenuTrigger asChild>
+        <Trigger
+          {...trigger}
+          own={
+            <button
+              type="button"
+              className={cn(
+                'text-muted-foreground hover:text-foreground data-[state=open]:text-foreground data-[state=open]:bg-accent inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-colors duration-100 outline-none',
+                allDraft && 'border-dashed',
+                trigger.className,
+              )}
+            />
+          }
+          title={
+            single
+              ? `${first.fullName}#${first.number}`
+              : pulls.map((pull) => `${pull.fullName}#${pull.number}`).join('\n')
+          }
+        >
+          {stacks.length > 0 ? (
+            <Layers className="size-3 shrink-0" />
+          ) : (
+            <GitPullRequest className="size-3 shrink-0" />
+          )}
+          {single ? (
+            <>
+              <span className="min-w-0 truncate font-mono">
+                {repoShortName(first.fullName)}#{first.number}
               </span>
-            ) : null}
-            <span className="tabular-nums">{pulls.length} PRs</span>
-          </>
-        )}
+              {first.draft ? <span className="text-[9px] uppercase opacity-70">draft</span> : null}
+            </>
+          ) : onlyStack ? (
+            <span className="tabular-nums">Stack · {pulls.length}</span>
+          ) : (
+            <>
+              {multiRepo ? (
+                <span aria-hidden className="flex items-center">
+                  {repos.slice(0, STACKED_DOTS).map((fullName) => (
+                    <RepoDot
+                      key={fullName}
+                      fullName={fullName}
+                      className="ring-background -ml-0.5 size-2 ring-2 first:ml-0"
+                    />
+                  ))}
+                </span>
+              ) : null}
+              <span className="tabular-nums">{pulls.length} PRs</span>
+            </>
+          )}
+        </Trigger>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
         {single ? (

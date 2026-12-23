@@ -2,17 +2,12 @@ import { useMutation } from '@tanstack/react-query'
 import { Copy, Users, X } from 'lucide-react'
 import { useCallback, useMemo, type ReactNode } from 'react'
 
-import { useProjection, useRunStore } from '@swirls/looms/react'
-
 import { CommandPalette, type Command } from '../../components/command-palette'
 import { Button } from '../../components/ui/button'
 import { PanelHeader, PanelTitle } from '../../components/ui/panel'
 import { useApi, useTenant } from '../../shuttle'
-import { ArtifactPane } from '../artifacts/artifact-pane'
 import { launchableArtifactTypes, servesPreviews } from '../artifacts/artifact-types'
-import { worktreeRevision } from '../artifacts/worktree-revision'
 import { EventStream } from '../events/event-stream'
-import type { PreviewSend } from '../preview/preview-context'
 import { AgentTree } from './agent-tree'
 import { Composer, type ComposerMessage } from './composer'
 import { Conversation, type WithdrawMessage } from './conversation'
@@ -201,43 +196,6 @@ export function SessionComposer({
           context
         )
       }
-    />
-  )
-}
-
-/** The artifacts pane: a tab for each thing open beside the session, drawn by its type. */
-export function SessionArtifacts() {
-  const session = useSteadySession()
-  const revision = useProjection(useRunStore(session.runId), worktreeRevision)
-  const { draftRef } = session
-  const { setArtifactsOverlay } = session.panes
-
-  // What is marked on a page goes to the message box, which the overlay would be covering.
-  const send = useCallback<PreviewSend>(
-    (text, image) => {
-      if (draftRef?.current?.(text, { image }) !== true) {
-        return false
-      }
-
-      setArtifactsOverlay(false)
-      return true
-    },
-    [draftRef, setArtifactsOverlay],
-  )
-
-  return (
-    <ArtifactPane
-      runId={session.runId}
-      folderId={session.folder?.folderId}
-      revision={revision}
-      media={session.feed.media}
-      identities={session.identities}
-      controller={session.tabs}
-      readOnly={session.readOnly}
-      onReveal={session.panes.revealArtifacts}
-      types={session.artifactTypes}
-      send={send}
-      open={session.openArtifact}
     />
   )
 }

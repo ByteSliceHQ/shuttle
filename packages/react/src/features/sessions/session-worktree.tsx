@@ -4,15 +4,17 @@ import { useState } from 'react'
 
 import { Button } from '../../components/ui/button'
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '../../components/ui/popover'
+import { cn } from '../../lib/cn'
 import { hasText } from '../../lib/text'
 import { fullDateTime } from '../../lib/time'
 import { worktreeRoot } from '../../lib/worktree'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import { useApi } from '../../shuttle'
 import { useSteadySession } from './session'
 import { SessionCheckpoints } from './session-checkpoints'
 
 /** The session's actual checkout, read only when opened; inspecting it never starts a sandbox. */
-export function SessionWorktree() {
+export function SessionWorktree(trigger: TriggerProps) {
   const api = useApi()
 
   const { runId, status, artifactTypes, openArtifact, workbench, readOnly, summary } =
@@ -49,15 +51,20 @@ export function SessionWorktree() {
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
+        <Trigger
+          {...trigger}
+          own={
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn('data-[state=open]:bg-accent', trigger.className)}
+            />
+          }
           aria-label="Session worktree"
-          className="data-[state=open]:bg-accent"
         >
           <GitBranch />
           <span className="hidden @lg:inline">Worktree</span>
-        </Button>
+        </Trigger>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={12} className="w-96 max-w-[calc(100vw-24px)]">
         <div className="flex items-center gap-2 border-b px-3 py-2.5">

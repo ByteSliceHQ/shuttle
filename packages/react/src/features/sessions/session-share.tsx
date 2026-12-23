@@ -9,6 +9,7 @@ import { RadioGroup, RadioGroupItem } from '../../components/ui/radio-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { cn } from '../../lib/cn'
 import { initials } from '../../lib/initials'
+import { Trigger, type TriggerProps } from '../../parts/trigger'
 import {
   peopleQuery,
   type ShuttlePerson,
@@ -50,10 +51,9 @@ function Avatar({ className, children }: { className?: string; children: ReactNo
 
 /**
  * The people in this session, as avatars in the session's title bar. Opening them shows who
- * can open the session and a way to change it. Give it the session as its `key` so it starts
- * fresh when the page moves to another session.
+ * can open the session and a way to change it.
  */
-export function SessionShare({ runId }: { runId: string }) {
+export function SessionShare({ runId, ...trigger }: TriggerProps & { runId: string }) {
   const host = useShuttleHost()
   const api = useApi()
   const { identity } = useShuttle()
@@ -158,35 +158,49 @@ export function SessionShare({ runId }: { runId: string }) {
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip open={open ? false : undefined}>
         <TooltipTrigger asChild>
-          <PopoverTrigger
-            aria-label={`Sharing: ${label}`}
-            className="focus-visible:ring-ring/50 ease-snappy mx-1 flex h-6 shrink-0 items-center rounded-full transition-transform duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97]"
-          >
-            {shown.map((userId, index) => {
-              const letters = initials(people.get(userId))
+          <PopoverTrigger asChild>
+            <Trigger
+              {...trigger}
+              own={
+                <button
+                  type="button"
+                  className={cn(
+                    'focus-visible:ring-ring/50 ease-snappy mx-1 flex h-6 shrink-0 items-center rounded-full transition-transform duration-150 outline-none focus-visible:ring-[3px] active:scale-[0.97]',
+                    trigger.className,
+                  )}
+                />
+              }
+              aria-label={`Sharing: ${label}`}
+            >
+              {shown.map((userId, index) => {
+                const letters = initials(people.get(userId))
 
-              return (
-                // Where the title bar is narrow only the first person shows, with a count.
-                <Avatar key={userId} className={index > 0 ? '-ml-1.5 hidden @sm:flex' : undefined}>
-                  {letters === '' ? <UserRound className="size-3" /> : letters}
+                return (
+                  // Where the title bar is narrow only the first person shows, with a count.
+                  <Avatar
+                    key={userId}
+                    className={index > 0 ? '-ml-1.5 hidden @sm:flex' : undefined}
+                  >
+                    {letters === '' ? <UserRound className="size-3" /> : letters}
+                  </Avatar>
+                )
+              })}
+              {extra > 0 ? (
+                <Avatar className="text-muted-foreground -ml-1.5 hidden text-[9px] tabular-nums @sm:flex">
+                  {countLabel(extra)}
                 </Avatar>
-              )
-            })}
-            {extra > 0 ? (
-              <Avatar className="text-muted-foreground -ml-1.5 hidden text-[9px] tabular-nums @sm:flex">
-                {countLabel(extra)}
-              </Avatar>
-            ) : null}
-            {here.length > 1 ? (
-              <Avatar className="text-muted-foreground -ml-1.5 text-[9px] tabular-nums @sm:hidden">
-                {countLabel(here.length - 1)}
-              </Avatar>
-            ) : null}
-            {isPublic ? (
-              <Avatar className="text-muted-foreground -ml-1.5 hidden @sm:flex">
-                <Building2 className="size-3" />
-              </Avatar>
-            ) : null}
+              ) : null}
+              {here.length > 1 ? (
+                <Avatar className="text-muted-foreground -ml-1.5 text-[9px] tabular-nums @sm:hidden">
+                  {countLabel(here.length - 1)}
+                </Avatar>
+              ) : null}
+              {isPublic ? (
+                <Avatar className="text-muted-foreground -ml-1.5 hidden @sm:flex">
+                  <Building2 className="size-3" />
+                </Avatar>
+              ) : null}
+            </Trigger>
           </PopoverTrigger>
         </TooltipTrigger>
         <TooltipContent side="bottom" align="end">

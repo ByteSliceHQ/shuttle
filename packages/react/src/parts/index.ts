@@ -6,25 +6,32 @@
 export { Artifact } from '../features/artifacts/artifact'
 export { PreviewFrame } from '../features/preview/preview-frame'
 export { Session } from '../features/sessions/session'
-export {
-  SessionAgents,
-  SessionArtifacts,
-  SessionEvents,
-  SessionPalette,
-} from '../features/sessions/session-parts'
+export { SessionAgents, SessionEvents, SessionPalette } from '../features/sessions/session-parts'
 // Until each is split into parts, with its look in `src/look`.
-export { SessionHeader } from '../features/sessions/session-header'
-export { SessionLayout, type SessionLayoutProps } from '../features/sessions/session-layout'
 export { SessionComposer, SessionConversation } from '../features/sessions/session-parts'
 
+export {
+  Artifacts,
+  useArtifactTabs,
+  type ArtifactLauncher,
+  type ArtifactTabs,
+  type ArtifactTabView,
+} from './artifacts'
+export { Browser } from './browser'
+export { Header, type TrailStep } from './header'
 export { mergeProps, useRender, type PartProps } from './part'
+export type { TriggerProps } from './trigger'
 export type { ArtifactProps } from '../features/artifacts/artifact'
 export {
   defaultArtifactTypes,
-  type ArtifactAddress,
   type ArtifactType,
   type ArtifactViewProps,
 } from '../features/artifacts/artifact-types'
+export {
+  useBrowser,
+  type BrowserRootProps,
+  type BrowserValue,
+} from '../features/artifacts/browser-root'
 export { planStanding, type PlanStanding } from '../features/artifacts/plan-viewer'
 export { previewUrl, type PreviewBackend } from '../features/artifacts/sandbox'
 export {
@@ -43,6 +50,9 @@ export type {
   PageMarks,
   PreviewSend,
 } from '../features/preview/preview-context'
+export type { QuiltControl } from '../features/preview/quilt-tools'
+export type { Command as PaletteCommand } from '../components/command-palette'
+export type { ArtifactTabKind } from '../features/workspace/workspace'
 export type { ComposerMessage } from '../features/sessions/composer'
 export {
   useSession,
@@ -50,10 +60,12 @@ export {
   useSteadySession,
   useStreamingTurns,
   type ArtifactFocus,
+  type SessionOpening,
   type SessionProps,
   type SessionValue,
   type SteadySession,
 } from '../features/sessions/session'
+export { useSessionPulls, type SessionPulls } from '../features/sessions/session-pulls'
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
 export type { SessionActivity } from '../features/sessions/session-activity'
 export {

@@ -17,19 +17,21 @@
  */
 import {
   AppSidebarShell,
-  Artifact,
   PreviewFrame,
   Session,
   SessionAgents,
-  SessionArtifacts,
   SessionComposer,
   SessionConversation,
   SessionEvents,
-  SessionHeader,
-  SessionLayout,
   SessionPalette,
   ShuttleProvider,
 } from '../public'
+import { Artifact, SessionArtifacts } from './artifacts'
+import { BrowserBar, PageBar } from './browser-bar'
+import { SessionHeader } from './session-header'
+import { SessionLayout } from './session-layout'
+
+export type { SessionLayoutProps } from './session-layout'
 
 export const Shuttle = {
   Provider: ShuttleProvider,
@@ -61,4 +63,8 @@ export const Shuttle = {
    * `Shuttle.Provider` and no `Shuttle.Session`.
    */
   Artifact,
+  /** The whole bar of a browser, with an address to type: for a `toolbar`, or a `Browser.Root`. */
+  BrowserBar,
+  /** The bar of a page that is only looked at: its name, and the way to mark it. */
+  PageBar,
 }
