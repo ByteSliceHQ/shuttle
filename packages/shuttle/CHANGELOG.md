@@ -1,5 +1,47 @@
 # @swirls/shuttle
 
+## 0.39.0
+
+### Minor Changes
+
+- 5c9de3b: A session's agents and its event history come in parts with no look of their own. `Agents` has the rows, folding, what each agent does and the way to stop it, for a tree, a flat list or cards. `Events` has the list that follows the newest, the search and the filter, whose events they are, and the details of one. Given `events`, `Events.Root` shows a log that is of no session. `useAgents()` and `useEvents()` have what they know. See `docs/parts.md`.
+
+  `Shuttle.Agents` and `Shuttle.Events` are made from them and work as they did. These are no longer exported by themselves:
+
+  - `SessionAgents` and `SessionEvents` are `Shuttle.Agents` and `Shuttle.Events`.
+  - `EventRow` is `Shuttle.EventRow`, inside an `Events.Root`. It takes the whole `event` and no longer `selected`, `onSelectSeq`, `startedAt`, `timeMode` or `threadLabel`: the root has the picked event, and takes `startedAt` and `labelFor`.
+  - `EventInspector` is `Shuttle.EventDetail`, inside the same root. It shows the picked event, so it takes only a `className`.
+
+- 10a9ae2: The message box comes in parts with no look of their own. `Composer` with `useComposer` is a message box for any page, also at `@swirls/shuttle/react/composer`, which loads nothing else of Shuttle. `SessionComposer` adds what a session has to it: mentions, who a message is for, signing an agent in, and the agent and model pickers. `Shuttle.Composer` is made from them and works as it did. Its `@` menu and its choice of who a message is for are also `Shuttle.MentionMenu` and `Shuttle.RecipientPicker`, for a message box of your own.
+- 10a9ae2: A page can now make a conversation of its own from `Conversation` and `Message` parts, which carry no styles, or replace single kinds of row with `<Shuttle.Conversation rows={…} />` and keep Shuttle's for the rest.
+- 5c9de3b: A session's files can be put together from parts. `Files` has the repositories, the pull requests, what is compared, the list and the files open, and `OpenFile` has the file being read: how it is shown, editing it, and saving. `useFiles()`, `useFilesHistory()`, `useFilesSource()` and `useOpenFile()` have what they know. Give an arrangement of them to `Shuttle.Artifact` or `Artifacts.Panel` as `files`. See `docs/parts.md`.
+
+  - `Shuttle.Workspace` is Shuttle's own arrangement, and what `Shuttle.Artifact` shows unless given another.
+  - `Artifacts.Panel` with no `files` shows them with no look at all. Give it `files={<Shuttle.Workspace />}` for Shuttle's.
+  - The `render` of an artifact type is given `files`.
+
+- 10a9ae2: A session's header and its browser can be put together from parts, so a page can lay them out in its own way. `Header` has the title, the trail out of an agent's timeline, the status, the pull requests, the menu and the rest. `Browser` has the address, the page's width, the Comment button and the page itself, anywhere inside `Browser.Root`. `useBrowser()` and `useSessionPulls()` have what they know. See `docs/parts.md`.
+
+  - `Shuttle.SessionHeader` no longer takes `title`, `events` or `shortcuts`. Put a header together from `Header`'s parts instead, or give `menu` to change only its menu.
+  - `Shuttle.SessionLayout` no longer takes `title`. It takes `header`: what stands in the header's place, or `null` for none.
+  - `Shuttle.Artifact` and the `render` of an artifact type no longer take `address`, and the `ArtifactAddress` type is gone. They take `toolbar`. `address="editable"` is now `toolbar={<Shuttle.BrowserBar />}` with `empty={<Browser.Start />}`, `address="hidden"` is `toolbar={<Shuttle.PageBar name={null} />}`, and `address="fixed"` is what you get when you leave it out. `toolbar={null}` is no bar.
+  - `SessionHeader`, `SessionLayout` and `SessionArtifacts` are no longer exported by themselves. Use `Shuttle.SessionHeader`, `Shuttle.SessionLayout` and `Shuttle.Artifacts`.
+
+- 5c9de3b: The cards that answer an agent's questions come in parts with no look of their own. `Ask` is a question to answer, `Publish` is a proposal to publish and what came of it, and `PullReview` is a review to submit. `useAsk`, `usePublish` and `usePullReview` have the state and the actions alone, so a page can publish from a card of its own. `Shuttle.QuestionCard` is Shuttle's card for any of the three. See "Questions" in `docs/parts.md`.
+
+  - A pull request approved with its title left empty takes the title that was proposed, or the session's own, and no longer "Shuttle changes". `fallbackTitle` on `Publish.Root` gives it another.
+  - `AskUserForm` and `PullPublishCard` are no longer exported. Use `Shuttle.QuestionCard`, or the parts.
+
+- 10a9ae2: `onOpen` on `Shuttle.Session` lets a page decide where things open. It is told what a person asked to see (an artifact, or an agent's events), and the session then opens none of its own tabs or panes, for a press or by itself. A page that wants the tabs and draws them its own way reads `useArtifactTabs()` and shows the active one with `Artifacts.Panel`.
+
+### Patch Changes
+
+- 10a9ae2: Code in messages and in the file and diff viewers follows the page's `color-scheme`, so a light page gets light code. A dark page needs `color-scheme: dark`, which `theme.css` sets.
+- 5c9de3b: A diff goes by the page's `color-scheme` and not by the computer's, so its code can be read on a page that is always light or always dark.
+- 10a9ae2: A person's name sits at the edge of their message, with the time and Copy appearing beside it on hover, and long unbroken text wraps inside the message.
+- 5c9de3b: The card for submitting a review begins with the summary and the verdict the agent proposed. It began with the question itself as the summary, and "Comment".
+- 5c9de3b: Text boxes are clear on a light page. They were darkened for a dark one whatever the page's `color-scheme`.
+
 ## 0.38.0
 
 ### Minor Changes
