@@ -19,7 +19,7 @@ import { createSessionReplay, type ReplayEvent } from '../../replay/session-repl
 import { capabilitiesQuery } from '../../shuttle'
 import { TooltipProvider } from '../../ui'
 import { useRowList } from './context'
-import { Row } from './list'
+import { AtWork, Row } from './list'
 
 const baseUrl = 'https://shuttle.example'
 const LEAD = 'thr_lead'
@@ -297,6 +297,49 @@ test('a host draws one kind of row its own way and keeps the rest', async () => 
   for (const html of [shuttle, mixed]) {
     expect(html).toContain('read 1 file')
   }
+})
+
+const Busy = ({ threadId }: { threadId: string | null }) => <p>at work: {threadId}</p>
+
+function Silence() {
+  const last = useRowList().rows.at(-1)
+
+  return last === undefined ? null : <AtWork last={last} working={Busy} />
+}
+
+test('a silence is filled only while the agent works and no row says so', async () => {
+  const lead = {
+    type: 'shuttle.agent.spawned',
+    threadId: 'thr_root',
+    payload: { childThreadId: LEAD, agent: 'lead', role: 'lead' },
+  } satisfies EventBody
+
+  const events = [lead, ...EVENTS.slice(0, -1)]
+
+  const started = {
+    type: 'agent.turn.started',
+    threadId: LEAD,
+    payload: { turn: 3 },
+  } satisfies EventBody
+
+  const running = {
+    type: 'agent.tool_call.requested',
+    threadId: LEAD,
+    payload: {
+      turn: 3,
+      toolCall: { id: 'call_2', name: 'read_file', arguments: { path: 'src/b.ts' } },
+    },
+  } satisfies EventBody
+
+  const settled = {
+    type: 'agent.turn.settled',
+    threadId: LEAD,
+    payload: { turn: 3 },
+  } satisfies EventBody
+
+  expect(await draw(<Silence />, [...events, started])).toContain(`at work: ${LEAD}`)
+  expect(await draw(<Silence />, [...events, started, running])).toBe('')
+  expect(await draw(<Silence />, [...events, started, settled])).toBe('')
 })
 
 test('a part outside a conversation says where it belongs', () => {

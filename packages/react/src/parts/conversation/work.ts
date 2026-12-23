@@ -94,9 +94,10 @@ export function useToolActivity(item: ConversationItems['tools']): ToolActivity 
 }
 
 /** What an agent is doing now, for a row that stands for its work. */
-export function useThreadActivity(threadId: string): ThreadActivityTone {
+export function useThreadActivity(threadId: string | null): ThreadActivityTone {
   const { activity } = useSteadySession()
-  const node = useRowFacts().threads.get(threadId)
+  const { threads } = useRowFacts()
+  const node = threadId === null ? undefined : threads.get(threadId)
 
   return node === undefined ? 'idle' : resolveThreadActivityTone(activity, node)
 }

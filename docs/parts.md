@@ -120,6 +120,8 @@ says the same in one line.
   `item.kind` is `writing`, and `Message.Root` has `data-writing` from its first word.
 - **Parts of which there may be several take a function**: `Attachments`, `Links`, `Recipients`. So does
   `Thinking`, which gives the thought, whether it is `open`, and `setOpen`.
+- **`working` on `Conversation.Rows` fills a silence.** It is drawn under the last row while the agent
+  works and no row says so, as when it has a message and has not begun to answer.
 - **`Message.Replies` draws answers given beside the work** with the list's own `agent` component, or
   with the `row` it is given.
 - **`useMessage()` has the same facts as the parts**, and `useConversation()` what every row may need:

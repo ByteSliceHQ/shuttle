@@ -11,7 +11,7 @@ import {
 } from '@shuttle/react'
 
 import { Measured } from '../measured'
-import { entries } from './entries'
+import { AtWork, entries } from './entries'
 import { Prompt } from './prompt'
 
 import './notebook.css'
@@ -43,6 +43,7 @@ export function Notebook({
               <Conversation.Root>
                 <Conversation.Rows
                   rows={entries}
+                  working={AtWork}
                   className="nb-scroll"
                   rowClassName="nb-row"
                   paddingStart={20}

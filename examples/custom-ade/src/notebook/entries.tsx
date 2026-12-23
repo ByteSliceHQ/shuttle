@@ -207,6 +207,17 @@ function Question({ item }: ConversationRowProps<'question'>) {
   )
 }
 
+/** Between being asked and the first word or step. */
+export function AtWork({ threadId }: { threadId: string | null }) {
+  const label = useConversation().identity(threadId ?? '')?.label
+
+  return (
+    <p role="status" className="nb-notice">
+      {label === undefined ? 'Starting…' : `${label} is thinking it over…`}
+    </p>
+  )
+}
+
 /**
  * Every kind of row as the notebook writes it. The two it has no opinion on are Shuttle's, which is
  * how a page starts: with all of them, replacing one at a time.

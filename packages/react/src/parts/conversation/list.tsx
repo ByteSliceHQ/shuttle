@@ -1,9 +1,20 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  type ComponentType,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import { FollowList, useFollow } from '../../components/follow-list'
+import { useSteadySession } from '../../features/sessions/session'
 import { mergeProps, useRender, type PartProps } from '../part'
 import { ConversationRowsContext, useConversation, useRowList } from './context'
 import { rowSpeaker, type ConversationRow, type ConversationRows } from './rows'
+import { useThreadActivity } from './work'
 
 type DrawEmpty = (state: { readonly ownTimeline: boolean }) => ReactNode
 
@@ -32,6 +43,12 @@ export interface ConversationRowsProps {
   readonly paddingEnd?: number
   /** How tall a row is taken to be until it is measured, in pixels. */
   readonly estimateSize?: number
+  /**
+   * Drawn under the last row while the agent whose timeline this is works and no row says so: it
+   * has been given a message, say, and has not begun its reply. It is given the agent's thread,
+   * or null before there is one.
+   */
+  readonly working?: ComponentType<{ readonly threadId: string | null }>
   /** Drawn over the list, such as `Conversation.Latest`. */
   readonly children?: ReactNode
 }
@@ -50,6 +67,7 @@ export function Rows({
   paddingStart = 0,
   paddingEnd = 0,
   estimateSize = 72,
+  working,
   children,
 }: ConversationRowsProps) {
   const { rows: items, ownLatest } = useRowList()
@@ -105,6 +123,9 @@ export function Rows({
               enteringClassName={enteringClassName}
               onSettled={onSettled}
             />
+            {working !== undefined && index === items.length - 1 ? (
+              <AtWork last={row} working={working} />
+            ) : null}
           </div>
         )
       }}
@@ -112,6 +133,32 @@ export function Rows({
   )
 
   return <ConversationRowsContext value={rows}>{list}</ConversationRowsContext>
+}
+
+/** Whether a row says by itself that an agent is at work, or that it waits for the reader. */
+function showsWork(row: ConversationRow): boolean {
+  return (
+    row.kind === 'writing' ||
+    (row.kind === 'tools' && row.calls.some((call) => call.status === 'running')) ||
+    (row.kind === 'question' && row.decision === undefined)
+  )
+}
+
+/** What fills the silence under the last row, while there is one. */
+export function AtWork({
+  last,
+  working: Working,
+}: {
+  last: ConversationRow
+  working: NonNullable<ConversationRowsProps['working']>
+}) {
+  const { activity, openThreadId } = useSteadySession()
+  const threadId = openThreadId ?? activity.leadThreadId
+  const doing = useThreadActivity(threadId)
+
+  const busy = (threadId === null ? activity.activity : doing) === 'working'
+
+  return busy && !showsWork(last) ? <Working threadId={threadId} /> : null
 }
 
 /** One row, drawn again only when it, or what every row reads, has changed. */
