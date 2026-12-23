@@ -428,6 +428,61 @@
   color: var(--pen);
 }
 
+.nb-log,
+.nb-events {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.nb-events {
+  flex: 1;
+}
+
+.nb-log > .nb-bar {
+  flex-wrap: wrap;
+}
+
+.nb-log [data-selected] {
+  color: var(--pen);
+}
+
+.nb-line-of-log {
+  padding-inline: 1.25rem;
+}
+
+.nb-happened {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  font-size: 0.9rem;
+  text-align: left;
+  text-decoration: none;
+}
+
+.nb-happened > :first-child {
+  color: var(--faint);
+}
+
+.nb-happened > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-carried {
+  max-height: 45%;
+  overflow: auto;
+  border-top: 1px solid var(--ink);
+  padding-inline: 1.25rem;
+}
+
+.nb-carried > .nb-bar {
+  justify-content: space-between;
+  padding-inline: 0;
+}
+
 .nb-question,
 .nb-question form {
   display: grid;
