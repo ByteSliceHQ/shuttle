@@ -10,7 +10,7 @@ import { byLine, diagnosticCode } from './diagnostics'
 import { FILE_OPTIONS, SURFACE_STYLE } from './diff-style'
 import { createEditor } from './file-editor'
 import { FileLoading } from './file-loading'
-import { useOpenFileInside } from './open-file-root'
+import { useOpenFileInside } from './open-file-inside'
 
 const SEVERITY_CLASS: Record<DiagnosticSeverity, string> = {
   error: 'text-destructive',

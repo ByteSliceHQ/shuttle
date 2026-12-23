@@ -1,14 +1,6 @@
 import type * as EditModule from '@pierre/diffs/edit'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   MAX_DIAGNOSTICS_CHARS,
@@ -22,6 +14,12 @@ import { statusOf, useApi, useShuttleHost } from '../../shuttle'
 import { countLabel, settled, toMarkers } from './diagnostics'
 import { loadEditor } from './file-editor'
 import { useFilesInside } from './files-root'
+import {
+  OpenFileContext,
+  useOpenFileInside,
+  type FileTrouble,
+  type OpenFileInside,
+} from './open-file-inside'
 import { invalidateWorktree, patchOf } from './sandbox'
 
 export type FileView = 'diff' | 'file'
@@ -83,42 +81,6 @@ export interface OpenFileValue {
   readonly edit: () => void
   readonly save: () => void
   readonly cancel: () => void
-}
-
-/** Why there is no text to show, for the view to say. */
-export interface FileTrouble {
-  readonly kind: 'missing' | 'binary'
-  readonly title: string
-  readonly detail: string
-}
-
-/** What only the view of the file needs. */
-export interface OpenFileInside extends OpenFileValue {
-  readonly trouble: FileTrouble | null
-  readonly file: { readonly name: string; readonly contents: string } | null
-  readonly oldFile: { readonly name: string; readonly contents: string } | null
-  /** The changes as a patch, where the file as it was is not known. Null where it is. */
-  readonly patch: string | null
-  readonly truncated: boolean
-  readonly diagnostics: readonly FileDiagnostic[]
-  readonly editorOptions: {
-    readonly onAttach: (attached: EditModule.Editor<'file', FileDiagnostic[]>) => void
-  }
-  readonly typed: (text: string) => void
-  /** Whether an edit that ends is kept or thrown away. */
-  readonly decide: () => 'accept' | 'reject'
-}
-
-const OpenFileContext = createContext<OpenFileInside | null>(null)
-
-export function useOpenFileInside(): OpenFileInside {
-  const file = useContext(OpenFileContext)
-
-  if (file === null) {
-    throw new Error('This part must be inside <OpenFile.Root>')
-  }
-
-  return file
 }
 
 /** The file in front, inside `OpenFile.Root`: how it is shown, and editing it. */
