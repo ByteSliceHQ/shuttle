@@ -323,3 +323,20 @@ describe('where work may go', () => {
     expect(sessionWorkDir(RUN, [{ dir: 'web' }, { dir: 'api' }])).toBe(`/workspace/.wt/${RUN}`)
   })
 })
+
+describe('recently staged work', () => {
+  test('a diff reads a same-size edit made after staging', () => {
+    const box = sandbox()
+    const web = box.repo('web')
+    box.write(`${web}/README.md`, 'staged\n')
+    box.sh('git add README.md', web)
+    box.write(`${web}/README.md`, 'second\n')
+    const before = box.sh('git status --short', web).stdout
+
+    const diff = box.sh(fileDiffScript('main', 'README.md'), web).stdout
+
+    expect(diff).toContain('+second')
+    expect(diff).not.toContain('+staged')
+    expect(box.sh('git status --short', web).stdout).toBe(before)
+  })
+})

@@ -173,9 +173,9 @@ export async function snapshotSession(
     // A session always works on a branch; a detached HEAD has no branch to come back to.
     'head=$(git symbolic-ref --short HEAD)',
     'headSha=$(git rev-parse HEAD)',
-    // Stage everything into a copy of the index, so the real index and branch are untouched.
+    // Build from HEAD so the user index stays untouched and its stat data cannot hide a quick edit.
     'index=$(mktemp)',
-    'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
+    'GIT_INDEX_FILE="$index" git read-tree "$headSha"',
     IGNORE_SETUP,
     `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -A`,
     'rm -f "$ignore"',

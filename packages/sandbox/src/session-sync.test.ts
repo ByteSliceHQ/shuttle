@@ -182,6 +182,8 @@ describe('moving a session between sandboxes', () => {
   alice.write('src/app.ts', 'export const layer = 2\nexport const wip = true\n')
   alice.write('staged.txt', 'staged\n')
   alice.git('git add staged.txt')
+  // A same-size edit in the same index timestamp tick must still reach the snapshot.
+  alice.write('staged.txt', 'second\n')
   alice.write('notes/untracked.md', 'untracked\n')
   alice.git('rm old.txt')
   alice.write('node_modules/dep/index.js', 'ignored\n')
@@ -213,6 +215,7 @@ describe('moving a session between sandboxes', () => {
     // Taking it changed nothing Alice can see, staged or not.
     expect(describeWorktree(alice)).toEqual(before)
     expect(alice.git('git diff --cached --name-only')).toBe('staged.txt')
+    expect(alice.git(`git show ${snapshot.snapshotSha}:staged.txt`)).toBe('second')
   })
 
   test('the snapshot is pushed only under the session', async () => {
@@ -254,7 +257,7 @@ describe('moving a session between sandboxes', () => {
     )
 
     expect(readFileSync(bob.path('notes/untracked.md'), 'utf8')).toBe('untracked\n')
-    expect(readFileSync(bob.path('staged.txt'), 'utf8')).toBe('staged\n')
+    expect(readFileSync(bob.path('staged.txt'), 'utf8')).toBe('second\n')
     expect(existsSync(bob.path('old.txt'))).toBe(false)
     // Dependencies are not carried.
     expect(existsSync(bob.path('node_modules'))).toBe(false)

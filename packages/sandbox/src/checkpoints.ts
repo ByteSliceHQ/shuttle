@@ -11,10 +11,10 @@ ${IGNORE_SETUP}
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/index" "$scratch/index.lock" "$scratch/restore" "$ignore"; rmdir "$scratch"' EXIT
 head=$(git rev-parse --verify HEAD)
-index=$(git rev-parse --git-path index)
 test -z "$(git ls-files --unmerged)" || { echo 'Resolve merge conflicts first.' >&2; exit 1; }
 export GIT_INDEX_FILE="$scratch/index"
-if test -f "$index"; then cp "$index" "$GIT_INDEX_FILE"; else git read-tree "$head"; fi
+# Build from HEAD so stat data from the user index cannot hide a quick same-size edit.
+git read-tree "$head"
 ${GIT_IGNORING} add -A -- .
 tree=$(git write-tree)
 export GIT_AUTHOR_NAME=Shuttle GIT_AUTHOR_EMAIL=shuttle@localhost

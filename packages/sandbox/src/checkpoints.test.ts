@@ -76,6 +76,7 @@ test('checkpoints include working files and restore through a recovery copy with
     throw new Error('No recovery checkpoint')
   }
 
+  expect(sh('git show ' + recovery.id + ':a')).toBe('second')
   run({ kind: 'restore', id: recovery.id })
   expect(read('a')).toBe('second')
   expect(read('later')).toBe('new')
