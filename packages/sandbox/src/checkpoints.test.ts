@@ -30,7 +30,7 @@ function fixture() {
 
   sh('git init -q && git config user.name Test && git config user.email test@localhost')
   write('a', 'original')
-  write('.gitignore', 'ignored\n')
+  write('.gitignore', 'ignored\nforced\n')
   sh("git add . && git commit -qm 'chore: initialize test repository'")
 
   const run = (action: CheckpointAction, scope = 'one') =>
@@ -44,6 +44,8 @@ test('checkpoints include working files and restore through a recovery copy with
   const head = sh('git rev-parse HEAD')
   write('a', 'staged')
   sh('git add a')
+  write('forced', 'kept')
+  sh('git add -f forced')
   write('a', 'first')
   write('new', 'new')
   write('ignored', 'personal')
@@ -57,7 +59,7 @@ test('checkpoints include working files and restore through a recovery copy with
 
   expect(saved.name).toBe(name)
   expect(existsSync(join(cwd, 'surprise'))).toBe(false)
-  expect(sh('git ls-tree --name-only ' + saved.id)).toBe('.gitignore\na\nnew')
+  expect(sh('git ls-tree --name-only ' + saved.id)).toBe('.gitignore\na\nforced\nnew')
   expect(run({ kind: 'list' }, 'two').items).toHaveLength(0)
   expect(() => run({ kind: 'restore', id: saved.id }, 'two')).toThrow('unavailable')
   expect(() => run({ kind: 'restore', id: head })).toThrow('unavailable')
@@ -76,6 +78,7 @@ test('checkpoints include working files and restore through a recovery copy with
     throw new Error('No recovery checkpoint')
   }
 
+  expect(sh('git show ' + recovery.id + ':a')).toBe('second')
   run({ kind: 'restore', id: recovery.id })
   expect(read('a')).toBe('second')
   expect(read('later')).toBe('new')

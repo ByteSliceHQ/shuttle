@@ -15,6 +15,9 @@ index=$(git rev-parse --git-path index)
 test -z "$(git ls-files --unmerged)" || { echo 'Resolve merge conflicts first.' >&2; exit 1; }
 export GIT_INDEX_FILE="$scratch/index"
 if test -f "$index"; then cp "$index" "$GIT_INDEX_FILE"; else git read-tree "$head"; fi
+# Keep force-staged ignored files, but re-read tracked contents so cached stat data cannot hide an edit.
+${GIT_IGNORING} add -u -- .
+${GIT_IGNORING} add --renormalize -- .
 ${GIT_IGNORING} add -A -- .
 tree=$(git write-tree)
 export GIT_AUTHOR_NAME=Shuttle GIT_AUTHOR_EMAIL=shuttle@localhost
