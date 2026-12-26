@@ -149,7 +149,8 @@ export interface ShuttleHost {
   crossOrigin(): boolean
   /**
    * What the backend serves. Null when it does not say (an older backend), which the parts take
-   * to mean everything. Asked once.
+   * to mean everything. An answer is kept. A backend that could not be reached, or that failed,
+   * has not answered: this rejects, and the next call asks again.
    */
   capabilities(): Promise<ShuttleCapabilities | null>
   /**
@@ -174,7 +175,10 @@ export interface ShuttleHost {
   whenRunSynced(runId: string, userId: string): Promise<void>
 }
 
-/** What the backend serves, as a query: asked once and kept for as long as the page is open. */
+/**
+ * What the backend serves, as a query: an answer is kept for as long as the page is open, and a
+ * read that failed is tried again as the host's query client tries any other.
+ */
 export function capabilitiesQuery(host: ShuttleHost) {
   return {
     queryKey: ['shuttle', 'capabilities', host.origin()] as const,
@@ -222,6 +226,25 @@ function withSocketParams(address: string, params: Readonly<Record<string, strin
   }
 
   return `${address}${address.includes('?') ? '&' : '?'}${added.join('&')}`
+}
+
+/**
+ * What the backend said it serves. Null when it said something else, such as the page a server
+ * gives for any address it does not know.
+ */
+function capabilitiesIn(text: string): ShuttleCapabilities | null {
+  try {
+    const said = CapabilitiesSchema.parse(JSON.parse(text))
+
+    return {
+      modules: said.modules,
+      workbench: said.workbench ?? false,
+      previews: said.previews ?? true,
+      grants: said.grants ?? false,
+    }
+  } catch {
+    return null
+  }
 }
 
 export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost {
@@ -310,6 +333,24 @@ export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost
 
   let capabilities: Promise<ShuttleCapabilities | null> | undefined
 
+  const readCapabilities = async (): Promise<ShuttleCapabilities | null> => {
+    const response = await request(`${baseUrl}/capabilities`)
+
+    // An older backend has no such route.
+    if (response.status === 404) {
+      return null
+    }
+
+    if (!response.ok) {
+      throw new ORPCError('CAPABILITIES_UNREAD', {
+        status: response.status,
+        message: `The backend did not say what it serves (${response.status}).`,
+      })
+    }
+
+    return capabilitiesIn(await response.text())
+  }
+
   const client: ShuttleClient = createORPCClient(
     new OpenAPILink<CallContext>(clientContract, {
       url: origin,
@@ -363,20 +404,11 @@ export function createShuttleHost(options: ShuttleHostOptions = {}): ShuttleHost
     crossOrigin,
 
     capabilities() {
-      capabilities ??= request(`${baseUrl}/capabilities`)
-        .then(async (response) => {
-          const said = response.ok ? CapabilitiesSchema.safeParse(await response.json()) : null
+      capabilities ??= readCapabilities().catch((cause: unknown) => {
+        capabilities = undefined
 
-          return said?.success === true
-            ? {
-                modules: said.data.modules,
-                workbench: said.data.workbench ?? false,
-                previews: said.data.previews ?? true,
-                grants: said.data.grants ?? false,
-              }
-            : null
-        })
-        .catch(() => null)
+        throw cause
+      })
 
       return capabilities
     },

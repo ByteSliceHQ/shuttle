@@ -27,7 +27,7 @@ const LISTED: ConnectionsState = {
 }
 
 /** A backend that mounts `modules` and answers the connections listing with `status`. */
-function backend(modules: readonly string[] | null, status = 200) {
+function backend(modules: readonly string[] | null, status = 200, unsaid = 404) {
   const asked: string[] = []
 
   const fetch: ShuttleFetch = async (input) => {
@@ -37,7 +37,7 @@ function backend(modules: readonly string[] | null, status = 200) {
 
     if (path === '/capabilities') {
       return modules === null
-        ? new Response('Not Found', { status: 404 })
+        ? new Response('No answer', { status: unsaid })
         : Response.json({ modules, previews: false, grants: false })
     }
 
@@ -65,6 +65,12 @@ describe('connectionsQuery', () => {
 
     expect(await read(host)).toEqual(NO_CONNECTIONS)
     expect(asked).toEqual(['/capabilities'])
+  })
+
+  test('is still read when what the backend mounts could not be', async () => {
+    const { host } = backend(null, 200, 502)
+
+    expect(await read(host)).toEqual(LISTED)
   })
 
   test('a backend that does not say what it mounts and answers 404 has none', async () => {
