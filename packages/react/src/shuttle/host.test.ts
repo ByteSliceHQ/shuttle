@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
+import { QueryClient } from '@tanstack/react-query'
+
 import type { JsonValue } from '@swirls/looms/core'
 
-import { createShuttleHost, type ShuttleFetch } from './host'
+import { capabilitiesQuery, createShuttleHost, statusOf, type ShuttleFetch } from './host'
 
 interface Sent {
   readonly url: string
@@ -102,8 +104,71 @@ describe('createShuttleHost', () => {
     const older = createShuttleHost({ baseUrl: 'https://engine.example', ...backend(null, 404) })
     const odd = createShuttleHost({ baseUrl: 'https://engine.example', ...backend({ ok: true }) })
 
+    const page = createShuttleHost({
+      baseUrl: 'https://engine.example',
+      fetch: async () => new Response('<!doctype html>'),
+    })
+
     expect(await older.capabilities()).toBeNull()
     expect(await odd.capabilities()).toBeNull()
+    expect(await page.capabilities()).toBeNull()
+  })
+
+  test('a failed read of what the backend serves is not kept, and the next one asks again', async () => {
+    const served = { modules: ['session'], previews: true, grants: false, workbench: true }
+
+    const answers: (() => Response)[] = [
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+      () => new Response('Bad gateway', { status: 502 }),
+      () => Response.json(served),
+    ]
+
+    let asked = 0
+
+    const host = createShuttleHost({
+      baseUrl: 'https://engine.example',
+      fetch: async () => {
+        const answer = answers[asked]
+        asked += 1
+
+        return answer?.() ?? Response.error()
+      },
+    })
+
+    // Two parts that ask together share the one request, and its failure.
+    const together = await Promise.allSettled([host.capabilities(), host.capabilities()])
+
+    expect(together.map((one) => one.status)).toEqual(['rejected', 'rejected'])
+    expect(asked).toBe(1)
+
+    // The status goes with the failure, for a host that decides by it whether to try again.
+    expect(statusOf(await host.capabilities().catch((cause: unknown) => cause))).toBe(502)
+
+    expect(await host.capabilities()).toEqual(served)
+    expect(await host.capabilities()).toEqual(served)
+    expect(asked).toBe(3)
+  })
+
+  test('the capabilities query recovers from a failed read by itself', async () => {
+    let asked = 0
+
+    const host = createShuttleHost({
+      baseUrl: 'https://engine.example',
+      fetch: async () => {
+        asked += 1
+
+        return asked === 1
+          ? new Response('Bad gateway', { status: 502 })
+          : Response.json({ modules: ['session'], workbench: true })
+      },
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } })
+
+    expect((await client.query(capabilitiesQuery(host)))?.workbench).toBe(true)
+    expect(asked).toBe(2)
   })
 
   test("asks for a read grant for a run, and offers it to the run's store until it nears its end", async () => {

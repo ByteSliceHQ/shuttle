@@ -22,10 +22,11 @@ export const NO_CONNECTIONS: ConnectionsState = {
 
 /**
  * Whether the backend serves sign-in, as `GET /capabilities` says. A backend that does not say
- * is taken to serve everything, as the other parts take it.
+ * is taken to serve everything, as the other parts take it. So is one that could not be asked: the
+ * listing is then asked for all the same, and says for itself whether it is there.
  */
 export async function servesConnections(host: ShuttleHost): Promise<boolean> {
-  const capabilities = await host.capabilities()
+  const capabilities = await host.capabilities().catch(() => null)
 
   return capabilities === null || capabilities.modules.includes('connections')
 }

@@ -533,10 +533,12 @@ const host = createShuttleHost({
   (`POST /runs/:id/grant`), open the log with it, and renew it before it runs out. The backend
   gives grants when it is served with a `grantSecret`. `grants` on `createShuttleHost` turns
   this on or off by hand.
-- **What is mounted.** The parts read `GET /capabilities` once and leave out what the backend does
-  not serve: no Terminal tab without `terminalApi` and no Media tab without `assetsApi`. Without
-  the `previews` port the Browser tab shows only the workspace's HTML files. An artifact type of the host's own says what it needs with
-  `needs: ['<module name>']`, and is left out the same way until the host mounts that module.
+- **What is mounted.** The parts read `GET /capabilities` and leave out what the backend does not
+  serve: no Terminal tab without `terminalApi` and no Media tab without `assetsApi`. Without the
+  `previews` port the Browser tab shows only the workspace's HTML files. The answer is kept for as
+  long as the page is open; a read that failed is not, and is tried again. An artifact type of the
+  host's own says what it needs with `needs: ['<module name>']`, and is left out the same way until
+  the host mounts that module.
 - **Browser context.** Serve the [Quilt bridge](../packages/quilt/README.md) on sandbox
   preview origins to enable annotations, screenshots and diagnostics: on Workers,
   `quiltPreviews` from `@swirls/shuttle/quilt/worker` serves it and adds it to framed preview
