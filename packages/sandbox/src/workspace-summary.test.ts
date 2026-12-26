@@ -340,3 +340,17 @@ describe('recently staged work', () => {
     expect(box.sh('git status --short', web).stdout).toBe(before)
   })
 })
+
+test('a diff keeps a force-staged ignored file', () => {
+  const box = sandbox()
+  const web = box.repo('web')
+  box.write(`${web}/.gitignore`, 'node_modules\n*.log\n')
+  box.write(`${web}/private.log`, 'kept\n')
+  box.sh('git add -f private.log', web)
+  const before = box.sh('git status --short', web).stdout
+
+  const diff = box.sh(fileDiffScript('main', 'private.log'), web).stdout
+
+  expect(diff).toContain('+kept')
+  expect(box.sh('git status --short', web).stdout).toBe(before)
+})

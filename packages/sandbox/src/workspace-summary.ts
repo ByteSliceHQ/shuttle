@@ -191,7 +191,7 @@ function comparisonOf(against: string | undefined): ParsedComparison {
 /**
  * Shell that runs `git diff` from `$base` to `$head`, or, when `$head` is empty, to the working
  * directory as it stands, new files included. `options` go before the commits and `pathspec`
- * after. For the working directory it stages everything into an index built from HEAD, so the
+ * after. For the working directory it re-adds tracked files into a copy of the index, so the
  * real index and the branch are untouched. Nothing runs when there is no `$base`.
  */
 function measuredDiff(options: string, pathspec = ''): string {
@@ -202,8 +202,11 @@ function measuredDiff(options: string, pathspec = ''): string {
     `elif [ -n "$head" ]; then git diff --no-renames ${options} "$base" "$head"${tail}`,
     'else',
     'index=$(mktemp)',
-    // Cached stat data from the user index can hide a quick same-size edit.
-    'GIT_INDEX_FILE="$index" git read-tree HEAD',
+    'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
+    IGNORE_SETUP,
+    // Re-read tracked contents so stale stat data cannot hide a same-size edit.
+    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -u -- . 2>/dev/null`,
+    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add --renormalize -- . 2>/dev/null`,
     `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -A 2>/dev/null`,
     `GIT_INDEX_FILE="$index" git diff --cached --no-renames ${options} "$base"${tail}`,
     'rm -f "$index"',
