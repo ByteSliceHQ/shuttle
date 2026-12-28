@@ -182,9 +182,14 @@ describe('moving a session between sandboxes', () => {
   alice.write('src/app.ts', 'export const layer = 2\nexport const wip = true\n')
   alice.write('staged.txt', 'staged\n')
   alice.git('git add staged.txt')
+  // A same-size edit in the same index timestamp tick must still reach the snapshot.
+  alice.write('staged.txt', 'second\n')
   alice.write('notes/untracked.md', 'untracked\n')
   alice.git('rm old.txt')
   alice.write('node_modules/dep/index.js', 'ignored\n')
+  alice.write('.gitignore', 'node_modules/\n*.log\n')
+  alice.write('private.log', 'kept\n')
+  alice.git('git add -f private.log')
 
   const before = describeWorktree(alice)
   let snapshot: Awaited<ReturnType<typeof snapshotSession>>
@@ -212,7 +217,9 @@ describe('moving a session between sandboxes', () => {
 
     // Taking it changed nothing Alice can see, staged or not.
     expect(describeWorktree(alice)).toEqual(before)
-    expect(alice.git('git diff --cached --name-only')).toBe('staged.txt')
+    expect(alice.git('git diff --cached --name-only')).toBe('private.log\nstaged.txt')
+    expect(alice.git(`git show ${snapshot.snapshotSha}:staged.txt`)).toBe('second')
+    expect(alice.git(`git show ${snapshot.snapshotSha}:private.log`)).toBe('kept')
   })
 
   test('the snapshot is pushed only under the session', async () => {
@@ -245,16 +252,19 @@ describe('moving a session between sandboxes', () => {
         .join('\n'),
     )
 
-    // Same files changed, added and deleted. What Alice had staged is plain uncommitted here.
+    // Staged work is uncommitted here. A restored ignored file stays on disk but not in status.
+    expect(readFileSync(bob.path('private.log'), 'utf8')).toBe('kept\n')
 
-    expect(changedPaths(restored.status)).toEqual(changedPaths(before.status))
+    expect(changedPaths(restored.status)).toEqual(
+      changedPaths(before.status).filter((path) => path !== 'private.log'),
+    )
 
     expect(readFileSync(bob.path('src/app.ts'), 'utf8')).toBe(
       'export const layer = 2\nexport const wip = true\n',
     )
 
     expect(readFileSync(bob.path('notes/untracked.md'), 'utf8')).toBe('untracked\n')
-    expect(readFileSync(bob.path('staged.txt'), 'utf8')).toBe('staged\n')
+    expect(readFileSync(bob.path('staged.txt'), 'utf8')).toBe('second\n')
     expect(existsSync(bob.path('old.txt'))).toBe(false)
     // Dependencies are not carried.
     expect(existsSync(bob.path('node_modules'))).toBe(false)

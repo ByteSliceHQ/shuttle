@@ -173,10 +173,12 @@ export async function snapshotSession(
     // A session always works on a branch; a detached HEAD has no branch to come back to.
     'head=$(git symbolic-ref --short HEAD)',
     'headSha=$(git rev-parse HEAD)',
-    // Stage everything into a copy of the index, so the real index and branch are untouched.
+    // Keep force-staged ignored files, but re-read tracked contents so cached stat data cannot hide an edit.
     'index=$(mktemp)',
     'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
     IGNORE_SETUP,
+    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -u -- .`,
+    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add --renormalize -- .`,
     `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -A`,
     'rm -f "$ignore"',
     'tree=$(GIT_INDEX_FILE="$index" git write-tree)',
