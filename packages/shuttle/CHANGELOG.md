@@ -1,5 +1,11 @@
 # @swirls/shuttle
 
+## 0.40.2
+
+### Patch Changes
+
+- 4bf851d: Checkpoint recovery and session restore now return the latest file contents after a same-size edit that follows staging. Workspace diffs show that edit instead of the older staged content.
+
 ## 0.40.1
 
 ### Patch Changes
