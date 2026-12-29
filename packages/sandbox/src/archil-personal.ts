@@ -23,8 +23,8 @@ import { archilHost } from './archil-host'
  *
  * Archil never changes the image of a sandbox, so one made from an earlier image is replaced: a new
  * sandbox is made from the current image, the person's files are carried over to it, and the old
- * one is deleted. It happens only when the old one is found stopped, which is how Shuttle leaves a
- * sandbox no one has used for a while, so nothing is ever running in it.
+ * one is deleted. It happens only when the old one is found down and has to be started from its disk
+ * (`DOWN`), so nothing is ever running in it. One that is running is never replaced.
  *
  * The old sandbox is the person's until it is deleted, and it is deleted only once every byte is
  * known to have arrived. The new one's labels name the sandbox it is to replace
@@ -47,6 +47,12 @@ export interface LabelledSandbox {
 export function personalSandboxLabels(shuttleName: string): Readonly<Record<string, string>> {
   return shuttleLabels(shuttleName, 'personal')
 }
+
+/**
+ * States with nothing running that starting would keep: Shuttle's idle stop, a guest that shut down,
+ * and Archil's pause at the session limit, whose memory a cold start discards.
+ */
+const DOWN = new Set(['stopped', 'exited', 'paused'])
 
 /** Whether the sandbox is gone, or on its way out with nothing that can stop it. */
 function isGone(sandbox: Pick<LabelledSandbox, 'status'>): boolean {
@@ -120,7 +126,7 @@ export interface Replacement {
 
 /**
  * The person's running sandbox: the one they have, started when it had stopped, or a new one when
- * they have none. One found stopped that was made from another image than `request`'s is replaced.
+ * they have none. One found down that was made from another image than `request`'s is replaced.
  */
 export async function ensurePersonalSandbox(
   client: PersonalClient,
@@ -162,7 +168,7 @@ export async function ensurePersonalSandbox(
 
   const replace =
     clear &&
-    standing.status === 'stopped' &&
+    DOWN.has(standing.status) &&
     standing.labels[IMAGE_LABEL] !== request.labels[IMAGE_LABEL] &&
     (await replacement.allowed())
 

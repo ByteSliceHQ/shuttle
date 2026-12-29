@@ -90,7 +90,7 @@ function put(disk: string, path: string, text: string): void {
 }
 
 /** A person's sandbox made from the old image, signed in and with work in it, left `status`. */
-async function person(status: 'stopped' | 'running' | 'paused' = 'stopped') {
+async function person(status: 'stopped' | 'running' | 'paused' | 'exited' = 'stopped') {
   const fake = new FakeArchil()
 
   await say(await open(fake, OLD), 'true')
@@ -183,15 +183,23 @@ describe("a person's sandbox made from an earlier image", () => {
     }
   })
 
-  test.each(['running', 'paused'] as const)(
-    'found %s, may have a session working in it, so it is kept',
+  test('found running, may have a session working in it, so it is kept', async () => {
+    const { fake, old } = await person('running')
+
+    await say(await open(fake), 'true')
+
+    expect(only(fake).id).toBe(old.id)
+    expect(old.status).toBe('running')
+  })
+
+  test.each(['paused', 'exited'] as const)(
+    'found %s, has nothing running that a start would keep, so it is replaced',
     async (status) => {
       const { fake, old } = await person(status)
 
-      await say(await open(fake), 'true')
-
-      expect(only(fake).id).toBe(old.id)
-      expect(old.status).toBe('running')
+      expect(await say(await open(fake), 'cat', 'root/.codex/auth.json')).toBe('signed in')
+      expect(only(fake).id).not.toBe(old.id)
+      expect(fake.callsTo('/resume')).toEqual([])
     },
   )
 

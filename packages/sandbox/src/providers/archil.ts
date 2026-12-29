@@ -98,7 +98,12 @@ export class ArchilMachine implements SandboxMachine {
   private readonly portAccess = new Map<number, PortAccess & { expiresAt: number }>()
   /** Commands and terminals in flight. While any is, the sandbox is not idle. */
   private active = 0
-  private lastActivity = Date.now()
+  /**
+   * When the sandbox was last used through this object, zero before that. The object is put away
+   * when nothing calls it, and its alarm then finds a new one: that one has seen no use, and the
+   * alarm it was woken by was set from the last there was.
+   */
+  private lastActivity = 0
   private alarmAt = 0
 
   constructor(

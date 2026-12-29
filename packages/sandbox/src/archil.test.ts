@@ -639,6 +639,21 @@ describe('machine', () => {
     expect(forbiddenCalls(fake)).toEqual([])
   })
 
+  test('stopped when idle by an object that was put away since the sandbox was used', async () => {
+    const fake = new FakeArchil()
+    const storage = machineStorage()
+
+    await (await (await machine(fake, storage).host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    // The alarm wakes a new object, which has seen no use of its own.
+    await machine(fake, storage).alarm()
+
+    expect(sandbox?.status).toBe('stopped')
+    expect(fake.callsTo('/pause')).toEqual([])
+  })
+
   test('previews go through a private port token, never a public port', async () => {
     const seen: Request[] = []
 

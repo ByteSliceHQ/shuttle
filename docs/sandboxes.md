@@ -113,8 +113,9 @@ Archil has no call that changes a sandbox's image or puts its root disk under an
 sandbox is made from the current image and the person's files are carried over to it:
 
 - The image is recorded in the label `shuttle.image`. A sandbox with another value, or none, is
-  replaced the next time it is used after it stopped. One found running or paused may have a
-  session working in it and is kept until Shuttle's idle alarm has stopped it.
+  replaced the next time it is used after it went down (stopped, exited, or paused by Archil at the
+  session limit), when it would be started cold and nothing is running in it. One found running may
+  have a session working in it and is kept until it has stopped.
 - `/root` and `/workspace` are carried: sign-ins, settings, repositories, worktrees and agent runs.
   Where the new image has a file of the same name, the newer of the two is kept, so its newer tools
   stay and so do the person's edits; in the vendors' sign-in directories the person's own is always
