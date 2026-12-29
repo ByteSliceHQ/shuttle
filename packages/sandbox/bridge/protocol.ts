@@ -363,7 +363,10 @@ export const BRIDGE_PID_FILE = 'pid'
 export const BRIDGE_LOG_FILE = 'bridge.log'
 /** Shuttle's MCP server leaves the agent's pull request proposals here, one file each. */
 export const BRIDGE_PROPOSALS_DIR = 'proposals'
-/** The Worker writes the user's reply here when an agent asks for one, such as a sign-in code. */
+/**
+ * The Worker writes the user's reply here when an agent asks for one, such as a sign-in code. The
+ * bridge removes it once read.
+ */
 export const BRIDGE_INPUT_FILE = 'input'
 
 /** Waits for the user's reply to a prompt. Rejects if the run is aborted first. */
