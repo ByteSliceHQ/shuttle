@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -93,7 +94,16 @@ export function createEventWriter(dir: string): EventWriter {
   }
 }
 
-/** Waits for the Worker to write the user's reply into the run directory. */
+/** Removes any reply left in the run directory, so a sign-in code never outlives its sign-in. */
+export function removeInput(dir: string): void {
+  rmSync(join(dir, BRIDGE_INPUT_FILE), { force: true })
+  rmSync(join(dir, `${BRIDGE_INPUT_FILE}.tmp`), { force: true })
+}
+
+/**
+ * Waits for the Worker to write the user's reply into the run directory. The reply is a secret
+ * (a sign-in code), so its file is removed as soon as it is read.
+ */
 export function createInputReader(dir: string, signal: AbortSignal): BridgeReadInput {
   const path = join(dir, BRIDGE_INPUT_FILE)
 
@@ -108,7 +118,11 @@ export function createInputReader(dir: string, signal: AbortSignal): BridgeReadI
 
         if (existsSync(path)) {
           clearInterval(timer)
-          resolve(readFileSync(path, 'utf8'))
+
+          const reply = readFileSync(path, 'utf8')
+
+          removeInput(dir)
+          resolve(reply)
         }
       }
 
@@ -482,7 +496,12 @@ async function main(): Promise<void> {
         throw new Error(`${BRIDGE_REQUEST_FILE} is not a sign-in request`)
       }
 
-      await runLogin(login, emit, controller.signal, createInputReader(dir, controller.signal))
+      try {
+        await runLogin(login, emit, controller.signal, createInputReader(dir, controller.signal))
+      } finally {
+        // A reply nobody read: sent twice, or as the sign-in was cancelled.
+        removeInput(dir)
+      }
     }
   } catch (cause) {
     emit(failure(cause instanceof Error ? cause.message : String(cause)))

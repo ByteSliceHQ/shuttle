@@ -441,14 +441,23 @@ export async function stopAgentRun(
   await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options), String(grace)])
 }
 
-/** Hands the run the user's reply to a prompt, such as a sign-in code. It travels on stdin. */
+/**
+ * Hands the run the user's reply to a prompt, such as a sign-in code. It travels on stdin. The
+ * bridge removes the file once it has read it; for a run that has ended, it is removed here.
+ */
 export async function sendAgentInput(
   container: AgentRunContainer,
   runKey: string,
   text: string,
   options: AgentRunOptions = {},
 ): Promise<void> {
-  const script = `cat > "$1/${BRIDGE_INPUT_FILE}.tmp" && mv "$1/${BRIDGE_INPUT_FILE}.tmp" "$1/${BRIDGE_INPUT_FILE}"`
+  const script = [
+    ALIVE,
+    'set -e',
+    `cat > "$1/${BRIDGE_INPUT_FILE}.tmp"`,
+    `mv "$1/${BRIDGE_INPUT_FILE}.tmp" "$1/${BRIDGE_INPUT_FILE}"`,
+    `alive "$1/${BRIDGE_PID_FILE}" "$1" || rm -f "$1/${BRIDGE_INPUT_FILE}"`,
+  ].join('\n')
 
   const sent = await run(container, ['bash', '-c', script, 'bash', runDir(runKey, options)], {
     stdin: textStream(text),

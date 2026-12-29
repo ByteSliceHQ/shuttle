@@ -27,6 +27,7 @@ import {
   readAgentEvents,
   readAgentLog,
   removeAgentHome,
+  sendAgentInput,
   sendAgentSteer,
   sendAskAnswer,
   sendPlanAnswer,
@@ -56,6 +57,7 @@ function localContainer(mode: string, { endsGroup = false } = {}) {
           HOME: home,
           SHUTTLE_CODEX_BIN: join(bridgeDir, 'testing/fake-codex.ts'),
           FAKE_CODEX_MODE: mode,
+          SHUTTLE_CLAUDE_BIN: join(bridgeDir, 'testing/fake-claude.ts'),
           ...options?.env,
         },
         stdin: options?.stdin ?? 'ignore',
@@ -290,6 +292,50 @@ describe('browser answers', () => {
     expect(sendPlanAnswer(container, 'live', '../x', recorded, options)).rejects.toThrow(
       'invalid plan id',
     )
+  })
+})
+
+/** Every file in `dir` that holds `text`. */
+function holding(dir: string, text: string): string[] {
+  return readdirSync(dir).filter((name) => readFileSync(join(dir, name), 'utf8').includes(text))
+}
+
+describe('sign-in codes', () => {
+  const login = { mode: 'login', request: { harness: 'claude-code' } } as const
+
+  test('are used once and left nowhere in the run directory', async () => {
+    const { container, options } = localContainer('happy')
+    const dir = join(options.root, 'login_1')
+
+    await startAgentRun(container, { runKey: 'login_1', ...login }, options)
+    await firstEvents(container, 'login_1', options)
+    await sendAgentInput(container, 'login_1', 'good-code', options)
+
+    const events = await follow(container, 'login_1', options)
+
+    expect(events.at(-1)).toMatchObject({ type: 'login_done', success: true })
+    expect(holding(dir, 'good-code')).toEqual([])
+    expect(existsSync(join(dir, 'input'))).toBe(false)
+  })
+
+  test('sent after the sign-in ended are not kept', async () => {
+    const { container, options } = localContainer('happy')
+    const dir = join(options.root, 'login_1')
+
+    await startAgentRun(container, { runKey: 'login_1', ...login }, options)
+    await firstEvents(container, 'login_1', options)
+    await stopAgentRun(container, 'login_1', options)
+
+    expect(
+      await eventually(
+        async () => (await agentRunState(container, 'login_1', options)) === 'exited',
+      ),
+    ).toBe(true)
+
+    await sendAgentInput(container, 'login_1', 'late-code', options)
+
+    expect(holding(dir, 'late-code')).toEqual([])
+    expect(existsSync(join(dir, 'input'))).toBe(false)
   })
 })
 
