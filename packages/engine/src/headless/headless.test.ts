@@ -1447,12 +1447,17 @@ describe('a stopped headless session, sent a message', () => {
 
       expect(heard.at(-1)?.at(-1)).toBe('Carry on from where you stopped.')
 
-      // The stopped turn answered the waiting message once, and the run's log stays still.
+      // The stopped turn answered the waiting message once. Session events stay still, although
+      // the reflection child can settle after the headless outcome.
       const settled = await looms.getEvents(runId)
 
       await sleep(200)
 
-      expect((await looms.getEvents(runId)).length).toBe(settled.length)
+      const after = await looms.getEvents(runId)
+
+      expect(after.filter((event) => event.type !== 'runtime.child.settled')).toEqual(
+        settled.filter((event) => event.type !== 'runtime.child.settled'),
+      )
 
       const stoppedReplies = settled.filter(
         (event) =>
