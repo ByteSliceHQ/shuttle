@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 import { AGENT_BRIDGE_DIR, syncAgentBridge, type AgentBridgeInstall } from '../agent-bridge'
 import { agentBridge } from '../agent-bridge.gen'
 import {
@@ -7,6 +9,7 @@ import {
   hostMachineName,
   ensureArchilSandbox,
   hostSandboxRequest,
+  IMAGE_LABEL,
   openArchilTerminal,
   personalSandboxRequest,
   pinnedConfigDirsCommand,
@@ -21,6 +24,15 @@ import {
   type ArchilSandbox,
 } from '../archil-client'
 import { archilHost } from '../archil-host'
+import {
+  CARRY_ROUTE,
+  carryPersonalFiles,
+  deletePersonalSandboxes,
+  ensurePersonalSandbox,
+  findPersonalSandbox,
+  type CarryRoute,
+  type Replacement,
+} from '../archil-personal'
 import type {
   AttachOptions,
   SandboxProcesses,
@@ -48,15 +60,28 @@ export const ARCHIL_IDLE_MS = 30 * 60_000
 const PORT_TOKEN_TTL = '1h'
 const PORT_TOKEN_MARGIN_MS = 5 * 60_000
 
-/** The parts of a Durable Object's state this provider uses: its alarm. */
-export interface AlarmStorage {
+/** How long after a person's sandbox could not be replaced before it is tried again. */
+const REPLACE_AGAIN_MS = 24 * 60 * 60_000
+
+/** Where the last failure to replace a person's sandbox is kept. */
+const REPLACE_FAILED_KEY = 'archil.replace-failed'
+
+const replaceFailedSchema = z.object({ image: z.string(), at: z.number() })
+
+type ReplaceFailed = z.infer<typeof replaceFailedSchema>
+
+/** The parts of a Durable Object's storage this provider uses: its alarm, and one record. */
+export interface MachineStorage {
+  get(key: string): Promise<ReplaceFailed | undefined>
+  put(key: string, value: ReplaceFailed): Promise<void>
   setAlarm(scheduledTime: number): Promise<void>
   deleteAlarm(): Promise<void>
 }
 
 /**
  * An Archil sandbox named after the Durable Object. A person's keeps its disk when it stops; it is
- * stopped by this object's alarm after `ARCHIL_IDLE_MS` without use, and never paused.
+ * stopped by this object's alarm after `ARCHIL_IDLE_MS` without use, and never paused. When it is
+ * next used and the deployment's image has changed, it is replaced (`archil-personal.ts`).
  */
 export class ArchilMachine implements SandboxMachine {
   readonly kind = 'container'
@@ -77,7 +102,7 @@ export class ArchilMachine implements SandboxMachine {
   private alarmAt = 0
 
   constructor(
-    private readonly storage: AlarmStorage,
+    private readonly storage: MachineStorage,
     private readonly env: SandboxEnv,
     private readonly name: string,
     clientFor: (env: SandboxEnv) => ArchilClient = archilClientFor,
@@ -86,6 +111,7 @@ export class ArchilMachine implements SandboxMachine {
       bridge: agentBridge,
       dir: AGENT_BRIDGE_DIR,
     },
+    private readonly route: CarryRoute = CARRY_ROUTE,
   ) {
     this.personal = sandboxIsPersonal(name, env)
     this.clientFor = clientFor
@@ -131,12 +157,18 @@ export class ArchilMachine implements SandboxMachine {
       : hostSandboxRequest(spec, this.name)
   }
 
-  /** The machine's name at Archil: the host's choice, else the one made from the sandbox's name. */
-  private machineName(): string {
-    if (this.personal) {
-      return archilSandboxName(this.name)
-    }
+  /** What Archil has of this sandbox now, or null. Looking never makes or starts one. */
+  private find(): Promise<ArchilSandbox | null> {
+    return this.personal
+      ? findPersonalSandbox(this.archil(), this.name)
+      : this.archil().findSandbox(this.machineName())
+  }
 
+  /**
+   * A host's machine's name at Archil: its choice, else the one made from the sandbox's name. A
+   * person's is found by its labels, since its name changes when it is replaced.
+   */
+  private machineName(): string {
     const spec = this.env.ARCHIL_SANDBOXES?.sandboxFor(this.name) ?? null
 
     return spec === null ? archilSandboxName(this.name) : hostMachineName(spec, this.name)
@@ -151,6 +183,50 @@ export class ArchilMachine implements SandboxMachine {
     return seconds === undefined ? ARCHIL_IDLE_MS : seconds * 1000
   }
 
+  /** The sandbox, found, started or made. */
+  private async ensure(): Promise<ArchilSandbox> {
+    const request = this.request()
+
+    return this.personal
+      ? ensurePersonalSandbox(this.archil(), this.name, request, this.replacement(request))
+      : ensureArchilSandbox(this.archil(), request)
+  }
+
+  /** How a person's sandbox is replaced by one made from the deployment's image. */
+  private replacement(request: ArchilCreateRequest): Replacement {
+    const image = request.labels[IMAGE_LABEL] ?? ''
+
+    return {
+      allowed: async () => {
+        const failed = replaceFailedSchema.safeParse(await this.storage.get(REPLACE_FAILED_KEY))
+
+        return !(
+          failed.success &&
+          failed.data.image === image &&
+          Date.now() - failed.data.at < REPLACE_AGAIN_MS
+        )
+      },
+      carry: async (from, to) => {
+        // Counted as use, so the idle alarm does not stop the sandbox in the middle.
+        this.activity('started')
+
+        try {
+          await carryPersonalFiles(this.archil(), from, to, this.bridge, this.route)
+          console.info(`Archil sandbox ${this.name}: carried its files to one made from ${image}`)
+        } finally {
+          this.activity('ended')
+        }
+      },
+      failed: async (reason) => {
+        console.error(
+          `Archil sandbox ${this.name}: could not replace it with one made from ${image}, so it stays as it is: ${reason}`,
+        )
+
+        await this.storage.put(REPLACE_FAILED_KEY, { image, at: Date.now() })
+      },
+    }
+  }
+
   /** The sandbox, started if it had stopped. Checked once a minute. */
   private async sandbox(): Promise<ArchilSandbox> {
     const known = this.known
@@ -160,8 +236,13 @@ export class ArchilMachine implements SandboxMachine {
     }
 
     // Many requests at once share one wake-up.
-    this.connecting ??= ensureArchilSandbox(this.archil(), this.request())
+    this.connecting ??= this.ensure()
       .then((sandbox) => {
+        // Another sandbox than before: nothing known of the last one holds for it.
+        if (known !== null && known.sandbox.id !== sandbox.id) {
+          this.forget()
+        }
+
         this.known = { sandbox, checkedAt: Date.now() }
         // It is running now: an earlier look that found it asleep no longer holds.
         this.peeked = { awake: true, at: Date.now() }
@@ -333,7 +414,7 @@ export class ArchilMachine implements SandboxMachine {
       return known.awake
     }
 
-    const sandbox = await this.archil().findSandbox(this.machineName())
+    const sandbox = await this.find()
     const awake = sandbox?.status === 'running'
 
     this.peeked = { awake, at: Date.now() }
@@ -444,7 +525,7 @@ export class ArchilMachine implements SandboxMachine {
       return
     }
 
-    const sandbox = await this.archil().findSandbox(this.machineName())
+    const sandbox = await this.find()
 
     this.forget()
     this.alarmAt = 0
@@ -456,10 +537,17 @@ export class ArchilMachine implements SandboxMachine {
 
   /** Deletes the sandbox and its disk, and checks that it is gone. */
   async destroy(): Promise<boolean> {
+    // One being made or replaced right now would outlive this.
+    await this.connecting?.catch(() => {})
     this.forget()
     await this.storage.deleteAlarm()
     this.alarmAt = 0
-    await deleteArchilSandbox(this.archil(), this.machineName())
+
+    if (this.personal) {
+      await deletePersonalSandboxes(this.archil(), this.name)
+    } else {
+      await deleteArchilSandbox(this.archil(), this.machineName())
+    }
 
     return true
   }

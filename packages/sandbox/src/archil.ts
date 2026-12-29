@@ -24,6 +24,9 @@ import { nonEmpty } from './text'
  * rewrite or forward traffic, so the vendors' own sign-in and API hosts are reached untouched.
  * It is deleted when its person disconnects their last agent.
  *
+ * Archil never changes a sandbox's image, so a person's sandbox is replaced when the deployment's
+ * image changes: see `archil-personal.ts`.
+ *
  * Any other sandbox on Archil is one a host runs on its own key, and the host chooses its
  * machine (`ArchilSandboxPolicy`).
  */
@@ -52,7 +55,7 @@ export function pinnedConfigDirsCommand(
 }
 
 /** Paths in the home directory that hold the vendors' sign-ins and settings. */
-const SIGN_IN_PATHS = [
+export const SIGN_IN_PATHS: readonly string[] = [
   '.claude',
   '.claude.json',
   '.codex',
@@ -162,6 +165,21 @@ export function archilImage(value: string | undefined): ArchilImage {
   )
 }
 
+/** The 64 hex digits that say which image this is. */
+function imageDigest(image: ArchilImage): string {
+  return image.kind === 'built'
+    ? image.imageId
+    : image.reference.slice(image.reference.lastIndexOf(':') + 1)
+}
+
+/**
+ * The label value that records which image a sandbox was made from. Two images have the same one
+ * only when they are the same: it keeps 160 bits of the digest, which fits a label.
+ */
+export function imageLabel(image: ArchilImage): string {
+  return `${image.kind}-${imageDigest(image).slice(0, 40)}`
+}
+
 /**
  * The egress policy of a person's sandbox: everything allowed, and no rule at all. Archil decrypts
  * traffic only for hosts with a transform, a forward or a drain rule (its firewall guide), and
@@ -214,6 +232,17 @@ function shortHash(text: string): string {
 /** Archil's longest sandbox name. */
 const NAME_LIMIT = 63
 
+/** `plain` cut to `limit` characters, ending with a hash of `full` when it was longer. */
+function shortened(plain: string, full: string, limit: number): string {
+  if (plain.length <= limit) {
+    return plain
+  }
+
+  const hash = shortHash(full)
+
+  return `${plain.slice(0, limit - hash.length - 1).replace(/-+$/, '')}-${hash}`
+}
+
 /** A name a host may give its machine. */
 const HOST_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 
@@ -240,18 +269,28 @@ export function hostMachineName(
  * at most 63 characters, shortened with a hash of the full name when it is longer.
  */
 export function archilSandboxName(shuttleName: string): string {
-  const plain = `shuttle-${shuttleName.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`.replaceAll(
+  return shortened(plainSandboxName(shuttleName), shuttleName, NAME_LIMIT)
+}
+
+/** How much of an image's digest tells one of a person's sandboxes from the next by name. */
+const NAME_IMAGE_LENGTH = 12
+
+/**
+ * The name of the sandbox that takes the place of a person's earlier one. Archil's names are unique
+ * and never change, and both exist while the files are carried over, so this one names its image.
+ */
+export function archilReplacementName(shuttleName: string, image: ArchilImage): string {
+  const suffix = imageDigest(image).slice(0, NAME_IMAGE_LENGTH)
+  const limit = NAME_LIMIT - suffix.length - 1
+
+  return `${shortened(plainSandboxName(shuttleName), shuttleName, limit)}-${suffix}`
+}
+
+function plainSandboxName(shuttleName: string): string {
+  return `shuttle-${shuttleName.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`.replaceAll(
     /^-+|-+$/g,
     '',
   )
-
-  if (plain.length <= NAME_LIMIT) {
-    return plain
-  }
-
-  const hash = shortHash(shuttleName)
-
-  return `${plain.slice(0, NAME_LIMIT - hash.length - 1).replace(/-+$/, '')}-${hash}`
 }
 
 function sizeSetting(value: string | undefined, fallback: number, name: string): number {
@@ -290,22 +329,27 @@ export function archilLabelValue(text: string): string {
   return `${plain.slice(0, NAME_LIMIT - hash.length - 1)}-${hash}`
 }
 
+/** Which image a person's sandbox was made from (`imageLabel`). */
+export const IMAGE_LABEL = 'shuttle.image'
+
 /** Labels every Shuttle sandbox carries, so they can be found and told apart. */
-function shuttleLabels(shuttleName: string, kind: 'personal' | 'hosted') {
+export function shuttleLabels(shuttleName: string, kind: 'personal' | 'hosted') {
   return { app: 'shuttle', kind, 'shuttle.sandbox': archilLabelValue(shuttleName) }
 }
 
 /** The machine for a person's own sandbox. */
 export function personalSandboxRequest(env: ArchilEnv, shuttleName: string): ArchilCreateRequest {
+  const image = archilImage(env.ARCHIL_IMAGE)
+
   return {
     name: archilSandboxName(shuttleName),
-    image: archilImage(env.ARCHIL_IMAGE),
+    image,
     vcpuCount: sizeSetting(env.ARCHIL_VCPUS, PERSONAL_VCPUS, 'ARCHIL_VCPUS'),
     memoryMib: sizeSetting(env.ARCHIL_MEMORY_MIB, PERSONAL_MEMORY_MIB, 'ARCHIL_MEMORY_MIB'),
     env: { ...PINNED_CONFIG_ENV },
     egress: personalEgress(),
     mounts: [],
-    labels: shuttleLabels(shuttleName, 'personal'),
+    labels: { ...shuttleLabels(shuttleName, 'personal'), [IMAGE_LABEL]: imageLabel(image) },
     maxTtlSeconds: SESSION_LIMIT_SECONDS,
     // Archil's idle timeout pauses. Shuttle stops an idle sandbox itself instead.
     idleTtlSeconds: 0,
@@ -339,7 +383,7 @@ export function hostSandboxRequest(
 }
 
 /** What `ensureArchilSandbox` needs of the client, so tests can count the calls. */
-type SandboxLifecycle = Pick<
+export type SandboxLifecycle = Pick<
   ArchilClient,
   'findSandbox' | 'getSandbox' | 'createSandbox' | 'startSandbox'
 >
@@ -359,12 +403,26 @@ export async function ensureArchilSandbox(
   request: ArchilCreateRequest,
   pauseMs = 1000,
 ): Promise<ArchilSandbox> {
+  const sandbox = await client.findSandbox(request.name)
+
+  return (
+    (sandbox === null ? null : await startArchilSandbox(client, sandbox, pauseMs)) ??
+    client.createSandbox(request)
+  )
+}
+
+/** `found`, running: started from its disk when it had stopped. Null when it has been deleted. */
+export async function startArchilSandbox(
+  client: Pick<SandboxLifecycle, 'getSandbox' | 'startSandbox'>,
+  found: ArchilSandbox,
+  pauseMs = 1000,
+): Promise<ArchilSandbox | null> {
   const deadline = Date.now() + ENSURE_TIMEOUT_MS
-  let sandbox = await client.findSandbox(request.name)
+  let sandbox: ArchilSandbox | null = found
 
   for (;;) {
     if (sandbox === null || sandbox.status === 'deleted') {
-      return client.createSandbox(request)
+      return null
     }
 
     if (sandbox.status === 'running') {
@@ -389,22 +447,28 @@ export async function ensureArchilSandbox(
 }
 
 /** What deleting needs of the client. */
-type SandboxRemoval = Pick<
-  ArchilClient,
-  'findSandbox' | 'getSandbox' | 'stopSandbox' | 'deleteSandbox'
->
+export type SandboxRemoval = Pick<ArchilClient, 'getSandbox' | 'stopSandbox' | 'deleteSandbox'>
 
 /**
  * Stops and deletes the sandbox called `name`, then reads it back to be sure it is gone. Archil
  * deletes only a stopped sandbox, and its disk goes with it.
  */
-export async function deleteArchilSandbox(client: SandboxRemoval, name: string): Promise<void> {
+export async function deleteArchilSandbox(
+  client: SandboxRemoval & Pick<ArchilClient, 'findSandbox'>,
+  name: string,
+): Promise<void> {
   const sandbox = await client.findSandbox(name)
 
-  if (sandbox === null || sandbox.status === 'deleted') {
-    return
+  if (sandbox !== null && sandbox.status !== 'deleted') {
+    await removeArchilSandbox(client, sandbox)
   }
+}
 
+/** Stops and deletes this sandbox, then reads it back to be sure it is gone. */
+export async function removeArchilSandbox(
+  client: SandboxRemoval,
+  sandbox: ArchilSandbox,
+): Promise<void> {
   if (sandbox.status !== 'stopped' && sandbox.status !== 'exited' && sandbox.status !== 'failed') {
     await client.stopSandbox(sandbox.id)
   }
@@ -414,7 +478,7 @@ export async function deleteArchilSandbox(client: SandboxRemoval, name: string):
   const after = await client.getSandbox(sandbox.id)
 
   if (after !== null && after.status !== 'deleted' && after.status !== 'deleting') {
-    throw new Error(`Archil sandbox ${name} is still ${after.status} after it was deleted`)
+    throw new Error(`Archil sandbox ${sandbox.name} is still ${after.status} after it was deleted`)
   }
 }
 

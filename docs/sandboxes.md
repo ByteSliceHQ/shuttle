@@ -73,18 +73,18 @@ refuses to make a person's sandbox at all.
 The image is built from `packages/sandbox/Dockerfile`, pushed to a registry Archil can pull from,
 and named by its digest (Archil images are amd64 only).
 
-A sandbox keeps the image it was made from for as long as it exists, so a person's sandbox, or one
-stopped and started again, would keep an older release's agent bridge and miss its tools. Each
+A sandbox keeps the image it was made from for as long as it exists, so one kept across releases
+would keep an older release's agent bridge and miss its tools. Each
 time the sandbox object finds its machine running, before the first command, it compares the
 digest in `/opt/shuttle-bridge/.shuttle-bridge-digest` with the bridge `@swirls/shuttle` was built
 with and, when they differ, writes that bridge's entrypoints (`main.ts`, `lsp/cli.ts`,
 `lsp/daemon.ts`, each one self-contained) over the image's. The bridge follows the Shuttle
-release; the vendors' tools follow the image. A failure is logged and tried again before the next
+release; the vendors' tools follow the image, which a person's sandbox is moved to (below). A failure is logged and tried again before the next
 command.
 
 **A person's sandbox** (`user:<org>:<user>`) is one per person per organization, named
 deterministically (`shuttle-user-<org>-<user>`, shortened with a hash past Archil's 63
-characters) and found by that name before anything is created. What it keeps and what it never
+characters) and found by its labels before anything is created. What it keeps and what it never
 does:
 
 - Its root disk keeps whatever the person signed in to. Shuttle checks the sign-in with `test -s`
@@ -107,6 +107,34 @@ does:
 - When its person disconnects an agent and no other agent is signed in there, it is stopped,
   deleted with its disk, and read back as gone. Its work was saved to the git store at the end of
   each turn.
+
+**When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).
+Archil has no call that changes a sandbox's image or puts its root disk under another one, so a new
+sandbox is made from the current image and the person's files are carried over to it:
+
+- The image is recorded in the label `shuttle.image`. A sandbox with another value, or none, is
+  replaced the next time it is used after it stopped. One found running or paused may have a
+  session working in it and is kept until Shuttle's idle alarm has stopped it.
+- `/root` and `/workspace` are carried: sign-ins, settings, repositories, worktrees and agent runs.
+  Where the new image has a file of the same name, the newer of the two is kept, so its newer tools
+  stay and so do the person's edits; in the vendors' sign-in directories the person's own is always
+  kept. Anything installed or changed elsewhere (`apt` packages, `npm -g`, `/tmp`) is not carried,
+  and a repository's setup command runs again.
+- The files never pass through Shuttle. The old sandbox serves them once, as a `tar` stream, on a
+  port that only a ten-minute port token opens, and the new one fetches them from there
+  (`bridge/carry.ts`). Shuttle hands the new one the token and is told how many bytes went across
+  and their SHA-256.
+- The old sandbox is deleted only when both ends report the same bytes and digest and they are on
+  the new one's disk. Until then it is the person's: the new one's label `shuttle.replaces` names
+  it, and a sandbox whose `shuttle.replaces` still exists is never used and is deleted when it is
+  next seen. So a replacement that fails or is cut short leaves the person with the sandbox they
+  had. One that failed is not tried again with the same image for a day.
+- The new sandbox's name ends with the start of the image's digest, because Archil's names are
+  unique and cannot be changed. A host that looks a person's sandbox up itself lists by
+  `personalSandboxLabels(name)` and picks with `currentPersonalSandbox`, never by name.
+
+The first use after the image changed waits for this. Measured on 2026-12-29: 400 MB in 10,000 files
+went across in 1.5 seconds, and making a sandbox took one to two. It is given up after five minutes.
 
 Previews reach a port through a port token the sandbox object mints and keeps (`X-Archil-Token`),
 behind Shuttle's own preview host; the port is never exposed publicly and the token never
