@@ -1,5 +1,11 @@
 # @swirls/shuttle
 
+## 0.41.2
+
+### Patch Changes
+
+- 325c99a: A sign-in code pasted for Claude Code or Antigravity is removed from the sandbox as soon as the sign-in has read it. Before, it stayed in a file in the run's directory. A code sent twice, or after the sign-in ended, is removed too.
+
 ## 0.41.1
 
 ### Patch Changes
