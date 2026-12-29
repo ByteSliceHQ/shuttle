@@ -265,7 +265,7 @@ function Published() {
           onClick={() => inspect(item.threadId, item.seq)}
           className="hover:text-foreground underline-offset-2 hover:underline"
         >
-          {identity(item.threadId)?.label ?? 'this agent'}
+          {identity(item.threadId, item)?.label ?? 'this agent'}
         </button>
         .{opener === null ? '' : ` Opened as ${opener}.`}{' '}
         {onlyBranches

@@ -32,6 +32,7 @@ import {
   type TurnPayer,
 } from './llm'
 import { loomsStub } from './looms-stub'
+import { modelSource, needsModelKey } from './model-source'
 import {
   billedToLabel,
   payerOf,
@@ -170,7 +171,8 @@ export async function resolveTeam(
 
 /**
  * The model adapter for a run. A session set to a vendor harness (Codex, Claude Code) runs each
- * turn on that agent in the sandbox container; every other session uses OpenRouter.
+ * turn on that agent in the sandbox container; every other session runs on Shuttle's own
+ * loop, which calls OpenRouter or the host's own adapter.
  */
 export function resolveLlm(
   env: EngineEnv,
@@ -180,10 +182,10 @@ export function resolveLlm(
   hostLlm?: HostLlmPort | null,
   traitsOf: AgentTraitsOf = shuttleTraits,
 ): LlmAdapter {
-  const openRouter = resolveOpenRouterLlm(env, credentialPort, storage, runId, hostLlm)
+  const ownLoop = resolveOwnLlm(env, credentialPort, storage, runId, hostLlm)
 
   if (storage === undefined || runId === undefined || runId === '') {
-    return openRouter
+    return ownLoop
   }
 
   return {
@@ -194,7 +196,7 @@ export function resolveLlm(
       const binding = await readSandboxBinding(storage, runId)
 
       if (!binding) {
-        return openRouter.complete(args)
+        return ownLoop.complete(args)
       }
 
       // Worked out on every turn, including the ones OpenRouter runs: a lead on OpenRouter
@@ -320,7 +322,7 @@ export function resolveLlm(
 
           const instructions = `You are a read-only coding assistant. ${task} Use the available inspection tools. Never claim to have changed files or executed tests.`
           // Looms includes the initial instructions in both fields. Keep compaction calls untouched.
-          return openRouter.complete({
+          return ownLoop.complete({
             ...args,
             instructions,
             messages: args.messages.map((message, index) =>
@@ -331,7 +333,7 @@ export function resolveLlm(
           })
         }
 
-        return openRouter.complete(args)
+        return ownLoop.complete(args)
       }
 
       const label = vendorHarnessInfo(harness).label
@@ -464,87 +466,80 @@ function notInThisSandbox(label: string): AgentTurnResult {
 }
 
 /**
- * The OpenRouter adapter for a run. When the host's credentials port names a model key for the
- * run's organization, its model calls are made with that key, asked for on each call so a key
- * the organization changes is taken up; otherwise with the deployment's `OPENROUTER_API_KEY`.
- * With neither, the run answers from a stub.
+ * The adapter for Shuttle's own loop on a run: what `modelSource` names, asked for on each call.
+ * With nothing to call, the turn says so and what to do about it.
  */
-function resolveOpenRouterLlm(
+function resolveOwnLlm(
   env: EngineEnv,
   credentialPort: CredentialPort,
   storage?: DurableObjectStorage,
   runId?: string,
   hostLlm?: HostLlmPort | null,
 ): LlmAdapter {
-  if (
-    (hostLlm === undefined || hostLlm === null) &&
-    (credentialPort.modelKey === undefined || runId === undefined || runId === '')
-  ) {
-    const deployment = openRouterLlm(env, env.OPENROUTER_API_KEY, storage, runId)
-
-    // The deployment's own key is nobody's in particular.
-    return {
-      complete: (args) => {
-        recordTurnPayer(args.signal, NO_PAYER)
-
-        return deployment.complete(args)
-      },
-    }
-  }
-
   // One adapter per key, so a run keeps the models it learned reject reasoning settings.
   const adapters = new Map<string, LlmAdapter>()
+  const stub = createStubThinkingLlm()
   const orgId = runId === undefined || runId === '' ? null : orgOfRun(runId)
   const organization: TurnPayer = orgId === null ? NO_PAYER : { kind: 'organization', id: orgId }
 
   return {
     complete: async (args: LlmCompleteArgs) => {
-      if (hostLlm !== undefined && hostLlm !== null && runId !== undefined && runId !== '') {
-        const custom = await hostLlm.resolve({ orgId, runId })
+      const source = await modelSource(env, credentialPort, hostLlm, runId)
 
-        if (custom !== null) {
+      switch (source.kind) {
+        case 'host': {
           const stored = storage ? await storage.get<string>(LLM_MODEL_STORAGE_KEY) : undefined
           const selected = present(stored?.trim())
 
           // The host's model port answers for the organization the run belongs to.
           recordTurnPayer(args.signal, organization)
 
-          return custom.complete(selected === undefined ? args : { ...args, model: selected })
+          return source.llm.complete(selected === undefined ? args : { ...args, model: selected })
+        }
+
+        case 'key': {
+          // A key the host named for the organization is the organization's; the deployment's own
+          // is nobody's in particular.
+          recordTurnPayer(args.signal, source.payer === 'organization' ? organization : NO_PAYER)
+
+          const adapter = adapters.get(source.key) ?? openRouterLlm(env, source.key, storage, runId)
+
+          adapters.set(source.key, adapter)
+
+          return adapter.complete(args)
+        }
+
+        case 'stub': {
+          recordTurnPayer(args.signal, NO_PAYER)
+
+          return stub.complete(args)
+        }
+
+        case 'none': {
+          recordTurnPayer(args.signal, NO_PAYER)
+
+          return {
+            message: { role: 'assistant', content: needsModelKey(credentialPort) },
+            usage: { input: 0, output: 0 },
+          }
+        }
+
+        default: {
+          const exhaustive: never = source
+
+          return exhaustive
         }
       }
-
-      const modelKey =
-        runId !== undefined && runId !== ''
-          ? await credentialPort.modelKey?.({ orgId, runId })
-          : null
-
-      const hasModelKey = modelKey !== undefined && modelKey !== null
-
-      // A key the host named for the organization is the organization's; the deployment's own
-      // is nobody's in particular.
-      recordTurnPayer(args.signal, hasModelKey ? organization : NO_PAYER)
-
-      const key = modelKey ?? env.OPENROUTER_API_KEY ?? ''
-
-      const adapter = adapters.get(key) ?? openRouterLlm(env, key, storage, runId)
-
-      adapters.set(key, adapter)
-
-      return adapter.complete(args)
     },
   }
 }
 
 function openRouterLlm(
   env: EngineEnv,
-  apiKey: string | undefined,
+  apiKey: string,
   storage?: DurableObjectStorage,
   runId?: string,
 ): LlmAdapter {
-  if (apiKey === undefined || apiKey === '') {
-    return createStubThinkingLlm()
-  }
-
   const openrouter = createOpenRouter({ apiKey })
   const fallback = defaultLlmModel(env)
   /** Models that rejected OpenRouter reasoning params stay on the plain chat path. */

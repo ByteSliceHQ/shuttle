@@ -10,7 +10,7 @@ export function SharedMedia({ item, first, className }: ConversationRowProps<'me
   return (
     <div className={cn('flex flex-col gap-1.5 pl-10', className)}>
       <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11.5px]">
-        {first ? <Speaker threadId={item.threadId} seq={item.seq} /> : null}
+        {first ? <Speaker item={item} /> : null}
         <span>shared {count === 1 ? 'a file' : `${count} files`}</span>
         <span className="message-time tabular-nums">{clockTime(item.ts)}</span>
         <button

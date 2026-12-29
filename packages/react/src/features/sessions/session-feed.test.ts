@@ -50,6 +50,11 @@ function shareCall(id: string) {
   return { turn: 1, toolCall: { id, name: 'share_file', arguments: {} } }
 }
 
+const readCall = (id: string, turn: number) => ({
+  turn,
+  toolCall: { id, name: 'read_file', arguments: {} },
+})
+
 describe('session feed', () => {
   test('opens with the goal from the root thread', () => {
     const feed = fold([started({ goal: 'Ship it' })])
@@ -193,6 +198,38 @@ describe('session feed', () => {
 
     expect(said.map((item) => item.author)).toEqual([{ id: 'bob', name: 'Bob' }, undefined])
     expect(feed.vendorAgents['thr_lead']).toMatchObject({ billedTo: 'bob' })
+  })
+
+  test('work keeps the agent that ran it when the session is switched to another', () => {
+    const feed = fold([
+      event(
+        'shuttle.vendor.turn_started',
+        { turn: 1, harness: 'codex', label: 'Codex' },
+        'thr_lead',
+      ),
+      event('shuttle.vendor.tool_started', readCall('tc1', 1), 'thr_lead'),
+      event('shuttle.turn.thought', { turn: 2, text: 'My turn now' }, 'thr_lead'),
+      event('agent.message', { turn: 2, message: { role: 'assistant', content: '' } }, 'thr_lead'),
+      event('agent.tool_call.requested', readCall('tc2', 2), 'thr_lead'),
+      event(
+        'agent.message',
+        { turn: 3, message: { role: 'assistant', content: 'Ok' } },
+        'thr_lead',
+      ),
+    ])
+
+    const ranBy = feed.items.map((item) =>
+      item.kind === 'tools' || item.kind === 'agent' ? [item.kind, item.ranBy?.label ?? null] : [],
+    )
+
+    // The two calls are different agents', so they are not one row.
+    expect(ranBy).toEqual([
+      ['tools', 'Codex'],
+      ['tools', null],
+      ['agent', null],
+    ])
+
+    expect(feed.vendorAgents).toEqual({ thr_lead: null })
   })
 
   test('a message a stopped turn was answering is said to be unanswered, once, on that stop', () => {

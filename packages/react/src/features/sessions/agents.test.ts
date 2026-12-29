@@ -10,6 +10,7 @@ import {
   agentRole,
   isSystemAgent,
   nestRecruits,
+  sessionIdentities,
   withVendorAgents,
   type AgentIdentity,
 } from './agents'
@@ -116,6 +117,35 @@ describe('withVendorAgents', () => {
     expect(blurb('alice')).toBe("Claude Code on Alice's subscription.")
     // A turn that names nobody ran on the viewer's own.
     expect(blurb()).toBe('Claude Code on your subscription.')
+  })
+})
+
+describe('sessionIdentities', () => {
+  const declared = agentIdentities(node('session', 'coding', [node('lead', 'engineer')]), solo)
+  const codex = { turn: 1, label: 'Codex', billedTo: 'alice' }
+
+  test("once Shuttle's own loop has run the thread, it is not the vendor agent's any more", () => {
+    expect(
+      sessionIdentities(declared, { lead: null }, 'shuttle', whose, solo).current.get('lead')
+        ?.label,
+    ).toBe('Engineer')
+  })
+
+  test('finished work goes by what ran it, whatever the thread is on now', () => {
+    const { of } = sessionIdentities(declared, { lead: null }, 'claude-code', whose, solo)
+
+    expect(of('lead')?.label).toBe('Claude Code')
+    expect(of('lead', { ranBy: null })?.label).toBe('Engineer')
+    expect(of('lead', { ranBy: codex })?.label).toBe('Codex')
+    expect(of('lead', { ranBy: codex })?.role.blurb).toBe("Codex on Alice's subscription.")
+    expect(of('nobody', { ranBy: codex })).toBeUndefined()
+  })
+
+  test('a turn that has begun goes by the agent the session is set to, not the last one', () => {
+    const { of } = sessionIdentities(declared, { lead: codex }, 'shuttle', whose, solo)
+
+    expect(of('lead', { turn: 1 })?.label).toBe('Codex')
+    expect(of('lead', { turn: 2 })?.label).toBe('Engineer')
   })
 })
 

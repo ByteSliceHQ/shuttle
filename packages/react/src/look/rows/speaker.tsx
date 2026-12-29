@@ -1,15 +1,19 @@
-import { useConversation } from '../../public'
+import { useConversation, type ConversationRowProps } from '../../public'
 import { cn } from '../../ui'
 
 /** The name of the agent whose work follows, in its colour. It shows that work's events. */
-export function Speaker({ threadId, seq }: { threadId: string; seq: number }) {
+export function Speaker({
+  item,
+}: {
+  item: ConversationRowProps<'thought' | 'tools' | 'media'>['item']
+}) {
   const { identity, inspect } = useConversation()
-  const agent = identity(threadId)
+  const agent = identity(item.threadId, item)
 
   return (
     <button
       type="button"
-      onClick={() => inspect(threadId, seq)}
+      onClick={() => inspect(item.threadId, item.seq)}
       className={cn('shrink-0 font-medium whitespace-nowrap hover:underline', agent?.role.tone)}
     >
       {agent?.label ?? 'Agent'}

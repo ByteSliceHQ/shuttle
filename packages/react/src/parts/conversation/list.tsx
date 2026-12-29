@@ -13,7 +13,7 @@ import { FollowList, useFollow } from '../../components/follow-list'
 import { useSteadySession } from '../../features/sessions/session'
 import { mergeProps, useRender, type PartProps } from '../part'
 import { ConversationRowsContext, useConversation, useRowList } from './context'
-import { rowSpeaker, type ConversationRow, type ConversationRows } from './rows'
+import { speaksFirst, type ConversationRow, type ConversationRows } from './rows'
 import { useThreadActivity } from './work'
 
 type DrawEmpty = (state: { readonly ownTimeline: boolean }) => ReactNode
@@ -106,16 +106,11 @@ export function Rows({
       empty={isDrawEmpty(empty) ? empty({ ownTimeline: openThreadId !== undefined }) : empty}
       overlay={children ?? null}
       renderItem={(row, index) => {
-        const speaker = rowSpeaker(row)
-
         return (
           <div className={rowClassName}>
             <Row
               row={row}
-              first={
-                speaker === undefined ||
-                speaker !== rowSpeaker(index > 0 ? items[index - 1] : undefined)
-              }
+              first={speaksFirst(row, index > 0 ? items[index - 1] : undefined)}
               rows={rows}
               enters={
                 (row.kind === 'writing' || row.ts >= mountedAt) && !settled.current.has(row.id)

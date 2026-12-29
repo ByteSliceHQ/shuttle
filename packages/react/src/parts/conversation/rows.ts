@@ -86,25 +86,22 @@ export function writingMessage(
     : undefined
 }
 
-/** The agent speaking in a row. None for a row that is nobody's, after which each is named again. */
-export function rowSpeaker(row: ConversationRow | undefined): string | undefined {
-  if (row === undefined) {
-    return undefined
-  }
-
-  switch (row.kind) {
+/** The rows that are an agent's own, which name it. */
+function spoken(row: ConversationRow | undefined) {
+  switch (row?.kind) {
     case 'agent':
     case 'thought':
     case 'tools':
     case 'question':
     case 'media':
     case 'writing':
-      return row.threadId
+      return row
     // A report is the helper's word, not its reader's: whoever speaks next is named again.
     case 'report':
     case 'user':
     case 'notice':
     case 'delegation':
+    case undefined:
       return undefined
 
     default: {
@@ -112,6 +109,26 @@ export function rowSpeaker(row: ConversationRow | undefined): string | undefined
       return exhaustive
     }
   }
+}
+
+/**
+ * Whether a row is by someone other than the row before it, so that it says whose it is. A thread
+ * the session has put on another agent is someone else from there on. A row that is nobody's is
+ * always first, and so is the one after it.
+ */
+export function speaksFirst(row: ConversationRow, before: ConversationRow | undefined): boolean {
+  const now = spoken(row)
+  const last = spoken(before)
+
+  if (now === undefined || last === undefined || now.threadId !== last.threadId) {
+    return true
+  }
+
+  const by = now.kind === 'writing' ? undefined : now.ranBy
+  const was = last.kind === 'writing' ? undefined : last.ranBy
+
+  // Work that does not say yet what ran it is taken to be the same agent's.
+  return by !== undefined && was !== undefined && by?.harness !== was?.harness
 }
 
 export interface ThreadIndex {

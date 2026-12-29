@@ -994,6 +994,13 @@ nothing. `modelKey` is the same for Shuttle's own agent loop: the OpenRouter key
 use, so the organization it works for pays; without one the run uses the deployment's
 `OPENROUTER_API_KEY`.
 
+With no key from either, and no adapter from the `llm` port, Shuttle's own loop cannot run. A turn
+on it says that it needs a model key and runs nothing, switching a session or the default for new
+sessions to it answers 400 with the same words, and the agent picker shows it as needing a key
+(`unavailable` on `GET /sessions/:id/llm-model`). Shuttle never answers from a placeholder by
+itself. For development with no key, `SHUTTLE_LLM=stub` in the environment has the loop echo each
+message instead; never set it where people work.
+
 `ownerOf` is asked once for each vendor turn and may answer with a promise, for a host that has to
 look something up to decide. Its request carries the run, organization and agent (`harness`), the
 person the session works for (`sponsorId`, null when nobody has asked or when an organization's

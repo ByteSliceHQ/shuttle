@@ -313,17 +313,41 @@ function renamed(
   }
 }
 
+/** What the log says of the vendor agent that ran a turn. */
+interface RanVendor {
+  readonly label: string
+  readonly model?: string
+  readonly billedTo?: string
+}
+
+/** The identity of a thread for the work a vendor agent did on it. */
+function renamedFor(
+  identity: AgentIdentity,
+  agent: RanVendor,
+  whose?: (userId: string) => string,
+): AgentIdentity {
+  return renamed(
+    identity,
+    agent.label,
+    agent.model,
+    agent.billedTo !== undefined && agent.billedTo !== '' && whose !== undefined
+      ? whose(agent.billedTo)
+      : undefined,
+  )
+}
+
 /**
  * Renames threads that a vendor agent runs. A Codex or Claude Code session is still driven
  * through the thread of its team's lead, but it is that agent doing the work, so it carries its
  * name.
  *
  * `vendorAgents` records what actually ran each thread. Before a thread's first step there is no
- * record yet, so `sessionHarness`, the agent the session is set to, names it in the meantime.
+ * record yet, and on Shuttle's own loop there is none to go by, so `sessionHarness`, the agent the
+ * session is set to, names it then.
  */
 export function withVendorAgents(
   identities: ReadonlyMap<string, AgentIdentity>,
-  vendorAgents: Readonly<Record<string, { label: string; model?: string; billedTo?: string }>>,
+  vendorAgents: Readonly<Record<string, RanVendor | null>>,
   sessionHarness?: string,
   /** Says whose subscription a turn ran on, such as "your" or "Alice's". */
   whose?: (userId: string) => string,
@@ -344,18 +368,8 @@ export function withVendorAgents(
   for (const [threadId, identity] of identities) {
     const agent = vendorAgents[threadId]
 
-    if (agent !== undefined) {
-      next.set(
-        threadId,
-        renamed(
-          identity,
-          agent.label,
-          agent.model,
-          agent.billedTo !== undefined && agent.billedTo !== '' && whose !== undefined
-            ? whose(agent.billedTo)
-            : undefined,
-        ),
-      )
+    if (agent !== undefined && agent !== null) {
+      next.set(threadId, renamedFor(identity, agent, whose))
     } else if (pendingLabel !== undefined && runsOnSessionHarness(identity.definitionName, team)) {
       next.set(threadId, renamed(identity, pendingLabel))
     } else {
@@ -364,4 +378,57 @@ export function withVendorAgents(
   }
 
   return next
+}
+
+/** A piece of an agent's work, as far as it says what ran it. */
+export interface AgentWork {
+  /** What ran it, for work the log has: a vendor agent, or null for Shuttle's own loop. */
+  readonly ranBy?: RanVendor | null | undefined
+  /** The turn it belongs to, for work still going on. */
+  readonly turn?: number
+}
+
+export interface SessionIdentities {
+  /** Each thread as it stands: by the agent that ran it last. */
+  readonly current: ReadonlyMap<string, AgentIdentity>
+  /**
+   * Who did a piece of a thread's work, and with no work given, who the thread is now. A session
+   * can be switched to another agent, whose turns are then on the same thread, so work goes by the
+   * agent that ran it.
+   */
+  readonly of: (threadId: string, work?: AgentWork) => AgentIdentity | undefined
+}
+
+/** The session's agents, from how their team declares them (`agentIdentities`) and what ran them. */
+export function sessionIdentities(
+  declared: ReadonlyMap<string, AgentIdentity>,
+  vendorAgents: Readonly<Record<string, (RanVendor & { readonly turn: number }) | null>>,
+  sessionHarness?: string,
+  whose?: (userId: string) => string,
+  team?: AgentTeam | null,
+): SessionIdentities {
+  const current = withVendorAgents(declared, vendorAgents, sessionHarness, whose, team)
+  // A turn that has only begun is run by the agent the session is set to, whatever ran the last.
+  const starting = withVendorAgents(declared, {}, sessionHarness, whose, team)
+
+  return {
+    current,
+    of: (threadId, work) => {
+      const own = declared.get(threadId)
+
+      if (own === undefined || work === undefined) {
+        return current.get(threadId)
+      }
+
+      if (work.ranBy !== undefined) {
+        return work.ranBy === null ? own : renamedFor(own, work.ranBy, whose)
+      }
+
+      const last = vendorAgents[threadId]
+
+      return work.turn !== undefined && last?.turn !== work.turn
+        ? starting.get(threadId)
+        : current.get(threadId)
+    },
+  }
 }

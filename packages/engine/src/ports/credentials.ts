@@ -61,6 +61,8 @@ export interface CredentialPort {
   /**
    * The OpenRouter key Shuttle's own agent loop uses for a run, so the organization it works for
    * pays for it. Null, or no `modelKey`, and the run uses the deployment's `OPENROUTER_API_KEY`.
+   * With neither, the loop cannot run: a turn says that it needs a key, and a session cannot be
+   * switched to it. Also asked when a session's agent is shown or switched.
    */
   modelKey?(request: ModelKeyRequest): Promise<string | null>
 }

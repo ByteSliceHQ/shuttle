@@ -12,7 +12,7 @@ export function Thought({ item, first, className }: ConversationRowProps<'though
       <div className="flex min-w-0 items-center gap-1.5 py-0.5 text-[11.5px]">
         {first ? (
           <>
-            <Speaker threadId={item.threadId} seq={item.seq} />
+            <Speaker item={item} />
             <SpeakerDot />
           </>
         ) : null}

@@ -106,6 +106,8 @@ export function HarnessSwitcher({
   side = 'top',
   place,
   provider,
+  unavailable = null,
+  onOpen,
   className,
 }: {
   value: HarnessId
@@ -120,6 +122,13 @@ export function HarnessSwitcher({
   place?: SignInPlace | null
   /** Optional host-supplied inference provider overriding the built-in Shuttle / OpenRouter labels. */
   provider?: HostLlmProvider | null
+  /**
+   * Why Shuttle's own loop cannot run here (`LlmModel.unavailable`). Given, it is shown as needing
+   * a model key and cannot be picked.
+   */
+  unavailable?: string | null
+  /** Called when the picker is opened, to read again what it was given. */
+  onOpen?: (() => void) | undefined
   /** Added to the button that opens it. */
   className?: string | undefined
 }) {
@@ -142,7 +151,14 @@ export function HarnessSwitcher({
 
   return (
     // A sign-in made since the page loaded shows when the picker is opened.
-    <DropdownMenu onOpenChange={(open) => (open ? void refetch() : undefined)}>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) {
+          void refetch()
+          onOpen?.()
+        }
+      }}
+    >
       <DropdownMenuTrigger
         disabled={disabled}
         aria-label="Agent"
@@ -174,9 +190,18 @@ export function HarnessSwitcher({
             }
           }}
         >
-          <DropdownMenuRadioItem value="shuttle">
+          <DropdownMenuRadioItem value="shuttle" disabled={unavailable !== null}>
             {shuttleLabel}
-            <span className="text-muted-foreground ml-auto text-[10px]">{providerSubtitle}</span>
+            <span
+              className={cn(
+                'ml-auto text-[10px]',
+                unavailable === null
+                  ? 'text-muted-foreground'
+                  : 'text-amber-600 dark:text-amber-500',
+              )}
+            >
+              {unavailable === null ? providerSubtitle : 'Needs a model key'}
+            </span>
           </DropdownMenuRadioItem>
           {connections.map((connection) => {
             const status = agentStatus(connection, place)

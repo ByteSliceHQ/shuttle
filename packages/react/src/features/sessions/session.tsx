@@ -42,7 +42,13 @@ import type { SessionEvent } from '../events/event-catalog'
 import { pullInbox, reviewedPullForSession, usePullsRunId } from '../pulls/pulls'
 import type { ArtifactTabKind, WorkspaceFolder } from '../workspace/workspace'
 import { useOptionalWorkspace, useReportLiveSession } from '../workspace/workspace-context'
-import { agentIdentities, nestRecruits, withVendorAgents, type AgentIdentity } from './agents'
+import {
+  agentIdentities,
+  nestRecruits,
+  sessionIdentities,
+  type AgentIdentity,
+  type SessionIdentities,
+} from './agents'
 import { followPreview, readFollowed, writeFollowed } from './preview-tab'
 import { rememberSession } from './recent-sessions'
 import {
@@ -100,6 +106,8 @@ export interface SessionValue {
   /** The session's agents, as a tree of threads. */
   readonly root: ThreadNode | null
   readonly identities: ReadonlyMap<string, AgentIdentity>
+  /** Who did a piece of a thread's work, which may not be who the thread is on now. */
+  readonly identityOf: SessionIdentities['of']
   /**
    * The team of agents the session runs on, as the backend declares it. Null until it is read,
    * and for a backend from before teams, where the parts go by Shuttle's own agent names.
@@ -577,9 +585,9 @@ function SessionRoot({
     enabled: tree.root !== null,
   })
 
-  const identities = useMemo(
+  const { current: identities, of: identityOf } = useMemo(
     () =>
-      withVendorAgents(
+      sessionIdentities(
         agentIdentities(root, team, host.agents),
         feed.vendorAgents,
         harness,
@@ -682,6 +690,7 @@ function SessionRoot({
     progress,
     root,
     identities,
+    identityOf,
     team,
     labelFor,
     openThreadId,

@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react'
 import type { AgentTeam } from '@shuttle/api'
 import type { ThreadNode } from '@swirls/looms/core'
 
-import type { AgentIdentity } from '../../features/sessions/agents'
+import type { SessionIdentities } from '../../features/sessions/agents'
 import type { SteadySession } from '../../features/sessions/session'
 import type { SessionFeed } from '../../features/sessions/session-feed'
 import type { PreviewTarget, SessionPreview } from '../../features/sessions/session-progress'
@@ -27,8 +27,12 @@ export interface ConversationValue {
   readonly team: AgentTeam | null
   /** The agent whose own timeline is shown. Undefined at the session's top level. */
   readonly openThreadId: string | undefined
-  /** Who a thread is: its agent's name and how it is drawn. Undefined for one not yet known. */
-  readonly identity: (threadId: string) => AgentIdentity | undefined
+  /**
+   * Who a thread is: its agent's name and how it is drawn. Undefined for one not yet known. Give
+   * it the row as well for who did what the row shows, which stays the same when the session is
+   * switched to another agent.
+   */
+  readonly identity: SessionIdentities['of']
   /** A text of the session's with its agents' names where it has their thread ids. */
   readonly withNames: (text: string) => string
   /** Shows an agent's events, or one of them. */

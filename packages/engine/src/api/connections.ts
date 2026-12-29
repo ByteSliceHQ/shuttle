@@ -17,6 +17,7 @@ import { CredentialsKeyMissingError } from '../credentials/store'
 import { sandboxStub, type EngineEnv } from '../env'
 import { parseHarness, type VendorHarnessId } from '../harness'
 import { loomsStub } from '../looms-stub'
+import { ownLoopUnavailable } from '../model-source'
 import { isServiceActorId } from '../ports/identity'
 import { parseTeam, teamOffered } from '../team'
 import type { Actor } from '../tenancy/access'
@@ -412,6 +413,21 @@ function connectionsRouter() {
 
       if (team !== null && !teamOffered(context.env, team)) {
         throw badRequest('unknown harness or invalid team')
+      }
+
+      // The composer makes the agent a session is switched to the default as well, so what a
+      // session refuses for want of a model key is refused here too.
+      const unavailable =
+        input.harness === 'shuttle'
+          ? await ownLoopUnavailable(
+              context.env,
+              context.ports?.llm,
+              workspaceRunId(context.env, context.actor.orgId),
+            )
+          : null
+
+      if (unavailable !== null) {
+        throw badRequest(unavailable)
       }
 
       // New sessions start with these. They are stored on the workspace run.

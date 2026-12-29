@@ -1,5 +1,8 @@
 # Copy to .dev.vars for local wrangler dev.
 OPENROUTER_API_KEY=
+# With no key, Shuttle's own agent says that it needs one. To try the UI offline, have it echo each
+# message instead:
+# SHUTTLE_LLM=stub
 LOOMS_MODEL=anthropic/claude-sonnet-5.5
 
 SHUTTLE_WORKSPACE_MODE=memory

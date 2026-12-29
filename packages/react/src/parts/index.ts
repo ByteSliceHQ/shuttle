@@ -114,7 +114,12 @@ export { useSessionPulls, type SessionPulls } from '../features/sessions/session
 export { useRunSteps, type RunStep } from '../features/sessions/run-step'
 // The whole widgets a row of the conversation is made with, for a row of the host's own.
 export { AgentAvatar } from '../features/sessions/agent-avatar'
-export { agentRole, type AgentIdentity, type AgentRole } from '../features/sessions/agents'
+export {
+  agentRole,
+  type AgentIdentity,
+  type AgentRole,
+  type AgentWork,
+} from '../features/sessions/agents'
 export { MediaStrip, MediaTile } from '../features/sessions/media-strip'
 export { MentionText } from '../features/sessions/mentions/text'
 export {

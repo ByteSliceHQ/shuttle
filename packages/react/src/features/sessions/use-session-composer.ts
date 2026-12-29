@@ -170,6 +170,10 @@ export interface ComposerAgentChoice {
   /** Where the session runs, for saying whether an agent is signed in there. */
   readonly place: SignInPlace | null
   readonly provider: HostLlmProvider | null
+  /** Why Shuttle's own loop cannot run in this session, for want of a model key. Null when it can. */
+  readonly unavailable: string | null
+  /** Asks again whether it can, for a key that was added since. */
+  readonly refresh: () => void
 }
 
 /** The models to choose among: the host's own, or the ones each agent offers. */
@@ -591,6 +595,8 @@ export function useSessionComposer({
         setTeam,
         place: runsAt.place,
         provider,
+        unavailable: llmModelQuery.data?.unavailable ?? null,
+        refresh: () => void llmModelQuery.refetch(),
       }
     : null
 
