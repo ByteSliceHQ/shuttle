@@ -20,6 +20,9 @@ import { TooltipProvider } from '../../ui'
 import { MachineContext } from './machine'
 import { machineStanding } from './use-machine'
 
+const REACHED = '1a2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d'
+const RESET = '5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d1a2b3c4d'
+
 const unsaved: MachineDeletion = {
   deleted: false,
   kept: {
@@ -28,7 +31,9 @@ const unsaved: MachineDeletion = {
       { sessionId: 'o-org1-session_a', why: 'It is working.' },
       { sessionId: 'o-org1-session_b', why: 'Not in a repository Shuttle saves: notes.txt.' },
     ],
-    repositories: [{ name: 'web', why: 'It has commits that no save holds.' }],
+    repositories: [
+      { name: 'web', why: 'It has commits that no save holds.', commits: [REACHED, RESET] },
+    ],
   },
 }
 
@@ -240,9 +245,29 @@ describe('Machine', () => {
     expect(styled).toContain('It is working.')
     expect(styled).toContain('web</span>')
 
-    // What to do about the repository, reset commits included.
-    expect(html).toContain('left behind by a reset')
-    expect(styled).toContain('left behind by a reset')
+    // What to do about the repository: with these commits, where nobody else can read them.
+    for (const page of [html, styled]) {
+      expect(page).toContain('commits and stashes in web, open a session on it that only you can')
+      expect(page).toContain('and at no others: 1a2b3c4d5e6f, 5e6f7a8b9c0d.')
+    }
+  })
+
+  test('gives an agent nothing to look for where no commit is named', async () => {
+    const { draw } = await confirmed({
+      deletion: {
+        deleted: false,
+        kept: {
+          reason: 'unsaved',
+          sessions: [],
+          repositories: [{ name: 'web', why: 'It has tags that no save holds.', commits: [] }],
+        },
+      },
+    })
+
+    const html = draw(bare)
+
+    expect(html).toContain('is for the session that made it to save and remove')
+    expect(html).not.toContain('tell the agent')
   })
 
   test('says so when something at work in it kept it', async () => {

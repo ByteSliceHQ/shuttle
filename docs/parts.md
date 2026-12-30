@@ -531,7 +531,8 @@ function MyMachine() {
 - **The work of every session is saved first**, which can take minutes. When any of it is not known to
   be saved the machine is kept: `Outcome` says so, and `Unsaved` lists the sessions and repositories
   it is in, each with `why`. `UnsavedName` is a link to a session, or a repository's name.
-  `NextStep` says what to ask an agent for when a repository kept it.
+  `NextStep` says what to ask an agent for when a repository kept it. It names the commits to save
+  and says to do it in a session only that person can open; one of your own should too.
 - **`data-status` on the root** says where it stands: `ready`, `deleting`, `kept`, `failed`, `deleted`, or
   `unknown` when it could not be read. Leaving the page does not stop a deletion, and coming back shows it.
 - `machineQuery(host)` is what is read, for a page's loader. `useMachine()` is what the root holds.

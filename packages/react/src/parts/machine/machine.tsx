@@ -200,21 +200,35 @@ function Unsaved({
   })
 }
 
-/** What to do when a repository kept the machine, in words that can be given to an agent. */
+/**
+ * What to do when a repository kept the machine, in words that can be given to an agent. They name
+ * the commits: other sessions' work is in the same repository on the machine, and an agent told to
+ * look for what is not saved could bring that over too.
+ */
 function NextStep({ render, ...props }: PartProps<'p'>) {
   const { standing } = useMachineState()
+
+  const repositories =
+    standing.status === 'kept' && standing.kept.reason === 'unsaved'
+      ? standing.kept.repositories
+      : []
+
+  const toKeep = repositories.filter(({ commits }) => commits.length > 0)
 
   return useRender({
     defaultTagName: 'p',
     render,
-    enabled:
-      standing.status === 'kept' &&
-      standing.kept.reason === 'unsaved' &&
-      standing.kept.repositories.length > 0,
+    enabled: repositories.length > 0,
     props: mergeProps<'p'>(
       {
-        children:
-          'To save what is in a repository, open a session on it and tell the agent: “Put every commit, stash, tag and change that is not on this session’s branches on branches named after it, including commits left behind by a reset or a deleted branch. Then remove the stashes, tags and worktrees they were in.” After that, delete the machine again.',
+        children: [
+          ...toKeep.map(
+            ({ name, commits }) =>
+              `To save the commits and stashes in ${name}, open a session on it that only you can open and tell the agent: “Make a branch at each of these commits, and at no others: ${commits.map((commit) => commit.slice(0, 12)).join(', ')}. Name each one after the branch you are on, followed by -kept- and the commit. If one of them is a stash, drop that stash once its branch is made. Change nothing else.”`,
+          ),
+          'A tag, or a change in another worktree, is for the session that made it to save and remove.',
+          'After that, delete the machine again.',
+        ].join(' '),
       },
       props,
     ),
