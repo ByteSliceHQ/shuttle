@@ -47,6 +47,8 @@ export const NOTHING_TO_STOP = 3
  * stopping only `timeout` would leave the rest running, holding the command's output open. A
  * command that was only just sent may not be running yet, so it is waited for, for five seconds.
  * `kill` is run through bash because the sandbox image has no `kill` program, only the shell's.
+ * It is never given a number that is not one process of its own: `-1` is every process there is, 0
+ * is the caller's own group, and a shell whose parent has gone notes 1.
  */
 export function stopArgv(execId: string): string[] {
   return [
@@ -54,7 +56,7 @@ export function stopArgv(execId: string): string[] {
     '-c',
     [
       'for _ in {1..50}; do read -r pid 2>/dev/null < "$1" && break; sleep 0.1; done',
-      `[ -n "$pid" ] || exit ${String(NOTHING_TO_STOP)}`,
+      `[ "$pid" -gt 1 ] 2>/dev/null || exit ${String(NOTHING_TO_STOP)}`,
       'kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null ||',
       `  exit ${String(NOTHING_TO_STOP)}`,
     ].join('\n'),

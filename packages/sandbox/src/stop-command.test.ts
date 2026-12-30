@@ -46,15 +46,23 @@ interface Ran {
   readonly exitCode: number
 }
 
-/** Runs `argv` on this machine to its end, as each stand-in's machine would. */
-async function runHere(argv: readonly string[]): Promise<Ran> {
-  const child = Bun.spawn([...argv], {
+/** Starts `argv` on this machine. */
+function startHere(argv: readonly string[]) {
+  return Bun.spawn([...argv], {
     env: { ...process.env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   })
+}
 
+/** Runs `argv` on this machine to its end, as each stand-in's machine would. */
+async function runHere(argv: readonly string[]): Promise<Ran> {
+  return finished(startHere(argv))
+}
+
+/** Waits for what `startHere` started. */
+async function finished(child: ReturnType<typeof startHere>): Promise<Ran> {
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).bytes(),
     new Response(child.stderr).bytes(),
@@ -93,11 +101,12 @@ async function archil(): Promise<Machine> {
 function cloudflare(): Machine {
   const container = {
     exec: async (argv: string[]) => {
-      const ran = runHere(argv)
+      const child = startHere(argv)
+      const ran = finished(child)
 
       return {
-        // A real kill may be sent to this, so it names no process: 1 would mean every one we own.
-        pid: 999_999_999,
+        // The real one: a kill sent to it runs on this machine.
+        pid: child.pid,
         output: async (): Promise<HostOutput> => {
           const { stdout, stderr, exitCode } = await ran
 
