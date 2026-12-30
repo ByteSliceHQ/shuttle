@@ -422,7 +422,7 @@ type StoredSnapshot = Omit<SavedSnapshot, 'carried'> & {
 }
 
 /** The session's work as last saved, in the form another sandbox rebuilds from. */
-async function lastSavedWork(storage: HandoffStorage): Promise<CarriedWork> {
+export async function lastSavedWork(storage: HandoffStorage): Promise<CarriedWork> {
   const saved = await storage.get<StoredSnapshot>(LAST_SNAPSHOT_KEY)
 
   return (saved?.carried ?? []).flatMap(({ repo, snapshot }) => {

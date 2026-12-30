@@ -3,14 +3,15 @@ import { DEMO_REPO } from '@shuttle/sandbox/names'
 import { sandboxStub, type EngineEnv } from '../env'
 import type { SessionActivity } from '../workspace/scope'
 import { readSandboxBinding } from './bind-sandbox'
-import { SANDBOX_HOME_KEY, saveSessionWork } from './handoff'
+import { lastSavedWork, SANDBOX_HOME_KEY, saveSessionWork } from './handoff'
 
 /**
  * Whether a session's work would survive losing a sandbox. `tail` is how far the session's log had
- * got when its work was saved, so a later look can tell whether it has worked since.
+ * got when its work was saved, so a later look can tell whether it has worked since. `snapshots` has
+ * the commit of its latest save of each repository.
  */
 export type WorkSaved =
-  | { readonly saved: true; readonly tail: number }
+  | { readonly saved: true; readonly tail: number; readonly snapshots: readonly string[] }
   | { readonly saved: false; readonly why: string }
 
 /**
@@ -65,9 +66,13 @@ export async function confirmWorkSaved(
       left.push(...(await sandbox.leftBehind(runId, repo, moved)).left)
     }
 
-    return left.length === 0
-      ? { saved: true, tail: now.tail }
-      : { saved: false, why: `Shuttle does not save ${left.join(', ')}.` }
+    if (left.length > 0) {
+      return { saved: false, why: `Shuttle does not save ${left.join(', ')}.` }
+    }
+
+    const snapshots = (await lastSavedWork(storage)).map(({ snapshot }) => snapshot.snapshotSha)
+
+    return { saved: true, tail: now.tail, snapshots }
   } catch (cause) {
     return { saved: false, why: cause instanceof Error ? cause.message : String(cause) }
   }

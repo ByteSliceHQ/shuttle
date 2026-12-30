@@ -53,6 +53,9 @@ void mock.module('cloudflare:workers', () => ({
 
 const { SessionSandbox } = await import('@shuttle/sandbox/session-sandbox')
 
+/** Where people are told what to do about a machine that was kept. */
+const SANDBOX_DOCS = join(import.meta.dir, '../../../../docs/sandboxes.md')
+
 const ORG = 'orgA0000000000000000000000000000'
 const TOKEN = 'store-token'
 
@@ -274,6 +277,9 @@ function session() {
         runSync(['git', 'show', `${refs(run)}w/${name}:${path}`], bare, root),
       /** Git in the session's worktree, as an agent runs it there. */
       git: (...args: string[]) => gitIn(join(file('README.md'), '..'), ...args),
+      /** The same on someone else's machine. */
+      gitOn: (who: string, ...args: string[]) =>
+        gitIn(join(diskOf(userSandboxName(ORG, who)), worktreeRepoPath(run, name)), ...args),
     }
   }
 
@@ -496,42 +502,47 @@ describe("work outside the session's own branch", () => {
 
     expect(run('symbolic-ref', '--short', 'HEAD')).toBe(`shuttle/${runId}/a/b`)
     expect(gitIn(clone(), 'branch', '--contains', since)).toContain(`shuttle/${runId}-saved/`)
+
+    // What was put aside is in no save, so the machine is kept for it, its branch deleted or not.
+    const answers = [await made.deleteMachine()]
+
+    for (const name of run('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n')) {
+      if (name.includes('-saved/')) {
+        run('branch', '-q', '-D', name)
+      }
+    }
+
+    answers.push(await made.deleteMachine())
+    expect(answers.map(({ deleted }) => deleted)).toEqual([false, false])
   }, 30_000)
 
-  test('a save made when each branch had a ref of its own is restored', async () => {
+  test('a save that was pushed and never recorded is restored, branches and all', async () => {
     const made = session()
-    const { message, deleteMachine: remove, git: run, file, storage, runId, repo, bare } = made
+    const { message, stop, git: run, storage, runId, loseMachine } = made
 
     await message()
-    commit(made, 'own.md')
+    run('checkout', '-q', '-b', `shuttle/${runId}/a`)
+    commit(made, 'a.md')
+    await stop()
 
-    const own = run('rev-parse', 'HEAD')
+    const recorded = await storage.get(LAST_SNAPSHOT_KEY)
 
-    run('checkout', '-q', '-b', 'feature')
-    commit(made, 'work.md')
+    run('branch', '-m', `shuttle/${runId}/a`, `shuttle/${runId}/a/b`)
+    run('branch', `shuttle/${runId}/c`)
+    commit(made, 'b.md')
+    await stop()
 
-    expect(await remove()).toEqual({ deleted: true })
+    const branches = () => run('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')
+    const before = branches()
 
-    gitIn(bare, 'update-ref', `${refs(runId)}b/s/${repo.dir}`, own)
-    gitIn(bare, 'update-ref', '-d', `${refs(runId)}h/${repo.dir}`)
-
-    const saved = z
-      .looseObject({ carried: z.array(z.looseObject({ snapshot: z.looseObject({}) })) })
-      .parse(await storage.get(LAST_SNAPSHOT_KEY))
-
-    await storage.put(LAST_SNAPSHOT_KEY, {
-      ...saved,
-      carried: saved.carried.map((each) => ({
-        ...each,
-        snapshot: { ...each.snapshot, together: undefined },
-      })),
-    })
-
+    await storage.put(LAST_SNAPSHOT_KEY, recorded)
+    loseMachine()
     await message()
 
-    expect(run('symbolic-ref', '--short', 'HEAD')).toBe('feature')
-    expect(run('rev-parse', `shuttle/${runId}/${repo.dir}`)).toBe(own)
-    expect(existsSync(file('work.md'))).toBe(true)
+    const back = new Set(branches().split('\n'))
+
+    expect(before.split('\n').filter((branch) => !back.has(branch))).toEqual([])
+    expect(existsSync(made.file('b.md'))).toBe(true)
   }, 30_000)
 })
 
@@ -674,6 +685,25 @@ describe('a machine with something no save holds', () => {
         commit(made, 'work.md')
         made.git('checkout', '-q', back)
       },
+      'on a branch made before an amend': (made: Made) => {
+        commit(made, 'work.md')
+        made.git('branch', 'backup')
+        made.git('commit', '-q', '--amend', '-m', 'better')
+      },
+      'on a branch made before a rebase': (made: Made) => {
+        commit(made, 'work.md')
+        made.git('branch', 'backup')
+        // By someone else, or a rebase in the same second makes the very same commit.
+        made.git('-c', 'user.name=other', 'rebase', '-q', '--force-rebase', 'main')
+      },
+      'on a branch whose rebase was aborted': (made: Made) => {
+        const back = branchOf(made)
+        made.git('checkout', '-q', '-b', 'feature')
+        commit(made, 'work.md')
+        made.git('-c', "sequence.editor=perl -pi -e 's/^pick/edit/'", 'rebase', '-q', '-i', 'main')
+        made.git('rebase', '--abort')
+        made.git('checkout', '-q', back)
+      },
       'reset away': (made: Made) => {
         commit(made, 'work.md')
         made.git('reset', '-q', '--hard', 'HEAD~1')
@@ -684,8 +714,14 @@ describe('a machine with something no save holds', () => {
       Object.entries(left).map(async ([where, prepare]) => `${where}: ${await kept(prepare)}`),
     )
 
+    const unreached = ['on a branch since deleted', 'on no branch, and left', 'reset away']
+
     expect(answers).toEqual(
-      Object.keys(left).map((where) => `${where}: It has commits that no save holds.`),
+      Object.keys(left).map((where) =>
+        unreached.includes(where)
+          ? `${where}: It has commits left behind by a reset or a deleted branch that no save holds.`
+          : `${where}: It has commits that no save holds.`,
+      ),
     )
   }, 60_000)
 
@@ -702,6 +738,28 @@ describe('a machine with something no save holds', () => {
     expect(why).toBe('It has tags that no save holds.')
   }, 30_000)
 
+  test('may go once what a reset left is on a branch of the session’s own, as the docs say', async () => {
+    const made = session()
+
+    await made.message()
+    commit(made, 'one.md')
+    commit(made, 'two.md')
+
+    const left = made.git('rev-parse', 'HEAD')
+
+    made.git('reset', '-q', '--hard', 'HEAD~2')
+    expect(await made.deleteMachine()).toMatchObject({ kept: { reason: 'unsaved' } })
+
+    const script = /```sh\n\s*(own=[\s\S]*?)```/.exec(readFileSync(SANDBOX_DOCS, 'utf8'))?.[1]
+
+    runSync(['bash', '-c', script ?? 'exit 1'], join(made.file('README.md'), '..'), root)
+    expect(await made.deleteMachine()).toEqual({ deleted: true })
+
+    // The work is in the save, and back with the session.
+    await made.message()
+    expect(made.git('branch', '--contains', left)).toContain('-kept-')
+  }, 30_000)
+
   test('is kept for a commit made after its session moved away', async () => {
     const made = session()
 
@@ -712,6 +770,26 @@ describe('a machine with something no save holds', () => {
     expect(await made.deleteMachine()).toMatchObject({
       kept: { repositories: [{ why: 'It has commits that no save holds.' }] },
     })
+  }, 30_000)
+
+  test('is kept for a branch on what its session amended after it moved away', async () => {
+    const made = session()
+
+    await made.message()
+    commit(made, 'work.md')
+    made.git('branch', 'backup')
+
+    await made.message('bob')
+    made.gitOn('bob', 'commit', '-q', '--amend', '-m', 'better')
+    await made.stop()
+
+    expect(await made.deleteMachine()).toMatchObject({
+      kept: { sessions: [], repositories: [{ why: 'It has commits that no save holds.' }] },
+    })
+
+    // Its own branch is an old copy, and does not keep the machine.
+    made.git('branch', '-q', '-D', 'backup')
+    expect(await made.deleteMachine()).toEqual({ deleted: true })
   }, 30_000)
 
   test('is kept for changes made after its session moved away', async () => {

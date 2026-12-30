@@ -225,13 +225,11 @@ describe('moving a session between sandboxes', () => {
   test('the snapshot is pushed only under the session', async () => {
     const refs = Bun.spawnSync(['git', 'ls-remote', remote]).stdout.toString()
     const { work, branches } = sessionRemoteRefs(access.refs, REPO)
-    const together = Bun.spawnSync(['git', 'log', '-1', '--format=%B', branches], { cwd: remote })
 
     expect(refs).toContain(work)
-    expect(refs).toContain(branches)
-    expect(together.stdout.toString()).toContain(BRANCH)
-    expect(together.stdout.toString()).toContain(LAYER_2)
-    expect(together.stdout.toString()).not.toContain('session_other')
+    // The run id appears once in a remote name, which keeps it short enough for every store.
+    expect(refs).toContain(`${branches}s/${REPO}\n`)
+    expect(refs).toContain(`${branches}s-stack/${REPO}/2\n`)
     expect(refs).not.toContain('session_other')
     // The normal branch is untouched, and no branch was made.
     expect(refs.split('\n').filter((line) => line.includes('refs/heads/'))).toHaveLength(1)
@@ -380,7 +378,6 @@ describe('parseSnapshot', () => {
       headSha: 'aaa',
       snapshotSha: 'bbb',
       branches: [{ name: 'shuttle/r/glue', sha: 'aaa' }],
-      together: true,
       config: [{ key: 'branch.shuttle/r/glue.shuttleparent', value: 'a b' }],
     })
   })
@@ -454,7 +451,7 @@ describe('saving a session to a smart-HTTP store', () => {
       const refs = runSync(['git', 'for-each-ref', '--format=%(refname)'], bare, root)
 
       expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).work)
-      expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).branches)
+      expect(refs).toContain(`${sessionRemoteRefs(remote.refs, REPO).branches}s/${REPO}`)
       expect(runSync(['git', 'show', `${snapshot.snapshotSha}:wip.txt`], bare, root)).toBe('wip')
       expect(server.requests.length).toBeGreaterThan(0)
       expect(server.requests.every((request) => request.authorized)).toBe(true)
@@ -466,4 +463,63 @@ describe('saving a session to a smart-HTTP store', () => {
       server.stop()
     }
   })
+})
+
+/**
+ * A save is read by whichever version the session runs on next: an older one while a release rolls
+ * out, or after it is rolled back. This is how 0.42 restores one, written out so that it stays as
+ * it was. It goes when no host can still be on 0.42.
+ */
+async function restoreAsBefore(
+  sandbox: ReturnType<typeof createSandbox>,
+  remote: { url: string; refs: string },
+  snapshot: Awaited<ReturnType<typeof snapshotSession>>,
+) {
+  const target = worktreeRepoPath(RUN, REPO)
+
+  const branches = snapshot.branches.map(
+    ({ name }) => `+${remote.refs}b/s${name.slice(`shuttle/${RUN}`.length)}:refs/heads/${name}`,
+  )
+
+  const script = [
+    'set -e',
+    `git fetch --quiet --force ${remote.url} +${remote.refs}w/${REPO}:refs/shuttle/snapshots/${RUN}/${REPO} ${branches.join(' ')}`,
+    `git worktree add --quiet --force ${target} ${snapshot.head}`,
+    `git -C ${target} restore --source=refs/shuttle/snapshots/${RUN}/${REPO} --worktree --no-overlay -- .`,
+    ...snapshot.config.map(({ key, value }) => `git -C ${target} config '${key}' '${value}'`),
+  ].join('\n')
+
+  const restored = await sandbox.host.exec(script, { cwd: repoCheckoutPath(REPO) })
+
+  expect(restored).toMatchObject({ stderr: '', exitCode: 0 })
+}
+
+test('the version before can restore a save, also over one of its own', async () => {
+  const store = createRemote()
+  const remote = { url: store, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const first = createSandbox('newer', store)
+
+  first.sh(
+    `git worktree add -q -b ${BRANCH} ${worktreeRepoPath(RUN, REPO)}`,
+    repoCheckoutPath(REPO),
+  )
+
+  first.write('one.md', 'one\n')
+  first.git('git add -A && git commit -q -m one')
+
+  // What an older save left in the store: a ref for each branch, one since renamed.
+  first.git(`git push -q ${store} HEAD:${remote.refs}b/s/${REPO} HEAD:${remote.refs}b/s/old`)
+
+  first.git(`git branch ${LAYER_2}`)
+  first.git(`git branch shuttle/${RUN}/old/renamed`)
+  first.write('two.md', 'two\n')
+  first.git('git add -A && git commit -q -m two')
+  first.write('three.md', 'not committed\n')
+
+  const snapshot = await snapshotSession(first.host, RUN, REPO, remote)
+  const second = createSandbox('older', store)
+
+  await restoreAsBefore(second, remote, snapshot)
+  expect(describeWorktree(second)).toEqual(describeWorktree(first))
+  expect(readFileSync(second.path('three.md'), 'utf8')).toBe('not committed\n')
 })

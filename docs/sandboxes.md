@@ -114,19 +114,38 @@ does:
   own, a merge or rebase that is not finished, or anything beside its repositories.
 - Then every repository on the disk is looked at once, and the machine is kept when one has
   something no save holds: a stash, a commit, a tag on a commit made there, or changes in a worktree
-  an agent made. The commits include those only git's reflog still leads to, such as after a branch
-  was deleted or reset. The answer names the repository and what kind of thing it is, never a branch
-  or a path. To see the commits, run this in the repository on the machine:
-  `git log --oneline --all --reflog --not --remotes --glob='refs/shuttle/*'`. Merge what
-  should be kept into a session's own branch, and drop the entries of the rest with
-  `git reflog delete`.
+  an agent made. Whatever a branch or a checkout still leads to counts, and so does what only git's
+  reflog leads to, such as after `git reset` or once a branch was deleted. Two things do not: a
+  commit that an amend or a finished rebase replaced and nothing else leads to, and the branches of
+  a session that moved to another machine, as it left them. The answer names the repository and what
+  kind of thing it is, never a branch or a path.
+- To go on from there, put the work on branches that start with the name of a session's own branch:
+  every save holds those. An agent in a session of that repository can do it when asked to "put every
+  commit, stash and change that is not on this session's branches on branches named after it". For
+  commits, it is this, with the session's own branch checked out:
+
+  ```sh
+  own=$(git branch --show-current)
+  git rev-list --exclude='refs/shuttle/*' --exclude=refs/stash --all --reflog \
+    --not --branches="${own%/*}*" --remotes | while read -r commit; do
+    if [ -z "$(git branch --list "${own%/*}*" --contains "$commit")" ]; then
+      git branch "$own-kept-$(git rev-parse --short "$commit")" "$commit"
+    fi
+  done
+  ```
+
+  Nothing has to be taken out of the reflog. What is not wanted can be deleted with its session.
+
+- A save holds the branch that is checked out with its history, whoever made it. A session
+  others can open that checks out a branch of a private session on the same machine gives them its
+  commits.
 - It is kept too while an agent, a command or a terminal is at work in it, and when it was used
   after its sessions were looked at. `GET /workspace/machine` says whether there is one to delete,
   without making or starting it. The button is `Shuttle.CloudMachine`, on the Connections page in
   Shuttle's own app.
 - What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
   disk. So does everything outside the sessions' repositories, such as files in the home directory,
-  and with the repositories: what an amend or a rebase replaced, a tag on a commit that came from
+  and with the repositories: commits you amended, or that a rebase replaced or dropped, a tag on a commit that came from
   the repository's remote, the commits of a submodule that was since removed, and checkpoints.
 - A session whose machine was deleted, or lost by its provider, gets its last save back the next
   time it is given work, before its agent runs. When the branch it was on is not named after it and

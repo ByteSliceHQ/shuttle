@@ -104,7 +104,7 @@ export interface SessionSandboxStub {
   isDeletable(): Promise<{ deletable: boolean }>
   hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }>
   leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }>
-  unsavedOnDisk(): Promise<{ repositories: UnsavedRepository[] }>
+  unsavedOnDisk(latest: readonly string[]): Promise<{ repositories: UnsavedRepository[] }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
