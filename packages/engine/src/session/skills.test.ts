@@ -122,6 +122,11 @@ describe("a session's skills", () => {
 
     expect(box.placed).toHaveLength(3)
 
+    // The machine was deleted since, and the skills with it.
+    await placeSessionSkills(env, kept, box, 'sandbox-b', RUN, binding, true)
+
+    expect(box.placed).toHaveLength(4)
+
     expect([...kept.values.keys()]).toEqual([
       placedSkillsKey(SANDBOX),
       placedSkillsKey('sandbox-b'),

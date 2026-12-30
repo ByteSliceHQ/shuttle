@@ -41,6 +41,48 @@ export interface SessionSnapshot {
 const SYNC_TIMEOUT_MS = 300_000
 
 /**
+ * Set in the clone while the session's worktree does not hold what the session last saved: from
+ * before a fresh one is made until its first save, and from before a restore starts until it is
+ * done. It is in the clone and not the worktree so it can be there before the worktree is.
+ */
+export function unsavedWorktreeRef(runId: string, repoName: string): string {
+  return `refs/shuttle/fresh/${runId}/${repoName}`
+}
+
+/**
+ * What a sandbox has of a session's work on one repository: no worktree, one that was started
+ * fresh or only half restored (`fresh`), or one that holds the session's work.
+ */
+export type WorktreeState = 'absent' | 'fresh' | 'present'
+
+/** Reads `WorktreeState`. Throws when it could not be read, so that is never taken for `absent`. */
+export async function worktreeState(
+  host: SyncHost,
+  runId: string,
+  repoName: string,
+): Promise<WorktreeState> {
+  const target = shellQuote(worktreeRepoPath(runId, repoName))
+
+  const result = await host.exec(
+    [
+      `if [ ! -e ${target}/.git ]; then echo absent; exit 0; fi`,
+      `fresh=$(git -C ${target} for-each-ref --format=fresh ${shellQuote(unsavedWorktreeRef(runId, repoName))}) || exit 1`,
+      'echo "${fresh:-present}"',
+    ].join('\n'),
+  )
+
+  const state = result.stdout.trim()
+
+  if (result.exitCode === 0 && (state === 'absent' || state === 'fresh' || state === 'present')) {
+    return state
+  }
+
+  throw new Error(
+    `Could not tell whether the session's work on ${repoName} is here: ${orElse(result.stderr.trim(), `exit ${result.exitCode}`)}`,
+  )
+}
+
+/**
  * Where a session's branches and working snapshot live under `prefix`, the session's own refs as
  * the store names them (`StoreAccess.sessionRefs`).
  */
@@ -192,6 +234,7 @@ export async function snapshotSession(
     // The remote name drops the `shuttle/<runId>` the local one starts with: see `remoteBranchRef`.
     `for name in $branches; do set -- "$@" "refs/heads/$name:${refs.branches}s\${name#shuttle/${runId}}"; done`,
     `git push --quiet --force ${shellQuote(remote.url)} "$@"`,
+    `git update-ref -d ${shellQuote(unsavedWorktreeRef(runId, repoName))}`,
     'echo "HEAD $head"',
     'echo "HEADSHA $headSha"',
     'echo "SNAPSHOT $snapshot"',
@@ -231,8 +274,12 @@ export async function restoreSession(
     ),
   ]
 
+  const unsaved = shellQuote(unsavedWorktreeRef(runId, snapshot.repoName))
+
   const script = [
     'set -e',
+    // First, so a restore that stops half way is never taken for the session's work.
+    `git update-ref ${unsaved} HEAD`,
     // A branch that is checked out cannot be fetched into, so the old worktree goes first.
     `if [ -e ${shellQuote(target)} ]; then`,
     `  git worktree remove --force ${shellQuote(target)} 2>/dev/null || rm -rf ${shellQuote(target)}`,
@@ -248,6 +295,7 @@ export async function restoreSession(
       ({ key, value }) =>
         `git -C ${shellQuote(target)} config ${shellQuote(key)} ${shellQuote(value)}`,
     ),
+    `git update-ref -d ${unsaved}`,
   ].join('\n')
 
   await run(host, script, source, `restore ${snapshot.repoName}`, remote)

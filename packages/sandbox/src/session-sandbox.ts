@@ -33,10 +33,15 @@ import { parsePreviewHost } from './preview-host'
 import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
 import { NoSessionStoreError, sessionRemote } from './repo-access'
-import { restoreSession, snapshotSession, type SessionSnapshot } from './session-sync'
+import {
+  restoreSession,
+  snapshotSession,
+  worktreeState,
+  type SessionSnapshot,
+} from './session-sync'
 import { sessionsOnDisk, type SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
-import type { SandboxDestroyed } from './stub'
+import type { SandboxDestroyed, SessionSave } from './stub'
 import { resolvePath, worktreeRepoPath } from './workspace'
 import type {
   ChangesetResult,
@@ -72,6 +77,9 @@ import {
  * same for all of them: it serializes setup, answers the RPC surface in `env.ts`, and moves a
  * session's work in and out through its git store.
  */
+
+/** How many times this sandbox's machine has been deleted, in the object's storage. */
+const DELETIONS_KEY = 'shuttle:machine-deletions'
 
 /** Longest a look at the session's files may take, in milliseconds. */
 const SUMMARY_TIMEOUT_MS = 30_000
@@ -373,6 +381,10 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
       return { outcome: 'in-use' }
     }
 
+    // Counted before, so a deletion is never missed. One counted for nothing costs a second look.
+    await this.ctx.storage.put(DELETIONS_KEY, (await this.deletions()).count + 1)
+    this.preparedRepos = false
+
     return { outcome: (await this.machine.destroy()) ? 'deleted' : 'in-use' }
   }
 
@@ -382,6 +394,14 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    */
   async isDeletable(): Promise<{ deletable: boolean }> {
     return { deletable: (await this.machine.exists?.()) ?? false }
+  }
+
+  /**
+   * How many times this sandbox's machine was asked to be deleted. When it changes, the disk may be
+   * a new, empty one, and nothing that was put there before can be counted on.
+   */
+  async deletions(): Promise<{ count: number }> {
+    return { count: (await this.ctx.storage.get<number>(DELETIONS_KEY)) ?? 0 }
   }
 
   /** The provider's own timer, such as stopping an idle machine. */
@@ -467,26 +487,45 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /**
    * Pushes a session's work for one repository to its refs in the git store, so another
-   * sandbox can pick it up. Null when this sandbox has no worktree for the session.
+   * sandbox can pick it up. `saved` says whether the session has a save of it already: that one
+   * is never replaced by a worktree it was not restored to.
    */
-  async snapshotSession(
-    runId: string,
-    repo: RepoRef,
-  ): Promise<{ snapshot: SessionSnapshot | null }> {
+  async snapshotSession(runId: string, repo: RepoRef, saved: boolean): Promise<SessionSave> {
     return this.serializeSetup(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
+      const state = await worktreeState(workspace, runId, repo.dir)
 
-      const present = await workspace.exec(
-        `test -e ${shellQuote(`${worktreeRepoPath(runId, repo.dir)}/.git`)}`,
-      )
+      if (state === 'absent' || (state === 'fresh' && saved)) {
+        return { snapshot: null, why: state }
+      }
 
       return {
-        snapshot:
-          present.exitCode === 0
-            ? await snapshotSession(workspace, runId, repo.dir, remote, repo.defaultBranch)
-            : null,
+        snapshot: await snapshotSession(workspace, runId, repo.dir, remote, repo.defaultBranch),
       }
     })
+  }
+
+  /**
+   * Restores the session's last save when this sandbox does not have the session's work: its
+   * machine was deleted since, or an earlier restore did not finish. Work that is here is newer
+   * than the save and is left alone.
+   */
+  async restoreLostSession(
+    runId: string,
+    repo: RepoRef,
+    snapshot: SessionSnapshot,
+  ): Promise<{ restored: boolean }> {
+    const state = await this.serializeSetup(async () =>
+      worktreeState(await this.workspace(), runId, repo.dir),
+    )
+
+    if (state === 'present') {
+      return { restored: false }
+    }
+
+    await this.restoreSession(runId, repo, snapshot)
+
+    return { restored: true }
   }
 
   /** Rebuilds a session's worktree for one repository from a snapshot another sandbox pushed. */

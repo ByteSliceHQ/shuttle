@@ -20,6 +20,7 @@ function setup(environment: EnvironmentPort | undefined) {
 
   const sandbox = {
     ensureRepos: async () => ({ root: '/workspace/repos' }),
+    deletions: async () => ({ count: 0 }),
     ensureWorktree: async () => ({ ok: true }),
     runSetup: async (_runId: string, request: SetupRequest) => {
       setups.push(request)
