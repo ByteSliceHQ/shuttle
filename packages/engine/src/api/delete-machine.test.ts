@@ -21,7 +21,7 @@ const savedAt = (tail: number) => async (): Promise<WorkSaved> => ({
 function world(
   sessions: Record<string, FakeSession>,
   outcome: 'deleted' | 'in-use' | 'kept' = 'deleted',
-  unsaved: { name: string; left: string[] }[] = [],
+  unsaved: { name: string; left: string[]; commits: string[] }[] = [],
 ) {
   const did: string[] = []
 
@@ -105,8 +105,10 @@ describe('deleting a machine', () => {
   })
 
   test('is refused, naming each repository with something no save holds', async () => {
+    const many = Array.from({ length: 25 }, (_, index) => `commit-${index}`)
+
     const { did, run } = world({ 'o-org1-session_a': { save: savedAt(5) } }, 'deleted', [
-      { name: 'web', left: ['a stash', 'commits', 'tags'] },
+      { name: 'web', left: ['a stash', 'commits', 'tags'], commits: many },
     ])
 
     expect(await run()).toEqual({
@@ -115,7 +117,11 @@ describe('deleting a machine', () => {
         reason: 'unsaved',
         sessions: [],
         repositories: [
-          { name: 'web', why: 'It has a stash, commits, and tags that no save holds.' },
+          {
+            name: 'web',
+            why: 'It has a stash, commits, and tags that no save holds.',
+            commits: many.slice(0, 20),
+          },
         ],
       },
     })

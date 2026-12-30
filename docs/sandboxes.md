@@ -118,25 +118,27 @@ does:
   reflog leads to, such as after `git reset` or once a branch was deleted. Two things do not: a
   commit that an amend or a finished rebase replaced and nothing else leads to, and the branches of
   a session that moved to another machine, as it left them. The answer names the repository and what
-  kind of thing it is, never a branch or a path.
-- To go on from there, put the work on branches that start with the name of a session's own branch:
-  every save holds those. An agent in a session of that repository can do it when asked to "put every
-  commit, stash, tag and change that is not on this session's branches on branches named after it,
-  then remove the stashes, tags and worktrees they were in". For
-  commits, it is this, with the session's own branch checked out:
+  kind of thing it is, never a branch or a path, and has the ids of the commits and stashes in
+  `commits`.
+- To save those commits, put each on a branch whose name starts with that of a session's own branch:
+  every save holds those. Do it in a session on that repository **that only you can open**, since
+  whoever can open the session can read what is put there. Name the commits the answer has and no
+  others: the sessions on a machine share one clone, and other sessions' work is in it too. With the
+  session's own branch checked out, and the ids from the answer:
 
   ```sh
   own=$(git branch --show-current)
-  git rev-list --exclude='refs/shuttle/*' --exclude=refs/stash --all --reflog \
-    --not --branches="${own%/*}*" --remotes | while read -r commit; do
-    if [ -z "$(git branch --list "${own%/*}*" --contains "$commit")" ]; then
-      git branch "$own-kept-$(git rev-parse --short "$commit")" "$commit"
-    fi
+  for commit in 1a2b3c4d 5e6f7a8b; do
+    git branch "$own-kept-$(git rev-parse --short "$commit")" "$commit"
   done
   ```
 
-  Nothing has to be taken out of the reflog. What is not wanted can be deleted with its session.
+  Then drop a stash that was among them. An answer names at most 20 commits for a repository, and the
+  next one the rest. Nothing has to be taken out of the reflog.
 
+- A tag has to be removed too, by the session that made it, once its commit is on such a branch, or
+  the file it is on is committed. Changes in another worktree have to be committed there; the next
+  answer then has those commits.
 - A save holds the branch that is checked out with its history, whoever made it. A session
   others can open that checks out a branch of a private session on the same machine gives them its
   commits.

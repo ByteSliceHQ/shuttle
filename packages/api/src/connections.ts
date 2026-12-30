@@ -101,12 +101,17 @@ export const MachineKept = z.discriminatedUnion('reason', [
   z.object({ reason: z.literal('in-use') }),
   /**
    * There is work on it that is not known to be saved: of these sessions, or in these repositories
-   * where it is no session's, each with why.
+   * where it is no session's, each with why. `commits` are the ones to put on a branch named after a
+   * session for the repository's commits and stashes to be saved, at most 20 at a time.
    */
   z.object({
     reason: z.literal('unsaved'),
     sessions: z.array(z.object({ sessionId: z.string(), why: z.string() })).readonly(),
-    repositories: z.array(z.object({ name: z.string(), why: z.string() })).readonly(),
+    repositories: z
+      .array(
+        z.object({ name: z.string(), why: z.string(), commits: z.array(z.string()).readonly() }),
+      )
+      .readonly(),
   }),
 ])
 export type MachineKept = z.infer<typeof MachineKept>

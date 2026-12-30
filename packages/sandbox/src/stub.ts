@@ -29,7 +29,7 @@ export interface SessionSandboxStub {
     at?: Readonly<Record<string, string>>,
   ): Promise<{ root: string }>
   ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult>
-  snapshotSession(runId: string, repo: RepoRef, saved: boolean): Promise<SessionSave>
+  snapshotSession(runId: string, repo: RepoRef, last: SessionSnapshot | null): Promise<SessionSave>
   restoreSession(runId: string, repo: RepoRef, snapshot: SessionSnapshot): Promise<{ ok: true }>
   restoreLostSession(
     runId: string,

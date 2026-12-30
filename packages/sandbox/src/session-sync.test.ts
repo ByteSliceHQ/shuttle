@@ -378,6 +378,8 @@ describe('parseSnapshot', () => {
       headSha: 'aaa',
       snapshotSha: 'bbb',
       branches: [{ name: 'shuttle/r/glue', sha: 'aaa' }],
+      apart: [],
+      gone: [],
       config: [{ key: 'branch.shuttle/r/glue.shuttleparent', value: 'a b' }],
     })
   })
@@ -522,4 +524,126 @@ test('the version before can restore a save, also over one of its own', async ()
   await restoreAsBefore(second, remote, snapshot)
   expect(describeWorktree(second)).toEqual(describeWorktree(first))
   expect(readFileSync(second.path('three.md'), 'utf8')).toBe('not committed\n')
+})
+
+/** A store that takes any ref and lets none be removed, until `allow` is called. */
+function refusesRemovals(store: string) {
+  const hook = join(store, 'hooks/update')
+
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, '#!/bin/sh\ncase "$3" in (*[!0]*) ;; (*) exit 1;; esac\n', { mode: 0o755 })
+
+  return { allow: () => rmSync(hook) }
+}
+
+/** A session with the branches `a` and `b` of its own, saved once. */
+async function savedOnce(store: string) {
+  const remote = { url: store, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const sandbox = createSandbox('branches', store)
+  const own = (name: string) => `shuttle/${RUN}/${name}`
+
+  sandbox.sh(
+    `git worktree add -q -b ${BRANCH} ${worktreeRepoPath(RUN, REPO)}`,
+    repoCheckoutPath(REPO),
+  )
+
+  for (const name of ['a', 'b']) {
+    sandbox.git(
+      `git checkout -q -b ${own(name)} main && git commit -q --allow-empty -m ${name} && git checkout -q ${BRANCH}`,
+    )
+  }
+
+  const save = (last: Awaited<ReturnType<typeof snapshotSession>> | null) =>
+    snapshotSession(sandbox.host, RUN, REPO, remote, 'main', last)
+
+  return {
+    sandbox,
+    remote,
+    own,
+    save,
+    first: await save(null),
+    /** The branches the store has a ref for. */
+    stored: () =>
+      sandbox
+        .git(`git ls-remote ${store} '${remote.refs}b/*' | cut -f 2`)
+        .split('\n')
+        .map((ref) => own(ref.slice(`${remote.refs}b/s/`.length))),
+    /** The session's branches where `snapshot` was restored, on a disk of its own. */
+    restored: async (snapshot: Awaited<ReturnType<typeof snapshotSession>>) => {
+      const other = createSandbox('elsewhere', store)
+
+      await restoreSession(other.host, RUN, remote, snapshot)
+
+      return describeWorktree(other).branches
+    },
+  }
+}
+
+describe('a branch the session no longer has', () => {
+  test('leaves the store with the save after the one that names it as gone', async () => {
+    const { sandbox, remote, own, save, first, stored, restored } = await savedOnce(createRemote())
+
+    sandbox.git(`git branch -q -D ${own('a')}`)
+
+    const second = await save(first)
+
+    // Still there: were this save cut off, the one on record would be restored, by either version.
+    expect(second.gone).toEqual([own('a')])
+    expect(stored()).toContain(own('a'))
+    await restoreAsBefore(createSandbox('older', remote.url), remote, first)
+
+    // It does not come back with the save that names it as gone.
+    expect(await restored(second)).toBe(describeWorktree(sandbox).branches)
+
+    const third = await save(second)
+
+    expect(third.gone).toEqual([])
+    expect(stored()).toEqual([own('b'), BRANCH])
+  }, 30_000)
+
+  test('does not stop the save when the store refuses to remove it, which is tried again', async () => {
+    const store = createRemote()
+    const removals = refusesRemovals(store)
+    const { sandbox, own, save, first, stored, restored } = await savedOnce(store)
+
+    sandbox.git(`git branch -q -D ${own('a')}`)
+
+    const second = await save(first)
+    const third = await save(second)
+
+    expect(third.gone).toEqual([own('a')])
+    expect(await restored(third)).toBe(describeWorktree(sandbox).branches)
+
+    removals.allow()
+    expect((await save(third)).gone).toEqual([])
+    expect(stored()).toEqual([own('b'), BRANCH])
+  }, 30_000)
+
+  test('does not stop the save of one renamed under it, also where the store keeps it', async () => {
+    const store = createRemote()
+    const removals = refusesRemovals(store)
+    const { sandbox, own, save, first, stored, restored } = await savedOnce(store)
+
+    sandbox.git(`git branch -m ${own('a')} ${own('a/deeper')}`)
+    sandbox.git(`git branch -m ${own('b')} ${own('c')}`)
+    // Also the one checked out.
+    sandbox.git(`git checkout -q ${own('a/deeper')} && git branch ${own('a/other')} HEAD~1`)
+
+    const second = await save(first)
+
+    expect(second.apart?.map(({ name }) => name).toSorted()).toEqual([
+      own('a/deeper'),
+      own('a/other'),
+    ])
+
+    expect(await restored(second)).toBe(describeWorktree(sandbox).branches)
+
+    removals.allow()
+
+    const third = await save(second)
+
+    expect(third).toMatchObject({ apart: [], gone: [] })
+    expect(stored()).toEqual([own('a/deeper'), own('a/other'), own('c'), BRANCH])
+    expect(await restored(third)).toBe(describeWorktree(sandbox).branches)
+  }, 30_000)
 })
