@@ -1,6 +1,16 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, lutimesSync, readdirSync } from 'node:fs'
+import {
+  chmodSync,
+  chownSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+} from 'node:fs'
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
@@ -200,14 +210,38 @@ export async function carryOut(
   }
 }
 
-/** Makes every file at or under `path` as old as a file can be, so any other counts as newer. */
-function makeOld(path: string): void {
-  if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true) {
-    for (const name of readdirSync(path)) {
-      makeOld(join(path, name))
+/**
+ * Moves what is in the directory `from` into the directory `to`. Where both have a file, the newer
+ * one is kept, or the one in `from` at and under the paths in `theirs`. Done here and not with
+ * `tar --keep-newer-files`, which GNU tar 1.35 refuses for directories that exist.
+ */
+function moveInto(from: string, to: string, theirs: ReadonlySet<string>): void {
+  for (const name of readdirSync(from)) {
+    const source = join(from, name)
+    const target = join(to, name)
+    const arrived = lstatSync(source)
+    const present = lstatSync(target, { throwIfNoEntry: false })
+
+    if (present === undefined) {
+      renameSync(source, target)
+    } else if (arrived.isDirectory() && present.isDirectory()) {
+      // Everything under a path of theirs is theirs too.
+      const within = theirs.has(target)
+        ? new Set(readdirSync(source).map((child) => join(target, child)))
+        : theirs
+
+      moveInto(source, target, within)
+
+      if (arrived.uid !== present.uid || arrived.gid !== present.gid) {
+        chownSync(target, arrived.uid, arrived.gid)
+      }
+
+      chmodSync(target, arrived.mode & 0o7777)
+      utimesSync(target, arrived.atime, arrived.mtime)
+    } else if (theirs.has(target) || arrived.mtimeMs > present.mtimeMs) {
+      rmSync(target, { recursive: true, force: true })
+      renameSync(source, target)
     }
-  } else if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
-    lutimesSync(path, 0, 0)
   }
 }
 
@@ -250,25 +284,29 @@ export async function carryIn(
   request: CarryInRequest,
   meetMs = MEET_MS,
 ): Promise<CarryReport> {
-  for (const path of request.theirs) {
-    makeOld(join(root, path))
-  }
-
   const response = await ask(request, meetMs)
-  const { child, ended } = tar(['-C', root, '--keep-newer-files', '-xpf', '-'])
+  // Beside where the files go, so that moving them there copies nothing.
+  const arrivals = mkdtempSync(join(root, '.shuttle-carry-'))
   const { stream, report } = meter()
 
-  child.stdout.resume()
-
   try {
-    await pipeline(response, stream, child.stdin)
-  } catch (cause) {
-    child.kill('SIGKILL')
+    const { child, ended } = tar(['-C', arrivals, '-xpf', '-'])
 
-    throw cause
+    child.stdout.resume()
+
+    try {
+      await pipeline(response, stream, child.stdin)
+    } catch (cause) {
+      child.kill('SIGKILL')
+
+      throw cause
+    }
+
+    await ended
+    moveInto(arrivals, root, new Set(request.theirs.map((path) => join(root, path))))
+  } finally {
+    rmSync(arrivals, { recursive: true, force: true })
   }
-
-  await ended
 
   // The old machine is deleted on the strength of this report.
   execFileSync('sync')

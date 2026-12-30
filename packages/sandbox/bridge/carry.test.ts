@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
   lutimesSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -121,6 +123,37 @@ describe('carrying files to a new machine', () => {
     expect(readFileSync(join(to, 'root/.codex/new-default'), 'utf8')).toBe('stock')
   })
 
+  test('directories both machines have are joined, as the person had them', async () => {
+    const [from, to] = [newRoot(), newRoot()]
+
+    put(from, 'root/.codex/sessions/2026/one', 'theirs', '2026-12-13')
+    put(from, 'root/.local/share/notes', 'theirs', '2026-12-13')
+    chmodSync(join(from, 'root/.codex'), 0o700)
+    // Where one machine has a directory and the other a link, the newer of the two is kept whole.
+    linkAt(from, 'root/tools', '/workspace/tools', '2026-12-15')
+    linkAt(from, 'root/skills', '/workspace/skills', '2026-12-01')
+
+    put(to, 'root/.codex/sessions/2026/one', 'stock', '2026-12-21')
+    put(to, 'root/.codex/sessions/2026/two', 'stock', '2026-12-21')
+    put(to, 'root/.local/bin/agent', 'stock', '2026-12-21')
+    put(to, 'root/tools/a', 'stock', '2026-12-01')
+    put(to, 'root/skills/a', 'stock', '2026-12-21')
+    utimesSync(join(to, 'root/tools'), new Date('2026-12-01'), new Date('2026-12-01'))
+    chmodSync(join(to, 'root/.codex'), 0o755)
+
+    await carry(from, to)
+
+    expect(readFileSync(join(to, 'root/.codex/sessions/2026/one'), 'utf8')).toBe('theirs')
+    expect(readFileSync(join(to, 'root/.codex/sessions/2026/two'), 'utf8')).toBe('stock')
+    expect(readFileSync(join(to, 'root/.local/share/notes'), 'utf8')).toBe('theirs')
+    expect(readFileSync(join(to, 'root/.local/bin/agent'), 'utf8')).toBe('stock')
+    expect(statSync(join(to, 'root/.codex')).mode & 0o777).toBe(0o700)
+    expect(readlinkSync(join(to, 'root/tools'))).toBe('/workspace/tools')
+    expect(readFileSync(join(to, 'root/skills/a'), 'utf8')).toBe('stock')
+    // Nothing is left of where they were unpacked.
+    expect(readdirSync(to)).toEqual(['root'])
+  })
+
   test('the record of which setups have run stays behind', async () => {
     const [from, to] = [newRoot(), newRoot()]
 
@@ -150,6 +183,8 @@ describe('carrying files to a new machine', () => {
           carryIn(to, { url: `http://127.0.0.1:${String(port)}/`, token: 't', theirs: [] }, 1000),
         ),
       ).not.toBe('')
+
+      expect(readdirSync(to)).toEqual([])
     } finally {
       server.close()
     }
