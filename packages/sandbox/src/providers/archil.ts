@@ -530,6 +530,10 @@ export class ArchilMachine implements SandboxMachine {
       return
     }
 
+    await this.stopNow()
+  }
+
+  private async stopNow(): Promise<void> {
     const sandbox = await this.find()
 
     this.forget()
@@ -540,10 +544,28 @@ export class ArchilMachine implements SandboxMachine {
     }
   }
 
+  /** Stops the sandbox without waiting for it to be idle, unless something is open in it. */
+  async stop(): Promise<boolean> {
+    await this.connecting?.catch(() => {})
+
+    if (this.active > 0) {
+      return false
+    }
+
+    await this.stopNow()
+
+    return true
+  }
+
   /** Deletes the sandbox and its disk, and checks that it is gone. */
   async destroy(): Promise<boolean> {
     // One being made or replaced right now would outlive this.
     await this.connecting?.catch(() => {})
+
+    if (this.active > 0) {
+      return false
+    }
+
     this.forget()
     await this.storage.deleteAlarm()
     this.alarmAt = 0

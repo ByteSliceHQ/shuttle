@@ -5,6 +5,7 @@ import type { BridgeAskAnswer, BridgePlanAnswer, BridgeSteer } from '../bridge/p
 import {
   agentRunState,
   collectAgentFiles,
+  liveAgentRuns,
   removeAgentHome,
   sweepAgentHomes,
   listAgentModels,
@@ -33,7 +34,9 @@ import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
 import { NoSessionStoreError, sessionRemote } from './repo-access'
 import { restoreSession, snapshotSession, type SessionSnapshot } from './session-sync'
+import { sessionsOnDisk, type SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
+import type { SandboxDestroyed } from './stub'
 import { resolvePath, worktreeRepoPath } from './workspace'
 import type {
   ChangesetResult,
@@ -334,12 +337,43 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { ok: true }
   }
 
+  /** Every session with files here. Starts the machine when it is stopped. */
+  async sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }> {
+    return { sessions: await sessionsOnDisk(await this.workspace()) }
+  }
+
+  /**
+   * Stops the machine behind this sandbox now and keeps its disk, unless an agent, a command or a
+   * terminal is at work in it. One the provider stops by itself, or that is not running, is left.
+   */
+  async stop(): Promise<{ stopped: boolean }> {
+    if (this.machine.stop === undefined || !(await this.machine.isAwake())) {
+      return { stopped: false }
+    }
+
+    if ((await liveAgentRuns(await this.agentContainer())).length > 0) {
+      return { stopped: false }
+    }
+
+    return { stopped: await this.machine.stop() }
+  }
+
   /**
    * Deletes the machine behind this sandbox and its disk, sign-ins included, and checks that it is
-   * gone. `destroyed` is false where the provider keeps its machines.
+   * gone. It does not ask whether the work on it is saved: `deleteMachine` in the engine does, and
+   * nothing else should call this. `kept` is a provider that keeps its machines, and `in-use` one
+   * with an agent, a command or a terminal at work in it.
    */
-  async destroy(): Promise<{ destroyed: boolean }> {
-    return { destroyed: (await this.machine.destroy?.()) ?? false }
+  async destroy(): Promise<{ outcome: SandboxDestroyed }> {
+    if (this.machine.destroy === undefined) {
+      return { outcome: 'kept' }
+    }
+
+    if ((await liveAgentRuns(await this.agentContainer())).length > 0) {
+      return { outcome: 'in-use' }
+    }
+
+    return { outcome: (await this.machine.destroy()) ? 'deleted' : 'in-use' }
   }
 
   /** The provider's own timer, such as stopping an idle machine. */

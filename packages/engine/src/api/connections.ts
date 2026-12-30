@@ -38,6 +38,7 @@ import {
   type VendorModel,
 } from '../vendor/models'
 import { api, badRequest, forbidden, notFound, type ApiContext } from './base'
+import { deleteMachine } from './delete-machine'
 import { apiHandler } from './handler'
 import type { ApiModule } from './serve'
 
@@ -53,6 +54,7 @@ import type { ApiModule } from './serve'
  *   POST   /workspace/connections/:harness/login/:id/code         pass a code back
  *   POST   /workspace/connections/:harness/login/:id/cancel
  *   DELETE /workspace/connections/:harness                        disconnect
+ *   DELETE /workspace/machine                                     delete the person's machine
  *   GET    /workspace/connections/:harness/models                 models the agent offers
  *   PUT    /workspace/connections/default                         harness for new sessions
  */
@@ -83,6 +85,7 @@ function places({ env, actor, request }: ApiContext) {
 
   return {
     credentials: loomsStub(env.LOOMS_RUN, workspaceRunId(env, actor.orgId)),
+    sandboxName,
     sandbox: sandboxStub(env, sandboxName),
     /** Whether that sandbox is on one of the person's machines. */
     onMachine: isLocalSandbox(sandboxName),
@@ -447,11 +450,15 @@ function connectionsRouter() {
       const harness = connectable(input.harness, context.env)
       const { credentials, sandbox, personal, onMachine } = places(context)
 
-      // Where the sign-in lives in the person's sandbox, disconnecting deletes it there.
+      // Where the sign-in lives in the person's sandbox, disconnecting deletes it there. One that
+      // could not be deleted is still signed in, so nothing else is changed.
       if (personal) {
-        await sandbox
-          .exec(removeSignInFiles(storedSignInFiles(vendorHarnessInfo(harness))))
-          .catch(() => {})
+        const files = storedSignInFiles(vendorHarnessInfo(harness))
+        const removal = await sandbox.exec(removeSignInFiles(files))
+
+        if (removal.exitCode !== 0) {
+          throw new Error(`could not remove the sign-in: ${removal.stderr.trim()}`)
+        }
       }
 
       // A machine's sign-in was never recorded in the cloud, so the cloud one stays.
@@ -461,13 +468,35 @@ function connectionsRouter() {
 
       const removed = await credentials.removeCredential(context.actor.userId, harness)
 
-      // A person's cloud sandbox with no agent left signed in is deleted, disk and all, where the
-      // provider deletes machines (Archil). Its work is already saved to the git store.
+      // A person's cloud sandbox with no agent left signed in is stopped, and keeps its disk: it
+      // holds the work of their sessions. Deleting that is `deleteMachine`. The sign-in is gone
+      // either way, and one that did not stop now is stopped when it has been idle.
       if (personal && !(await anySignInLeft(sandbox))) {
-        await sandbox.destroy()
+        await sandbox.stop().catch((cause: unknown) => {
+          console.warn('could not stop a sandbox with no agent signed in', cause)
+        })
       }
 
       return { removed }
+    }),
+
+    deleteMachine: connections.deleteMachine.handler(async ({ context }) => {
+      const { credentials, sandbox, sandboxName, personal, onMachine } = places(context)
+
+      if (!personal || onMachine) {
+        throw badRequest('there is no cloud machine of your own to delete here')
+      }
+
+      const result = await deleteMachine(context.env, sandbox, sandboxName)
+
+      // The sign-ins were on its disk.
+      if (result.deleted) {
+        for (const harness of CONNECTABLE_HARNESSES) {
+          await credentials.removeCredential(context.actor.userId, harness)
+        }
+      }
+
+      return result
     }),
 
     models: connections.models.handler(async ({ input, context }) => {
@@ -522,7 +551,7 @@ function connectionsRouter() {
 /**
  * Signing in to coding agents with a person's own subscription: the routes under
  * `/workspace/connections` that the Connections page, the sign-in gate in the message box and the
- * agent picker call. They answer only for the agents the host offers (`ShuttleHost.harnesses`).
+ * agent picker call, and `DELETE /workspace/machine`, which deletes the machine they sign in on. They answer only for the agents the host offers (`ShuttleHost.harnesses`).
  * Sign-in runs the vendor CLI in a sandbox; where sandboxes are personal that is always the
  * person's own (`user:<org>:<user>`), from the desktop app it is the machine's, and otherwise one
  * kept for the person (`connections:<org>:<user>`). A finished sign-in is stored encrypted with
@@ -535,7 +564,7 @@ export function connectionsApi(): ApiModule {
 
   return {
     name: 'connections',
-    claims: (pathname) => /^\/workspace\/connections(?:\/|$)/.test(pathname),
+    claims: (pathname) => /^\/workspace\/(?:connections(?:\/|$)|machine$)/.test(pathname),
     handle: (context) => handle(context),
   }
 }

@@ -104,9 +104,14 @@ does:
   which also discards any memory snapshot.
 - The client has no fork, pause, resume, public-port or network-policy call, and reads no disk
   checkpoint back; a test holds it to that.
-- When its person disconnects an agent and no other agent is signed in there, it is stopped,
-  deleted with its disk, and read back as gone. Its work was saved to the git store at the end of
-  each turn.
+- When its person disconnects an agent and no other agent is signed in there, it is stopped, unless
+  something is at work in it. It keeps its disk, which holds the work of the person's sessions.
+- `DELETE /workspace/machine` deletes it with its disk and its sign-ins, and reads it back as gone.
+  It first lists the sessions that have files on the disk and has each save its work to the git
+  store. If one of them is working, could not save, has something beside its repositories, or did
+  anything while the rest were saved, the machine is kept and the answer names it. It is kept too
+  while an agent, a command or a terminal is at work in it. What git ignores is not saved, and goes
+  with the disk.
 
 **When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).
 Archil has no call that changes a sandbox's image or puts its root disk under another one, so a new

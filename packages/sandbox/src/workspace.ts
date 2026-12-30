@@ -163,8 +163,11 @@ export function repoCheckoutPath(dir: string): string {
 }
 
 /** Shared session worktree root: one per run, not per worker thread. */
+/** Where every session's worktrees are, one directory per run id. */
+export const WORKTREES_ROOT = '/workspace/.wt'
+
 export function worktreeRoot(runId: string): string {
-  return `/workspace/.wt/${runId}`
+  return `${WORKTREES_ROOT}/${runId}`
 }
 
 export function worktreeRepoPath(runId: string, dir: string): string {

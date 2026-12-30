@@ -4,6 +4,7 @@ import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
 import type { SessionSnapshot } from './session-sync'
+import type { SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
 import type {
   ChangesetResult,
@@ -91,7 +92,9 @@ export interface SessionSandboxStub {
   isAwake(): Promise<{ awake: boolean }>
   describe(): Promise<SandboxMachineInfo>
   disconnect(): Promise<{ ok: true }>
-  destroy(): Promise<{ destroyed: boolean }>
+  sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }>
+  stop(): Promise<{ stopped: boolean }>
+  destroy(): Promise<{ outcome: SandboxDestroyed }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
@@ -125,6 +128,9 @@ export interface SessionSandboxStub {
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }
+
+/** What came of asking for a sandbox's machine to be deleted. */
+export type SandboxDestroyed = 'deleted' | 'in-use' | 'kept'
 
 /** The binding a host gives the sandbox package: the Durable Object namespace of `SessionSandbox`. */
 export interface SandboxBindingEnv {

@@ -89,6 +89,8 @@ function fakeWorker(
     files?: Record<string, string>
     /** Sign-in files that exist in the sandbox, as `exec` sees them. */
     signedInOnDisk?: boolean
+    /** What removing a sign-in file in the sandbox fails with. */
+    stuckSignIn?: string
     getMode?: () => Promise<{ mode: 'memory' | 'container' }>
     /** Who calls: a person by default, or a service acting for the organization. */
     acting?: ActingFor
@@ -118,6 +120,14 @@ function fakeWorker(
     exec: async (command: string) => {
       calls.push(['exec', name, command])
 
+      if (command.startsWith('rm ')) {
+        return {
+          stdout: '',
+          stderr: options.stuckSignIn ?? '',
+          exitCode: options.stuckSignIn === undefined ? 0 : 1,
+        }
+      }
+
       return { stdout: '', stderr: '', exitCode: options.signedInOnDisk ? 0 : 1 }
     },
     startAgentRun: async (input: Parameters<SessionSandboxStub['startAgentRun']>[0]) => {
@@ -146,10 +156,16 @@ function fakeWorker(
 
       return { ok: true }
     },
+    stop: async () => {
+      calls.push(['stop', name])
+
+      return { stopped: true }
+    },
+    sessionsOnDisk: async () => ({ sessions: [] }),
     destroy: async () => {
       calls.push(['destroy', name])
 
-      return { destroyed: true }
+      return { outcome: 'deleted' as const }
     },
   })
 
@@ -374,7 +390,7 @@ describe('DELETE /workspace/connections/{harness}', () => {
     ])
   })
 
-  test("deletes a person's sandbox once no agent is signed in there", async () => {
+  test("stops a person's sandbox once no agent is signed in there, and never deletes it", async () => {
     const { call, calls } = fakeWorker({ env: { SHUTTLE_WORKSPACE_MODE: 'archil' } })
 
     expect((await call('DELETE', '/codex')).body).toEqual({ removed: false })
@@ -388,10 +404,24 @@ describe('DELETE /workspace/connections/{harness}', () => {
         .every(([kind, , command]) => kind === 'exec' && String(command).startsWith('test -s')),
     ).toBe(true)
 
-    expect(calls.at(-1)).toEqual(['destroy', 'user:org1:user_1'])
+    expect(calls.at(-1)).toEqual(['stop', 'user:org1:user_1'])
+    expect(calls.some(([kind]) => kind === 'destroy')).toBe(false)
   })
 
-  test("keeps a person's sandbox while another agent is signed in there", async () => {
+  test('says so when the sign-in could not be removed, and keeps it on record', async () => {
+    const { call, calls, stored } = fakeWorker({
+      env: { SHUTTLE_WORKSPACE_MODE: 'archil' },
+      stuckSignIn: 'rm: read-only file system',
+    })
+
+    stored.set('codex', {})
+
+    expect((await call('DELETE', '/codex')).status).toBeGreaterThanOrEqual(500)
+    expect(stored.has('codex')).toBe(true)
+    expect(calls.some(([kind]) => kind === 'stop')).toBe(false)
+  })
+
+  test("leaves a person's sandbox running while another agent is signed in there", async () => {
     const { call, calls } = fakeWorker({
       env: { SHUTTLE_WORKSPACE_MODE: 'archil' },
       signedInOnDisk: true,
@@ -399,7 +429,7 @@ describe('DELETE /workspace/connections/{harness}', () => {
 
     await call('DELETE', '/codex')
 
-    expect(calls.some(([kind]) => kind === 'destroy')).toBe(false)
+    expect(calls.some(([kind]) => kind === 'stop' || kind === 'destroy')).toBe(false)
   })
 
   test('an agent Shuttle cannot sign in to is not found', async () => {
