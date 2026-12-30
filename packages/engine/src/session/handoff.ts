@@ -149,7 +149,7 @@ export async function moveSession(
   try {
     for (const repo of repos) {
       const last = saveOf(saved, repo)
-      const save = await from.snapshotSession(runId, repo, last !== undefined)
+      const save = await from.snapshotSession(runId, repo, last ?? null)
       const snapshot = save.snapshot ?? last
 
       if (snapshot) {
@@ -460,7 +460,7 @@ export async function saveSessionWork(
 
   for (const repo of reposWorkedOn(repos)) {
     const last = saveOf(before, repo)
-    const save = await sandbox.snapshotSession(runId, repo, last !== undefined)
+    const save = await sandbox.snapshotSession(runId, repo, last ?? null)
 
     if (save.snapshot !== null) {
       const { snapshot } = save

@@ -11,6 +11,9 @@ type Machine = Pick<SessionSandboxStub, 'sessionsOnDisk' | 'unsavedOnDisk' | 'de
 
 const inWords = new Intl.ListFormat('en')
 
+/** How many commits an answer names for a repository. The next one names the next. */
+const COMMITS_NAMED = 20
+
 function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -48,9 +51,10 @@ export async function deleteMachine(
   const latest = saves.flatMap((each) => (each.saved ? each.snapshots : []))
 
   const repositories = saves.every(({ saved }) => saved)
-    ? (await machine.unsavedOnDisk(latest)).repositories.map(({ name, left }) => ({
+    ? (await machine.unsavedOnDisk(latest)).repositories.map(({ name, left, commits }) => ({
         name,
         why: `It has ${inWords.format(left)} that no save holds.`,
+        commits: commits.slice(0, COMMITS_NAMED),
       }))
     : []
 

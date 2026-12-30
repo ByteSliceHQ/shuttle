@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { scopedRunId } from '@shuttle/api'
+import { scopedRunId, type MachineDeletion } from '@shuttle/api'
 import type { StoreAccess } from '@shuttle/git/store/port'
 import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart-http'
 import type { SandboxEnv } from '@shuttle/sandbox/env'
@@ -28,7 +28,12 @@ import { fakeEnv } from '../testing/fake-env'
 import { memoryStorage } from '../testing/memory-storage'
 import { githubRepo } from '../testing/repos'
 import { SANDBOX_BINDING_KEY } from './bind-sandbox'
-import { LAST_SNAPSHOT_KEY, prepareSessionSandbox, saveSessionWork } from './handoff'
+import {
+  LAST_SNAPSHOT_KEY,
+  prepareSessionSandbox,
+  saveSessionWork,
+  type SavedSnapshot,
+} from './handoff'
 import { confirmWorkSaved } from './saved-work'
 import { SPONSOR_STORAGE_KEY } from './sponsor'
 
@@ -272,6 +277,14 @@ function session() {
       },
       /** What stopping does. */
       stop: () => saveSessionWork(env, storage, run, [repo]),
+      /** What moving the session here again does, with work done since its last save. */
+      restoreSaved: async () => {
+        const saved = await storage.get<SavedSnapshot>(LAST_SNAPSHOT_KEY)
+
+        for (const { snapshot } of saved?.carried ?? []) {
+          await sandboxOf(userSandboxName(ORG, owner)).restoreSession(run, repo, snapshot)
+        }
+      },
       /** The file as the store's copy of the session has it. */
       savedCopy: (path: string) =>
         runSync(['git', 'show', `${refs(run)}w/${name}:${path}`], bare, root),
@@ -646,6 +659,23 @@ const keptFor = (prepare: (inner: string) => void) =>
     prepare(file('.claude/worktrees/secret-plan'))
   })
 
+/** The commits of the one repository a machine was kept for. */
+function commitsNamed(answer: MachineDeletion): readonly string[] {
+  return answer.deleted || answer.kept.reason !== 'unsaved'
+    ? []
+    : answer.kept.repositories.flatMap(({ commits }) => commits)
+}
+
+/** Runs what the docs say to do with them, in the session's worktree. */
+function keepAsDocumented(made: Made, commits: readonly string[]) {
+  const [, script = 'exit 1'] =
+    /```sh\n(\s*own=[\s\S]*?)```/.exec(readFileSync(SANDBOX_DOCS, 'utf8')) ?? []
+
+  const steps = script.replace(/(for commit in )[^;]*/, `$1${commits.join(' ')}`)
+
+  runSync(['bash', '-ec', steps], join(made.file('README.md'), '..'), root)
+}
+
 const branchOf = (made: Made) => made.git('symbolic-ref', '--short', 'HEAD')
 
 describe('a machine with something no save holds', () => {
@@ -738,26 +768,121 @@ describe('a machine with something no save holds', () => {
     expect(why).toBe('It has tags that no save holds.')
   }, 30_000)
 
-  test('may go once what a reset left is on a branch of the session’s own, as the docs say', async () => {
+  test('names the commits, and may go once they are on branches of a session, as the docs say', async () => {
+    const ways = {
+      'reset away': (made: Made) => {
+        commit(made, 'one.md')
+        commit(made, 'two.md')
+        made.git('reset', '-q', '--hard', 'HEAD~2')
+      },
+      'put aside by a restore': async (made: Made) => {
+        commit(made, 'one.md')
+        await made.stop()
+        commit(made, 'two.md')
+        await made.restoreSaved()
+      },
+      'on another branch, and one since deleted': (made: Made) => {
+        const back = branchOf(made)
+
+        for (const name of ['plan', 'other']) {
+          made.git('checkout', '-q', '-b', name)
+          commit(made, `${name}.md`)
+        }
+
+        made.git('checkout', '-q', back)
+        made.git('branch', '-q', '-D', 'other')
+      },
+    } satisfies Record<string, (made: Made) => void | Promise<void>>
+
+    const named = await Promise.all(
+      Object.values(ways).map(async (leave) => {
+        const made = session()
+
+        await made.message()
+        await leave(made)
+
+        const commits = commitsNamed(await made.deleteMachine())
+
+        keepAsDocumented(made, commits)
+        expect(await made.deleteMachine()).toEqual({ deleted: true })
+
+        // The work is in the save, and back with the session.
+        await made.message()
+
+        for (const each of commits) {
+          expect(made.git('branch', '--contains', each)).toContain('-kept-')
+        }
+
+        return commits.length
+      }),
+    )
+
+    // One for each line of work, not one for each commit.
+    expect(named).toEqual([1, 1, 1])
+  }, 60_000)
+
+  test('names a stash too, which has to be dropped once it is kept', async () => {
     const made = session()
 
     await made.message()
-    commit(made, 'one.md')
-    commit(made, 'two.md')
+    writeFileSync(made.file('README.md'), 'stashed\n')
+    made.git('stash')
 
-    const left = made.git('rev-parse', 'HEAD')
+    const stash = made.git('rev-parse', 'refs/stash')
+    const commits = commitsNamed(await made.deleteMachine())
 
-    made.git('reset', '-q', '--hard', 'HEAD~2')
-    expect(await made.deleteMachine()).toMatchObject({ kept: { reason: 'unsaved' } })
-
-    const script = /```sh\n\s*(own=[\s\S]*?)```/.exec(readFileSync(SANDBOX_DOCS, 'utf8'))?.[1]
-
-    runSync(['bash', '-c', script ?? 'exit 1'], join(made.file('README.md'), '..'), root)
+    expect(commits).toEqual([stash])
+    keepAsDocumented(made, commits)
+    made.git('stash', 'drop', '-q')
     expect(await made.deleteMachine()).toEqual({ deleted: true })
+  }, 30_000)
 
-    // The work is in the save, and back with the session.
+  test('what the docs say to do brings nothing over from another session', async () => {
+    const made = session()
+    const other = made.another()
+
     await made.message()
-    expect(made.git('branch', '--contains', left)).toContain('-kept-')
+    await other.message()
+
+    // The other's: saved, amended since, and thrown away once saved.
+    commit(other, 'saved.md')
+
+    const first = other.git('rev-parse', 'HEAD')
+
+    await other.stop()
+    other.git('commit', '-q', '--amend', '-m', 'amended')
+
+    const amended = other.git('rev-parse', 'HEAD')
+
+    commit(made, 'mine.md')
+
+    const mine = made.git('rev-parse', 'HEAD')
+
+    made.git('reset', '-q', '--hard', 'HEAD~1')
+
+    const commits = commitsNamed(await made.deleteMachine())
+
+    expect(commits).toEqual([mine])
+    keepAsDocumented(made, commits)
+    await made.stop()
+
+    const held = runSync(['git', 'rev-list', `--glob=${refs(made.runId)}*`], made.bare, root).split(
+      '\n',
+    )
+
+    expect(held).toContain(mine)
+    expect(held).not.toContain(first)
+    expect(held).not.toContain(amended)
+  }, 30_000)
+
+  test('is kept for a tag on a file, which is on no commit', async () => {
+    const why = await kept(({ file, git: run }) => {
+      writeFileSync(file('note.md'), 'only here\n')
+      run('tag', 'note', run('hash-object', '-w', 'note.md'))
+      rmSync(file('note.md'))
+    })
+
+    expect(why).toBe('It has tags that no save holds.')
   }, 30_000)
 
   test('is kept for a commit made after its session moved away', async () => {
@@ -894,6 +1019,42 @@ describe('a machine with something no save holds', () => {
     })
 
     expect(why).toContain('a repository inside it')
+  }, 30_000)
+
+  test('is kept for a commit only the reflog of a submodule leads to, and not for one amended there', async () => {
+    const made = session()
+
+    await made.message()
+
+    const remote = join(root, `inner-${made.runId}.git`)
+
+    runSync(['git', 'clone', '-q', '--bare', made.bare, remote], root, root)
+    made.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', remote, 'inner')
+    made.git('commit', '-q', '-m', 'inner')
+
+    const inner = (...args: string[]) =>
+      runSync(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        made.file('inner'),
+        root,
+      )
+
+    inner('commit', '-q', '--allow-empty', '-m', 'only here')
+
+    const only = inner('rev-parse', 'HEAD')
+
+    inner('reset', '-q', '--hard', 'HEAD~1')
+
+    expect(await made.deleteMachine()).toMatchObject({
+      kept: { sessions: [{ why: 'Shuttle does not save a repository inside it.' }] },
+    })
+
+    // Pushed as something else: what an amend replaced is let go, as in the repository itself.
+    inner('reset', '-q', '--hard', only)
+    inner('commit', '-q', '--amend', '--allow-empty', '-m', 'said better')
+    inner('push', '-q', 'origin', 'HEAD')
+    made.git('commit', '-q', '-am', 'inner')
+    expect(await made.deleteMachine()).toEqual({ deleted: true })
   }, 30_000)
 
   test('is kept for a merge that is not finished', async () => {

@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,6 +45,8 @@ function randomFrom(seed: number) {
     pick: <T>(items: readonly T[]): T | undefined => items[Math.floor(next() * items.length)],
   }
 }
+
+const REFUSES_REMOVALS = '#!/bin/sh\ncase "$3" in (*[!0]*) ;; (*) exit 1;; esac\n'
 
 /** Git's clock. Two commits in the same second can be the same commit, which would hide a loss. */
 let seconds = 1_800_000_000
@@ -275,6 +285,12 @@ async function play(seed: number, length: number): Promise<{ deleted: number; ke
     start,
   )
 
+  // Some stores refuse to remove a ref.
+  if (seed % 3 === 0) {
+    await Bun.write(join(store, 'hooks/update'), REFUSES_REMOVALS)
+    chmodSync(join(store, 'hooks/update'), 0o755)
+  }
+
   const remoteOf = (session: Session) => ({
     url: `file://${store}`,
     headers: {},
@@ -301,7 +317,14 @@ async function play(seed: number, length: number): Promise<{ deleted: number; ke
   /** Saves the session where it is. Not while it is on no branch, or in the middle of something. */
   const save = async (session: Session): Promise<boolean> => {
     try {
-      session.saved = await snapshotSession(session.at.host, session.run, REPO, remoteOf(session))
+      session.saved = await snapshotSession(
+        session.at.host,
+        session.run,
+        REPO,
+        remoteOf(session),
+        'main',
+        session.saved,
+      )
 
       return true
     } catch {
@@ -392,7 +415,13 @@ async function play(seed: number, length: number): Promise<{ deleted: number; ke
 
     const others = machines.filter((each) => each !== target)
     const reached = new Set(lines((await sh(REACHED, target.clone)).stdout))
-    const stored = new Set(lines((await sh('git rev-list --all', store)).stdout))
+
+    // Only what the saves on record hold: any other ref in the store is on its way out.
+    const saves = sessions.flatMap(({ saved }) =>
+      saved === null ? [] : [saved.snapshotSha, ...saved.branches.map(({ sha }) => sha)],
+    )
+
+    const stored = new Set(lines((await sh(`git rev-list ${saves.join(' ')}`, store)).stdout))
     const lost: string[] = []
 
     for (const commit of new Set([...target.seen, ...reached])) {

@@ -2,6 +2,7 @@ import { gitAuthEnv } from '@shuttle/git/git-auth'
 
 import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
+import { REFLOG_COMMITS, RESTORED } from './reflog-commits'
 import type { SessionRemote } from './repo-access'
 import { orElse } from './text'
 import { repoCheckoutPath, worktreeRepoPath, type ExecOptions, type ExecResult } from './workspace'
@@ -39,14 +40,18 @@ export interface SessionSnapshot {
   readonly snapshotSha: string
   /** Every branch in this repository that is named after the session. */
   readonly branches: readonly { readonly name: string; readonly sha: string }[]
+  /**
+   * More of them, which the store has no ref for: it would not remove one whose name is in the way,
+   * as `…/a` is of `…/a/b`. Each is a parent of `snapshotSha`.
+   */
+  readonly apart?: readonly { readonly name: string; readonly sha: string }[]
+  /** Names the store still has a ref for that the session has no branch for any more. */
+  readonly gone?: readonly string[]
   /** Git config the stack tools keep per branch (base commit, layer, parent). */
   readonly config: readonly { readonly key: string; readonly value: string }[]
 }
 
 const SYNC_TIMEOUT_MS = 300_000
-
-/** The reflog message of a branch a restore moved off commits the session had saved before. */
-export const RESTORED = 'Shuttle restore'
 
 /**
  * Set in the clone while the session's worktree does not hold what the session last saved: from
@@ -177,6 +182,31 @@ function savedCommit(commits: string): string {
 const PUSH =
   'git -c push.pushOption= push --quiet --force --no-verify --no-signed --no-follow-tags --recurse-submodules=no'
 
+/**
+ * Reads the session's branches, `mine <commit> <name> <ref in the store>`, then the store's refs,
+ * `has <commit> <ref>`. Prints each of those that is for no branch: `way <commit> <ref>` when its
+ * name is in the way of one, as `…/a` is of `…/a/b`, and `old <commit> <ref>` when not. Then
+ * `apart <commit> <name>` for each branch that has one in its way.
+ */
+const OTHER_REFS = String.raw`
+$1 == "mine" {
+  name[$4] = $3; tip[$4] = $2; up = $4
+  while (sub(/\/[^\/]*$/, "", up)) above[up]
+  next
+}
+NF < 3 || $3 in name { next }
+{
+  blocks = $3 in above; up = $3
+  while (sub(/\/[^\/]*$/, "", up)) if (up in name) blocks = 1
+  if (blocks) way[$3]
+  print (blocks ? "way" : "old"), $2, $3
+}
+END {
+  for (ref in name) for (other in way)
+    if (index(ref "/", other "/") == 1 || index(other "/", ref "/") == 1) { print "apart", tip[ref], name[ref]; break }
+}
+`
+
 /** Shell that sets `$tree` to the working directory as it stands. The real index is untouched. */
 const WORKING_TREE = [
   // Keep force-staged ignored files, but re-read tracked contents so cached stat data cannot hide an edit.
@@ -221,6 +251,8 @@ async function run(
 export function parseSnapshot(repoName: string, output: string): SessionSnapshot {
   const fields = { head: '', headSha: '', snapshotSha: '' }
   const branches: { name: string; sha: string }[] = []
+  const apart: { name: string; sha: string }[] = []
+  const gone: string[] = []
   const config: { key: string; value: string }[] = []
 
   for (const line of output.split('\n')) {
@@ -239,11 +271,17 @@ export function parseSnapshot(repoName: string, output: string): SessionSnapshot
         fields.snapshotSha = rest
         break
 
+      case 'GONE':
+        gone.push(rest)
+        break
+
+      case 'APART':
+
       case 'BRANCH': {
         const [sha = '', name = ''] = rest.split(' ')
 
         if (sha !== '' && name !== '') {
-          branches.push({ name, sha })
+          ;(kind === 'BRANCH' ? branches : apart).push({ name, sha })
         }
 
         break
@@ -268,12 +306,17 @@ export function parseSnapshot(repoName: string, output: string): SessionSnapshot
     throw new Error(`Could not snapshot ${repoName}: the worktree reported no branch or commit`)
   }
 
-  return { repoName, ...fields, branches, config }
+  return { repoName, ...fields, branches, apart, gone, config }
 }
 
 /**
  * Pushes the session's branches and a snapshot of its working directory for `repoName` to `remote`,
  * and returns what was pushed.
+ *
+ * A ref of a branch the session no longer has is removed after that, and only when `last`, the save
+ * on record, names it as gone already. Whoever restores the save on record then finds every ref it
+ * names, also when this one is cut off. A store that refuses to remove one takes the save all the
+ * same, and is asked again the next time.
  */
 export async function snapshotSession(
   host: SyncHost,
@@ -281,8 +324,10 @@ export async function snapshotSession(
   repoName: string,
   remote: SyncRemote,
   defaultBranch = 'main',
+  last: SessionSnapshot | null = null,
 ): Promise<SessionSnapshot> {
   const refs = sessionRemoteRefs(remote.refs, repoName)
+  const local = `shuttle/${runId}`
 
   const script = [
     'set -e',
@@ -294,19 +339,33 @@ export async function snapshotSession(
     // `<commit> <name>` for each. The space keeps the name's own pattern at its start.
     `tips=$(git for-each-ref --format='%(objectname) %(refname:short)' refs/heads/shuttle/ | grep -E ${shellQuote(sessionBranchPattern(runId).replace('^', ' '))} || true)`,
     baseCommitScript(defaultBranch),
-    `set -- "$snapshot:${refs.work}"`,
-    `if [ -n "$base" ]; then set -- "$@" "$base:${refs.base}"; fi`,
-    // Branch names hold no spaces and no wildcards, so the list splits cleanly.
-    `set -- "$@" $(printf '%s' "$tips" | sed ${shellQuote(`s#^[^ ]* shuttle/${runId}\\(.*\\)#refs/heads/shuttle/${runId}\\1:${refs.branches}s\\1#`)})`,
-    // One the session no longer has goes in the same push: it would come back with the next restore,
-    // and is in the way of one renamed under it, as `…/a` is of `…/a/b`. One whose commit is not
-    // here is not this clone's to remove: it is another repository's, or was never restored.
-    `stale=$(git ls-remote ${shellQuote(remote.url)} ${shellQuote(`${refs.branches}*`)})`,
-    'while read -r sha ref; do',
-    '  case " $* " in (*":$ref "*) continue;; esac',
-    '  if [ -n "$ref" ] && git cat-file -e "$sha" 2> /dev/null; then set -- "$@" ":$ref"; fi',
-    'done <<< "$stale"',
-    `${PUSH} ${shellQuote(remote.url)} "$@"`,
+    `mine=$(sed -n ${shellQuote(`s#^\\([^ ]*\\) ${local}\\(.*\\)#mine \\1 ${local}\\2 ${refs.branches}s\\2#p`)} <<< "$tips")`,
+    `theirs=$(git ls-remote ${shellQuote(remote.url)} ${shellQuote(`${refs.branches}*`)})`,
+    `others=$({ printf '%s\n' "$mine"; sed 's/^/has /' <<< "$theirs"; } | awk ${shellQuote(OTHER_REFS)})`,
+    `apart=$(sed -n 's/^apart //p' <<< "$others")`,
+    `way=; old=; stuck=; left=; removed=; kept=; gone=${shellQuote(` ${(last?.gone ?? []).join(' ')} `)}`,
+    // One whose commit is not here is not this clone's to remove: it was never restored here.
+    'while read -r kind sha ref; do',
+    '  here=; if [ -n "$sha" ] && git cat-file -e "$sha" 2> /dev/null; then here=1; fi',
+    `  name=${shellQuote(local)}\${ref#${shellQuote(`${refs.branches}s`)}}`,
+    '  case "$kind$here$gone" in',
+    '    (way1*) way="$way :$ref"; left="$left$name ";;',
+    '    (way*) stuck=1;;',
+    '    (old1*" $name "*) old="$old :$ref"; removed="$removed$name ";;',
+    '    (old1*) kept="$kept$name ";;',
+    '  esac',
+    'done <<< "$others"',
+    // Branch names hold no spaces and no wildcards, so lists of them split cleanly.
+    `specs() { awk -v apart=" $(cut -d ' ' -f 2 <<< "$1" | tr '\n' ' ')" 'NF && !index(apart, " " $3 " ") { print "refs/heads/" $3 ":" $4 }' <<< "$mine"; }`,
+    `push_work() { ${PUSH} ${shellQuote(remote.url)} "$snapshot:${refs.work}" \${base:+"$base:${refs.base}"} "$@"; }`,
+    'if [ -n "$apart" ] && [ -z "$stuck" ] && push_work $(specs "") $way 2> /dev/null; then',
+    '  apart=; left=',
+    'else',
+    `  if [ -n "$apart" ]; then snapshot=$(${COMMIT_TREE} "$tree" -p "$headSha" $(sed 's/^/-p /; s/ [^ ]*$//' <<< "$apart") -m "Shuttle snapshot" 2> /dev/null); fi`,
+    '  push_work $(specs "$apart")',
+    'fi',
+    `if [ -n "$old" ] && ! ${PUSH} ${shellQuote(remote.url)} $old 2> /dev/null; then kept="$kept$removed"; fi`,
+    `if [ -n "$apart" ]; then tips=$(grep -vxF -e "$apart" <<< "$tips" || true); fi`,
     `saved=$(${savedCommit('"$snapshot" $(printf \'%s\' "$tips" | cut -d \' \' -f 1)')})`,
     `git update-ref ${shellQuote(savedRef(runId, repoName))} "$saved"`,
     `git update-ref ${shellQuote(snapshotRef(runId, repoName))} "$snapshot"`,
@@ -315,6 +374,8 @@ export async function snapshotSession(
     'echo "HEADSHA $headSha"',
     'echo "SNAPSHOT $snapshot"',
     `printf '%s' "$tips" | sed 's/^/BRANCH /'; echo`,
+    `if [ -n "$apart" ]; then sed 's/^/APART /' <<< "$apart"; fi`,
+    'for name in $left $kept; do echo "GONE $name"; done',
     String.raw`git config --get-regexp '^branch\.shuttle/' | while read -r key value; do`,
     `  if printf '%s' "$key" | grep -qE ${shellQuote(sessionBranchPattern(runId).replace('^', String.raw`^branch\.`))}; then echo "CONFIG $key $value"; fi`,
     'done',
@@ -357,12 +418,15 @@ export async function leftBehind(
     IGNORE_SETUP,
     // A question git could not answer ends the script, so it is never taken for a no.
     'loose() { found=$(git -C "$1" rev-list -1 "$2" --not --remotes) || exit 1; [ -n "$found" ]; }',
+    ...REFLOG_COMMITS,
+    // Nor is what only its reflog leads to, after a `git reset` in it.
+    'left_in() { found=$(cd "$1" && common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) && lost "" "$(remote_had)" -- --all HEAD) || exit 1; [ -n "$found" ]; }',
     `dirty() { found=$(${GIT_IGNORING} -C "$1" status --porcelain) || exit 1; [ -n "$found" ]; }`,
     // A repository inside this one is saved as the name of a commit, without its files.
     `if git rev-parse -q --verify ${snapshot} > /dev/null; then`,
     `  inside=$(git -c core.quotePath=false ls-tree -r ${snapshot} | awk -F '\t' '/^160000 /{print $2}' | while read -r path; do`,
     '    if [ ! -e "$path/.git" ]; then continue; fi',
-    `    if ! git config -f .gitmodules --get-regexp '[.]path$' 2> /dev/null | cut -d ' ' -f 2- | grep -qxF -- "$path" || dirty "$path" || loose "$path" --all || loose "$path" HEAD; then`,
+    `    if ! git config -f .gitmodules --get-regexp '[.]path$' 2> /dev/null | cut -d ' ' -f 2- | grep -qxF -- "$path" || dirty "$path" || loose "$path" --all || loose "$path" HEAD || left_in "$path"; then`,
     '      echo inside',
     '    fi',
     '  done)',
@@ -392,8 +456,8 @@ export async function leftBehind(
  * already be cloned here. A worktree this sandbox still has from an earlier turn is replaced:
  * the snapshot is newer than anything left behind.
  *
- * Every branch the store has for the session comes back, whether `snapshot` lists it or not: a save
- * that was cut off after its push is in the store and in no snapshot. One that is here with commits
+ * Every branch the store has for the session comes back, but for those `snapshot` names as gone. A
+ * save that was cut off after its push is in the store and in no snapshot, so then all of them do. One that is here with commits
  * made since it was saved keeps those at `shuttle/<runId>-saved/<commit>`.
  *
  * The branch it was on may be here already and be another session's, when it is not named after this
@@ -413,6 +477,8 @@ export async function restoreSession(
   const saved = savedRef(runId, snapshot.repoName)
   const incoming = `refs/shuttle/incoming/${runId}/${snapshot.repoName}/`
   const left = leftRef(runId, snapshot.repoName)
+  const own = `shuttle/${runId}`
+  const apart = (snapshot.apart ?? []).map(({ sha, name }) => `${sha} ${name}\n`).join('')
   const aside = shellQuote(`shuttle/${runId}-saved/`)
 
   // Puts the session's branch `$1` at the commit `$2`. One of its branches that is in the way, as
@@ -475,15 +541,18 @@ export async function restoreSession(
     `drop_incoming() { git for-each-ref --format='delete %(refname)' ${shellQuote(incoming)} | git update-ref --stdin; }`,
     'drop_incoming',
     `git fetch --quiet --force --no-tags ${shellQuote(remote.url)} ${shellQuote(`+${refs.work}:${local}`)} ${shellQuote(`+${refs.branches}*:${incoming}*`)}`,
-    `tips=$(git for-each-ref --format='%(objectname) %(refname)' ${shellQuote(incoming)})`,
+    `tips=$(git for-each-ref --format='%(objectname) %(refname)' ${shellQuote(incoming)} | sed ${shellQuote(`s# ${incoming}s# ${own}#`)})`,
+    // What the save on record says of the store is so while the store has that save, not a later one.
+    `if [ "$(git rev-parse ${shellQuote(local)})" = ${shellQuote(snapshot.snapshotSha)} ]; then`,
+    `  tips=$(awk -v gone=${shellQuote(` ${(snapshot.gone ?? []).join(' ')} `)} 'NF && !index(gone, " " $2 " ")' <<< "$tips"; printf '%s' ${shellQuote(apart)})`,
+    'fi',
     `git update-ref ${shellQuote(saved)} "$(${savedCommit(`${shellQuote(local)} $(printf '%s' "$tips" | cut -d ' ' -f 1)`)})"`,
     'drop_incoming',
     `head=${shellQuote(snapshot.head)}`,
     'own=',
     ...placeOwn,
-    'while read -r sha ref; do',
-    '  if [ -z "$ref" ]; then continue; fi',
-    `  name=${shellQuote(`shuttle/${runId}`)}\${ref#${shellQuote(`${incoming}s`)}}`,
+    'while read -r sha name; do',
+    '  if [ -z "$name" ]; then continue; fi',
     '  place_own "$name" "$sha"',
     '  if [ "$name" = "$head" ]; then own=1; fi',
     'done <<< "$tips"',

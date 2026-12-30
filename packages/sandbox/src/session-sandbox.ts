@@ -544,20 +544,31 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /**
    * Pushes a session's work for one repository to its refs in the git store, so another
-   * sandbox can pick it up. `saved` says whether the session has a save of it already: that one
-   * is never replaced by a worktree it was not restored to.
+   * sandbox can pick it up. `last` is the save of it on record, which is never replaced by a
+   * worktree it was not restored to.
    */
-  async snapshotSession(runId: string, repo: RepoRef, saved: boolean): Promise<SessionSave> {
+  async snapshotSession(
+    runId: string,
+    repo: RepoRef,
+    last: SessionSnapshot | null,
+  ): Promise<SessionSave> {
     return this.serializeSetup(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
       const state = await worktreeState(workspace, runId, repo.dir)
 
-      if (state === 'absent' || (state === 'fresh' && saved)) {
+      if (state === 'absent' || (state === 'fresh' && last !== null)) {
         return { snapshot: null, why: state }
       }
 
       return {
-        snapshot: await snapshotSession(workspace, runId, repo.dir, remote, repo.defaultBranch),
+        snapshot: await snapshotSession(
+          workspace,
+          runId,
+          repo.dir,
+          remote,
+          repo.defaultBranch,
+          last,
+        ),
       }
     })
   }
