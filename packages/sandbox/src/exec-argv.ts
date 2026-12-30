@@ -10,6 +10,59 @@ export function timedBashArgv(command: string, timeoutSeconds: number): string[]
   return ['timeout', '-k', '5', String(seconds), 'bash', '-lc', command]
 }
 
+/** Where `stoppableBashArgv` keeps what it needs to stop the command called `execId`. */
+function processFile(execId: string): string {
+  return `/tmp/.shuttle-exec-${encodeURIComponent(execId)}`
+}
+
+/**
+ * `timedBashArgv`, for a command that `stopArgv` can stop by its `execId`.
+ *
+ * Not every provider says which process a command became, and none has the same call to end one,
+ * so the command notes it itself. `timeout` leads a process group of its own, and is the parent of
+ * the shell that writes its id down. That shell outlives the signal that ends the command, for as
+ * long as it takes to remove the note.
+ */
+export function stoppableBashArgv(
+  execId: string,
+  command: string,
+  timeoutSeconds: number,
+): string[] {
+  return [
+    ...timedBashArgv('', timeoutSeconds).slice(0, 4),
+    'bash',
+    '-c',
+    'trap \'rm -f -- "$1"\' EXIT; trap : TERM; echo "$PPID" > "$1"; bash -lc "$2"',
+    'bash',
+    processFile(execId),
+    command,
+  ]
+}
+
+/** What `stopArgv` exits with when it found nothing to stop. */
+export const NOTHING_TO_STOP = 3
+
+/**
+ * Stops the command called `execId`, and everything it started that is still in its group:
+ * stopping only `timeout` would leave the rest running, holding the command's output open. A
+ * command that was only just sent may not be running yet, so it is waited for, for five seconds.
+ * `kill` is run through bash because the sandbox image has no `kill` program, only the shell's.
+ */
+export function stopArgv(execId: string): string[] {
+  return [
+    'bash',
+    '-c',
+    [
+      'for _ in {1..50}; do read -r pid 2>/dev/null < "$1" && break; sleep 0.1; done',
+      `[ -n "$pid" ] || exit ${String(NOTHING_TO_STOP)}`,
+      'kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null ||',
+      `  exit ${String(NOTHING_TO_STOP)}`,
+    ].join('\n'),
+    'bash',
+    processFile(execId),
+  ]
+}
+
 /** POSIX single-quote a value for interpolation into a bash script. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`

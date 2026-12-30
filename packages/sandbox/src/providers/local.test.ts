@@ -46,13 +46,12 @@ function sandbox(answer: (frame: RunnerInbound, reply: (frame: RunnerOutbound) =
 const b64 = (text: string) => base64(new TextEncoder().encode(text))
 
 describe("a sandbox on a person's machine", () => {
-  test('runs a command through the runner and reports its pid before its output', async () => {
+  test('runs a command through the runner', async () => {
     const { machine, connect } = sandbox((frame, reply) => {
       if (frame.type === 'req' && frame.op === 'exec') {
         expect(frame.argv).toEqual(['echo', 'hi'])
         expect(frame.cwd).toBe('/workspace')
         expect(new TextDecoder().decode(fromBase64(frame.stdin ?? ''))).toBe('input')
-        reply({ type: 'started', id: frame.id, pid: 42 })
 
         reply({
           type: 'res',
@@ -68,8 +67,6 @@ describe("a sandbox on a person's machine", () => {
     const process = await (
       await machine.host()
     ).exec(['echo', 'hi'], { cwd: '/workspace', stdin: new Blob(['input']).stream() })
-
-    expect(process.pid).toBe(42)
 
     const output = await process.output()
 

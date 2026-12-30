@@ -112,8 +112,6 @@ export type RunnerInbound =
 /** From the runner to the Durable Object. */
 export type RunnerOutbound =
   | RunnerHello
-  /** An `exec` has started; `pid` is the command's process id inside the sandbox. */
-  | { readonly type: 'started'; readonly id: string; readonly pid: number }
   | { readonly type: 'res'; readonly id: string; readonly ok: true; readonly result: unknown }
   | {
       readonly type: 'res'

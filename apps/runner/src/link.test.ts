@@ -32,7 +32,6 @@ const outboundSchema: z.ZodType<RunnerOutbound> = z.union([
       version: z.string().optional(),
     }),
   }),
-  z.object({ type: z.literal('started'), id: z.string(), pid: z.number() }),
   z.object({ type: z.literal('res'), id: z.string(), ok: z.literal(true), result: z.unknown() }),
   z.object({
     type: z.literal('res'),
@@ -113,12 +112,7 @@ class FakeBackend implements LocalBackend {
     return Promise.resolve()
   }
 
-  exec(
-    argv: readonly string[],
-    options: { readonly started?: (pid: number) => void },
-  ): Promise<ExecOutput> {
-    options.started?.(7)
-
+  exec(argv: readonly string[]): Promise<ExecOutput> {
     return Promise.resolve({
       stdout: new TextEncoder().encode(argv.join(' ')),
       stderr: new Uint8Array(),
@@ -177,8 +171,6 @@ describe('the runner link', () => {
     expect(server.authorization()).toBe('Bearer shr_x')
 
     server.send({ type: 'req', id: 'a', op: 'exec', argv: ['echo', 'hi'] })
-
-    expect(await server.next()).toEqual({ type: 'started', id: 'a', pid: 7 })
 
     expect(await server.next()).toEqual({
       type: 'res',

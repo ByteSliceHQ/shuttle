@@ -1,57 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { readAgentEvents, startAgentRun } from './agent-runs'
 import { ContainerWorkspace } from './container-workspace'
-import { daytonaHost, splitOutput, wrappedCommand, type DaytonaSandboxLike } from './daytona-host'
+import { daytonaHost, splitOutput, wrappedCommand } from './daytona-host'
 import { failureOf } from './test-failure'
+import { localDaytona } from './testing/daytona-fake'
 import { fakeEnv } from './testing/fake-env'
-
-/**
- * Stands in for a Daytona sandbox on this machine. Like Daytona, it runs a command through a
- * shell and hands back only what the command printed to stdout, as one string.
- */
-function localSandbox() {
-  const commands: string[] = []
-
-  const sandbox: DaytonaSandboxLike = {
-    process: {
-      async executeCommand(command, cwd, env) {
-        commands.push(command)
-
-        const child = Bun.spawn(['sh', '-c', command], {
-          cwd,
-          env: { ...process.env, ...env },
-          stdin: 'ignore',
-          stdout: 'pipe',
-          stderr: 'ignore',
-        })
-
-        return { result: await new Response(child.stdout).text(), exitCode: await child.exited }
-      },
-    },
-    fs: {
-      async uploadFile(file, remotePath) {
-        mkdirSync(dirname(remotePath), { recursive: true })
-        writeFileSync(remotePath, file)
-      },
-      async downloadFile(remotePath) {
-        return readFileSync(remotePath)
-      },
-    },
-  }
-
-  return { sandbox, commands }
-}
 
 const text = (buffer: ArrayBuffer) => new TextDecoder().decode(buffer)
 const stream = (value: string) => new Blob([value]).stream()
@@ -60,7 +17,7 @@ async function run(
   argv: string[],
   options?: Parameters<ReturnType<typeof daytonaHost>['exec']>[1],
 ) {
-  const output = await (await daytonaHost(localSandbox().sandbox).exec(argv, options)).output()
+  const output = await (await daytonaHost(localDaytona().sandbox).exec(argv, options)).output()
 
   return { stdout: text(output.stdout), stderr: text(output.stderr), exitCode: output.exitCode }
 }
@@ -111,7 +68,7 @@ describe('daytonaHost exec', () => {
   })
 
   test("an environment value, such as a git credential, goes to Daytona's environment field, never into the command", async () => {
-    const { sandbox, commands } = localSandbox()
+    const { sandbox, commands } = localDaytona()
     const secret = `secret-${crypto.randomUUID()}`
 
     const output = await (
@@ -135,7 +92,7 @@ describe('daytonaHost exec', () => {
   test('a command the sandbox cut off is reported as a failure', async () => {
     const host = daytonaHost({
       process: { executeCommand: async () => ({ result: 'partial out', exitCode: 0 }) },
-      fs: localSandbox().sandbox.fs,
+      fs: localDaytona().sandbox.fs,
     })
 
     const output = await (await host.exec(['sleep', '999'])).output()
@@ -148,7 +105,7 @@ describe('daytonaHost exec', () => {
 
 describe('daytonaHost files', () => {
   test('writes, reads and creates directories', async () => {
-    const host = daytonaHost(localSandbox().sandbox)
+    const host = daytonaHost(localDaytona().sandbox)
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-files-'))
 
     await host.mkdir(join(root, 'a/b'))
@@ -158,7 +115,7 @@ describe('daytonaHost files', () => {
   })
 
   test('a missing file is reported the way callers look for it', async () => {
-    const host = daytonaHost(localSandbox().sandbox)
+    const host = daytonaHost(localDaytona().sandbox)
 
     expect(await failureOf(host.readFile('/tmp/shuttle-definitely-missing'))).toMatch(/ENOENT/)
   })
@@ -187,7 +144,7 @@ describe('output wrapping', () => {
 
 describe('on a Daytona host', () => {
   test('the workspace reads, writes and edits files', async () => {
-    const { sandbox } = localSandbox()
+    const { sandbox } = localDaytona()
     const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
 
@@ -197,7 +154,7 @@ describe('on a Daytona host', () => {
   })
 
   test('edits of one file asked for together all land', async () => {
-    const { sandbox } = localSandbox()
+    const { sandbox } = localDaytona()
     const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
 
@@ -215,7 +172,7 @@ describe('on a Daytona host', () => {
   })
 
   test('an edit that fails does not hold up the next one', async () => {
-    const { sandbox } = localSandbox()
+    const { sandbox } = localDaytona()
     const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
 
@@ -234,7 +191,7 @@ describe('on a Daytona host', () => {
   // The workspace bounds every command with coreutils `timeout`, which the sandbox image has
   // and a developer's Mac may not.
   test.skipIf(Bun.which('timeout') === null)('the workspace runs commands', async () => {
-    const { sandbox } = localSandbox()
+    const { sandbox } = localDaytona()
     const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-ws-'))
 
@@ -247,7 +204,7 @@ describe('on a Daytona host', () => {
   })
 
   test('an agent run starts from a request on stdin and is followed by offset', async () => {
-    const { sandbox } = localSandbox()
+    const { sandbox } = localDaytona()
     const root = mkdtempSync(join(tmpdir(), 'shuttle-daytona-runs-'))
     const bridge = join(root, 'fake-bridge.sh')
 

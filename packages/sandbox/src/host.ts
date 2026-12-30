@@ -41,8 +41,6 @@ export interface HostChunk {
 }
 
 export interface HostProcess {
-  /** The process id on the host, when the host can report one. Needed to interrupt it. */
-  readonly pid?: number
   output(): Promise<HostOutput>
 }
 
@@ -84,7 +82,7 @@ export function cloudflareHost(container: DurableContainer): SandboxHost {
 
       result.catch(() => {})
 
-      return { pid: process.pid, output: () => result }
+      return { output: () => result }
     },
     readFile: async (path) => (await files.readFile(path)).text(),
     writeFile: async (path, content) => {
