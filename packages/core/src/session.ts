@@ -573,10 +573,6 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     approvalId: Schema.String,
     error: Schema.String,
   }),
-  'turn.thinking_delta': Schema.Struct({
-    turn: Schema.Finite,
-    delta: Schema.String,
-  }),
   // What a vendor agent (Codex, Claude Code) did during a turn inside the sandbox. Looms does
   // not run these steps; they are recorded so the session shows the agent's work. Each is sent
   // live as it happens and again, durably, when the turn ends.

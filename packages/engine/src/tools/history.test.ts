@@ -47,13 +47,13 @@ describe('session_status read helpers', () => {
 })
 
 describe('eventFilter', () => {
-  const types = ['agent.steered', 'shuttle.turn.billed', 'shuttle.turn.thinking_delta']
+  const types = ['agent.steered', 'shuttle.turn.billed', 'agent.turn.thinking_delta']
 
   test.each([
     { asked: { includeDeltas: false }, returned: ['agent.steered'] },
     {
       asked: { includeDeltas: true },
-      returned: ['agent.steered', 'shuttle.turn.thinking_delta'],
+      returned: ['agent.steered', 'agent.turn.thinking_delta'],
     },
     { asked: { typePrefix: 'shuttle.turn.', includeDeltas: false }, returned: [] },
     {

@@ -245,9 +245,7 @@ describe('runVendorTurn', () => {
 
     bindThinkingObserver(controller.signal, {
       reset: () => {},
-      onDelta: (delta) => {
-        seen.push(`thinking:${delta}`)
-      },
+      onDelta: () => {},
       onComplete: () => {
         seen.push('thinking-complete')
       },
@@ -265,6 +263,9 @@ describe('runVendorTurn', () => {
         signal: controller.signal,
         onTextDelta: (delta) => {
           seen.push(`text:${delta}`)
+        },
+        onThinkingDelta: (delta) => {
+          seen.push(`thinking:${delta}`)
         },
       }),
     )

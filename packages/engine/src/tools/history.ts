@@ -392,7 +392,7 @@ export function createHistoryTools(env: EngineEnv, runId: string) {
   const queryEvents = defineTool({
     name: 'query_events',
     description:
-      'Query recent durable events for this session. Streaming delta events (types ending in _delta, including shuttle.turn.thinking_delta) are excluded by default; set includeDeltas to include them. Billing events are left out unless typePrefix is shuttle.turn.billed.',
+      'Query recent durable events for this session. Streaming delta events (types ending in _delta, including agent.turn.thinking_delta) are excluded by default; set includeDeltas to include them. Billing events are left out unless typePrefix is shuttle.turn.billed.',
     input: z.object({
       runId: z.string().optional(),
       typePrefix: z.string().optional(),
