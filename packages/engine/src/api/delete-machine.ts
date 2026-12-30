@@ -45,8 +45,10 @@ export async function deleteMachine(
   )
 
   // Every save is in by now, so what is in none of them is what would be lost.
+  const latest = saves.flatMap((each) => (each.saved ? each.snapshots : []))
+
   const repositories = saves.every(({ saved }) => saved)
-    ? (await machine.unsavedOnDisk()).repositories.map(({ name, left }) => ({
+    ? (await machine.unsavedOnDisk(latest)).repositories.map(({ name, left }) => ({
         name,
         why: `It has ${inWords.format(left)} that no save holds.`,
       }))

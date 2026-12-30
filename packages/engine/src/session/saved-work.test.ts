@@ -83,14 +83,14 @@ describe("confirming a session's work is saved", () => {
   test('saves every repository now and says how far the session had got', async () => {
     const { asked, confirm } = world({ home: MACHINE, repos: [repo('web'), repo('api')] })
 
-    expect(await confirm()).toEqual({ saved: true, tail: 7 })
+    expect(await confirm()).toMatchObject({ saved: true, tail: 7 })
     expect(asked).toEqual(['web', 'api'])
   })
 
   test('a session that moved away left only an old copy', async () => {
     const { asked, confirm } = world({ home: 'user:org1:user_2', repos: [repo('web')] })
 
-    expect(await confirm()).toEqual({ saved: true, tail: 7 })
+    expect(await confirm()).toMatchObject({ saved: true, tail: 7 })
     expect(asked).toEqual([])
   })
 

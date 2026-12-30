@@ -568,9 +568,9 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    * Every repository here with something no session's save holds. See `unsavedOnDisk`. Asked once
    * every session here is saved, before the machine is deleted.
    */
-  async unsavedOnDisk(): Promise<{ repositories: UnsavedRepository[] }> {
+  async unsavedOnDisk(latest: readonly string[]): Promise<{ repositories: UnsavedRepository[] }> {
     return this.serializeSetup(async () => ({
-      repositories: await unsavedOnDisk(await this.workspace()),
+      repositories: await unsavedOnDisk(await this.workspace(), latest),
     }))
   }
 

@@ -12,7 +12,11 @@ interface FakeSession {
   readonly tail?: number
 }
 
-const savedAt = (tail: number) => async (): Promise<WorkSaved> => ({ saved: true, tail })
+const savedAt = (tail: number) => async (): Promise<WorkSaved> => ({
+  saved: true,
+  tail,
+  snapshots: [],
+})
 
 function world(
   sessions: Record<string, FakeSession>,
