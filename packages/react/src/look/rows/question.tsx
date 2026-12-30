@@ -10,7 +10,7 @@ export function Question({ item, className }: ConversationRowProps<'question'>) 
 
   return (
     <div className={cn('flex gap-3', className)}>
-      <AgentAvatar identity={identity(item.threadId)} threadId={item.threadId} />
+      <AgentAvatar identity={identity(item.threadId, item)} threadId={item.threadId} />
       <QuestionCard item={item} />
     </div>
   )

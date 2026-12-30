@@ -211,6 +211,8 @@ function AgentPicker({ className }: WidgetProps) {
       disabled={disabled}
       place={choice.place}
       provider={choice.provider}
+      unavailable={choice.unavailable}
+      onOpen={choice.refresh}
       className={className}
     />
   )

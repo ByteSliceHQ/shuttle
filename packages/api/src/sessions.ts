@@ -205,6 +205,11 @@ export const LlmModel = z.object({
   model: z.string(),
   /** Present when the host plugs in its own inference provider for this session. */
   provider: HostLlmProvider.nullable().optional(),
+  /**
+   * Why Shuttle's own loop cannot run in this session, for the person to read: it has no model
+   * key. Null when it can run, and left out by a backend from before it was said.
+   */
+  unavailable: z.string().nullable().optional(),
 })
 export type LlmModel = z.infer<typeof LlmModel>
 

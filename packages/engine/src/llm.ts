@@ -505,7 +505,10 @@ function reasoningLlm(options: ReasoningLlmOptions): LlmAdapter {
   }
 }
 
-/** Offline stub that still emits a short thought so the UI can be exercised without a key. */
+/**
+ * Offline stub that still emits a short thought so the UI can be exercised without a key. It never
+ * stands in for a model by itself: a deployment asks for it with `SHUTTLE_LLM=stub`.
+ */
 export function createStubThinkingLlm(): LlmAdapter {
   return {
     complete: async (args) => {

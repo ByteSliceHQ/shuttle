@@ -291,6 +291,19 @@ describe('GET /workspace/connections', () => {
 })
 
 describe('PUT /workspace/connections/default', () => {
+  test("Shuttle's own loop is not made the default while there is no model key", async () => {
+    const without = fakeWorker()
+    const refused = await without.call('PUT', '/default', { body: { harness: 'shuttle' } })
+
+    expect(refused.status).toBe(400)
+    expect(refused.body.error).toContain('This agent needs a model key')
+
+    const withKey = fakeWorker({ env: { OPENROUTER_API_KEY: 'sk-or-deployment' } })
+    const kept = await withKey.call('PUT', '/default', { body: { harness: 'shuttle' } })
+
+    expect(kept.status).toBe(200)
+  })
+
   test('sets either part and leaves the other as it was', async () => {
     const { call } = fakeWorker()
 

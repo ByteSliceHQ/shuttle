@@ -65,7 +65,7 @@ function RunningElapsed({ startedAt }: { startedAt: number }) {
 export function Tools({ item, first, className }: ConversationRowProps<'tools'>) {
   const { identity, team, inspect, open } = useConversation()
   const { summary, running, failed, durationMs, changed, thinking } = useToolActivity(item)
-  const agent = identity(item.threadId)
+  const agent = identity(item.threadId, item)
   const [shown, setShown] = useState(false)
   const collapsedDetail = !shown && running !== undefined ? toolDetail(running) : ''
 
@@ -79,7 +79,7 @@ export function Tools({ item, first, className }: ConversationRowProps<'tools'>)
         <div className="mb-1.5 flex min-w-0 items-center gap-1.5 text-[11.5px]">
           {first ? (
             <>
-              <Speaker threadId={item.threadId} seq={item.seq} />
+              <Speaker item={item} />
               <SpeakerDot />
             </>
           ) : null}

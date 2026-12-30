@@ -118,11 +118,19 @@ export interface ThoughtInfo {
   readonly seq: number
   readonly ts: number
   readonly turn: number
+  readonly ranBy?: RanBy
 }
 
 export type ActivityStep =
   | { readonly kind: 'thought'; readonly thought: ThoughtInfo }
   | { readonly kind: 'call'; readonly call: ToolCallItem }
+
+/**
+ * What ran an agent's work: the vendor agent that did, or null for Shuttle's own loop. Undefined
+ * where the log does not say yet, as for a step seen live by someone who came in the middle of a
+ * turn. It is kept on the work itself, since a session can be switched to another agent.
+ */
+export type RanBy = VendorAgent | null | undefined
 
 export type FeedItem =
   | {
@@ -148,6 +156,7 @@ export type FeedItem =
       readonly seq: number
       readonly ts: number
       readonly threadId: string
+      readonly ranBy?: RanBy
       readonly assets: readonly MediaAsset[]
     }
   | {
@@ -156,6 +165,7 @@ export type FeedItem =
       readonly seq: number
       readonly ts: number
       readonly threadId: string
+      readonly ranBy?: RanBy
       readonly text: string
       readonly replyTo?: string
       readonly thought?: ThoughtInfo
@@ -166,6 +176,7 @@ export type FeedItem =
       readonly seq: number
       readonly ts: number
       readonly threadId: string
+      readonly ranBy?: RanBy
       readonly turn: number
       readonly text: string
       readonly durationMs?: number
@@ -176,6 +187,7 @@ export type FeedItem =
       readonly seq: number
       readonly ts: number
       readonly threadId: string
+      readonly ranBy?: RanBy
       readonly calls: readonly ToolCallItem[]
       readonly thoughts: readonly ThoughtInfo[]
       readonly steps: readonly ActivityStep[]
@@ -186,6 +198,7 @@ export type FeedItem =
       readonly seq: number
       readonly ts: number
       readonly threadId: string
+      readonly ranBy?: RanBy
       readonly approvalId: string
       readonly title: string
       /** The questions of an `ask_user` gate, each with the options to choose from. */
@@ -349,11 +362,16 @@ export interface SessionFeed {
         readonly unanchoredCount: number
       }
     | { readonly status: 'failed'; readonly error: string }
-  /** Threads run by a vendor agent (Codex, Claude Code), keyed by thread id. */
-  readonly vendorAgents: Readonly<Record<string, VendorAgent>>
+  /**
+   * What ran each thread's latest turn, by thread id: a vendor agent (Codex, Claude Code), or null
+   * once Shuttle's own loop has. Not there for a thread that has yet to run one.
+   */
+  readonly vendorAgents: Readonly<Record<string, VendorAgent | null>>
 }
 
 export interface VendorAgent {
+  /** The turn of its thread it last ran. */
+  readonly turn: number
   readonly harness: string
   readonly label: string
   readonly model?: string
@@ -570,6 +588,25 @@ function onStoppedReply(feed: SessionFeed, event: SessionEventOf<'agent.reply'>)
   return { ...feed, items: feed.items.with(index, { ...stopped, text }), unanswered }
 }
 
+/**
+ * What ran the turn an event belongs to. A vendor agent says it has started before anything else
+ * of its turn, so a turn with a record of its own is that agent's and any other is Shuttle's. Only
+ * a step seen live, or one only a vendor agent takes, can be without a record that is still coming.
+ */
+function ranBy(
+  feed: SessionFeed,
+  event: Pick<DecodedSessionEvent, 'type' | 'threadId' | 'ephemeral'>,
+  turn: number,
+): RanBy {
+  const agent = hasText(event.threadId) ? feed.vendorAgents[event.threadId] : undefined
+
+  if (agent !== undefined && agent !== null && agent.turn === turn) {
+    return agent
+  }
+
+  return event.ephemeral === true || event.type.startsWith('shuttle.vendor.') ? undefined : null
+}
+
 interface TakenThought {
   readonly feed: SessionFeed
   readonly thought?: ThoughtInfo
@@ -628,6 +665,7 @@ function flushPendingThought(feed: SessionFeed, threadId: string | null | undefi
     turn: pending.turn,
     text: pending.text,
     durationMs: pending.durationMs,
+    ranBy: pending.ranBy,
   })
 }
 
@@ -766,9 +804,10 @@ function onToolCall(
     : [{ kind: 'call', call: item }]
 
   const last = baseFeed.items.at(-1)
+  const by = ranBy(feed, event, event.payload.turn)
 
   // Consecutive silent work from one agent collapses into a single activity card.
-  if (last?.kind === 'tools' && last.threadId === threadId) {
+  if (last?.kind === 'tools' && last.threadId === threadId && last.ranBy?.harness === by?.harness) {
     const index = baseFeed.items.length - 1
     const items = [...baseFeed.items]
 
@@ -789,6 +828,7 @@ function onToolCall(
       seq: event.seq,
       ts: event.ts,
       threadId,
+      ranBy: by,
       calls: [item],
       thoughts: thought ? [thought] : [],
       steps: newSteps,
@@ -909,9 +949,7 @@ function onToolResult(
   const shared =
     call?.name === SHARE_FILE_TOOL && !hasText(error) ? sharedAssetOf(payload.result) : undefined
 
-  return shared
-    ? withSharedMedia({ ...feed, items }, event, group.threadId, shared)
-    : { ...feed, items }
+  return shared ? withSharedMedia({ ...feed, items }, event, group, shared) : { ...feed, items }
 }
 
 /** The tool an agent calls to show a file. Its result carries the file. */
@@ -921,7 +959,8 @@ const SHARE_FILE_TOOL = 'share_file'
 function withSharedMedia(
   feed: SessionFeed,
   event: Pick<DecodedSessionEvent, 'id' | 'seq' | 'ts'>,
-  threadId: string,
+  /** The calls that shared it. */
+  { threadId, ranBy: by }: Pick<Extract<FeedItem, { kind: 'tools' }>, 'threadId' | 'ranBy'>,
   asset: MediaAsset,
 ): SessionFeed {
   const media = [
@@ -954,6 +993,7 @@ function withSharedMedia(
       seq: event.seq,
       ts: event.ts,
       threadId,
+      ranBy: by,
       assets: [asset],
     }),
     media,
@@ -1288,6 +1328,7 @@ function onThought(feed: SessionFeed, event: FeedEvent<'shuttle.turn.thought'>):
         seq: event.seq,
         ts: event.ts,
         turn: event.payload.turn,
+        ranBy: ranBy(feed, event, event.payload.turn),
       },
     },
   }
@@ -1337,7 +1378,7 @@ function onVendorTurnStarted(
   feed: SessionFeed,
   event: FeedEvent<'shuttle.vendor.turn_started'>,
 ): SessionFeed {
-  const { label, harness, model, billedTo } = event.payload
+  const { turn, label, harness, model, billedTo } = event.payload
 
   if (!hasText(label) || !hasText(harness) || !hasText(event.threadId)) {
     return feed
@@ -1348,6 +1389,7 @@ function onVendorTurnStarted(
     vendorAgents: {
       ...feed.vendorAgents,
       [event.threadId]: {
+        turn,
         harness,
         label,
         model: hasText(model) ? model : undefined,
@@ -1355,6 +1397,22 @@ function onVendorTurnStarted(
       },
     },
   }
+}
+
+/** An agent's reply. One in a turn no vendor agent ran is Shuttle's own, which the thread is then on. */
+function onAgentMessage(feed: SessionFeed, event: FeedEvent<'agent.message'>): SessionFeed {
+  const { message, turn } = event.payload
+
+  if (message.role !== 'assistant' || !hasText(event.threadId)) {
+    return feed
+  }
+
+  const settled =
+    ranBy(feed, event, turn) === null
+      ? { ...feed, vendorAgents: { ...feed.vendorAgents, [event.threadId]: null } }
+      : feed
+
+  return onAgentSaid(settled, event, message.content)
 }
 
 /** What an agent said, as its own message in the feed. */
@@ -1377,6 +1435,7 @@ function onAgentSaid(
     seq: event.seq,
     ts: event.ts,
     threadId: event.threadId,
+    ranBy: ranBy(feed, event, event.payload.turn),
     text,
     replyTo: taken.feed.asides[event.threadId],
     thought: taken.thought,
@@ -1408,6 +1467,8 @@ function onApprovalRequested(
       seq: event.seq,
       ts: event.ts,
       threadId: event.threadId,
+      // A vendor agent asks in the middle of its turn, before the log says whose turn it is.
+      ranBy: feed.openTurns[event.threadId] ? undefined : feed.vendorAgents[event.threadId],
       approvalId,
       title: hasText(title) ? title : 'The agent needs your input',
       asks: asks.success ? asks.data[ASK_USER_SCHEMA_KEY] : undefined,
@@ -1695,9 +1756,7 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
   }
 
   if (event.type === 'agent.message') {
-    return event.payload.message.role === 'assistant'
-      ? onAgentSaid(feed, event, event.payload.message.content)
-      : feed
+    return onAgentMessage(feed, event)
   }
 
   // A vendor agent's own tools are recorded in the same shape as Shuttle's.

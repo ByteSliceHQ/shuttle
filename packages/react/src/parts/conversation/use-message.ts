@@ -247,7 +247,7 @@ export function useMessageFacts(item: MessageItem): MessageValue {
     }
   }
 
-  const agent = identity(item.threadId)
+  const agent = identity(item.threadId, item)
   const settled = item.kind === 'agent' ? item : undefined
   const asked = settled?.replyTo === undefined ? undefined : feed.messageText[settled.replyTo]
 

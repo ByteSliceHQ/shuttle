@@ -20,6 +20,7 @@ import { capabilitiesQuery } from '../../shuttle'
 import { TooltipProvider } from '../../ui'
 import { useRowList } from './context'
 import { AtWork, Row } from './list'
+import { speaksFirst, type AgentMessage } from './rows'
 
 const baseUrl = 'https://shuttle.example'
 const LEAD = 'thr_lead'
@@ -340,6 +341,74 @@ test('a silence is filled only while the agent works and no row says so', async 
   expect(await draw(<Silence />, [...events, started])).toContain(`at work: ${LEAD}`)
   expect(await draw(<Silence />, [...events, started, running])).toBe('')
   expect(await draw(<Silence />, [...events, started, settled])).toBe('')
+})
+
+const byCodex = (turn: number) =>
+  ({
+    type: 'shuttle.vendor.turn_started',
+    threadId: LEAD,
+    payload: { turn, harness: 'codex', label: 'Codex', billedTo: 'user_1' },
+  }) satisfies EventBody
+
+const reply = (turn: number, content: string) =>
+  ({
+    type: 'agent.message',
+    threadId: LEAD,
+    payload: { message: { role: 'assistant', content }, turn },
+  }) satisfies EventBody
+
+const Authors = () =>
+  useRowList().rows.map((row) =>
+    row.kind === 'agent' || row.kind === 'writing' ? (
+      <Message.Root key={row.id} item={row}>
+        <Message.Author /> said <Message.Text />
+      </Message.Root>
+    ) : null,
+  )
+
+test('each reply goes by the agent that wrote it when the session is switched to another', async () => {
+  const threads = EVENTS.slice(0, 2)
+
+  const html = await draw(<Authors />, [
+    ...threads,
+    byCodex(1),
+    reply(1, 'From Codex.'),
+    // Switched to Shuttle's own agent, which says nothing of itself when it starts.
+    reply(2, 'From Shuttle.'),
+    byCodex(3),
+    reply(3, 'From Codex again.'),
+  ])
+
+  const words = html.replaceAll(/<[^>]*>/g, '').replaceAll(/\s+/g, ' ')
+
+  const alone = (await draw(<Authors />, [...threads, reply(1, 'Alone.')]))
+    .replaceAll(/<[^>]*>/g, '')
+    .split(' said')[0]
+
+  expect(alone).not.toBe('Codex')
+
+  expect(words.trim()).toBe(
+    `Codex said From Codex. ${alone} said From Shuttle. Codex said From Codex again.`,
+  )
+})
+
+const saidBy = (id: string, ranBy: AgentMessage['ranBy']): AgentMessage => ({
+  kind: 'agent',
+  id,
+  seq: 1,
+  ts: 1,
+  threadId: LEAD,
+  text: id,
+  ranBy,
+})
+
+test('a row says whose it is where the thread goes on under another agent', () => {
+  const codex = { turn: 1, harness: 'codex', label: 'Codex' }
+
+  expect(speaksFirst(saidBy('b', codex), saidBy('a', { ...codex, turn: 2 }))).toBe(false)
+  expect(speaksFirst(saidBy('b', null), saidBy('a', codex))).toBe(true)
+  expect(speaksFirst(saidBy('b', undefined), saidBy('a', codex))).toBe(false)
+  expect(speaksFirst(saidBy('b', null), undefined)).toBe(true)
 })
 
 test('a part outside a conversation says where it belongs', () => {

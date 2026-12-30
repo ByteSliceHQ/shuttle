@@ -60,7 +60,7 @@ export function Root({ children }: { children: ReactNode }) {
   const me = useTenant().user.id
   const withdraw = useWithdraw()
   const folds = useFolds()
-  const { runId, readOnly, team, identities, feed, root, openThreadId } = session
+  const { runId, readOnly, team, identities, identityOf, feed, root, openThreadId } = session
   const { inspect, openThread, openArtifact } = session
   const pages = session.progress.previews
   const previews = servesPreviews(session.artifactTypes, session.previews)
@@ -106,7 +106,7 @@ export function Root({ children }: { children: ReactNode }) {
       readOnly,
       team,
       openThreadId,
-      identity: (threadId) => identities.get(threadId),
+      identity: identityOf,
       withNames: (text) =>
         [...identities.values()].reduce(
           (named, identity) => named.replaceAll(identity.threadId, identity.label),
@@ -124,6 +124,7 @@ export function Root({ children }: { children: ReactNode }) {
       team,
       openThreadId,
       identities,
+      identityOf,
       inspect,
       openThread,
       openArtifact,

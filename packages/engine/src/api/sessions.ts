@@ -9,6 +9,7 @@ import { playbookRunId, workspaceRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { isVendorHarness } from '../harness'
 import { loomsStub } from '../looms-stub'
+import { ownLoopUnavailable } from '../model-source'
 import { noPeople } from '../ports/people'
 import { refreshAndReportSkills } from '../session/place-skills'
 import { resolveReferences } from '../session/resolve-references'
@@ -329,18 +330,21 @@ export const sessionsRouter = {
 
   llmModel: {
     get: sessions.llmModel.get.handler(async ({ input, context: { env, ports } }) => {
-      const provider =
-        (await ports?.llm?.describe?.({ runId: input.id, orgId: orgOfRun(input.id) })) ?? null
+      const [described, unavailable, { model }] = await Promise.all([
+        ports?.llm?.describe?.({ runId: input.id, orgId: orgOfRun(input.id) }),
+        ownLoopUnavailable(env, ports?.llm, input.id),
+        loomsStub(env.LOOMS_RUN, input.id).getLlmModel(),
+      ])
 
-      const { model } = await loomsStub(env.LOOMS_RUN, input.id).getLlmModel()
+      const provider = described ?? null
 
       if (provider !== null) {
         const allowed = provider.models.some((entry) => entry.id === model)
 
-        return { model: allowed ? model : provider.defaultModel, provider }
+        return { model: allowed ? model : provider.defaultModel, provider, unavailable }
       }
 
-      return { model, provider: null }
+      return { model, provider: null, unavailable }
     }),
     set: sessions.llmModel.set.handler(async ({ input, context: { env, ports } }) => {
       const provider =
@@ -350,9 +354,12 @@ export const sessionsRouter = {
         throw badRequest(`${input.model} is not offered by ${provider.providerLabel}.`)
       }
 
-      const { model } = await loomsStub(env.LOOMS_RUN, input.id).setLlmModel(input.model)
+      const [unavailable, { model }] = await Promise.all([
+        ownLoopUnavailable(env, ports?.llm, input.id),
+        loomsStub(env.LOOMS_RUN, input.id).setLlmModel(input.model),
+      ])
 
-      return { model, provider }
+      return { model, provider, unavailable }
     }),
   },
 
@@ -360,9 +367,19 @@ export const sessionsRouter = {
     get: sessions.harness.get.handler(({ input, context: { env } }) =>
       loomsStub(env.LOOMS_RUN, input.id).getHarness(),
     ),
-    set: sessions.harness.set.handler(({ input, context: { env } }) => {
+    set: sessions.harness.set.handler(async ({ input, context: { env, ports } }) => {
       if (!harnessOffered(env, input.harness)) {
         throw badRequest(`${input.harness} is not offered here`)
+      }
+
+      // A vendor agent that is not signed in can be picked: the message box then offers to sign
+      // in. Shuttle's own loop has no such step, so it is refused here with what to do.
+      const unavailable = isVendorHarness(input.harness)
+        ? null
+        : await ownLoopUnavailable(env, ports?.llm, input.id)
+
+      if (unavailable !== null) {
+        throw badRequest(unavailable)
       }
 
       return loomsStub(env.LOOMS_RUN, input.id).setHarness(input.harness)

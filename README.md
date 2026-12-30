@@ -13,7 +13,8 @@ playbook lessons from event history.
 flox activate
 
 cp apps/worker/.dev.vars.example apps/worker/.dev.vars
-# optional: set OPENROUTER_API_KEY and TYPESAFE_AI_API_KEY in apps/worker/.dev.vars
+# set OPENROUTER_API_KEY in apps/worker/.dev.vars, or SHUTTLE_LLM=stub to try the UI without one
+# optional: set TYPESAFE_AI_API_KEY there too
 
 bun run dev
 ```

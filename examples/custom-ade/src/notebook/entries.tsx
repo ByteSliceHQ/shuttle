@@ -11,6 +11,7 @@ import {
   useThought,
   useThreadActivity,
   useToolActivity,
+  type AgentWork,
   type ConversationRowProps,
   type ConversationRows,
   type Thinking,
@@ -28,8 +29,10 @@ function Entry({ who, children }: { who?: ReactNode; children: ReactNode }) {
 }
 
 /** The name of whoever did something, once for all they did in a row. */
-function Name({ threadId }: { threadId: string }) {
-  return <span className="nb-who">{useConversation().identity(threadId)?.label ?? 'Agent'}</span>
+function Name({ threadId, work }: { threadId: string; work?: AgentWork }) {
+  const agent = useConversation().identity(threadId, work)
+
+  return <span className="nb-who">{agent?.label ?? 'Agent'}</span>
 }
 
 /** Who said it, unless what is above it was theirs too, and when. */
@@ -116,7 +119,7 @@ function OnlyThought({ item, first }: ConversationRowProps<'thought'>) {
   const thinking = useThought(item.threadId, item)
 
   return thinking === null ? null : (
-    <Entry who={first ? <Name threadId={item.threadId} /> : null}>
+    <Entry who={first ? <Name threadId={item.threadId} work={item} /> : null}>
       <div className="nb-aside">
         <Thought thinking={thinking} />
       </div>
@@ -131,7 +134,7 @@ function Done({ item, first }: ConversationRowProps<'tools'>) {
   const shown = folds.isOpen(item.id)
 
   return (
-    <Entry who={first ? <Name threadId={item.threadId} /> : null}>
+    <Entry who={first ? <Name threadId={item.threadId} work={item} /> : null}>
       <div className="nb-aside">
         <button type="button" aria-expanded={shown} onClick={() => folds.setOpen(item.id, !shown)}>
           {summary}
@@ -206,7 +209,7 @@ function Remark({ item }: ConversationRowProps<'notice'>) {
  */
 function Question({ item }: ConversationRowProps<'question'>) {
   return (
-    <Entry who={<Name threadId={item.threadId} />}>
+    <Entry who={<Name threadId={item.threadId} work={item} />}>
       {questionKind(item) === 'ask' ? (
         <Ask.Root item={item} className="nb-question">
           <Ask.Text render={<p />} />

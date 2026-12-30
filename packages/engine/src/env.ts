@@ -25,6 +25,11 @@ export interface EngineEnv extends SandboxEnv, SandboxBindingEnv {
   readonly ASSETS?: R2Bucket
   readonly REPLICA?: D1Database
   readonly OPENROUTER_API_KEY?: string
+  /**
+   * `stub` has Shuttle's own agent loop answer from an offline placeholder where it has no model
+   * key, for development and tests. Left out, a turn with no key says that it needs one.
+   */
+  readonly SHUTTLE_LLM?: string
   readonly LOOMS_MODEL?: string
   readonly SHUTTLE_PLAYBOOK_RUN_ID?: string
   readonly SHUTTLE_WORKSPACE_RUN_ID?: string

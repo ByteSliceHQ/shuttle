@@ -38,7 +38,7 @@ export function AskCard({
           onClick={() => inspect(item.threadId, item.seq)}
           className="text-foreground/90 hover:text-foreground shrink-0 font-medium whitespace-nowrap hover:underline"
         >
-          {identity(item.threadId)?.label ?? 'Agent'} asks
+          {identity(item.threadId, item)?.label ?? 'Agent'} asks
         </button>
         <span className="message-time shrink-0 whitespace-nowrap tabular-nums">
           {clockTime(item.ts)}

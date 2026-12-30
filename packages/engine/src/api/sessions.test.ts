@@ -6,6 +6,7 @@ import type { AgentPolicy } from '@shuttle/api'
 import type { EventInput, JsonValue } from '@swirls/looms/core'
 
 import type { EngineEnv } from '../env'
+import { sponsorCredentials, type CredentialPort } from '../ports/credentials'
 import type { TeamInput } from '../team'
 import type { SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
@@ -17,6 +18,10 @@ function fixture(
   busy = false,
   harnesses?: readonly ('codex' | 'claude-code')[],
   lockSessionDefaults = false,
+  models: {
+    readonly credentials?: CredentialPort
+    readonly env?: Partial<EngineEnv>
+  } = { env: { OPENROUTER_API_KEY: 'sk-or-deployment' } },
 ) {
   let policy: AgentPolicy = { mode: 'build', workerTurns: null }
   const signals: { runId: string; events: readonly EventInput[] }[] = []
@@ -48,6 +53,7 @@ function fixture(
         changed.push(['harness', harness])
         return { harness }
       },
+      getLlmModel: async () => ({ model: 'any/model' }),
       setTeam: async (team: TeamInput) => {
         changed.push(['team', team])
         return { team }
@@ -75,8 +81,10 @@ function fixture(
             deleted.push(id)
           },
         },
+        ...models.env,
       }),
       ports: {
+        credentials: models.credentials,
         identity: {
           resolve: async () => ({
             kind: 'person',
@@ -198,4 +206,59 @@ test("a host that keeps the defaults as they are: a session's model is not the w
 
     expect(written).toEqual(locked ? [RUN] : [RUN, 'o-org1-shuttle-workspace'])
   }
+})
+
+test("a session is not switched to Shuttle's own loop while it has no model key", async () => {
+  let key: string | null = null
+
+  const { serve, changed } = fixture(false, undefined, false, {
+    credentials: { ...sponsorCredentials, modelKey: async () => key },
+  })
+
+  const pick = (harness: string) =>
+    serve(
+      new Request(`http://host.test/sessions/${RUN}/harness`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ harness }),
+      }),
+    )
+
+  const unavailable = async () => {
+    const response = await serve(new Request(`http://host.test/sessions/${RUN}/llm-model`))
+
+    return z.object({ unavailable: z.string().nullable() }).parse(await response?.json())
+      .unavailable
+  }
+
+  const refused = await pick('shuttle')
+
+  expect(refused?.status).toBe(400)
+  expect(await refused?.text()).toContain('This agent needs a model key')
+  expect(await unavailable()).toContain('Add an OpenRouter key for your organization')
+
+  // One that is not signed in can be picked: the message box then offers to sign in.
+  expect((await pick('codex'))?.status).toBe(200)
+  expect(changed).toEqual([['harness', 'codex']])
+
+  key = 'sk-or-org'
+
+  expect((await pick('shuttle'))?.status).toBe(200)
+  expect(await unavailable()).toBeNull()
+})
+
+test('a host whose model key could not be asked for is not taken to have none', async () => {
+  const { serve } = fixture(false, undefined, false, {
+    credentials: {
+      ...sponsorCredentials,
+      modelKey: async () => {
+        throw new Error('the vault is not answering')
+      },
+    },
+  })
+
+  const response = await serve(new Request(`http://host.test/sessions/${RUN}/llm-model`))
+
+  expect(response?.status).toBe(200)
+  expect(z.object({ unavailable: z.null() }).safeParse(await response?.json()).success).toBe(true)
 })
