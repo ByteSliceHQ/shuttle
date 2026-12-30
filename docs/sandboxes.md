@@ -121,7 +121,8 @@ does:
   kind of thing it is, never a branch or a path.
 - To go on from there, put the work on branches that start with the name of a session's own branch:
   every save holds those. An agent in a session of that repository can do it when asked to "put every
-  commit, stash and change that is not on this session's branches on branches named after it". For
+  commit, stash, tag and change that is not on this session's branches on branches named after it,
+  then remove the stashes, tags and worktrees they were in". For
   commits, it is this, with the session's own branch checked out:
 
   ```sh
