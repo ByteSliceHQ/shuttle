@@ -12,7 +12,7 @@ import {
  * `fetch` with the API key as a bearer token, JSON in and out, every response parsed at the
  * boundary. Processes run over `SandboxProcesses` (`archil-process.ts`).
  *
- * It covers what a coding sandbox needs and nothing more: find, create, start, stop and delete a
+ * It covers what a coding sandbox needs and nothing more: find, list, create, start, stop and delete a
  * sandbox, mint a private port token, and open process connections. It has no call that forks,
  * pauses, resumes, exposes a public port or reads a network policy back, and nothing it returns
  * carries a sandbox's disk checkpoint.
@@ -279,6 +279,44 @@ export class ArchilClient {
 
       if (page.nextCursor === undefined || page.nextCursor === cursor) {
         return null
+      }
+
+      cursor = page.nextCursor
+    }
+  }
+
+  /** Every sandbox that carries all of `labels`, oldest first. */
+  async listSandboxes(labels: Readonly<Record<string, string>>): Promise<ArchilSandbox[]> {
+    const wanted = Object.entries(labels)
+    const found: ArchilSandbox[] = []
+    let cursor: string | undefined
+
+    for (;;) {
+      const query = new URLSearchParams({ limit: '100' })
+
+      for (const [key, value] of wanted) {
+        query.append('label', `${key}=${value}`)
+      }
+
+      if (cursor !== undefined) {
+        query.set('cursor', cursor)
+      }
+
+      const page = await this.request(
+        'GET',
+        `/api/sandboxes?${query.toString()}`,
+        sandboxListResponse,
+      )
+
+      // Checked here too: a caller may delete what it is given.
+      found.push(
+        ...(page.data.sandboxes ?? []).filter((sandbox) =>
+          wanted.every(([key, value]) => sandbox.labels[key] === value),
+        ),
+      )
+
+      if (page.nextCursor === undefined || page.nextCursor === cursor) {
+        return found
       }
 
       cursor = page.nextCursor

@@ -3,12 +3,21 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { deleteArchilSandbox, ensureArchilSandbox } from './archil'
 import { ArchilClient, type ArchilCreateRequest } from './archil-client'
 import { archilHost } from './archil-host'
+import {
+  deletePersonalSandboxes,
+  findPersonalSandbox,
+  personalSandboxLabels,
+} from './archil-personal'
+import { ArchilMachine } from './providers/archil'
+import { fakeEnv } from './testing/fake-env'
+import { machineStorage } from './testing/machine-storage'
 
 /**
  * Against Archil itself. Runs only when `ARCHIL_API_KEY` is set (and `ARCHIL_REGION`, default
- * `aws-us-east-1`). Every sandbox it makes is labelled `shuttle-test: true`, is denied all egress,
- * and is deleted at the end, even when a test fails. `ARCHIL_TEST_IMAGE` names the image, by
- * default Archil's own `node:24-bookworm`.
+ * `aws-us-east-1`). Every sandbox it makes is deleted at the end, even when a test fails. The first
+ * test's is labelled `shuttle-test: true` and denied all egress; `ARCHIL_TEST_IMAGE` names its
+ * image, by default Archil's own `node:24-bookworm`. The second makes sandboxes for a person that
+ * does not exist, with a new name each time.
  */
 
 const apiKey = Bun.env.ARCHIL_API_KEY?.trim() ?? ''
@@ -32,6 +41,20 @@ const request: ArchilCreateRequest = {
   maxTtlSeconds: 1800,
   idleTtlSeconds: 600,
   onTimeout: 'delete',
+}
+
+/** Two public images that differ in what they have installed. */
+const NODE_22 =
+  'docker.io/library/node:22-bookworm-slim@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6'
+
+const NODE_24 =
+  'docker.io/library/node:24-bookworm-slim@sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0'
+
+/** What a script prints in the machine. */
+async function say(machine: ArchilMachine, script: string): Promise<string> {
+  const output = await (await (await machine.host()).exec(['bash', '-c', script])).output()
+
+  return decoder.decode(output.stdout).trim()
 }
 
 const title = live ? 'Archil, for real' : 'Archil, for real (skipped: ARCHIL_API_KEY is not set)'
@@ -83,6 +106,65 @@ describe.skipIf(!live)(title, () => {
       const gone = await client.getSandbox(created.id)
 
       expect(gone === null || gone.status === 'deleted' || gone.status === 'deleting').toBe(true)
+    },
+    { timeout: 600_000 },
+  )
+
+  test(
+    "a person's sandbox is replaced from a new image with its files, directly from one to the other",
+    async () => {
+      if (client === null) {
+        return
+      }
+
+      const person = `user:org_live:${crypto.randomUUID()}`
+
+      const machine = (image: string) =>
+        new ArchilMachine(
+          machineStorage(),
+          fakeEnv({ SHUTTLE_WORKSPACE_MODE: 'archil', ARCHIL_IMAGE: image, ARCHIL_VCPUS: '1' }),
+          person,
+          () => client,
+        )
+
+      try {
+        const before = machine(NODE_22)
+
+        expect(await say(before, 'node --version')).toStartWith('v22.')
+
+        const digest = await say(
+          before,
+          [
+            'umask 077',
+            'echo signed-in > /root/.codex/state',
+            'mkdir -p /workspace/worktrees/run_1',
+            'head -c 50000000 /dev/urandom > /workspace/worktrees/run_1/work',
+            'sha256sum < /workspace/worktrees/run_1/work',
+          ].join('; '),
+        )
+
+        const old = await findPersonalSandbox(client, person)
+
+        await client.stopSandbox(old?.id ?? '')
+
+        const after = machine(NODE_24)
+
+        expect(await say(after, 'node --version')).toStartWith('v24.')
+        expect(await say(after, 'sha256sum < /workspace/worktrees/run_1/work')).toBe(digest)
+
+        expect(await say(after, 'stat -c %a /root/.codex/state; cat /root/.codex/state')).toBe(
+          '600\nsigned-in',
+        )
+
+        const left = await client.listSandboxes(personalSandboxLabels(person))
+
+        expect(left.map((sandbox) => sandbox.id)).not.toContain(old?.id)
+        expect(left).toHaveLength(1)
+      } finally {
+        await deletePersonalSandboxes(client, person)
+      }
+
+      expect(await client.listSandboxes(personalSandboxLabels(person))).toEqual([])
     },
     { timeout: 600_000 },
   )

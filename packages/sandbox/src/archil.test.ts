@@ -29,10 +29,11 @@ import {
   sandboxesArePersonal,
   sandboxIsPersonal,
 } from './names'
-import { ARCHIL_IDLE_MS, ArchilMachine, type AlarmStorage } from './providers/archil'
+import { ARCHIL_IDLE_MS, ArchilMachine } from './providers/archil'
 import { failureOf } from './test-failure'
 import { FakeArchil } from './testing/archil-fake'
 import { fakeEnv } from './testing/fake-env'
+import { machineStorage } from './testing/machine-storage'
 
 const DIGEST = `registry.example.com/shuttle-sandbox@sha256:${'a'.repeat(64)}`
 const PERSON = 'user:org_1:user_1'
@@ -45,21 +46,6 @@ const env = fakeEnv({
 })
 
 const decoder = new TextDecoder()
-
-/** A Durable Object's alarm, kept in memory. */
-function alarms(): AlarmStorage & { at: number | null } {
-  const storage: AlarmStorage & { at: number | null } = {
-    at: null,
-    async setAlarm(time: number) {
-      storage.at = time
-    },
-    async deleteAlarm() {
-      storage.at = null
-    },
-  }
-
-  return storage
-}
 
 /** Calls Shuttle must never make to Archil. */
 function forbiddenCalls(fake: FakeArchil) {
@@ -152,7 +138,7 @@ async function hostLosingInput(at: number) {
 /** Tests leave the image's bridge alone unless they say so: the fake runs commands on this machine. */
 function machine(
   fake: FakeArchil,
-  storage = alarms(),
+  storage = machineStorage(),
   name = PERSON,
   settings = env,
   bridge: AgentBridgeInstall | null = null,
@@ -606,7 +592,7 @@ describe('machine', () => {
 
     await (await machine(fake).host()).exec(['true'])
     await (await machine(fake).host()).exec(['true'])
-    await (await machine(fake, alarms(), 'user:org_2:user_1').host()).exec(['true'])
+    await (await machine(fake, machineStorage(), 'user:org_2:user_1').host()).exec(['true'])
 
     expect([...fake.sandboxes.values()].map((s) => s.name).toSorted()).toEqual([
       'shuttle-user-org-1-user-1',
@@ -616,7 +602,7 @@ describe('machine', () => {
 
   test('stopped by its own idle timer, never paused, and started again on use', async () => {
     const fake = new FakeArchil()
-    const storage = alarms()
+    const storage = machineStorage()
     const sandboxMachine = machine(fake, storage)
     const host = await sandboxMachine.host()
 
@@ -653,6 +639,21 @@ describe('machine', () => {
     expect(forbiddenCalls(fake)).toEqual([])
   })
 
+  test('stopped when idle by an object that was put away since the sandbox was used', async () => {
+    const fake = new FakeArchil()
+    const storage = machineStorage()
+
+    await (await (await machine(fake, storage).host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    // The alarm wakes a new object, which has seen no use of its own.
+    await machine(fake, storage).alarm()
+
+    expect(sandbox?.status).toBe('stopped')
+    expect(fake.callsTo('/pause')).toEqual([])
+  })
+
   test('previews go through a private port token, never a public port', async () => {
     const seen: Request[] = []
 
@@ -678,7 +679,7 @@ describe('machine', () => {
 
   test('destroy deletes the sandbox and its disk, and it reads back as gone', async () => {
     const fake = new FakeArchil()
-    const storage = alarms()
+    const storage = machineStorage()
     const sandboxMachine = machine(fake, storage)
 
     await (await (await sandboxMachine.host()).exec(['true'])).output()
@@ -726,7 +727,7 @@ describe('machine', () => {
       dir: 'opt/shuttle-bridge',
     }
 
-    const sandboxMachine = machine(fake, alarms(), PERSON, env, install)
+    const sandboxMachine = machine(fake, machineStorage(), PERSON, env, install)
 
     await (await (await sandboxMachine.host()).exec(['true'])).output()
 
@@ -767,7 +768,7 @@ describe('machine', () => {
       dir: 'blocked/bridge',
     }
 
-    const sandboxMachine = machine(fake, alarms(), PERSON, env, install)
+    const sandboxMachine = machine(fake, machineStorage(), PERSON, env, install)
 
     console.warn = (message: string) => warnings.push(message)
 
@@ -823,7 +824,7 @@ describe('machine', () => {
     console.warn = (message: string) => warnings.push(message)
 
     try {
-      const sandboxMachine = new ArchilMachine(alarms(), env, PERSON, failing, null)
+      const sandboxMachine = new ArchilMachine(machineStorage(), env, PERSON, failing, null)
       const first = await (await (await sandboxMachine.host()).exec(['echo', 'ran'])).output()
 
       expect(decoder.decode(first.stdout)).toBe('ran\n')
@@ -878,7 +879,9 @@ describe('machine', () => {
       },
     })
 
-    await (await (await machine(fake, alarms(), 'run:abc', hosted).host()).exec(['true'])).output()
+    await (
+      await (await machine(fake, machineStorage(), 'run:abc', hosted).host()).exec(['true'])
+    ).output()
 
     expect(fake.commands.map((entry) => entry.command)).toEqual(["'true'"])
   })
@@ -902,7 +905,9 @@ describe('machine', () => {
   test("a sandbox that is not a person's needs the host's choice of machine", async () => {
     const fake = new FakeArchil()
 
-    expect(await failureOf(machine(fake, alarms(), 'run:abc').host())).toContain('ARCHIL_SANDBOXES')
+    expect(await failureOf(machine(fake, machineStorage(), 'run:abc').host())).toContain(
+      'ARCHIL_SANDBOXES',
+    )
 
     const hosted = fakeEnv({
       ...env,
@@ -923,7 +928,9 @@ describe('machine', () => {
       },
     })
 
-    await (await (await machine(fake, alarms(), 'run:abc', hosted).host()).exec(['true'])).output()
+    await (
+      await (await machine(fake, machineStorage(), 'run:abc', hosted).host()).exec(['true'])
+    ).output()
 
     const [sandbox] = [...fake.sandboxes.values()]
 
@@ -976,7 +983,7 @@ describe('host-named machines', () => {
 
   test("stopped after the host's idle time, found and deleted by the host's name", async () => {
     const fake = new FakeArchil()
-    const storage = alarms()
+    const storage = machineStorage()
     const sandboxMachine = machine(fake, storage, 'session:abc', hosted)
 
     await (await (await sandboxMachine.host()).exec(['true'])).output()
@@ -1016,7 +1023,7 @@ describe('host-named machines', () => {
 
     const fake = new FakeArchil()
 
-    expect(await failureOf(machine(fake, alarms(), PERSON, off).host())).toContain(
+    expect(await failureOf(machine(fake, machineStorage(), PERSON, off).host())).toContain(
       'SHUTTLE_PERSONAL_SANDBOXES',
     )
 
@@ -1030,6 +1037,7 @@ describe('source', () => {
     'archil.ts',
     'archil-client.ts',
     'archil-host.ts',
+    'archil-personal.ts',
     'archil-process.ts',
     'providers/archil.ts',
   ]

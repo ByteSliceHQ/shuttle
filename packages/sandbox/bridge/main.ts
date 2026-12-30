@@ -12,6 +12,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { listAntigravityModels, runAntigravityLogin, runAntigravityTurn } from './antigravity.ts'
+import { carryIn, carryOut, decodeCarryIn, decodeCarryOut } from './carry.ts'
 import { runClaudeLogin, runClaudeTurn } from './claude.ts'
 import { listCodexModels, runCodexLogin, runCodexTurn } from './codex.ts'
 import { listCursorModels, runCursorLogin, runCursorTurn, SHUTTLE_RUN_DIR_ENV } from './cursor.ts'
@@ -57,6 +58,8 @@ import {
  *   node main.ts seed                 (sign-in files as JSON on stdin)
  *   node main.ts collect --paths a,b  (sign-in files as JSON on stdout)
  *   node main.ts models --harness codex  (the agent's models as JSON on stdout)
+ *   node main.ts carry-out --root / --port n  (serves a person's files once, to their next machine)
+ *   node main.ts carry-in  --root /  (fetches them there)
  *   node main.ts mcp   --dir <dir>   (Shuttle's tools for the agent, as a stdio MCP server)
  *
  * `<dir>` holds `request.json`. The bridge appends events to `events.jsonl` there and always ends
@@ -414,6 +417,21 @@ async function main(): Promise<void> {
     const paths = (argument('paths') ?? '').split(',').filter(Boolean)
 
     await print(JSON.stringify(collectHomeFiles(homedir(), paths)))
+    return
+  }
+
+  if (mode === 'carry-out') {
+    const request = decodeCarryOut(parseJson(readFileSync(0, 'utf8')))
+    const report = await carryOut(argument('root') ?? '/', Number(argument('port')), request)
+
+    await print(JSON.stringify(report))
+    return
+  }
+
+  if (mode === 'carry-in') {
+    const request = decodeCarryIn(parseJson(readFileSync(0, 'utf8')))
+
+    await print(JSON.stringify(await carryIn(argument('root') ?? '/', request)))
     return
   }
 
