@@ -7,5 +7,5 @@ export {
   type MachineStanding,
   type MachineStatus,
   type MachineValue,
-  type UnsavedSession,
+  type UnsavedWork,
 } from './use-machine'

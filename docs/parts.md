@@ -514,9 +514,9 @@ function MyMachine() {
       </Machine.Confirm>
       <Machine.Outcome />
       <Machine.Unsaved>
-        {(session) => (
+        {(work) => (
           <li>
-            <Machine.SessionLink session={session} />: {session.why}
+            <Machine.UnsavedName work={work} />: {work.why}
           </li>
         )}
       </Machine.Unsaved>
@@ -528,7 +528,8 @@ function MyMachine() {
 - **`Delete` only asks.** `Confirm` is there while the person decides, and `ConfirmDelete` in it deletes.
   `Losses` says what goes. For a dialog, open it while `useMachineState().confirming`.
 - **The work of every session is saved first**, which can take minutes. When any of it is not known to
-  be saved the machine is kept: `Outcome` says so, and `Unsaved` lists the sessions, each with `why`.
+  be saved the machine is kept: `Outcome` says so, and `Unsaved` lists the sessions and repositories
+  it is in, each with `why`. `UnsavedName` is a link to a session, or a repository's name.
 - **`data-status` on the root** says where it stands: `ready`, `deleting`, `kept`, `failed`, `deleted`, or
   `unknown` when it could not be read. Leaving the page does not stop a deletion, and coming back shows it.
 - `machineQuery(host)` is what is read, for a page's loader. `useMachine()` is what the root holds.

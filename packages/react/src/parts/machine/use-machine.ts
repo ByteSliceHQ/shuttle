@@ -13,8 +13,10 @@ import { servesConnections } from '../../features/connections/queries'
 import { errorMessage } from '../../lib/cn'
 import { statusOf, useApi, useShuttleHost, type ShuttleHost } from '../../shuttle'
 
-/** A session whose work kept the machine. */
-export type UnsavedSession = Extract<MachineKept, { reason: 'unsaved' }>['sessions'][number]
+type Unsaved = Extract<MachineKept, { reason: 'unsaved' }>
+
+/** What kept the machine, and why: a session's work, or work in a repository that is no session's. */
+export type UnsavedWork = Unsaved['sessions'][number] | Unsaved['repositories'][number]
 
 /**
  * Where the person's cloud machine stands. `none` is having none to delete, or not knowing yet;

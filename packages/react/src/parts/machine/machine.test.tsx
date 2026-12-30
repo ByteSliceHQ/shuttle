@@ -28,6 +28,7 @@ const unsaved: MachineDeletion = {
       { sessionId: 'o-org1-session_a', why: 'It is working.' },
       { sessionId: 'o-org1-session_b', why: 'Not in a repository Shuttle saves: notes.txt.' },
     ],
+    repositories: [{ name: 'web', why: 'It has commits that no save holds.' }],
   },
 }
 
@@ -145,7 +146,8 @@ describe('Machine', () => {
     const text = draw(<After presses={['ask']} />)
 
     expect(text).toContain('.env files')
-    expect(text).toContain('such as a stash, the machine is kept')
+    expect(text).toContain('such as a stash or a commit on another branch, the machine is kept')
+    expect(text).toContain('deleted without a check: checkpoints,')
     expect(deletions(asked)).toBe(0)
   })
 
@@ -216,7 +218,7 @@ describe('Machine', () => {
     )
   })
 
-  test('names each session that kept it, with why and a link, and can be tried again', async () => {
+  test('names each session and repository that kept it, with why and a link to the session, and can be tried again', async () => {
     const { draw } = await confirmed({ deletion: unsaved })
     const html = draw(bare)
 
@@ -226,13 +228,15 @@ describe('Machine', () => {
     expect(html.replaceAll('<!-- -->', '')).toContain(
       '<ul><li><a href="/session" dir="auto">o-org1-session_a</a> It is working.</li>' +
         '<li><a href="/session" dir="auto">o-org1-session_b</a> ' +
-        'Not in a repository Shuttle saves: notes.txt.</li></ul>',
+        'Not in a repository Shuttle saves: notes.txt.</li>' +
+        '<li><span dir="auto">web</span> It has commits that no save holds.</li></ul>',
     )
 
     const styled = draw(<Shuttle.CloudMachine />)
 
     expect(styled).toContain('o-org1-session_a</a>')
     expect(styled).toContain('It is working.')
+    expect(styled).toContain('web</span>')
   })
 
   test('says so when something at work in it kept it', async () => {

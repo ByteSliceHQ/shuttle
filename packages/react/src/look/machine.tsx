@@ -21,13 +21,13 @@ export function CloudMachine({ className }: { readonly className?: string }) {
         <DeleteRow />
         <Machine.Outcome className="text-muted-foreground data-[status=failed]:text-status-failed data-[status=unknown]:text-status-failed text-xs leading-relaxed text-pretty wrap-anywhere" />
         <Machine.Unsaved className="flex flex-col divide-y rounded-lg border">
-          {(session) => (
+          {(work) => (
             <li className="flex min-w-0 flex-col gap-0.5 px-3 py-2 text-xs">
-              <Machine.SessionLink
-                session={session}
-                className="text-foreground truncate font-medium hover:underline"
+              <Machine.UnsavedName
+                work={work}
+                className="text-foreground truncate font-medium [a&]:hover:underline"
               />
-              <span className="text-muted-foreground wrap-anywhere">{session.why}</span>
+              <span className="text-muted-foreground wrap-anywhere">{work.why}</span>
             </li>
           )}
         </Machine.Unsaved>

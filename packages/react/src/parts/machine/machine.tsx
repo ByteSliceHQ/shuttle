@@ -8,7 +8,7 @@ import {
   useMachine,
   type MachineStatus,
   type MachineValue,
-  type UnsavedSession,
+  type UnsavedWork,
 } from './use-machine'
 
 export const MachineContext = createContext<MachineValue | null>(null)
@@ -93,9 +93,13 @@ function Losses({ render, ...props }: PartProps<'ul'>) {
               Neither is anything outside your sessions’ repositories.
             </li>
             <li>
-              The rest of every session’s work is saved first: its branches, commits and changed
-              files. It comes back when you next use the session. If any of it cannot be saved, such
-              as a stash, the machine is kept.
+              Every session’s work is saved first: its own branches, the branch it is on, and its
+              changed files. It comes back when you next use the session. If there is other work in
+              its repositories, such as a stash or a commit on another branch, the machine is kept.
+            </li>
+            <li>
+              These are deleted without a check: checkpoints, commits you amended or rebased, tags
+              on commits that were not made here, and commits in a submodule you removed.
             </li>
           </>
         ),
@@ -152,7 +156,7 @@ function outcomeOf(standing: MachineValue['standing']): string | null {
     case 'kept':
       return standing.kept.reason === 'in-use'
         ? 'The machine was kept: something is using it, such as an agent, a command or a terminal. Stop it, then try again.'
-        : 'The machine was kept, because the work of these sessions is not known to be saved:'
+        : 'The machine was kept, because this work is not known to be saved:'
     case 'failed':
       return `The machine could not be deleted: ${standing.error}`
     case 'unknown':
@@ -163,27 +167,31 @@ function outcomeOf(standing: MachineValue['standing']): string | null {
   }
 }
 
-/** The sessions that kept the machine, each drawn by the function inside or as a link and why. */
+/** What kept the machine, each drawn by the function inside or as its name and why. */
 function Unsaved({
   render,
-  children = (session) => <PlainUnsaved session={session} />,
+  children = (work) => <PlainUnsaved work={work} />,
   ...props
 }: Omit<PartProps<'ul'>, 'children'> & {
-  readonly children?: (session: UnsavedSession) => ReactNode
+  readonly children?: (work: UnsavedWork) => ReactNode
 }) {
   const { standing } = useMachineState()
 
-  const sessions =
-    standing.status === 'kept' && standing.kept.reason === 'unsaved' ? standing.kept.sessions : []
+  const works: UnsavedWork[] =
+    standing.status === 'kept' && standing.kept.reason === 'unsaved'
+      ? [...standing.kept.sessions, ...standing.kept.repositories]
+      : []
 
   return useRender({
     defaultTagName: 'ul',
     render,
-    enabled: sessions.length > 0,
+    enabled: works.length > 0,
     props: mergeProps<'ul'>(
       {
-        children: sessions.map((session) => (
-          <Fragment key={session.sessionId}>{children(session)}</Fragment>
+        children: works.map((work) => (
+          <Fragment key={'sessionId' in work ? work.sessionId : `repository ${work.name}`}>
+            {children(work)}
+          </Fragment>
         )),
       },
       props,
@@ -191,30 +199,41 @@ function Unsaved({
   })
 }
 
-function PlainUnsaved({ session }: { readonly session: UnsavedSession }) {
+function PlainUnsaved({ work }: { readonly work: UnsavedWork }) {
   return (
     <li>
-      <SessionLink session={session} /> {session.why}
+      <UnsavedName work={work} /> {work.why}
     </li>
   )
 }
 
-/** A link to one of them, by its title where that is known. */
+/** The name of one of them: a link to the session, or the repository's name. */
+function UnsavedName({ work, ...props }: PartProps<'a'> & { readonly work: UnsavedWork }) {
+  return 'sessionId' in work ? (
+    <SessionLink sessionId={work.sessionId} {...props} />
+  ) : (
+    <span dir="auto" className={props.className}>
+      {work.name}
+    </span>
+  )
+}
+
+/** A link to a session, by its title where that is known. */
 function SessionLink({
-  session,
+  sessionId,
   render,
   ...props
-}: PartProps<'a'> & { readonly session: UnsavedSession }) {
-  const title = useSessionTitle(session.sessionId)
+}: PartProps<'a'> & { readonly sessionId: string }) {
+  const title = useSessionTitle(sessionId)
   const navigate = useNavigate()
-  const to = { page: 'session', sessionId: session.sessionId } as const
+  const to = { page: 'session', sessionId } as const
 
   return useRender({
     render: render ?? <Link to={to} />,
     props: mergeProps<'a'>(
       {
         dir: 'auto',
-        children: title ?? session.sessionId,
+        children: title ?? sessionId,
         // The host's own element does not know where the session is, so pressing it goes there.
         onClick: render === undefined ? undefined : () => navigate(to),
       },
@@ -246,5 +265,5 @@ export const Machine = {
   ConfirmDelete,
   Outcome,
   Unsaved,
-  SessionLink,
+  UnsavedName,
 }
