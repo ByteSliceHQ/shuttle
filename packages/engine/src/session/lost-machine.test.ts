@@ -781,6 +781,11 @@ describe('a machine with something no save holds', () => {
         commit(made, 'two.md')
         await made.restoreSaved()
       },
+      'reset away with another branch checked out': (made: Made) => {
+        made.git('checkout', '-q', '-b', 'feature')
+        commit(made, 'one.md')
+        made.git('reset', '-q', '--hard', 'HEAD~1')
+      },
       'on another branch, and one since deleted': (made: Made) => {
         const back = branchOf(made)
 
@@ -818,7 +823,7 @@ describe('a machine with something no save holds', () => {
     )
 
     // One for each line of work, not one for each commit.
-    expect(named).toEqual([1, 1, 1])
+    expect(named).toEqual([1, 1, 1, 1])
   }, 60_000)
 
   test('names a stash too, which has to be dropped once it is kept', async () => {
