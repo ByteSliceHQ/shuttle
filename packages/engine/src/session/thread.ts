@@ -69,6 +69,7 @@ import {
   withPrApprovalDecision,
 } from './publish-effects'
 import { reportEvent, routeForEffects, stopReachesLead } from './route-effects'
+import { savedStop, saveTag } from './save-work'
 import {
   shuttleModule,
   type AttachmentRef,
@@ -290,6 +291,13 @@ export interface SessionState {
   readonly pendingPrPublish: PendingPrPublish | null
   /** Per-repo stack of published layers (local branch ↔ remote PR). */
   readonly stacks: Readonly<Record<string, SessionRepoStack>>
+  /**
+   * The event the session last stopped working at, until its work as it stood then is saved or
+   * could not be. Absent: nothing to save.
+   */
+  readonly saving?: number
+  /** A save that failed for good, until `work.save_failed` is on the log. */
+  readonly unsaved?: { readonly seq: number; readonly error: string }
   /** Rejected publish gate whose `pr.discarded` settles the proposing tool call. */
   readonly discardedPrApprovalId: string | null
   /** The latest proposal taken up, so its copy in the mailbox wake is not taken for a new one. */
@@ -683,6 +691,32 @@ export function createSessionThread(
 
         case 'shuttle.skills.placed': {
           return state
+        }
+
+        case 'shuttle.work.save_requested': {
+          return { ...state, saving: event.payload.seq }
+        }
+
+        case 'shuttle.work.saved': {
+          return state.saving === event.payload.seq ? { ...state, saving: undefined } : state
+        }
+
+        case 'shuttle.work.save_failed': {
+          return state.unsaved?.seq === event.payload.seq ? { ...state, unsaved: undefined } : state
+        }
+
+        // A save that failed must not fail the session. Any other effect's failure does, as Looms
+        // has it.
+        case 'runtime.effect.failed': {
+          const seq = savedStop(event.effectId)
+
+          return seq === null
+            ? state
+            : {
+                ...state,
+                saving: state.saving === seq ? undefined : state.saving,
+                unsaved: { seq, error: event.payload.error },
+              }
         }
 
         case 'shuttle.plan.updated': {
@@ -1222,7 +1256,6 @@ export function createSessionThread(
         case 'runtime.effect.completed':
         case 'runtime.effect.dispatch.deferred':
         case 'runtime.effect.dispatched':
-        case 'runtime.effect.failed':
         case 'runtime.effect.heartbeat':
         case 'runtime.effect.queued':
         case 'runtime.effect.retry.scheduled':
@@ -1249,6 +1282,7 @@ export function createSessionThread(
         case 'shuttle.pr.discarded':
         case 'shuttle.preview.opened':
         case 'shuttle.review.comment.drafted':
+        case 'shuttle.sandbox.move_failed':
         case 'shuttle.sandbox.moved':
         case 'shuttle.team.changed':
         case 'shuttle.turn.billed':
@@ -1330,6 +1364,20 @@ export function createSessionThread(
       // The invoke key makes this once a session, however often the session is decided.
       if (state.sandboxBound) {
         effects.push(invoke('shuttle.placeSkills', {}, 'place_skills'))
+      }
+
+      // Beside whatever else the session decides: saving never holds up a message.
+      if (state.saving !== undefined) {
+        effects.push(invoke('shuttle.saveWork', { seq: state.saving }, saveTag(state.saving)))
+      }
+
+      if (state.unsaved !== undefined) {
+        effects.push(
+          emit(
+            shuttleModule.input('work.save_failed', state.unsaved),
+            `save_failed_${state.unsaved.seq}`,
+          ),
+        )
       }
 
       appendPrPublishEffects(state, effects)

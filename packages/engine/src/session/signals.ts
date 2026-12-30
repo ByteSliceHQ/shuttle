@@ -85,6 +85,14 @@ export const reportSkills = shuttleModule.signal({
   build: (input) => shuttleModule.input('skills.placed', input),
 })
 
+/** Asks the session to save its work, once for each time it stops working. */
+export const requestSave = shuttleModule.signal({
+  description: "Save the session's work to its git store.",
+  input: Schema.Struct({ seq: Schema.Finite }),
+  build: ({ seq }) =>
+    shuttleModule.input('work.save_requested', { seq }, { idempotencyKey: `shuttle-save:${seq}` }),
+})
+
 /** Asks the session to propose a pull request of its work, as its PR button does. */
 export const requestPullRequest = shuttleModule.signal({
   description: 'Open the publish gate for a pull request of the session work.',

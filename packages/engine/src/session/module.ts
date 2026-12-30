@@ -14,12 +14,14 @@ import { createPreparePrPublishGateEffect } from './prepare-pr-publish-gate'
 import { routing, transcript } from './projections'
 import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
+import { createSaveWorkEffect } from './save-work'
 import { shuttleModule } from './scope'
 import {
   reportPlan,
   reportPreview,
   reportSkills,
   requestPullRequest,
+  requestSave,
   say,
   stopRequested,
 } from './signals'
@@ -58,6 +60,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
     signals: {
       say,
       requestPullRequest,
+      requestSave,
       reportSkills,
       reportPlan,
       reportPreview,
@@ -70,6 +73,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       publishPullRequest: createPublishPullRequestEffect(env, storage),
       placeSkills: createPlaceSkillsEffect(env, storage),
       runSetup: createRunSetupEffect(env, storage),
+      saveWork: createSaveWorkEffect(env, storage),
       submitReview: createSubmitReviewEffect(env, storage),
       updatePlan: createUpdatePlanEffect(storage),
     },

@@ -8,7 +8,9 @@ import type { EngineEnv } from '../env'
 import { runKindFor } from '../firehose/run-kind'
 import { loomsStub } from '../looms-stub'
 import { readSandboxBinding } from '../session/bind-sandbox'
-import { applyPendingPlacement, saveSessionWork } from '../session/handoff'
+import { savesWhenStopped, saveSessionWork } from '../session/handoff'
+import { savingIsHopeless } from '../session/save-work'
+import { requestSave } from '../session/signals'
 import { readSessionAccess } from '../tenancy/access'
 import { listingRunIds } from '../tenancy/listings'
 import {
@@ -22,6 +24,8 @@ import { reportActivity, type SessionActivity } from './module'
 const MEMBER_KEY = 'workspace-activity:launched-by-workspace'
 const CHECKPOINT_KEY = 'workspace-activity:v6:checkpoint'
 const WORKING_HEARTBEAT_MS = 60_000
+/** How long the work of a run that has ended is tried to be saved. */
+const ENDED_SAVE_MS = 24 * 60 * 60_000
 
 interface ActivityCheckpoint {
   readonly cursor: number
@@ -44,6 +48,47 @@ const emptyCheckpoint: ActivityCheckpoint = {
 
 function eventTimestamp(event: EventEnvelope): number {
   return Number.isFinite(event.ts) ? event.ts : Date.now()
+}
+
+/**
+ * The session just stopped working: ask it to save what it did, which it does as an effect of its
+ * own, with retries and its outcome on its log. The request is made before this projector moves
+ * on, so one that could not be sent is sent again.
+ *
+ * A run that has ended takes no more events, so its work is saved from here. A save that fails is
+ * tried again with the batch, for a day.
+ */
+async function saveStopped(
+  env: EngineEnv,
+  storage: DurableObjectStorage,
+  runId: string,
+  checkpoint: ActivityCheckpoint,
+  now = Date.now(),
+): Promise<void> {
+  if (!(await savesWhenStopped(env, storage))) {
+    return
+  }
+
+  if (checkpoint.state.runStatus === 'running') {
+    await loomsStub(env.LOOMS_RUN, runId).signal(
+      [requestSave({ seq: checkpoint.lastTransitionSeq })],
+      { wake: 'schedule' },
+    )
+
+    return
+  }
+
+  const binding = await readSandboxBinding(storage, runId)
+
+  try {
+    await saveSessionWork(env, storage, runId, binding?.repos ?? [])
+  } catch (cause) {
+    if (!savingIsHopeless(cause) && now - checkpoint.lastTransitionAt < ENDED_SAVE_MS) {
+      throw cause
+    }
+
+    console.error(`could not save the work of the ended session ${runId}`, cause)
+  }
 }
 
 /**
@@ -204,24 +249,14 @@ export function createWorkspaceActivityProjector(
         ),
       )
 
+      if (activityChanged && activity !== 'working' && storage) {
+        await saveStopped(env, storage, runId, checkpoint)
+      }
+
       await saveCheckpoint({
         ...checkpoint,
         reported: { activity, at: reportAt },
       })
-
-      // The session just stopped working: save what it did. Not awaited, so a slow or failing
-      // save never holds up the session's own events.
-      if (activityChanged && activity !== 'working' && storage) {
-        void readSandboxBinding(storage, runId)
-          .then(async (binding) => {
-            await saveSessionWork(env, storage, runId, binding?.repos ?? [])
-            // A move asked for during the turn was waiting for this.
-            await applyPendingPlacement(env, storage, runId, binding)
-          })
-          .catch((cause: unknown) => {
-            console.warn("could not save or move the session's work", cause)
-          })
-      }
     },
   }
 }

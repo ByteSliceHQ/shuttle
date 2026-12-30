@@ -234,8 +234,11 @@ constant first.
 - A move made from the pill is recorded in the session as `shuttle.sandbox.moved`.
 - A machine only runs its owner's turns. When someone else gives the session work, that turn
   runs in the cloud and the work follows.
-- Work is saved to the git store every time a session stops working. A session can therefore
-  leave a machine that is closed or offline: the cloud sandbox is rebuilt from the last save.
+- Work is saved to the git store every time a session stops working. The save is an effect of the
+  session (`shuttle.saveWork`): it is tried up to five times over a few minutes, and the session's log
+  says what came of it, `shuttle.work.saved` or `shuttle.work.save_failed`. The session shows the
+  second. A move that was waiting is made after the save, and `shuttle.sandbox.move_failed` says when
+  it could not be. A session can therefore leave a machine that is closed or offline: the cloud sandbox is rebuilt from the last save.
   Whatever changed on the machine after that save stays there, and the pill says so.
 - In Shuttle's own app the saves of a linked GitHub repository are in the organization's copy of
   it in Code Storage. That copy is deleted, saves included, as soon as no folder of the
