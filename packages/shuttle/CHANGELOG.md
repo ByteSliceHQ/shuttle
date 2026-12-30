@@ -1,5 +1,30 @@
 # @swirls/shuttle
 
+## 0.42.0
+
+### Minor Changes
+
+- cffeaad: Runs on `@swirls/looms` 0.45.0. A host that pins Looms beside Shuttle moves to 0.45.0 with this release.
+
+  - What an agent is thinking streams as Looms' own `agent.turn.thinking_delta`, with the same payload. Shuttle's `shuttle.turn.thinking_delta` is gone, so a host that reads it reads the Looms event instead. The finished thought is still `shuttle.turn.thought`.
+  - A step's worker gets its secrets in the answer to its first call, one fewer call before the step runs.
+  - `issueRunGrant` can give someone a named view of a run instead of its whole log.
+
+- 0dfc5d6: Shuttle's own agent no longer answers from a placeholder when it has no model key.
+
+  - With no key from `credentials.modelKey` or `OPENROUTER_API_KEY`, and no adapter from the `llm` port, a turn says that the agent needs a model key and what to do. For offline development, set `SHUTTLE_LLM=stub` to get the old placeholder back.
+  - Switching a session, or the default for new sessions, to Shuttle's own agent without a key answers 400 with the reason. `LlmModel` has a new `unavailable`, and the agent picker shows the agent as needing a model key. `HarnessSwitcher` takes `unavailable` and `onOpen`.
+  - An empty string from `modelKey` now counts as no key.
+  - A session switched to another agent keeps the right name on each message. Before, a reply from Shuttle's own agent went by the vendor agent that had run before it, and earlier messages took the new agent's name. Feed items have `ranBy`, `useConversation().identity` takes the row as a second argument, and `SessionFeed.vendorAgents` holds null for a thread Shuttle's own agent ran last.
+
+- e4c7509: A person's own Archil sandbox moves to the deployment's current image. Before, it kept the image it was first made from, so tools added to the image later were missing in it. Now, the next time it is used after it has stopped, a new sandbox is made from `ARCHIL_IMAGE`, the person's home and `/workspace` are carried to it straight from the old one, and the old one is deleted once every byte has arrived. Sign-ins, uncommitted work and repositories are kept; packages installed outside those two directories are not. A sandbox that is running is left alone, and a replacement that fails leaves the person with the sandbox they had.
+
+  An idle Archil sandbox is stopped after its idle time again. When its Durable Object had been put away in the meantime, the alarm took the sandbox for just used and set itself again, so the sandbox ran until Archil paused it at the 24-hour limit.
+
+  Every person's sandbox made before this release is replaced the first time it is used after it has stopped, since it does not record its image.
+
+  A person's sandbox can now have another name than `archilSandboxName` gives. A host that looks one up at Archil lists by `personalSandboxLabels(name)` and picks with `currentPersonalSandbox`, both from `@swirls/shuttle/sandbox/archil-personal`. In `@swirls/shuttle/sandbox/providers/archil`, `AlarmStorage` is now `MachineStorage` and also needs `get` and `put`, which a Durable Object's storage has.
+
 ## 0.41.2
 
 ### Patch Changes
