@@ -97,7 +97,7 @@ function world(
 
   const sandboxes = {
     getByName: (name: string) => ({
-      deletions: async () => ({ count: 0 }),
+      hasWorktrees: async () => ({ here: true }),
       restoreLostSession: async () => ({ restored: false }),
       ensureRepos: async (
         _runId: string,

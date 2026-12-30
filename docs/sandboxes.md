@@ -108,12 +108,18 @@ does:
   something is at work in it. It keeps its disk, which holds the work of the person's sessions.
 - `DELETE /workspace/machine` deletes it with its disk and its sign-ins, and reads it back as gone.
   It first lists the sessions that have files on the disk and has each save its work to the git
-  store. If one of them is working, could not save, has something beside its repositories, or did
-  anything while the rest were saved, the machine is kept and the answer names it. It is kept too
-  while an agent, a command or a terminal is at work in it. What git ignores is not saved, and goes
-  with the disk.
-- A session whose machine was deleted gets its last save back the next time it is given work, before
-  its agent runs. A worktree the save was not restored to is never saved over it: the save fails
+  store: every local branch, and the files that are not committed. If one of them is working, could
+  not save, or did anything while the rest were saved, the machine is kept and the answer names it.
+  So it is when a session has something no save holds: a stash, a commit no branch has, a
+  repository inside its own, a merge or rebase that is not finished, or anything beside its
+  repositories. It is kept too while an agent, a command or a terminal is at work in it, and when it
+  was used after its sessions were looked at.
+- What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
+  disk. So does everything outside the sessions' repositories, such as files in the home directory.
+- A session whose machine was deleted, or lost by its provider, gets its last save back the next
+  time it is given work, before its agent runs. A branch that is not named after the session may be
+  another session's too: where the two have parted, the saved one comes back as
+  `shuttle/<run>-saved/<name>`. A worktree the save was not restored to is never saved over it: the save fails
   instead and says so.
 
 **When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).

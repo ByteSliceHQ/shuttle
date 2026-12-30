@@ -75,6 +75,9 @@ const unused = (): never => {
   throw new Error('a sandbox only asks its store for remotes')
 }
 
+/** Called when a machine is about to be deleted. */
+let onDelete = () => {}
+
 /** Machines, each a directory named after its sandbox, behind the microsandbox daemon's HTTP API. */
 const machines = Bun.serve({
   port: 0,
@@ -86,6 +89,8 @@ const machines = Bun.serve({
     const at = (text: string) => text.replaceAll('/workspace', join(disk, 'workspace'))
 
     if (request.method === 'DELETE') {
+      onDelete()
+      await Bun.sleep(20)
       rmSync(disk, { recursive: true, force: true })
 
       return Response.json({ destroyed: true })
@@ -189,7 +194,7 @@ function session() {
     }
 
     const made: SessionSandboxStub = new SessionSandbox(
-      // SAFETY: the object reads its name and keeps one number in its storage.
+      // SAFETY: the object reads its name; the machine's provider keeps nothing in its storage.
       { id: { name: sandboxName }, storage: memoryStorage() } as never,
       {
         SHUTTLE_WORKSPACE_MODE: 'microsandbox',
@@ -254,9 +259,28 @@ function session() {
     /** The file as the store's copy of the session has it. */
     savedCopy: (path: string) =>
       runSync(['git', 'show', `${refs(runId)}w/${name}:${path}`], bare, root),
+    /** Git in the session's worktree, as an agent runs it there. */
+    git: (...args: string[]) =>
+      runSync(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        join(file('README.md'), '..'),
+        root,
+      ),
+    /** The provider loses the machine: nothing in Shuttle asked for it. */
+    loseMachine: () => rmSync(diskOf(machine), { recursive: true, force: true }),
     runId,
     repo,
   }
+}
+
+/** Commits `path` on whatever branch is checked out. */
+function commit(
+  { file, git: run }: Pick<ReturnType<typeof session>, 'file' | 'git'>,
+  path: string,
+) {
+  writeFileSync(file(path), `${path}\n`)
+  run('add', '-A')
+  run('commit', '-q', '-m', path)
 }
 
 describe('a session whose machine was deleted', () => {
@@ -376,5 +400,257 @@ describe('a save that was not restored', () => {
 
     expect(savedCopy('new.md')).toBe('mine')
     expect(savedCopy('later.md')).toBe('after')
+  }, 30_000)
+})
+
+describe("work outside the session's own branch", () => {
+  test('a session left on a branch of its own comes back on it', async () => {
+    const made = session()
+    const { message, deleteMachine: remove, file, git: run } = made
+
+    await message()
+    run('checkout', '-q', '-b', 'feature')
+    commit(made, 'work.md')
+    writeFileSync(file('later.md'), 'not committed\n')
+
+    const head = run('rev-parse', 'HEAD')
+
+    expect(await remove()).toEqual({ deleted: true })
+    await message()
+
+    expect(run('symbolic-ref', '--short', 'HEAD')).toBe('feature')
+    expect(run('rev-parse', 'HEAD')).toBe(head)
+    expect(run('status', '--porcelain')).toBe('?? later.md')
+    expect(readFileSync(file('later.md'), 'utf8')).toBe('not committed\n')
+  }, 30_000)
+
+  test('every other branch comes back too, whatever it is called', async () => {
+    const made = session()
+    const { message, deleteMachine: remove, git: run } = made
+    const names = ['feature', 'shuttle/fix-login', 'shuttle/fix/login', 'team/a']
+
+    await message()
+
+    const own = run('symbolic-ref', '--short', 'HEAD')
+
+    for (const name of names) {
+      run('checkout', '-q', '-b', name, own)
+      commit(made, `${name.replaceAll('/', '-')}.md`)
+    }
+
+    run('checkout', '-q', own)
+
+    const before = names.map((name) => run('rev-parse', name))
+
+    expect(await remove()).toEqual({ deleted: true })
+    await message()
+
+    expect(run('symbolic-ref', '--short', 'HEAD')).toBe(own)
+    expect(names.map((name) => run('rev-parse', name))).toEqual(before)
+  }, 30_000)
+
+  test('a branch renamed over another since the last save is saved again', async () => {
+    const made = session()
+    const { message, stop, deleteMachine: remove, git: run } = made
+
+    await message()
+    run('branch', 'feature')
+    await stop()
+    run('branch', '-D', 'feature')
+    run('branch', 'feature/one')
+    await stop()
+
+    expect(await remove()).toEqual({ deleted: true })
+    await message()
+
+    expect(run('for-each-ref', '--format=%(refname:short)', 'refs/heads/feature')).toBe(
+      'feature/one',
+    )
+  }, 30_000)
+
+  test('a save made before other branches were kept is restored on the branch it was on', async () => {
+    const made = session()
+    const { message, stop, deleteMachine: remove, git: run, file, storage } = made
+
+    await message()
+    run('checkout', '-q', '-b', 'feature')
+    commit(made, 'work.md')
+    await stop()
+
+    const { others: _, ...older } =
+      z
+        .looseObject({ carried: z.array(z.looseObject({ snapshot: z.looseObject({}) })) })
+        .parse(await storage.get(LAST_SNAPSHOT_KEY)).carried[0]?.snapshot ?? {}
+
+    expect(await remove()).toEqual({ deleted: true })
+
+    const saved = z
+      .looseObject({ carried: z.array(z.looseObject({})) })
+      .parse(await storage.get(LAST_SNAPSHOT_KEY))
+
+    await storage.put(LAST_SNAPSHOT_KEY, {
+      ...saved,
+      carried: saved.carried.map((each) => ({ ...each, snapshot: older })),
+    })
+
+    await message()
+
+    expect(run('symbolic-ref', '--short', 'HEAD')).toBe('feature')
+    expect(existsSync(file('work.md'))).toBe(true)
+  }, 30_000)
+})
+
+/** Why the machine was kept, once `prepare` left something in the session's work on it. */
+async function kept(
+  prepare: (made: ReturnType<typeof session>) => void,
+): Promise<string | undefined> {
+  const made = session()
+
+  await made.message()
+  prepare(made)
+
+  const answer = await made.deleteMachine()
+
+  expect(answer.deleted).toBe(false)
+  expect(existsSync(made.file('README.md'))).toBe(true)
+
+  return !answer.deleted && answer.kept.reason === 'unsaved'
+    ? answer.kept.sessions[0]?.why
+    : undefined
+}
+
+describe('a machine with something no save holds', () => {
+  test('is kept for a stash', async () => {
+    const why = await kept(({ file, git: run }) => {
+      writeFileSync(file('README.md'), 'stashed\n')
+      run('stash')
+    })
+
+    expect(why).toContain('stash')
+  }, 30_000)
+
+  test('is kept for a commit no branch has', async () => {
+    const tagged = await kept((made) => {
+      const own = made.git('symbolic-ref', '--short', 'HEAD')
+
+      made.git('checkout', '-q', '--detach')
+      commit(made, 'loose.md')
+      made.git('tag', 'keep-me')
+      made.git('checkout', '-q', own)
+    })
+
+    const detached = await kept(({ git: run }) => run('checkout', '-q', '--detach'))
+
+    expect(tagged).toContain('keep-me')
+    expect(detached).toContain('no branch')
+  }, 30_000)
+
+  test('is kept for a repository inside the repository', async () => {
+    const why = await kept((made) => {
+      const inner = made.file('inner')
+
+      mkdirSync(inner)
+      runSync(['git', 'init', '-q', '-b', 'main'], inner, root)
+      writeFileSync(join(inner, 'a.md'), 'a\n')
+      runSync(['git', 'add', '-A'], inner, root)
+
+      runSync(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'a'],
+        inner,
+        root,
+      )
+    })
+
+    expect(why).toContain('inner')
+  }, 30_000)
+
+  test('is kept for a merge that is not finished', async () => {
+    const why = await kept((made) => {
+      const own = made.git('symbolic-ref', '--short', 'HEAD')
+
+      made.git('checkout', '-q', '-b', 'side')
+      commit(made, 'side.md')
+      made.git('checkout', '-q', own)
+      commit(made, 'own.md')
+      made.git('merge', '--no-commit', '--no-ff', 'side')
+    })
+
+    expect(why).toContain('merge')
+  }, 30_000)
+
+  test('is kept for changes in another worktree', async () => {
+    const why = await kept(({ file, git: run }) => {
+      const other = join(file('README.md').split('/workspace/')[0] ?? '', 'elsewhere')
+
+      run('worktree', 'add', '-q', '-b', 'elsewhere', other)
+      writeFileSync(join(other, 'README.md'), 'changed there\n')
+    })
+
+    expect(why).toContain('elsewhere')
+  }, 30_000)
+
+  test('is deleted when only files git ignores would go', async () => {
+    const { message, deleteMachine: remove, file } = session()
+
+    await message()
+    writeFileSync(file('.gitignore'), '.env\n')
+    writeFileSync(file('.env'), 'KEY=1\n')
+
+    expect(await remove()).toEqual({ deleted: true })
+  }, 30_000)
+})
+
+describe('a machine its provider lost', () => {
+  test('has its saved work back at the next message, with nothing restarted', async () => {
+    const { message, stop, loseMachine, file, savedCopy } = session()
+
+    await message()
+    writeFileSync(file('new.md'), 'mine\n')
+    await stop()
+    loseMachine()
+    await message()
+
+    expect(readFileSync(file('new.md'), 'utf8')).toBe('mine\n')
+
+    writeFileSync(file('later.md'), 'after\n')
+    await stop()
+    expect(savedCopy('new.md')).toBe('mine')
+    expect(savedCopy('later.md')).toBe('after')
+  }, 30_000)
+})
+
+describe('a machine used while it is being deleted', () => {
+  test('is kept when a turn started after its work was looked at', async () => {
+    const { message, sandbox, file } = session()
+
+    await message()
+
+    const { seen } = await sandbox().sessionsOnDisk()
+
+    await message()
+    await sandbox().writeFile(file('late.md'), 'late\n')
+
+    expect(await sandbox().destroy(seen)).toEqual({ outcome: 'in-use' })
+    expect(existsSync(file('README.md'))).toBe(true)
+  }, 30_000)
+
+  test('gives a turn that starts during the deletion its work back', async () => {
+    const { message, stop, sandbox, file } = session()
+
+    await message()
+    writeFileSync(file('new.md'), 'mine\n')
+    await stop()
+
+    const { seen } = await sandbox().sessionsOnDisk()
+    const turn = Promise.withResolvers<void>()
+
+    onDelete = () => {
+      void message().then(turn.resolve, turn.reject)
+    }
+
+    expect(await sandbox().destroy(seen)).toEqual({ outcome: 'deleted' })
+    onDelete = () => {}
+    await turn.promise
+    expect(readFileSync(file('new.md'), 'utf8')).toBe('mine\n')
   }, 30_000)
 })

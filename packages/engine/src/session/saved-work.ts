@@ -1,6 +1,6 @@
 import { DEMO_REPO } from '@shuttle/sandbox/names'
 
-import type { EngineEnv } from '../env'
+import { sandboxStub, type EngineEnv } from '../env'
 import type { SessionActivity } from '../workspace/scope'
 import { readSandboxBinding } from './bind-sandbox'
 import { SANDBOX_HOME_KEY, saveSessionWork } from './handoff'
@@ -15,7 +15,7 @@ export type WorkSaved =
 
 /**
  * Saves the session's work from a sandbox and says whether that is everything it has there
- * (`entries`, the names in its directory). Anything that could not be told is a no: the answer
+ * (`entries`, the names in its directory) but the files git ignores. Anything that could not be told is a no: the answer
  * decides whether a machine may be deleted.
  */
 export async function confirmWorkSaved(
@@ -33,23 +33,41 @@ export async function confirmWorkSaved(
   }
 
   // Its work was carried off when it moved, and what it left behind is an old copy.
-  if (home !== at.sandboxName) {
-    return { saved: true, tail: now.tail }
-  }
+  const moved = home !== at.sandboxName
 
-  if (now.activity === 'working') {
+  if (!moved && now.activity === 'working') {
     return { saved: false, why: 'It is working.' }
   }
 
   try {
-    const repos = binding.repos.length > 0 ? binding.repos : [DEMO_REPO]
-    const record = await saveSessionWork(env, storage, runId, repos)
-    const saved = new Set(record?.repos.map((repo) => repo.name))
+    const repos = (binding.repos.length > 0 ? binding.repos : [DEMO_REPO]).filter((repo) =>
+      at.entries.includes(repo.dir),
+    )
+
+    const saved = new Set(
+      moved
+        ? repos.map((repo) => repo.dir)
+        : (await saveSessionWork(env, storage, runId, binding.repos))?.repos.map(
+            ({ name }) => name,
+          ),
+    )
+
     const missing = at.entries.filter((entry) => !saved.has(entry))
 
-    return missing.length === 0
+    if (missing.length > 0) {
+      return { saved: false, why: `Not in a repository Shuttle saves: ${missing.join(', ')}.` }
+    }
+
+    const sandbox = sandboxStub(env, at.sandboxName)
+    const left: string[] = []
+
+    for (const repo of repos) {
+      left.push(...(await sandbox.leftBehind(runId, repo, moved)).left)
+    }
+
+    return left.length === 0
       ? { saved: true, tail: now.tail }
-      : { saved: false, why: `Not in a repository Shuttle saves: ${missing.join(', ')}.` }
+      : { saved: false, why: `Shuttle does not save ${left.join(', ')}.` }
   } catch (cause) {
     return { saved: false, why: cause instanceof Error ? cause.message : String(cause) }
   }

@@ -7,6 +7,7 @@ import { gitAuthEnv } from '@shuttle/git/git-auth'
 import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart-http'
 
 import {
+  leftBehind,
   parseSnapshot,
   restoreSession,
   remoteBranchRef,
@@ -175,7 +176,8 @@ describe('moving a session between sandboxes', () => {
 
   alice.write('src/app.ts', 'export const layer = 2\n')
   alice.git('git add -A && git commit -q -m "layer two"')
-  // Some other session's branch in the same clone must not travel with this one.
+  // Another session's branch in the same clone must not travel with this one: it saves its own.
+  alice.sh(`mkdir -p ${worktreeRepoPath('o-orgA-session_other', REPO)}`)
   alice.git('git branch shuttle/o-orgA-session_other/glue')
 
   // Uncommitted: an edit, a staged new file, an untracked file, a deletion, and an ignored file.
@@ -288,6 +290,85 @@ describe('moving a session between sandboxes', () => {
     expect(readFileSync(alice.path('notes/untracked.md'), 'utf8')).toBe('bob edited\n')
     expect(existsSync(alice.path('stray.txt'))).toBe(false)
     expect(describeWorktree(alice).status).toBe(describeWorktree(bob).status)
+  })
+})
+
+describe('a branch another session here may also use', () => {
+  const remote = createRemote()
+  const access = { url: remote, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const alice = createSandbox('alice-shared', remote)
+  const saved = `shuttle/${RUN}-saved`
+  const names = ['ahead', 'behind', 'parted', 'same', 'under']
+
+  alice.sh(
+    `git -C ${repoCheckoutPath(REPO)} worktree add -q -B ${BRANCH} ${worktreeRepoPath(RUN, REPO)} HEAD`,
+  )
+
+  for (const name of names) {
+    alice.git(`git checkout -q -b ${name} main && git commit -q --allow-empty -m "${name} saved"`)
+  }
+
+  const at = (sandbox: ReturnType<typeof createSandbox>, name: string) =>
+    sandbox.git(`git rev-parse --verify -q refs/heads/${name} || echo none`)
+
+  test('keeps what is newer here, and puts the saved one beside it where they parted', async () => {
+    const bob = createSandbox('bob-shared', remote)
+    const clone = repoCheckoutPath(REPO)
+    alice.git(`git push -q ${remote} ahead:refs/test/ahead same:refs/test/same`)
+
+    const tips = new Map(names.map((name) => [name, at(alice, name)]))
+
+    const made = bob.sh(
+      [
+        'set -e',
+        `cd ${clone}`,
+        `git fetch -q ${remote} refs/test/ahead:ahead refs/test/same:same`,
+        'commit() { git commit-tree "$(git rev-parse main^{tree})" -p "$1" -m "$2"; }',
+        'git branch -f ahead "$(commit ahead newer)"',
+        'git branch behind main',
+        'git branch parted "$(commit main other)"',
+        'git branch under/here main',
+      ].join('\n'),
+    )
+
+    expect(made.stderr).toBe('')
+
+    // Left on the branch that parted, so the session's own copy is the one it comes back to.
+    alice.git('git checkout -q parted')
+
+    const [ahead, parted] = ['ahead', 'parted'].map((name) =>
+      bob.sh(`git rev-parse ${name}`, clone).stdout.trim(),
+    )
+
+    await restoreSession(
+      bob.host,
+      RUN,
+      access,
+      await snapshotSession(alice.host, RUN, REPO, access),
+    )
+
+    expect(at(bob, 'ahead')).toBe(ahead ?? '')
+    expect(at(bob, 'behind')).toBe(tips.get('behind') ?? '')
+    expect(at(bob, 'same')).toBe(tips.get('same') ?? '')
+    expect(at(bob, 'parted')).toBe(parted ?? '')
+    expect(at(bob, `${saved}/parted`)).toBe(tips.get('parted') ?? '')
+    expect(at(bob, `${saved}/under`)).toBe(tips.get('under') ?? '')
+    expect(bob.git('git symbolic-ref --short HEAD')).toBe(`${saved}/parted`)
+    expect(bob.git('git status --porcelain')).toBe('')
+  })
+
+  test('is named as left behind when the store refused it', async () => {
+    writeFileSync(join(remote, 'hooks/update'), '#!/bin/sh\ncase "$1" in */o/*) exit 1;; esac\n', {
+      mode: 0o755,
+    })
+
+    alice.git('git checkout -q -b refused main && git commit -q --allow-empty -m refused')
+    alice.git(`git checkout -q ${BRANCH}`)
+
+    const snapshot = await snapshotSession(alice.host, RUN, REPO, access)
+
+    expect(snapshot.others).toBeUndefined()
+    expect(await leftBehind(alice.host, RUN, REPO)).toContain('the branch refused')
   })
 })
 
