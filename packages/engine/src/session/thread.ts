@@ -278,14 +278,11 @@ export interface SessionState {
    * on its way when the lead was stopped is refused, so nothing starts behind the stop.
    */
   readonly recruitHold: boolean
-  /** The thread of the lead of a session on a pull request, once it has started. */
-  readonly reviewerThreadId?: string
   readonly sandboxBound: boolean
   readonly parked: boolean
   /** Bumped whenever the mailbox wait settles so Looms will re-arm it. */
   readonly mailboxEpoch: number
   readonly pull: SessionPullRef | null
-  readonly reviewerSpawned: boolean
   /** Pending PR publish waiting for approval or effect completion. */
   readonly pendingPrPublish: PendingPrPublish | null
   /** Per-repo stack of published layers (local branch ↔ remote PR). */
@@ -657,7 +654,6 @@ export function createSessionThread(
         reflectionLaunched: false,
         sandboxBound: false,
         pull: input.pull ?? null,
-        reviewerSpawned: false,
         pendingPrPublish: null,
         stacks: {},
         discardedPrApprovalId: null,
@@ -804,9 +800,8 @@ export function createSessionThread(
           const { childThreadId, role } = event.payload
 
           switch (role) {
-            case 'reviewer': {
-              return { ...state, reviewerSpawned: true, reviewerThreadId: childThreadId }
-            }
+            // A session on a pull request is led by its reviewer.
+            case 'reviewer':
 
             case 'lead': {
               return { ...state, lead: markLeadLive(state.lead, childThreadId) }
@@ -878,10 +873,9 @@ export function createSessionThread(
             return state
           }
 
-          // A session on a pull request is led by its review's lead.
           const role = recruitedRole(
             teamOfSession(teams, state),
-            liveLeadThreadId(state.lead) ?? state.reviewerThreadId ?? null,
+            liveLeadThreadId(state.lead),
             recruiter,
             agent,
           )
@@ -915,7 +909,7 @@ export function createSessionThread(
         }
 
         case 'shuttle.turn.stop.requested': {
-          const lead = liveLeadThreadId(state.lead) ?? state.reviewerThreadId ?? null
+          const lead = liveLeadThreadId(state.lead)
 
           const { threadId } = event.payload
 
@@ -941,10 +935,6 @@ export function createSessionThread(
           const pendingReports = state.pendingReports.filter(
             (report) => report.childThreadId !== childThreadId,
           )
-
-          if (event.payload.lead !== true) {
-            return { ...state, pendingReports }
-          }
 
           // The lead owes the report an answer, which holds reflection off until it has given
           // one. A person's message it still owes an answer to keeps counting as one.
@@ -1373,7 +1363,7 @@ export function createSessionThread(
             'shuttle.submitReview',
             {
               approvalId: pending.approvalId,
-              threadId: ctx.ids.derive('thread', [ctx.threadId, team.lead.name, 'main']),
+              threadId: leadThreadId,
               fullName: pending.fullName,
               number: pending.number,
               commitId: pending.commitId,
@@ -1382,39 +1372,6 @@ export function createSessionThread(
               comments: [...pending.comments],
             },
             `submit_review_${pending.approvalId}`,
-          ),
-        )
-      }
-
-      if (state.pull !== null && state.sandboxBound && !state.reviewerSpawned) {
-        // A session on a pull request is led by its review team's lead, started once.
-        const childThreadId = ctx.ids.derive('thread', [ctx.threadId, team.lead.name, 'main'])
-
-        effects.push(
-          spawn({
-            childThreadId,
-            kind: 'agent',
-            definitionName: team.lead.name,
-            input: {
-              text: state.goal,
-              pull: {
-                fullName: state.pull.fullName,
-                number: state.pull.number,
-                headSha: state.pull.headSha,
-              },
-              // Where the lead sends for the agents it recruits: the session starts them.
-              sessionThreadId: ctx.threadId,
-            },
-          }),
-          emit(
-            shuttleModule.input('agent.spawned', {
-              childThreadId,
-              agent: team.lead.name,
-              role: 'reviewer',
-              generation: 0,
-              reason: 'initial',
-            }),
-            'reviewer_spawned',
           ),
         )
       }
@@ -1483,7 +1440,8 @@ export function createSessionThread(
         return effects
       }
 
-      if (!state.pull && shouldSpawnLead(state.lead)) {
+      // A reviewer reads the pull request's own checkout, so it starts once that is there.
+      if (shouldSpawnLead(state.lead) && (state.pull === null || state.sandboxBound)) {
         const { generation } = state.lead
 
         const childThreadId = leadChildThreadId(ctx.ids, ctx.threadId, generation, team.lead.name)
@@ -1506,6 +1464,7 @@ export function createSessionThread(
               leadState: state.lead,
               speakerIds: state.speakerIds,
               lead: team.lead.name,
+              reviews: state.pull !== null,
               givenPlan: state.givenPlan,
             }),
             ctx.runId,
@@ -1514,6 +1473,14 @@ export function createSessionThread(
           repos: state.repos.map((repo) => repo.label),
           // Where the lead sends for the agents it recruits: the session starts them.
           sessionThreadId: ctx.threadId,
+        }
+
+        if (state.pull !== null) {
+          leadInput.pull = {
+            fullName: state.pull.fullName,
+            number: state.pull.number,
+            headSha: state.pull.headSha,
+          }
         }
 
         if (startingFiles.length > 0) {
@@ -1536,7 +1503,7 @@ export function createSessionThread(
             shuttleModule.input('agent.spawned', {
               childThreadId,
               agent: team.lead.name,
-              role: 'lead',
+              role: state.pull === null ? 'lead' : 'reviewer',
               generation,
               reason: spawnReason(state.lead),
             }),
@@ -1636,37 +1603,31 @@ export function createSessionThread(
       for (const report of state.pendingReports) {
         // To the session's lead: the one that asked, or the one now in its place. With no lead
         // to read it, a report waits for the next one.
-        const reader = leadThreadId ?? state.reviewerThreadId ?? null
-
-        if (reader === null) {
+        if (leadThreadId === null) {
           continue
         }
 
         const messageId = reportMessageId(report.childThreadId)
-        const toLead = reader === leadThreadId
 
         effects.push(
           emit(
-            reportEvent(reader, reportText(labelOf(team, report.agent), report), messageId),
+            reportEvent(leadThreadId, reportText(labelOf(team, report.agent), report), messageId),
             `helper_report_${report.childThreadId}`,
           ),
         )
 
         // Registered with the report itself, so the wait is there before the lead can answer.
-        if (toLead) {
-          effects.push(leadReplyWait(ctx.threadId, reader, messageId))
-        }
+        effects.push(leadReplyWait(ctx.threadId, leadThreadId, messageId))
 
         effects.push(
           emit(
             shuttleModule.input('helper.reported', {
               childThreadId: report.childThreadId,
-              recruiter: reader,
+              recruiter: leadThreadId,
               agent: report.agent,
               toolCallId: report.toolCallId,
               status: report.status,
               messageId,
-              lead: toLead,
             }),
             `helper_reported_${report.childThreadId}`,
           ),
@@ -1735,8 +1696,9 @@ export function createSessionThread(
 
       // Reflection runs once the session has gone quiet after a message beyond its goal: the lead
       // has answered the latest one it was handed, nobody it handed work to is still working,
-      // and nothing is waiting to be routed (which returned above).
+      // and nothing is waiting to be routed (which returned above). A review is not reflected on.
       if (
+        state.pull === null &&
         !state.reflectionLaunched &&
         leadThreadId !== null &&
         state.leadReplied &&

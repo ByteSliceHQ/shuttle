@@ -68,7 +68,6 @@ describe('the session thread and the agents it started', () => {
     expect(liveLeadThreadId(state.lead)).toBe('thr_lead')
     expect(state.asides).toEqual(['thr_aside'])
     expect(state.workerThreadIds).toEqual(['thr_helper'])
-    expect(state.reviewerSpawned).toBe(false)
   })
 
   test('takes the lead of a session on a pull request for its reviewer', () => {
@@ -82,8 +81,7 @@ describe('the session thread and the agents it started', () => {
       }),
     ])
 
-    expect(state.reviewerSpawned).toBe(true)
-    expect(liveLeadThreadId(state.lead)).toBeNull()
+    expect(liveLeadThreadId(state.lead)).toBe('thr_reviewer')
   })
 })
 

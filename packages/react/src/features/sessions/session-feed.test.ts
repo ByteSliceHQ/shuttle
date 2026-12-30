@@ -1146,7 +1146,6 @@ function reported(status: 'completed' | 'failed' | 'stopped') {
     toolCallId: 'rec_1',
     status,
     messageId: 'helper_report_thr_helper',
-    lead: true,
   })
 }
 
