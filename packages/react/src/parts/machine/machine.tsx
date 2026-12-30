@@ -224,8 +224,9 @@ function NextStep({ render, ...props }: PartProps<'p'>) {
         children: [
           ...toKeep.map(
             ({ name, commits }) =>
-              `To save the commits and stashes in ${name}, open a session on it that only you can open and tell the agent: “Make a branch at each of these commits, and at no others: ${commits.map((commit) => commit.slice(0, 12)).join(', ')}. Name each one after the branch you are on, followed by -kept- and the commit. If one of them is a stash, drop that stash once its branch is made. Change nothing else.”`,
+              `To save the commits and stashes in ${name}, open a session on it that only you can open and tell the agent: “Make a branch at each of these commits, and at no others: ${commits.map((commit) => commit.slice(0, 12)).join(', ')}. Name each one after this session’s own branch, followed by -kept- and the commit. That branch is shuttle/ and the last two folders of this worktree’s path, whichever branch is checked out. If one of them is a stash, drop that stash once its branch is made. Change nothing else.”`,
           ),
+          ...(toKeep.length > 0 ? ['Sharing that session later shares everything put in it.'] : []),
           'A tag, or a change in another worktree, is for the session that made it to save and remove.',
           'After that, delete the machine again.',
         ].join(' '),

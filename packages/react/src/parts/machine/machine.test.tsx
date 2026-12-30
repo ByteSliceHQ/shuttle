@@ -249,6 +249,10 @@ describe('Machine', () => {
     for (const page of [html, styled]) {
       expect(page).toContain('commits and stashes in web, open a session on it that only you can')
       expect(page).toContain('and at no others: 1a2b3c4d5e6f, 5e6f7a8b9c0d.')
+      // A branch named after another that is checked out is in no save.
+      expect(page).toContain('after this session’s own branch')
+      expect(page).not.toContain('the branch you are on')
+      expect(page).toContain('Sharing that session later shares everything put in it.')
     }
   })
 
