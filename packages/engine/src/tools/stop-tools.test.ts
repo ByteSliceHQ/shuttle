@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 
 import type { ExecOptions } from '@shuttle/sandbox/workspace'
 import { typeIds } from '@swirls/looms/core'
@@ -7,7 +7,7 @@ import type { EngineEnv } from '../env'
 import { SANDBOX_BINDING_KEY } from '../session/bind-sandbox'
 import { fakeEnv } from '../testing/fake-env'
 import { memoryStorage } from '../testing/memory-storage'
-import { createSandboxTools } from './sandbox'
+import { createSandboxTools, STOP_ANSWER_MS } from './sandbox'
 
 /** Stopping a turn stops the command its tool is running, and says so when it could not. */
 
@@ -98,6 +98,32 @@ describe('stopping a turn in the middle of a command', () => {
 
     expect(outcome).toContain('may still be running')
     expect(outcome).toContain('the machine is not answering')
+  })
+
+  test('does not wait for a sandbox that never answers', async () => {
+    const { made, context, stop, execs } = tools(() => new Promise(() => {}))
+    const running = Promise.resolve(made.bash.handler({ command: 'make' }, context))
+
+    while (execs.length === 0) {
+      await Bun.sleep(1)
+    }
+
+    jest.useFakeTimers()
+
+    try {
+      stop.abort()
+      jest.advanceTimersByTime(STOP_ANSWER_MS)
+    } finally {
+      jest.useRealTimers()
+    }
+
+    const outcome = await running.then(
+      () => 'it finished',
+      (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+    )
+
+    expect(outcome).toContain('may still be running')
+    expect(outcome).toContain('did not answer in 10 seconds')
   })
 
   test('has nothing to stop when it was only reading a file', async () => {

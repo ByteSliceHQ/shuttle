@@ -9,6 +9,7 @@ import { daytonaHost, splitOutput, wrappedCommand } from './daytona-host'
 import { failureOf } from './test-failure'
 import { localDaytona } from './testing/daytona-fake'
 import { fakeEnv } from './testing/fake-env'
+import { ensureTimeoutProgram } from './testing/timeout-program'
 
 const text = (buffer: ArrayBuffer) => new TextDecoder().decode(buffer)
 const stream = (value: string) => new Blob([value]).stream()
@@ -202,6 +203,26 @@ describe('on a Daytona host', () => {
     expect(result).toEqual({ stdout: 'export const a = 2\n', stderr: 'warn\n', exitCode: 2 })
     expect(await workspace.listFiles(root)).toEqual([join(root, 'src/app.ts')])
   })
+
+  // Daytona never says which process a command became.
+  test('the workspace stops a command it is running', async () => {
+    const restorePath = ensureTimeoutProgram()
+
+    try {
+      const { sandbox } = localDaytona()
+      const workspace = new ContainerWorkspace(async () => daytonaHost(sandbox), fakeEnv())
+      const running = workspace.exec('sleep 3; echo went on', { execId: 'daytona-stop' })
+
+      await workspace.kill('daytona-stop')
+
+      const { stdout, exitCode } = await running
+
+      expect(stdout).toBe('')
+      expect(exitCode).not.toBe(0)
+    } finally {
+      restorePath()
+    }
+  }, 20_000)
 
   test('an agent run starts from a request on stdin and is followed by offset', async () => {
     const { sandbox } = localDaytona()

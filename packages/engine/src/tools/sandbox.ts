@@ -42,6 +42,29 @@ import { SHARE_FILE_TOOL } from './share-file'
 /** Longest a tool waits on `shuttle-lsp`: its own wait, plus starting the daemon and a server. */
 const DIAGNOSTICS_TIMEOUT_MS = LSP_DEFAULT_WAIT_MS + 3000
 
+/**
+ * Longest a stop waits to hear that the sandbox stopped a command. The sandbox itself waits up to
+ * five seconds for one that is only just starting.
+ */
+export const STOP_ANSWER_MS = 10_000
+
+/** What `answer` answers. Rejects when that takes longer than a stop may wait. */
+async function answeredInTime<T>(answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`the sandbox did not answer in ${STOP_ANSWER_MS / 1000} seconds`))
+    }, STOP_ANSWER_MS)
+  })
+
+  try {
+    return await Promise.race([answer, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /** Runs `run` until the turn is stopped. What it was doing in the sandbox finishes there unseen. */
@@ -92,7 +115,7 @@ async function execUntilAborted(
     () => sandbox.exec(command, { ...options, execId }),
     async () => {
       try {
-        const { stopped } = await sandbox.kill(execId)
+        const { stopped } = await answeredInTime(sandbox.kill(execId))
 
         return stopped ? 'Aborted' : 'Aborted. There was no command left to stop.'
       } catch (cause) {
