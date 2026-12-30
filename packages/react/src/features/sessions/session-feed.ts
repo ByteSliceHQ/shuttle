@@ -1665,6 +1665,23 @@ function onThreadEnded(
   )
 }
 
+function onLeftRunning(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.command.left_running'>,
+): SessionFeed {
+  const [first = '', ...more] = event.payload.command.trim().split('\n')
+  const command = more.length > 0 || first.length > 120 ? `${first.slice(0, 120)} …` : first
+
+  return appendItem(feed, {
+    kind: 'notice',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    tone: 'error',
+    text: `A command may still be running in the sandbox, because it could not be stopped (${event.payload.reason}): ${command}`,
+  })
+}
+
 function onTurnStopped(feed: SessionFeed, event: FeedEvent<'agent.turn.stopped'>): SessionFeed {
   return endTurn(
     appendItem(stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts), {
@@ -1845,6 +1862,10 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
 
   if (event.type === 'agent.reply') {
     return event.payload.status === 'stopped' ? onStoppedReply(feed, event) : feed
+  }
+
+  if (event.type === 'shuttle.command.left_running') {
+    return onLeftRunning(feed, event)
   }
 
   if (event.type === 'agent.turn.stopped') {

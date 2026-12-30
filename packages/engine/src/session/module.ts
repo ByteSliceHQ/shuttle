@@ -16,6 +16,7 @@ import { createPublishPullRequestEffect } from './publish-pr'
 import { createRunSetupEffect } from './run-setup'
 import { shuttleModule } from './scope'
 import {
+  reportLeftRunning,
   reportPlan,
   reportPreview,
   reportSkills,
@@ -62,6 +63,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       reportPlan,
       reportPreview,
       stopRequested,
+      reportLeftRunning,
     },
     effects: {
       bindSandbox: createBindSandboxEffect(storage),

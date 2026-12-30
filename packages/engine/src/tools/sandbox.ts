@@ -28,7 +28,7 @@ import { present } from '../present'
 import type { SandboxBinding } from '../session/bind-sandbox'
 import { readSandboxBinding, sandboxNameForSession } from '../session/bind-sandbox'
 import { prepareSessionSandbox } from '../session/handoff'
-import { reportPreview } from '../session/signals'
+import { reportLeftRunning, reportPreview } from '../session/signals'
 import { idleWaitRefusal } from './idle-wait'
 import {
   OPEN_PREVIEW_DESCRIPTION,
@@ -101,8 +101,19 @@ async function withAbort<T>(
   })
 }
 
-/** Runs a command in the sandbox, and stops it there when the turn is stopped. */
-async function execUntilAborted(
+/** Told of a command that a stop could not end. */
+type OnLeftRunning = (left: {
+  readonly execId: string
+  readonly command: string
+  readonly reason: string
+}) => Promise<void>
+
+/**
+ * Runs a command in the sandbox, and stops it there when the turn is stopped. Looms has given up on
+ * the tool by then and keeps nothing it says, so `onLeftRunning` is what tells the session.
+ */
+async function runUntilAborted(
+  onLeftRunning: OnLeftRunning,
   signal: AbortSignal | undefined,
   sandbox: SessionSandboxStub,
   command: string,
@@ -123,6 +134,12 @@ async function execUntilAborted(
 
         console.warn(`A command may still be running in the sandbox after a stop: ${reason}`)
 
+        try {
+          await onLeftRunning({ execId, command, reason })
+        } catch (failed) {
+          console.warn(`The session could not be told of it: ${reasonOf(failed)}`)
+        }
+
         return `Aborted, but the command may still be running in the sandbox: ${reason}`
       }
     },
@@ -131,6 +148,24 @@ async function execUntilAborted(
 
 export function createSandboxTools(env: EngineEnv, runId: string, storage?: DurableObjectStorage) {
   let bindingPromise: Promise<SandboxBinding> | null = null
+
+  const execUntilAborted = (
+    signal: AbortSignal | undefined,
+    sandbox: SessionSandboxStub,
+    command: string,
+    options: Omit<ExecOptions, 'execId'>,
+  ) =>
+    runUntilAborted(
+      async (left) => {
+        await loomsStub(env.LOOMS_RUN, runId).signal([reportLeftRunning(left)], {
+          wake: 'schedule',
+        })
+      },
+      signal,
+      sandbox,
+      command,
+      options,
+    )
 
   async function resolveBinding(): Promise<SandboxBinding> {
     bindingPromise ??= (async () => {

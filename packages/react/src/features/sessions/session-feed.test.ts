@@ -56,6 +56,23 @@ const readCall = (id: string, turn: number) => ({
 })
 
 describe('session feed', () => {
+  test('says when a stopped command may still be running', () => {
+    const feed = fold([
+      event('shuttle.command.left_running', {
+        command: 'bun run dev\n--port 3000',
+        reason: 'the sandbox did not answer in 10 seconds',
+      }),
+    ])
+
+    expect(feed.items).toMatchObject([
+      {
+        kind: 'notice',
+        tone: 'error',
+        text: 'A command may still be running in the sandbox, because it could not be stopped (the sandbox did not answer in 10 seconds): bun run dev …',
+      },
+    ])
+  })
+
   test('opens with the goal from the root thread', () => {
     const feed = fold([started({ goal: 'Ship it' })])
 

@@ -14,10 +14,12 @@ import { createSandboxTools, STOP_ANSWER_MS } from './sandbox'
 function tools(kill: (execId: string) => Promise<{ stopped: boolean }>) {
   const execs: (string | undefined)[] = []
   const killed: string[] = []
+  /** What the session's log was told. */
+  const recorded: { readonly type: string; readonly payload: unknown }[] = []
 
   const sandbox = {
     ensureRepos: async () => ({ root: '/workspace/repos' }),
-    deletions: async () => ({ count: 0 }),
+    hasWorktrees: async () => ({ here: true }),
     ensureWorktree: async () => ({ ok: true }),
     exec: (_command: string, options?: ExecOptions) => {
       execs.push(options?.execId)
@@ -38,7 +40,17 @@ function tools(kill: (execId: string) => Promise<{ stopped: boolean }>) {
   const storage = memoryStorage([[SANDBOX_BINDING_KEY, { sandboxName: 'sb', repos: [] }]])
 
   const made = createSandboxTools(
-    fakeEnv({ SANDBOX: sandboxes }),
+    fakeEnv({
+      SANDBOX: sandboxes,
+      // SAFETY: the tools send their run events, and nothing else.
+      LOOMS_RUN: {
+        getByName: () => ({
+          signal: async (events: typeof recorded) => {
+            recorded.push(...events.map(({ type, payload }) => ({ type, payload })))
+          },
+        }),
+      } as never,
+    }),
     'o-org1-session_1',
     // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: the tools read and write storage only by key, which the memory storage answers.
     storage as unknown as DurableObjectStorage,
@@ -59,7 +71,7 @@ function tools(kill: (execId: string) => Promise<{ stopped: boolean }>) {
     signal: stop.signal,
   }
 
-  return { made, context, stop, execs, killed }
+  return { made, context, stop, execs, killed, recorded }
 }
 
 /** What `running` rejects with once the turn is stopped. */
@@ -74,12 +86,13 @@ async function stoppedWith(running: Promise<unknown>, stop: AbortController): Pr
 
 describe('stopping a turn in the middle of a command', () => {
   test('stops that command', async () => {
-    const { made, context, stop, execs, killed } = tools(async () => ({ stopped: true }))
+    const { made, context, stop, execs, killed, recorded } = tools(async () => ({ stopped: true }))
     const running = Promise.resolve(made.bash.handler({ command: 'make' }, context))
 
     expect(await stoppedWith(running, stop)).toBe('Aborted')
     expect(killed).toHaveLength(1)
     expect(killed).toEqual(execs.filter((id) => id !== undefined))
+    expect(recorded).toEqual([])
   })
 
   test('says so when there was nothing to stop', async () => {
@@ -90,7 +103,7 @@ describe('stopping a turn in the middle of a command', () => {
   })
 
   test('says it may still be running when it could not be stopped', async () => {
-    const { made, context, stop } = tools(async () => {
+    const { made, context, stop, recorded } = tools(async () => {
       throw new Error('the machine is not answering')
     })
 
@@ -99,10 +112,18 @@ describe('stopping a turn in the middle of a command', () => {
 
     expect(outcome).toContain('may still be running')
     expect(outcome).toContain('the machine is not answering')
+
+    // Looms keeps nothing a stopped tool says, so the session is told on its own.
+    expect(recorded).toEqual([
+      {
+        type: 'shuttle.command.left_running',
+        payload: { command: 'make', reason: 'the machine is not answering' },
+      },
+    ])
   })
 
   test('does not wait for a sandbox that never answers', async () => {
-    const { made, context, stop, execs } = tools(() => new Promise(() => {}))
+    const { made, context, stop, execs, recorded } = tools(() => new Promise(() => {}))
     const running = Promise.resolve(made.bash.handler({ command: 'make' }, context))
 
     while (execs.length === 0) {
@@ -125,6 +146,7 @@ describe('stopping a turn in the middle of a command', () => {
 
     expect(outcome).toContain('may still be running')
     expect(outcome).toContain('did not answer in 10 seconds')
+    expect(recorded).toMatchObject([{ type: 'shuttle.command.left_running' }])
   })
 
   test('has nothing to stop when it was only reading a file', async () => {
