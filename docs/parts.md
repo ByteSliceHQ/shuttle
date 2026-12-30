@@ -520,6 +520,7 @@ function MyMachine() {
           </li>
         )}
       </Machine.Unsaved>
+      <Machine.NextStep />
     </Machine.Root>
   )
 }
@@ -530,6 +531,7 @@ function MyMachine() {
 - **The work of every session is saved first**, which can take minutes. When any of it is not known to
   be saved the machine is kept: `Outcome` says so, and `Unsaved` lists the sessions and repositories
   it is in, each with `why`. `UnsavedName` is a link to a session, or a repository's name.
+  `NextStep` says what to ask an agent for when a repository kept it.
 - **`data-status` on the root** says where it stands: `ready`, `deleting`, `kept`, `failed`, `deleted`, or
   `unknown` when it could not be read. Leaving the page does not stop a deletion, and coming back shows it.
 - `machineQuery(host)` is what is read, for a page's loader. `useMachine()` is what the root holds.

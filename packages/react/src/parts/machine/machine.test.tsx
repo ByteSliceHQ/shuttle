@@ -104,6 +104,7 @@ const parts = (
     </Machine.Confirm>
     <Machine.Outcome />
     <Machine.Unsaved />
+    <Machine.NextStep />
   </>
 )
 
@@ -148,6 +149,7 @@ describe('Machine', () => {
     expect(text).toContain('.env files')
     expect(text).toContain('such as a stash or a commit on another branch, the machine is kept')
     expect(text).toContain('deleted without a check: checkpoints,')
+    expect(text).toContain('dropped in a rebase')
     expect(deletions(asked)).toBe(0)
   })
 
@@ -237,6 +239,10 @@ describe('Machine', () => {
     expect(styled).toContain('o-org1-session_a</a>')
     expect(styled).toContain('It is working.')
     expect(styled).toContain('web</span>')
+
+    // What to do about the repository, reset commits included.
+    expect(html).toContain('left behind by a reset')
+    expect(styled).toContain('left behind by a reset')
   })
 
   test('says so when something at work in it kept it', async () => {
@@ -244,6 +250,7 @@ describe('Machine', () => {
     const html = draw(bare)
 
     expect(html).toContain('something is using it')
+    expect(html).not.toContain('tell the agent')
     expect(html).not.toContain('<ul')
   })
 

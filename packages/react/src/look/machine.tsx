@@ -31,6 +31,7 @@ export function CloudMachine({ className }: { readonly className?: string }) {
             </li>
           )}
         </Machine.Unsaved>
+        <Machine.NextStep className="text-muted-foreground text-xs leading-relaxed text-pretty" />
       </div>
     </Machine.Root>
   )

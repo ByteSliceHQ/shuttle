@@ -98,8 +98,9 @@ function Losses({ render, ...props }: PartProps<'ul'>) {
               its repositories, such as a stash or a commit on another branch, the machine is kept.
             </li>
             <li>
-              These are deleted without a check: checkpoints, commits you amended or rebased, tags
-              on commits that were not made here, and commits in a submodule you removed.
+              These are deleted without a check: checkpoints, commits you amended or that were
+              replaced or dropped in a rebase, tags on commits that were not made here, and commits
+              in a submodule you removed.
             </li>
           </>
         ),
@@ -199,6 +200,27 @@ function Unsaved({
   })
 }
 
+/** What to do when a repository kept the machine, in words that can be given to an agent. */
+function NextStep({ render, ...props }: PartProps<'p'>) {
+  const { standing } = useMachineState()
+
+  return useRender({
+    defaultTagName: 'p',
+    render,
+    enabled:
+      standing.status === 'kept' &&
+      standing.kept.reason === 'unsaved' &&
+      standing.kept.repositories.length > 0,
+    props: mergeProps<'p'>(
+      {
+        children:
+          'To save what is in a repository, open a session on it and tell the agent: “Put every commit, stash and change that is not on this session’s branches on branches named after it, including commits left behind by a reset or a deleted branch.” Then delete the machine again.',
+      },
+      props,
+    ),
+  })
+}
+
 function PlainUnsaved({ work }: { readonly work: UnsavedWork }) {
   return (
     <li>
@@ -254,6 +276,7 @@ function SessionLink({
  *       </Machine.Confirm>
  *       <Machine.Outcome />
  *       <Machine.Unsaved />
+ *       <Machine.NextStep />
  *     </Machine.Root>
  */
 export const Machine = {
@@ -266,4 +289,5 @@ export const Machine = {
   Outcome,
   Unsaved,
   UnsavedName,
+  NextStep,
 }
