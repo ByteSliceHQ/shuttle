@@ -6,6 +6,7 @@ import type { SessionSandbox } from './session-sandbox'
 import type { SessionSnapshot, WorktreeAsked } from './session-sync'
 import type { SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
+import type { UnsavedRepository } from './unsaved-on-disk'
 import type {
   ChangesetResult,
   CheckoutRefInput,
@@ -103,6 +104,7 @@ export interface SessionSandboxStub {
   isDeletable(): Promise<{ deletable: boolean }>
   hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }>
   leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }>
+  unsavedOnDisk(): Promise<{ repositories: UnsavedRepository[] }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>

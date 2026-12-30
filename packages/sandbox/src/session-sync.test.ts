@@ -7,10 +7,8 @@ import { gitAuthEnv } from '@shuttle/git/git-auth'
 import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart-http'
 
 import {
-  leftBehind,
   parseSnapshot,
   restoreSession,
-  remoteBranchRef,
   sessionRemoteRefs,
   snapshotSession,
   type SyncHost,
@@ -227,12 +225,13 @@ describe('moving a session between sandboxes', () => {
   test('the snapshot is pushed only under the session', async () => {
     const refs = Bun.spawnSync(['git', 'ls-remote', remote]).stdout.toString()
     const { work, branches } = sessionRemoteRefs(access.refs, REPO)
+    const together = Bun.spawnSync(['git', 'log', '-1', '--format=%B', branches], { cwd: remote })
 
     expect(refs).toContain(work)
-    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, BRANCH))
-    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, LAYER_2))
-    // The run id appears once in a remote name, which keeps it short enough for every store.
-    expect(remoteBranchRef(access.refs, RUN, REPO, BRANCH)).toBe(`${branches}s/${REPO}`)
+    expect(refs).toContain(branches)
+    expect(together.stdout.toString()).toContain(BRANCH)
+    expect(together.stdout.toString()).toContain(LAYER_2)
+    expect(together.stdout.toString()).not.toContain('session_other')
     expect(refs).not.toContain('session_other')
     // The normal branch is untouched, and no branch was made.
     expect(refs.split('\n').filter((line) => line.includes('refs/heads/'))).toHaveLength(1)
@@ -308,15 +307,10 @@ describe('a branch another session here may also use', () => {
     alice.git(`git checkout -q -b ${name} main && git commit -q --allow-empty -m "${name} saved"`)
   }
 
-  const at = (sandbox: ReturnType<typeof createSandbox>, name: string) =>
-    sandbox.git(`git rev-parse --verify -q refs/heads/${name} || echo none`)
-
-  test('keeps what is newer here, and puts the saved one beside it where they parted', async () => {
+  test('is moved forward, or has the saved one put beside it where that would lose something', async () => {
     const bob = createSandbox('bob-shared', remote)
     const clone = repoCheckoutPath(REPO)
     alice.git(`git push -q ${remote} ahead:refs/test/ahead same:refs/test/same`)
-
-    const tips = new Map(names.map((name) => [name, at(alice, name)]))
 
     const made = bob.sh(
       [
@@ -333,43 +327,44 @@ describe('a branch another session here may also use', () => {
 
     expect(made.stderr).toBe('')
 
-    // Left on the branch that parted, so the session's own copy is the one it comes back to.
-    alice.git('git checkout -q parted')
+    const tips = () =>
+      bob.sh("git for-each-ref --format='%(refname:short) %(objectname)' refs/heads", clone).stdout
 
-    const [ahead, parted] = ['ahead', 'parted'].map((name) =>
-      bob.sh(`git rev-parse ${name}`, clone).stdout.trim(),
-    )
+    const landed: Record<string, string> = {}
 
-    await restoreSession(
-      bob.host,
-      RUN,
-      access,
-      await snapshotSession(alice.host, RUN, REPO, access),
-    )
+    for (const name of names) {
+      const before = tips()
 
-    expect(at(bob, 'ahead')).toBe(ahead ?? '')
-    expect(at(bob, 'behind')).toBe(tips.get('behind') ?? '')
-    expect(at(bob, 'same')).toBe(tips.get('same') ?? '')
-    expect(at(bob, 'parted')).toBe(parted ?? '')
-    expect(at(bob, `${saved}/parted`)).toBe(tips.get('parted') ?? '')
-    expect(at(bob, `${saved}/under`)).toBe(tips.get('under') ?? '')
-    expect(bob.git('git symbolic-ref --short HEAD')).toBe(`${saved}/parted`)
-    expect(bob.git('git status --porcelain')).toBe('')
-  })
+      alice.git(`git checkout -q ${name}`)
 
-  test('is named as left behind when the store refused it', async () => {
-    writeFileSync(join(remote, 'hooks/update'), '#!/bin/sh\ncase "$1" in */o/*) exit 1;; esac\n', {
-      mode: 0o755,
+      await restoreSession(
+        bob.host,
+        RUN,
+        access,
+        await snapshotSession(alice.host, RUN, REPO, access),
+      )
+
+      landed[name] = bob.git('git symbolic-ref --short HEAD')
+
+      expect(bob.git('git rev-parse HEAD')).toBe(alice.git('git rev-parse HEAD'))
+      expect(bob.git('git status --porcelain')).toBe('')
+
+      const now = tips().split('\n')
+
+      // Nothing that was here moved, but for the one that only had to go forward.
+      expect(
+        before.split('\n').filter((line) => !now.includes(line) && !line.startsWith('behind ')),
+      ).toEqual([])
+    }
+
+    expect(landed).toEqual({
+      ahead: `${saved}/ahead`,
+      behind: 'behind',
+      parted: `${saved}/parted`,
+      same: 'same',
+      under: `${saved}/under`,
     })
-
-    alice.git('git checkout -q -b refused main && git commit -q --allow-empty -m refused')
-    alice.git(`git checkout -q ${BRANCH}`)
-
-    const snapshot = await snapshotSession(alice.host, RUN, REPO, access)
-
-    expect(snapshot.others).toBeUndefined()
-    expect(await leftBehind(alice.host, RUN, REPO)).toContain('the branch refused')
-  })
+  }, 30_000)
 })
 
 describe('parseSnapshot', () => {
@@ -385,6 +380,7 @@ describe('parseSnapshot', () => {
       headSha: 'aaa',
       snapshotSha: 'bbb',
       branches: [{ name: 'shuttle/r/glue', sha: 'aaa' }],
+      together: true,
       config: [{ key: 'branch.shuttle/r/glue.shuttleparent', value: 'a b' }],
     })
   })
@@ -458,7 +454,7 @@ describe('saving a session to a smart-HTTP store', () => {
       const refs = runSync(['git', 'for-each-ref', '--format=%(refname)'], bare, root)
 
       expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).work)
-      expect(refs).toContain(remoteBranchRef(remote.refs, RUN, REPO, BRANCH))
+      expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).branches)
       expect(runSync(['git', 'show', `${snapshot.snapshotSha}:wip.txt`], bare, root)).toBe('wip')
       expect(server.requests.length).toBeGreaterThan(0)
       expect(server.requests.every((request) => request.authorized)).toBe(true)

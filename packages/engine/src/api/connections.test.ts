@@ -166,6 +166,7 @@ function fakeWorker(
       return { stopped: true }
     },
     sessionsOnDisk: async () => ({ sessions: [], seen: 'then' }),
+    unsavedOnDisk: async () => ({ repositories: [] }),
     destroy: async () => {
       calls.push(['destroy', name])
 

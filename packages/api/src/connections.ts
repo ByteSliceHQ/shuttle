@@ -109,10 +109,14 @@ export type MachineState = z.infer<typeof MachineState>
 export const MachineKept = z.discriminatedUnion('reason', [
   /** An agent, a command or a terminal is at work in it. */
   z.object({ reason: z.literal('in-use') }),
-  /** These sessions have work on it that is not known to be saved, each with why. */
+  /**
+   * There is work on it that is not known to be saved: of these sessions, or in these repositories
+   * where it is no session's, each with why.
+   */
   z.object({
     reason: z.literal('unsaved'),
     sessions: z.array(z.object({ sessionId: z.string(), why: z.string() })).readonly(),
+    repositories: z.array(z.object({ name: z.string(), why: z.string() })).readonly(),
   }),
 ])
 export type MachineKept = z.infer<typeof MachineKept>

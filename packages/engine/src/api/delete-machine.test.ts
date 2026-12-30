@@ -17,6 +17,7 @@ const savedAt = (tail: number) => async (): Promise<WorkSaved> => ({ saved: true
 function world(
   sessions: Record<string, FakeSession>,
   outcome: 'deleted' | 'in-use' | 'kept' = 'deleted',
+  unsaved: { name: string; left: string[] }[] = [],
 ) {
   const did: string[] = []
 
@@ -39,6 +40,11 @@ function world(
       sessions: Object.keys(sessions).map((runId) => ({ runId, entries: ['web'] })),
       seen: 'then',
     }),
+    unsavedOnDisk: async () => {
+      did.push('look for what no save holds')
+
+      return { repositories: unsaved }
+    },
     destroy: async (seen?: string) => {
       did.push(`destroy unless used since ${String(seen)}`)
 
@@ -61,6 +67,7 @@ describe('deleting a machine', () => {
     expect(did).toEqual([
       `save web of o-org1-session_a from ${MACHINE}`,
       `save web of o-org1-session_b from ${MACHINE}`,
+      'look for what no save holds',
       'destroy unless used since then',
     ])
   })
@@ -85,6 +92,26 @@ describe('deleting a machine', () => {
           { sessionId: 'o-org1-session_b', why: 'It is working.' },
           { sessionId: 'o-org1-session_c', why: 'the run did not answer' },
           { sessionId: 'o-org1-session_d', why: 'It did something while it was saved.' },
+        ],
+        repositories: [],
+      },
+    })
+
+    expect(did.join()).not.toContain('destroy')
+  })
+
+  test('is refused, naming each repository with something no save holds', async () => {
+    const { did, run } = world({ 'o-org1-session_a': { save: savedAt(5) } }, 'deleted', [
+      { name: 'web', left: ['a stash', 'commits', 'tags'] },
+    ])
+
+    expect(await run()).toEqual({
+      deleted: false,
+      kept: {
+        reason: 'unsaved',
+        sessions: [],
+        repositories: [
+          { name: 'web', why: 'It has a stash, commits, and tags that no save holds.' },
         ],
       },
     })

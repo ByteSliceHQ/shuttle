@@ -108,19 +108,29 @@ does:
   something is at work in it. It keeps its disk, which holds the work of the person's sessions.
 - `DELETE /workspace/machine` deletes it with its disk and its sign-ins, and reads it back as gone.
   It first lists the sessions that have files on the disk and has each save its work to the git
-  store: every local branch, and the files that are not committed. If one of them is working, could
-  not save, or did anything while the rest were saved, the machine is kept and the answer names it.
-  So it is when a session has something no save holds: a stash, a commit no branch has, a
-  repository inside its own, a merge or rebase that is not finished, or anything beside its
-  repositories. It is kept too while an agent, a command or a terminal is at work in it, and when it
-  was used after its sessions were looked at. `GET /workspace/machine` says whether there is one to
-  delete, without making or starting it. The button is `Shuttle.CloudMachine`, on the Connections
-  page in Shuttle's own app.
+  store: the branches named after it, the branch it has checked out, and the files that are not
+  committed. If one of them is working, could not save, or did anything while the rest were saved,
+  the machine is kept and the answer names it. So it is when a session has a repository inside its
+  own, a merge or rebase that is not finished, or anything beside its repositories.
+- Then every repository on the disk is looked at once, and the machine is kept when one has
+  something no save holds: a stash, a commit, a tag on a commit made there, or changes in a worktree
+  an agent made. The commits include those only git's reflog still leads to, such as after a branch
+  was deleted or reset. The answer names the repository and what kind of thing it is, never a branch
+  or a path. To see the commits, run this in the repository on the machine:
+  `git log --oneline --all --reflog --not --remotes --glob='refs/shuttle/*'`. Merge what
+  should be kept into a session's own branch, and drop the entries of the rest with
+  `git reflog delete`.
+- It is kept too while an agent, a command or a terminal is at work in it, and when it was used
+  after its sessions were looked at. `GET /workspace/machine` says whether there is one to delete,
+  without making or starting it. The button is `Shuttle.CloudMachine`, on the Connections page in
+  Shuttle's own app.
 - What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
-  disk. So does everything outside the sessions' repositories, such as files in the home directory.
+  disk. So does everything outside the sessions' repositories, such as files in the home directory,
+  and with the repositories: what an amend or a rebase replaced, a tag on a commit that came from
+  the repository's remote, the commits of a submodule that was since removed, and checkpoints.
 - A session whose machine was deleted, or lost by its provider, gets its last save back the next
-  time it is given work, before its agent runs. A branch that is not named after the session may be
-  another session's too: where the two have parted, the saved one comes back as
+  time it is given work, before its agent runs. When the branch it was on is not named after it and
+  another session has moved that branch on since, the saved one comes back as
   `shuttle/<run>-saved/<name>`. A worktree the save was not restored to is never saved over it: the save fails
   instead and says so.
 
