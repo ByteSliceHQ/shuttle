@@ -30,7 +30,7 @@ import { teamOfLaunch } from '../team/describe'
 import { SHUTTLE_TEAMS } from '../team/offered'
 import { startedAnswer } from '../team/recruit'
 import { workingMembers, type SessionTeams, type ShuttleTeam } from '../team/team'
-import { attributed } from './attribution'
+import { attributed, attributedWithFiles } from './attribution'
 import { isHardStop } from './hard-stop'
 import {
   labelOf,
@@ -68,7 +68,7 @@ import {
   decidedByPolicy,
   withPrApprovalDecision,
 } from './publish-effects'
-import { reportEvent, routeForEffects, stopReachesLead } from './route-effects'
+import { reportEvent, routeForEffects, steerEvent, stopReachesLead } from './route-effects'
 import {
   shuttleModule,
   type AttachmentRef,
@@ -234,6 +234,13 @@ export interface SessionState {
   readonly team: string | null
   /** The team's lead: its thread, and what it starts with when it is started again. */
   readonly lead: LeadState
+  /**
+   * The reviewer of a session saved before a reviewer was its session's lead, until it is taken
+   * for the lead; see `ledByItsReviewer`. Never set in a session started since.
+   */
+  readonly reviewerThreadId?: string
+  /** What waited for a lead when that reviewer became it, which it is handed. */
+  readonly heldForReviewer?: readonly PendingMessage[]
   readonly pendingMessages: readonly PendingMessage[]
   readonly pendingRoute: PendingRoute | null
   /** The threads answering a question beside the work, while each does. */
@@ -390,6 +397,34 @@ type ReviewAnswer = Schema.Schema.Type<typeof ReviewAnswerSchema>
 /** A review gate's answer, or an empty one for an answer that is not a review. */
 function readReviewAnswer(value: JsonValue | undefined): ReviewAnswer {
   return Option.getOrElse(Schema.decodeUnknownOption(ReviewAnswerSchema)(value), () => ({}))
+}
+
+/**
+ * A session on a pull request saved before its reviewer was its lead kept that reviewer beside a
+ * lead that never started. The reviewer is still there, waiting for messages, so it becomes the
+ * lead: starting another would review the pull request a second time. What people sent such a
+ * session waited for the lead that never came, so the reviewer is handed it.
+ */
+function ledByItsReviewer(state: SessionState): SessionState {
+  const { lead, reviewerThreadId } = state
+
+  if (reviewerThreadId === undefined || lead.status !== 'starting') {
+    return state
+  }
+
+  const latest = lead.queued.at(-1)
+
+  return {
+    ...state,
+    reviewerThreadId: undefined,
+    heldForReviewer: lead.queued,
+    lead: markLeadLive(lead, reviewerThreadId),
+    leadReplyTo: latest?.messageId ?? state.leadReplyTo,
+    steered: [
+      ...state.steered,
+      ...lead.queued.map(({ messageId }) => ({ messageId, threadId: reviewerThreadId })),
+    ].slice(-STEERED_KEPT),
+  }
 }
 
 /** True for an event that ends a thread. */
@@ -663,7 +698,9 @@ export function createSessionThread(
         mailboxEpoch: 0,
       }
     },
-    step(state, event): SessionState {
+    step(saved, event): SessionState {
+      const state = ledByItsReviewer(saved)
+
       switch (event.type) {
         case 'runtime.thread.started': {
           return state
@@ -1250,7 +1287,8 @@ export function createSessionThread(
           return state
       }
     },
-    effects(state, ctx) {
+    effects(saved, ctx) {
+      const state = ledByItsReviewer(saved)
       const effects: RuntimeEffect[] = []
       const team = teamOfSession(teams, state)
       const leadThreadId = liveLeadThreadId(state.lead)
@@ -1516,6 +1554,25 @@ export function createSessionThread(
             input: leadInput,
           }),
         )
+      }
+
+      // Each once, however often the session is decided.
+      if (leadThreadId !== null && state.lead.generation === 0) {
+        for (const held of state.heldForReviewer ?? []) {
+          effects.push(
+            emit(
+              steerEvent(
+                leadThreadId,
+                attributedWithFiles(held, state.speakerIds, ctx.runId),
+                false,
+                held.messageId,
+                held.author?.id,
+                held.attachments,
+              ),
+              `steer_held_${held.messageId}`,
+            ),
+          )
+        }
       }
 
       // The host replaced the plan while the session runs: its lead is told the steps and their

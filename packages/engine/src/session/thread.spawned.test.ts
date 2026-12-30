@@ -83,6 +83,56 @@ describe('the session thread and the agents it started', () => {
 
     expect(liveLeadThreadId(state.lead)).toBe('thr_reviewer')
   })
+
+  describe('in a session on a pull request that was open before its reviewer led it', () => {
+    const pull = { fullName: 'acme/glue', number: 8, headSha: 'aaa', baseSha: 'bbb' }
+
+    // As it was saved: the reviewer beside a lead that never started.
+    const saved: SessionState = {
+      ...thread.initialState({
+        ...ctx,
+        definitionName: 'review',
+        definitionVersion: '1',
+        input: { goal: 'Review it', lessons: [], playbookVersion: 0, pull },
+      }),
+      sandboxBound: true,
+      reviewerThreadId: 'thr_old_reviewer',
+    }
+
+    const spawnedAgents = (state: SessionState) =>
+      thread
+        .effects(state, ctx)
+        .flatMap((effect) => (effect.type === 'runtime.spawn' ? [effect] : []))
+
+    test('takes that reviewer for its lead, and starts no other', () => {
+      const state = fold(saved, [recorded(1, 'shuttle.setup.ran', { reports: [] })])
+
+      expect(liveLeadThreadId(state.lead)).toBe('thr_old_reviewer')
+      expect(spawnedAgents(state)).toEqual([])
+    })
+
+    test('hands it the messages that waited for a lead, each once', () => {
+      const waiting = { messageId: 'm1', text: 'Look at the tests too' }
+
+      const state = fold(
+        { ...saved, lead: { status: 'starting', generation: 0, queued: [waiting] } },
+        [recorded(1, 'shuttle.setup.ran', { reports: [] })],
+      )
+
+      expect(spawnedAgents(state)).toEqual([])
+      expect(state.leadReplyTo).toBe('m1')
+      expect(state.steered).toEqual([{ messageId: 'm1', threadId: 'thr_old_reviewer' }])
+
+      const later = fold(state, [recorded(2, 'shuttle.setup.ran', { reports: [] })])
+
+      for (const decided of [state, later]) {
+        const handed = JSON.stringify(thread.effects(decided, ctx))
+
+        expect(handed).toContain('Look at the tests too')
+        expect(handed.split('steer_held_m1')).toHaveLength(2)
+      }
+    })
+  })
 })
 
 describe('a message sent while the session has no lead', () => {
