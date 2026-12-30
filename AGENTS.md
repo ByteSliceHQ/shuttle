@@ -163,3 +163,63 @@ else), `./ui` (the plain controls) and `./theme.css`.
 - `typeof` only inside type-guard functions. Write explicit comparisons, not truthiness, on strings and numbers.
 - `apps/worker/bridge` ships without `node_modules`, so it decodes with `bridge/json.ts` guards, not zod.
 - A truly unavoidable cast gets one line: `// oxlint-disable-next-line <rule> -- SAFETY: <invariant>`.
+
+## Standards
+
+What a change is reviewed against. Judge code by what it does, not by what its comments or docs say
+it does.
+
+### Design
+
+1. **Every process and package earns its place.** It has its own trust boundary, way to fail, or
+   someone who installs it on its own. _Fails when_ one only forwards.
+2. **One owner per fact.** The run's log is the record; everything else is derived and can be
+   rebuilt. _Fails when_ the engine, the workspace and the UI each work out the same state.
+3. **Dependencies point one way:** apps, then engine and react, then sandbox, git, api and core. No
+   package knows its host. _Fails when_ one feature forces edits across many packages.
+4. **Remote calls expect failure.** Every call to a sandbox, a provider, GitHub or a model has a
+   deadline, and a retry policy that matches whether it can be repeated. _Fails when_ one hung call
+   blocks the rest of a person's sessions.
+5. **Work finishes or says why.** A session, a turn, a command and a launch each reach an end the
+   person can see. Stopping one stops it. _Fails when_ a session can wait forever, or an error is
+   swallowed.
+
+### State
+
+6. **Reads cost a fixed number of requests.** _Fails when_ a page asks once per session or per file.
+7. **Authority is structural.** Access is decided in one place that a route cannot skip. _Fails
+   when_ each handler has to remember a check, or two routes answer "may they?" differently.
+8. **Growth is bounded.** Logs, terminal output, caches and kept machines have a limit or an end.
+
+### Code
+
+9. **One concept, one implementation.** _Fails when_ there are copies, an old and a new path both
+   live, or a Looms feature is made again here.
+10. **Deep modules, small interfaces.** A module hides a decision and has one reason to change.
+    _Fails when_ a layer only passes through, or an option is never varied.
+11. **Nothing superseded stays.** Remove what a change replaces in that change. _Fails when_ code is
+    reached only from tests, or keeps a shape no session has any more.
+12. **Parse at the edge, trust inside.** Wrong states cannot be written down. _Fails when_ a status
+    is free text, two booleans have to agree, or the same check is repeated at each layer.
+13. **One way to do each ordinary thing:** errors, config, ids, time, logging, retries and data
+    loading. The sections above say which.
+
+### Confidence and operation
+
+14. **Tests prove behaviour cheaply.** Decisions are pure and tested directly. Every sandbox
+    provider passes the same tests. _Fails when_ a test checks a mock, or never runs in CI.
+15. **Operable by someone who did not write it.** A failed session can be explained from its log
+    and traces.
+16. **Docs state what is.** _Fails when_ a page describes an old design as current, or a comment
+    tells history.
+
+### Rules that follow from them
+
+- **A failed read is not an answer.** A read has three results: found, not there, could not tell.
+  The third never deletes a machine, starts another, retries or marks something finished.
+- **Never lose a person's work.** Check that work is saved before deleting, replacing or resetting
+  the machine that holds it. If you cannot tell, keep the machine.
+- **What does not fit in Looms is fixed in Looms,** not worked around here.
+
+Before opening a pull request, read your diff against these. In the description, name any standard
+the change leaves worse and why, and say what it removed.
