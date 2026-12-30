@@ -573,17 +573,16 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     repo: RepoRef,
     snapshot: SessionSnapshot,
   ): Promise<{ restored: boolean }> {
-    const state = await this.serializeSetup(async () =>
-      worktreeState(await this.workspace(), runId, repo.dir),
-    )
+    // Looked at and restored in one step, so a second caller finds what the first one restored.
+    return this.prepare(async () => {
+      if ((await worktreeState(await this.workspace(), runId, repo.dir)) === 'present') {
+        return { restored: false }
+      }
 
-    if (state === 'present') {
-      return { restored: false }
-    }
+      await this.restoreFrom(runId, repo, snapshot)
 
-    await this.restoreSession(runId, repo, snapshot)
-
-    return { restored: true }
+      return { restored: true }
+    })
   }
 
   /** Rebuilds a session's worktree for one repository from a snapshot another sandbox pushed. */
@@ -593,16 +592,24 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     snapshot: SessionSnapshot,
   ): Promise<{ ok: true }> {
     return this.prepare(async () => {
-      const { workspace, remote } = await this.syncEnds(runId, repo)
-
-      // With no repository the sandbox seeds its own, which the session's branch is then
-      // fetched into.
-      await workspace.ensureRepos(runId, isDemoRepo(repo) ? [] : [repo])
-      this.preparedRepos = true
-      await restoreSession(workspace, runId, remote, snapshot)
+      await this.restoreFrom(runId, repo, snapshot)
 
       return { ok: true }
     })
+  }
+
+  private async restoreFrom(
+    runId: string,
+    repo: RepoRef,
+    snapshot: SessionSnapshot,
+  ): Promise<void> {
+    const { workspace, remote } = await this.syncEnds(runId, repo)
+
+    // With no repository the sandbox seeds its own, which the session's branch is then
+    // fetched into.
+    await workspace.ensureRepos(runId, isDemoRepo(repo) ? [] : [repo])
+    this.preparedRepos = true
+    await restoreSession(workspace, runId, remote, snapshot)
   }
 
   /**
