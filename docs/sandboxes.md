@@ -111,7 +111,8 @@ does:
   store. If one of them is working, could not save, has something beside its repositories, or did
   anything while the rest were saved, the machine is kept and the answer names it. It is kept too
   while an agent, a command or a terminal is at work in it. What git ignores is not saved, and goes
-  with the disk.
+  with the disk. `GET /workspace/machine` says whether there is one to delete, without making or
+  starting it. The button is `Shuttle.CloudMachine`, on the Connections page in Shuttle's own app.
 
 **When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).
 Archil has no call that changes a sandbox's image or puts its root disk under another one, so a new

@@ -23,7 +23,8 @@ import { TooltipProvider } from '../ui'
 export const ROOT = 'thr_root'
 export const ENGINEER = 'thr_engineer'
 
-const router: ShuttleRouter = {
+/** Links that go nowhere, with the page they name as their address. */
+export const router: ShuttleRouter = {
   Link: ({
     to,
     children,
@@ -37,7 +38,7 @@ const router: ShuttleRouter = {
   location: null,
 }
 
-const identity: ShuttleIdentity = {
+export const identity: ShuttleIdentity = {
   tenant: {
     user: { id: 'user_1', name: 'You', email: '' },
     org: { id: 'org1', role: 'member' },

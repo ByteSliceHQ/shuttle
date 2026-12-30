@@ -95,6 +95,16 @@ export const LoginParams = ConnectionParams.extend({
   loginId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
 })
 
+/** The person's own cloud machine, as far as deleting it goes. */
+export const MachineState = z.object({
+  /**
+   * Whether they have one that `deleteMachine` can delete, running or stopped. False as well where
+   * people have no machine of their own, and where the host keeps the ones it makes.
+   */
+  deletable: z.boolean(),
+})
+export type MachineState = z.infer<typeof MachineState>
+
 /** Why a machine was kept. */
 export const MachineKept = z.discriminatedUnion('reason', [
   /** An agent, a command or a terminal is at work in it. */
@@ -132,6 +142,9 @@ export const connectionsContract = {
     .route({ method: 'DELETE', path: '/workspace/connections/{harness}' })
     .input(ConnectionParams)
     .output(z.object({ removed: z.boolean() })),
+
+  /** Whether the person has a cloud machine to delete. Asking never makes or starts one. */
+  machine: oc.route({ method: 'GET', path: '/workspace/machine' }).output(MachineState),
 
   /**
    * Deletes the person's own cloud machine and its disk, sign-ins included, once the work of every

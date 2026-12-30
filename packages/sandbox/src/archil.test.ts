@@ -692,6 +692,24 @@ describe('machine', () => {
     expect(await fake.client().getSandbox(sandbox?.id ?? '')).toBeNull()
   })
 
+  test('says whether there is one to delete, without making or starting it', async () => {
+    const fake = new FakeArchil()
+    const sandboxMachine = machine(fake)
+
+    expect(await sandboxMachine.exists()).toBe(false)
+    expect(fake.sandboxes.size).toBe(0)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+    await sandboxMachine.stop()
+
+    expect(await sandboxMachine.exists()).toBe(true)
+    expect([...fake.sandboxes.values()][0]?.status).toBe('stopped')
+
+    await sandboxMachine.destroy()
+
+    expect(await sandboxMachine.exists()).toBe(false)
+  })
+
   test('stop stops it at once and keeps its disk', async () => {
     const fake = new FakeArchil()
     const sandboxMachine = machine(fake)

@@ -22,6 +22,7 @@ import { BrowserBar, PageBar } from './browser-bar'
 import { ShuttleComposer } from './composer'
 import { ShuttleConversation } from './conversation'
 import { EventDetail, EventRow, EventsPanel } from './events'
+import { CloudMachine } from './machine'
 import { MentionMenu } from './mention-menu'
 import { RecipientPicker } from './recipient-picker'
 import { rows } from './rows'
@@ -66,6 +67,11 @@ export const Shuttle = {
    */
   EventRow,
   EventDetail,
+  /**
+   * The person's own cloud machine and the way to delete it, for the page with their sign-ins. It
+   * needs no session, and is not there for someone with no machine.
+   */
+  CloudMachine,
   Palette: SessionPalette,
   /**
    * A web page with Quilt's tools and screen sizes, outside a session: one on a preview origin,

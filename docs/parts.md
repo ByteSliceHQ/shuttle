@@ -5,7 +5,7 @@ Shuttle's React package has three layers. Take the highest one that gives you th
 1. **Shuttle's look** (`Shuttle.Conversation`, `Shuttle.Composer`, `Shuttle.SessionHeader`,
    `Shuttle.SessionLayout`): whole, styled, for a page that should look like Shuttle.
 2. **Parts** (`Composer.*`, `Conversation.*`, `Message.*`, `Ask.*`, `Header.*`, `Browser.*`, `Files.*`,
-   `Agents.*`, `Events.*` and others): what each thing does, with no styling at all. Put them in any
+   `Agents.*`, `Events.*`, `Machine.*` and others): what each thing does, with no styling at all. Put them in any
    order, leave them out, and dress them yourself.
 3. **Hooks** (`useSessionComposer`, `useConversation`, `useSteadySession`): the state and the actions
    alone, for something the parts do not draw.
@@ -493,3 +493,44 @@ agent from its thread, and `searchText` adds words to find an event by. Give the
 time, since a new one goes through the events again.
 
 `Shuttle.EventRow` and `Shuttle.EventDetail` are Shuttle's own row and details, for a list of yours.
+
+## Cloud machine
+
+Where each person has a machine of their own in the cloud, `Machine` is the way to delete it. It needs
+no session, only `Shuttle.Provider` above it, and belongs on the page with their sign-ins. Nothing of it
+is there for someone with no machine, or where the host keeps the ones it makes.
+
+```tsx
+import { Machine } from '@swirls/shuttle/react'
+
+function MyMachine() {
+  return (
+    <Machine.Root className="data-[status=kept]:border-amber-500">
+      <h2>Cloud machine</h2>
+      <Machine.Delete render={<MyButton />} />
+      <Machine.Confirm>
+        <Machine.Losses />
+        <Machine.Cancel /> <Machine.ConfirmDelete />
+      </Machine.Confirm>
+      <Machine.Outcome />
+      <Machine.Unsaved>
+        {(session) => (
+          <li>
+            <Machine.SessionLink session={session} />: {session.why}
+          </li>
+        )}
+      </Machine.Unsaved>
+    </Machine.Root>
+  )
+}
+```
+
+- **`Delete` only asks.** `Confirm` is there while the person decides, and `ConfirmDelete` in it deletes.
+  `Losses` says what goes. For a dialog, open it while `useMachineState().confirming`.
+- **The work of every session is saved first**, which can take minutes. When any of it is not known to
+  be saved the machine is kept: `Outcome` says so, and `Unsaved` lists the sessions, each with `why`.
+- **`data-status` on the root** says where it stands: `ready`, `deleting`, `kept`, `failed`, `deleted`, or
+  `unknown` when it could not be read. Leaving the page does not stop a deletion, and coming back shows it.
+- `machineQuery(host)` is what is read, for a page's loader. `useMachine()` is what the root holds.
+
+`Shuttle.CloudMachine` is Shuttle's own, with a dialog.

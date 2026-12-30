@@ -95,6 +95,7 @@ export interface SessionSandboxStub {
   sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }>
   stop(): Promise<{ stopped: boolean }>
   destroy(): Promise<{ outcome: SandboxDestroyed }>
+  isDeletable(): Promise<{ deletable: boolean }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
