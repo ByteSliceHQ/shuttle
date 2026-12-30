@@ -37,9 +37,10 @@ function world(
   const machine = {
     sessionsOnDisk: async () => ({
       sessions: Object.keys(sessions).map((runId) => ({ runId, entries: ['web'] })),
+      seen: 'then',
     }),
-    destroy: async () => {
-      did.push('destroy')
+    destroy: async (seen?: string) => {
+      did.push(`destroy unless used since ${String(seen)}`)
 
       return { outcome }
     },
@@ -60,7 +61,7 @@ describe('deleting a machine', () => {
     expect(did).toEqual([
       `save web of o-org1-session_a from ${MACHINE}`,
       `save web of o-org1-session_b from ${MACHINE}`,
-      'destroy',
+      'destroy unless used since then',
     ])
   })
 
@@ -88,7 +89,7 @@ describe('deleting a machine', () => {
       },
     })
 
-    expect(did).not.toContain('destroy')
+    expect(did.join()).not.toContain('destroy')
   })
 
   test("asks nothing of another organization's session, and is refused", async () => {

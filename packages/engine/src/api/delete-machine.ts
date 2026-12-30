@@ -23,7 +23,7 @@ export async function deleteMachine(
   machine: Machine,
   sandboxName: string,
 ): Promise<MachineDeletion> {
-  const { sessions } = await machine.sessionsOnDisk()
+  const { sessions, seen } = await machine.sessionsOnDisk()
 
   const save = async ({ runId, entries }: SessionOnDisk): Promise<WorkSaved> => {
     // The names come from a disk its owner can write to, so only their own organization's
@@ -66,7 +66,8 @@ export async function deleteMachine(
     return { deleted: false, kept: { reason: 'unsaved', sessions: unsaved } }
   }
 
-  const { outcome } = await machine.destroy()
+  // Refused when anything was done there since, such as a turn that started after the last look.
+  const { outcome } = await machine.destroy(seen)
 
   if (outcome === 'kept') {
     throw badRequest('this host keeps the machines it makes')

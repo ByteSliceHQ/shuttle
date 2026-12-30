@@ -148,8 +148,8 @@ export const connectionsContract = {
 
   /**
    * Deletes the person's own cloud machine and its disk, sign-ins included, once the work of every
-   * session on it is known to be saved. What git ignores (dependencies, build output) is not saved
-   * and goes with it.
+   * session on it is known to be saved. What git ignores (`.env` files, dependencies, build output)
+   * is not saved and goes with it, as does anything outside the sessions' repositories.
    */
   deleteMachine: oc.route({ method: 'DELETE', path: '/workspace/machine' }).output(MachineDeletion),
 

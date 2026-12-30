@@ -30,6 +30,8 @@ function world(options: {
   /** What is in the session's directory. */
   readonly entries?: readonly string[]
   readonly snapshot?: (dir: string) => Promise<{ snapshot: object | null }>
+  /** What a repository has that no save holds. */
+  readonly left?: readonly string[]
 }) {
   const asked: string[] = []
   const values: [string, JsonValue][] = []
@@ -44,7 +46,7 @@ function world(options: {
 
   const env = fakeEnv({
     SHUTTLE_WORKSPACE_MODE: 'archil',
-    // SAFETY: saving a session's work asks its sandbox only for snapshots.
+    // SAFETY: saving a session's work asks its sandbox only for these two.
     SANDBOX: {
       getByName: () => ({
         snapshotSession: async (_runId: string, target: RepoRef) => {
@@ -54,6 +56,9 @@ function world(options: {
             ? { snapshot: { head: 'shuttle/x', snapshotSha: 'abc' } }
             : options.snapshot(target.dir)
         },
+        leftBehind: async (_runId: string, _repo: RepoRef, moved: boolean) => ({
+          left: moved ? (options.left ?? []).slice(0, 1) : (options.left ?? []),
+        }),
       }),
     } as never,
   })
@@ -87,6 +92,19 @@ describe("confirming a session's work is saved", () => {
 
     expect(await confirm()).toEqual({ saved: true, tail: 7 })
     expect(asked).toEqual([])
+  })
+
+  test('is a no when a repository has something no save holds, moved away or not', async () => {
+    const left = ['a stash', 'the branch feature']
+    const here = world({ home: MACHINE, repos: [repo('web')], left })
+    const moved = world({ home: 'user:org1:user_2', repos: [repo('web')], left })
+
+    expect(await here.confirm()).toEqual({
+      saved: false,
+      why: 'Shuttle does not save a stash, the branch feature.',
+    })
+
+    expect(await moved.confirm()).toEqual({ saved: false, why: 'Shuttle does not save a stash.' })
   })
 
   test('is a no when a repository could not be saved, or something else is there', async () => {

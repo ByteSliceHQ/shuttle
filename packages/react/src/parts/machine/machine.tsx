@@ -88,10 +88,14 @@ function Losses({ render, ...props }: PartProps<'ul'>) {
           <>
             <li>The machine and everything on its disk are deleted, and cannot be brought back.</li>
             <li>You are signed out of your coding agents in the cloud.</li>
-            <li>Files git ignores, such as dependencies and build output, are not saved.</li>
             <li>
-              Every session’s work is saved first, and comes back when you next use the session. If
-              any of it cannot be saved, the machine is kept.
+              Files git ignores, such as .env files, dependencies and build output, are not saved.
+              Neither is anything outside your sessions’ repositories.
+            </li>
+            <li>
+              The rest of every session’s work is saved first: its branches, commits and changed
+              files. It comes back when you next use the session. If any of it cannot be saved, such
+              as a stash, the machine is kept.
             </li>
           </>
         ),
@@ -147,7 +151,7 @@ function outcomeOf(standing: MachineValue['standing']): string | null {
       return 'Your cloud machine and its disk are deleted.'
     case 'kept':
       return standing.kept.reason === 'in-use'
-        ? 'The machine was kept: an agent, a command or a terminal is at work in it. Stop it, then try again.'
+        ? 'The machine was kept: something is using it, such as an agent, a command or a terminal. Stop it, then try again.'
         : 'The machine was kept, because the work of these sessions is not known to be saved:'
     case 'failed':
       return `The machine could not be deleted: ${standing.error}`

@@ -46,7 +46,7 @@ type HandoffSandbox = Pick<
   | 'snapshotSession'
   | 'restoreSession'
   | 'restoreLostSession'
-  | 'deletions'
+  | 'hasWorktrees'
   | 'runSetup'
   | 'placeFiles'
 >
@@ -111,10 +111,7 @@ export async function runSessionSetup(
 /** Preparations under way, by session, so concurrent tool calls share one. */
 const inFlight = new Map<string, Promise<string>>()
 
-/**
- * Sandboxes already prepared for a session in this isolate, to skip repeating the setup: the
- * sandbox's name, and how often its machine had been deleted by then.
- */
+/** Sandboxes already prepared for a session in this isolate, to skip repeating the setup. */
 const prepared = new Map<string, string>()
 
 type CarriedWork = readonly {
@@ -249,14 +246,21 @@ async function prepare(
   const sandbox = sandboxStub(env, name)
   const home = storage ? await storage.get<string>(SANDBOX_HOME_KEY) : undefined
 
-  const { count } = await sandbox.deletions()
-  const ready = `${name}\n${count}`
+  const saved = storage && sandboxCarriesWork(name, env) ? await lastSavedWork(storage) : []
 
-  if (prepared.get(runId) === ready && (home === undefined || home === name)) {
+  const asked = reposWorkedOn(repos).map((repo) => ({
+    dir: repo.dir,
+    saved: saveOf(saved, repo) !== undefined,
+  }))
+
+  // The disk is asked each time: its machine may have been deleted since, or lost by its provider.
+  if (
+    prepared.get(runId) === name &&
+    (home === undefined || home === name) &&
+    (await sandbox.hasWorktrees(runId, asked)).here
+  ) {
     return name
   }
-
-  const saved = storage && sandboxCarriesWork(name, env) ? await lastSavedWork(storage) : []
 
   const { carried, fromSave } =
     storage !== undefined &&
@@ -320,7 +324,7 @@ async function prepare(
     await storage.put(SANDBOX_HOME_KEY, name)
   }
 
-  prepared.set(runId, ready)
+  prepared.set(runId, name)
 
   return name
 }

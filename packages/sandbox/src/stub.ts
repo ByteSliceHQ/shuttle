@@ -3,7 +3,7 @@ import type { AgentEventsPage, AgentRunInput, AgentRunState } from './agent-runs
 import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
-import type { SessionSnapshot } from './session-sync'
+import type { SessionSnapshot, WorktreeAsked } from './session-sync'
 import type { SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
 import type {
@@ -97,11 +97,12 @@ export interface SessionSandboxStub {
   isAwake(): Promise<{ awake: boolean }>
   describe(): Promise<SandboxMachineInfo>
   disconnect(): Promise<{ ok: true }>
-  sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }>
+  sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[]; seen: string }>
   stop(): Promise<{ stopped: boolean }>
-  destroy(): Promise<{ outcome: SandboxDestroyed }>
+  destroy(seen?: string): Promise<{ outcome: SandboxDestroyed }>
   isDeletable(): Promise<{ deletable: boolean }>
-  deletions(): Promise<{ count: number }>
+  hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }>
+  leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>

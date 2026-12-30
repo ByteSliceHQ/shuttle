@@ -140,6 +140,15 @@ async function confirmed(state: Partial<Backend>) {
 }
 
 describe('Machine', () => {
+  test('says which files are not saved, before anything is deleted', async () => {
+    const { draw, asked } = await person({})
+    const text = draw(<After presses={['ask']} />)
+
+    expect(text).toContain('.env files')
+    expect(text).toContain('such as a stash, the machine is kept')
+    expect(deletions(asked)).toBe(0)
+  })
+
   test('is not there for someone with no cloud machine', async () => {
     const { draw, asked } = await person({ deletable: false })
 
@@ -230,7 +239,7 @@ describe('Machine', () => {
     const { draw } = await confirmed({ deletion: { deleted: false, kept: { reason: 'in-use' } } })
     const html = draw(bare)
 
-    expect(html).toContain('a command or a terminal is at work in it')
+    expect(html).toContain('something is using it')
     expect(html).not.toContain('<ul')
   })
 

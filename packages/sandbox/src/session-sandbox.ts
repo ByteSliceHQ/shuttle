@@ -34,10 +34,13 @@ import { openSandbox } from './providers/registry'
 import type { SandboxMachine, SandboxMachineInfo } from './providers/types'
 import { NoSessionStoreError, sessionRemote } from './repo-access'
 import {
+  hasWorktrees,
+  leftBehind,
   restoreSession,
   snapshotSession,
   worktreeState,
   type SessionSnapshot,
+  type WorktreeAsked,
 } from './session-sync'
 import { sessionsOnDisk, type SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
@@ -78,9 +81,6 @@ import {
  * session's work in and out through its git store.
  */
 
-/** How many times this sandbox's machine has been deleted, in the object's storage. */
-const DELETIONS_KEY = 'shuttle:machine-deletions'
-
 /** Longest a look at the session's files may take, in milliseconds. */
 const SUMMARY_TIMEOUT_MS = 30_000
 
@@ -93,6 +93,16 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    * worktree cut while a clone is still running starts from a repository with no HEAD.
    */
   private setup: Promise<unknown> = Promise.resolve()
+
+  /** The deletion of the machine that is under way. Nothing is prepared or written until it ends. */
+  private deleting: Promise<unknown> | null = null
+
+  /**
+   * Counts what was prepared or written here since this object started, which `began` names. The
+   * two together say whether anything has been since an earlier look (`sessionsOnDisk`).
+   */
+  private uses = 0
+  private readonly began = crypto.randomUUID()
 
   /** The environment the sandbox works in: its own, with what the host supplies. */
   private readonly hosted: SandboxEnv
@@ -122,6 +132,26 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return this.machine.workspace()
   }
 
+  /** What is asked before anything that may change the disk. */
+  private async use(): Promise<void> {
+    await this.deleting?.catch(() => {})
+    this.uses += 1
+  }
+
+  /** The workspace, to change something in it. */
+  private async writable(): Promise<Workspace> {
+    await this.use()
+
+    return this.workspace()
+  }
+
+  /** Runs `task`, which prepares the sandbox for a session, after any before it. */
+  private async prepare<T>(task: () => Promise<T>): Promise<T> {
+    await this.use()
+
+    return this.serializeSetup(task)
+  }
+
   private serializeSetup<T>(task: () => Promise<T>): Promise<T> {
     const run = this.setup.then(task, task)
 
@@ -139,7 +169,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     repos: readonly RepoRef[],
     at?: Readonly<Record<string, string>>,
   ): Promise<{ root: string }> {
-    return this.serializeSetup(async () => {
+    return this.prepare(async () => {
       const result = await (await this.workspace()).ensureRepos(runId, repos, at)
       this.preparedRepos = true
       return result
@@ -148,7 +178,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /** Makes the run's worktree of each of its repositories, and of nothing else. */
   async ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult> {
-    return this.serializeSetup(async () => {
+    return this.prepare(async () => {
       const workspace = await this.workspace()
 
       if (!this.preparedRepos) {
@@ -177,15 +207,15 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   async sealLayer(runId: string, repoName: string, message: string): Promise<SealLayerResult> {
-    return (await this.workspace()).sealLayer(runId, repoName, message)
+    return (await this.writable()).sealLayer(runId, repoName, message)
   }
 
   async newLayer(runId: string, repoName: string, defaultBranch: string): Promise<NewLayerResult> {
-    return (await this.workspace()).newLayer(runId, repoName, defaultBranch)
+    return (await this.writable()).newLayer(runId, repoName, defaultBranch)
   }
 
   async newStack(runId: string, repoName: string, defaultBranch: string): Promise<NewLayerResult> {
-    return (await this.workspace()).newStack(runId, repoName, defaultBranch)
+    return (await this.writable()).newStack(runId, repoName, defaultBranch)
   }
 
   async checkoutLayer(
@@ -194,7 +224,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     address: LayerAddress,
     defaultBranch: string,
   ): Promise<StackStatus> {
-    return (await this.workspace()).checkoutLayer(runId, repoName, address, defaultBranch)
+    return (await this.writable()).checkoutLayer(runId, repoName, address, defaultBranch)
   }
 
   async checkoutRef(
@@ -202,7 +232,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     repo: RepoRef,
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
-    return this.serializeSetup(async () => (await this.workspace()).checkoutRef(runId, repo, ref))
+    return this.prepare(async () => (await this.workspace()).checkoutRef(runId, repo, ref))
   }
 
   async readFile(
@@ -232,7 +262,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   async writeFile(path: string, content: string, cwd?: string): Promise<{ ok: true }> {
-    await (await this.workspace()).writeFile(path, content, cwd)
+    await (await this.writable()).writeFile(path, content, cwd)
     return { ok: true }
   }
 
@@ -275,7 +305,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   async writeBytes(path: string, content: Uint8Array, cwd?: string): Promise<{ ok: true }> {
-    await (await this.workspace()).writeBytes(path, content, cwd)
+    await (await this.writable()).writeBytes(path, content, cwd)
     return { ok: true }
   }
 
@@ -284,7 +314,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    * `placeFiles`.
    */
   async placeFiles(root: string, files: readonly PlacedFile[]): Promise<{ ok: true }> {
-    await placeFiles(await this.workspace(), this.machine.kind, root, files)
+    await placeFiles(await this.writable(), this.machine.kind, root, files)
     return { ok: true }
   }
 
@@ -294,7 +324,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     newText: string,
     cwd?: string,
   ): Promise<{ ok: true; replacements: number }> {
-    const replacements = await (await this.workspace()).editFile(path, oldText, newText, cwd)
+    const replacements = await (await this.writable()).editFile(path, oldText, newText, cwd)
     return { ok: true, replacements }
   }
 
@@ -307,12 +337,12 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
-    return (await this.workspace()).exec(command, options)
+    return (await this.writable()).exec(command, options)
   }
 
   /** Runs one repository's setup once for a run in this sandbox. See `Workspace.runSetup`. */
   async runSetup(runId: string, request: SetupRequest): Promise<SetupResult> {
-    return this.serializeSetup(async () => (await this.workspace()).runSetup(runId, request))
+    return this.prepare(async () => (await this.workspace()).runSetup(runId, request))
   }
 
   /**
@@ -345,9 +375,33 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { ok: true }
   }
 
-  /** Every session with files here. Starts the machine when it is stopped. */
-  async sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }> {
-    return { sessions: await sessionsOnDisk(await this.workspace()) }
+  /**
+   * Every session with files here, and `seen`, which `destroy` takes to refuse when anything has
+   * been done here since. Starts the machine when it is stopped.
+   */
+  async sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[]; seen: string }> {
+    const seen = this.seen()
+
+    return { sessions: await sessionsOnDisk(await this.workspace()), seen }
+  }
+
+  private seen(): string {
+    return `${this.began} ${String(this.uses)}`
+  }
+
+  /**
+   * Whether this sandbox's disk has the run's worktree of every one of `repos`, and for those with
+   * a save, that the save was restored to it. The disk is asked each time: a provider can lose a
+   * machine, and make a new one in its place, without a word.
+   */
+  async hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }> {
+    await this.use()
+
+    if (this.machine.kind === 'memory') {
+      return { here: this.preparedRepos }
+    }
+
+    return { here: await hasWorktrees(await this.host(), runId, repos) }
   }
 
   /**
@@ -370,9 +424,9 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    * Deletes the machine behind this sandbox and its disk, sign-ins included, and checks that it is
    * gone. It does not ask whether the work on it is saved: `deleteMachine` in the engine does, and
    * nothing else should call this. `kept` is a provider that keeps its machines, and `in-use` one
-   * with an agent, a command or a terminal at work in it.
+   * with an agent, a command or a terminal at work in it, or that was used since `seen`.
    */
-  async destroy(): Promise<{ outcome: SandboxDestroyed }> {
+  async destroy(seen?: string): Promise<{ outcome: SandboxDestroyed }> {
     if (this.machine.destroy === undefined) {
       return { outcome: 'kept' }
     }
@@ -381,11 +435,21 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
       return { outcome: 'in-use' }
     }
 
-    // Counted before, so a deletion is never missed. One counted for nothing costs a second look.
-    await this.ctx.storage.put(DELETIONS_KEY, (await this.deletions()).count + 1)
+    if (this.deleting !== null || (seen !== undefined && seen !== this.seen())) {
+      return { outcome: 'in-use' }
+    }
+
+    // Set with nothing awaited since the check, so what comes next waits for the deletion.
+    const deleting = this.machine.destroy()
+
+    this.deleting = deleting
     this.preparedRepos = false
 
-    return { outcome: (await this.machine.destroy()) ? 'deleted' : 'in-use' }
+    try {
+      return { outcome: (await deleting) ? 'deleted' : 'in-use' }
+    } finally {
+      this.deleting = null
+    }
   }
 
   /**
@@ -394,14 +458,6 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
    */
   async isDeletable(): Promise<{ deletable: boolean }> {
     return { deletable: (await this.machine.exists?.()) ?? false }
-  }
-
-  /**
-   * How many times this sandbox's machine was asked to be deleted. When it changes, the disk may be
-   * a new, empty one, and nothing that was put there before can be counted on.
-   */
-  async deletions(): Promise<{ count: number }> {
-    return { count: (await this.ctx.storage.get<number>(DELETIONS_KEY)) ?? 0 }
   }
 
   /** The provider's own timer, such as stopping an idle machine. */
@@ -466,7 +522,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     }
 
     const result = await (
-      await this.workspace()
+      await this.writable()
     ).exec(adoptStrayScript(stray, worktreeRepoPath(runId, repoName)))
 
     const reason = result.stderr.trim()
@@ -506,6 +562,16 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   /**
+   * What the run's repository has here that no save holds, in words. See `leftBehind`. Asked once
+   * the session is saved, before the machine is deleted.
+   */
+  async leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }> {
+    return this.serializeSetup(async () => ({
+      left: await leftBehind(await this.workspace(), runId, repo.dir, moved),
+    }))
+  }
+
+  /**
    * Restores the session's last save when this sandbox does not have the session's work: its
    * machine was deleted since, or an earlier restore did not finish. Work that is here is newer
    * than the save and is left alone.
@@ -534,7 +600,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     repo: RepoRef,
     snapshot: SessionSnapshot,
   ): Promise<{ ok: true }> {
-    return this.serializeSetup(async () => {
+    return this.prepare(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
 
       // With no repository the sandbox seeds its own, which the session's branch is then
@@ -568,6 +634,8 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
   /** Starts a vendor agent turn or sign-in. Returns at once; follow it with readAgentEvents. */
   async startAgentRun(input: AgentRunInput): Promise<{ started: boolean }> {
+    await this.use()
+
     return startAgentRun(await this.agentContainer(), input)
   }
 
@@ -688,6 +756,8 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     }
 
     if (url.pathname.includes('/sandbox/terminal')) {
+      await this.use()
+
       return this.machine.terminal(request)
     }
 

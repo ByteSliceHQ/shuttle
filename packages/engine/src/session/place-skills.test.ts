@@ -43,7 +43,7 @@ function session(name: string, bundles?: () => readonly SkillBundle[], bound = t
 
   const sandbox = {
     ensureRepos: async () => ({ root: '/workspace/repos' }),
-    deletions: async () => ({ count: 0 }),
+    hasWorktrees: async () => ({ here: true }),
     ensureWorktree: async () => ({ ok: true }),
     placeFiles: async (_root: string, files: readonly PlacedFile[]) => {
       placed.push(files.map((file) => file.path))
