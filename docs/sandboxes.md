@@ -120,14 +120,15 @@ does:
   a session that moved to another machine, as it left them. The answer names the repository and what
   kind of thing it is, never a branch or a path, and has the ids of the commits and stashes in
   `commits`.
-- To save those commits, put each on a branch whose name starts with that of a session's own branch:
-  every save holds those. Do it in a session on that repository **that only you can open**, since
-  whoever can open the session can read what is put there. Name the commits the answer has and no
-  others: the sessions on a machine share one clone, and other sessions' work is in it too. With the
-  session's own branch checked out, and the ids from the answer:
+- To save those commits, put each on a branch whose name starts with that of the session's own branch:
+  every save holds those. That is `shuttle/` and the last two folders of the worktree's path, whichever
+  branch is checked out. Do it in a session on that repository **that only you can open**, since
+  whoever can open the session can read what is put there. Sharing that session later shares everything
+  put in it. Name the commits the answer has and no others: the sessions on a machine share one clone,
+  and other sessions' work is in it too. In the session's worktree, with the ids from the answer:
 
   ```sh
-  own=$(git branch --show-current)
+  own=shuttle/$(git rev-parse --show-toplevel | awk -F / '{ print $(NF - 1) "/" $NF }')
   for commit in 1a2b3c4d 5e6f7a8b; do
     git branch "$own-kept-$(git rev-parse --short "$commit")" "$commit"
   done
