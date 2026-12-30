@@ -18,6 +18,7 @@ import type { StoreAccess } from '@shuttle/git/store/port'
 import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart-http'
 import type { SandboxEnv } from '@shuttle/sandbox/env'
 import { userSandboxName } from '@shuttle/sandbox/names'
+import type { SessionSnapshot } from '@shuttle/sandbox/session-sync'
 import type { SessionSandboxStub } from '@shuttle/sandbox/stub'
 import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
 
@@ -601,6 +602,38 @@ describe('a machine with something no save holds', () => {
 })
 
 describe('a machine its provider lost', () => {
+  test('is restored once, so work done since is not written over', async () => {
+    const { message, stop, loseMachine, file, sandbox, storage, runId, repo } = session()
+
+    await message()
+    writeFileSync(file('new.md'), 'mine\n')
+    await stop()
+
+    const saved = z
+      .looseObject({ carried: z.array(z.looseObject({ snapshot: z.custom<SessionSnapshot>() })) })
+      .parse(await storage.get(LAST_SNAPSHOT_KEY)).carried[0]
+
+    if (saved === undefined) {
+      throw new Error('nothing was saved')
+    }
+
+    loseMachine()
+
+    const restore = () => sandbox().restoreLostSession(runId, repo, saved.snapshot)
+
+    const first = restore().then((answer) => {
+      writeFileSync(file('since.md'), 'since\n')
+
+      return answer
+    })
+
+    const second = restore()
+
+    expect(await first).toEqual({ restored: true })
+    expect(await second).toEqual({ restored: false })
+    expect(existsSync(file('since.md'))).toBe(true)
+  }, 30_000)
+
   test('has its saved work back at the next message, with nothing restarted', async () => {
     const { message, stop, loseMachine, file, savedCopy } = session()
 
