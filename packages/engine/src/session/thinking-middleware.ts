@@ -24,8 +24,8 @@ const Reply = z.object({
 })
 
 /**
- * Wraps `agent.callLLM`: streams thinking deltas as ephemeral events while the model runs, then
- * records the finished thought on the log just before the agent's message.
+ * Wraps `agent.callLLM`: records the turn's finished thought on the log just before the agent's
+ * message. Looms sends the thinking itself out live, as `agent.turn.thinking_delta`.
  */
 export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => {
   const turn = input.turn
@@ -39,15 +39,8 @@ export const thinkingMiddleware = onEffect(callLlmEffect, (input, ctx, next) => 
         thinking = ''
         durationMs = undefined
       },
-      onDelta: async (delta) => {
+      onDelta: (delta) => {
         thinking += delta
-
-        await ctx.emit({
-          type: 'shuttle.turn.thinking_delta',
-          payload: { turn, delta },
-          threadId: ctx.threadId,
-          ephemeral: true,
-        })
       },
       onComplete: (text, ms) => {
         thinking = text

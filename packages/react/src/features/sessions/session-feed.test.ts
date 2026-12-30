@@ -777,7 +777,7 @@ describe('messages sent while an agent is mid-turn', () => {
 describe('streaming turns', () => {
   test('accumulates thinking and text until the durable message lands', () => {
     const think = (text: string) =>
-      event('shuttle.turn.thinking_delta', { turn: 1, delta: text }, 'thr_aside')
+      event('agent.turn.thinking_delta', { turn: 1, delta: text }, 'thr_aside')
 
     const delta = (text: string) =>
       event('agent.turn.text_delta', { turn: 1, delta: text }, 'thr_aside')

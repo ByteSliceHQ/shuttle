@@ -121,6 +121,17 @@ describe('thinking traces', () => {
       const thought = ThoughtPayload.parse(events[thoughtIndex]?.payload)
 
       expect(thought.text).toContain('Considering how to respond')
+
+      // The thinking goes out live once, by Looms, and not again by the session.
+      const live = events.filter((event) => event.type.endsWith('thinking_delta'))
+
+      expect(live.map(({ type, payload, ephemeral }) => ({ type, payload, ephemeral }))).toEqual([
+        {
+          type: 'agent.turn.thinking_delta',
+          payload: { turn: 1, delta: thought.text },
+          ephemeral: true,
+        },
+      ])
     } finally {
       await looms.stop()
     }
@@ -131,7 +142,7 @@ describe('thinking traces', () => {
       complete: async (args) => {
         const observer = args.signal ? getThinkingObserver(args.signal) : undefined
         observer?.reset()
-        await observer?.onDelta('Choosing tools for the empty reply')
+        observer?.onDelta('Choosing tools for the empty reply')
         observer?.onComplete('Choosing tools for the empty reply', 18)
 
         return {

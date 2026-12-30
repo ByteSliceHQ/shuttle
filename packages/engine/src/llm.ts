@@ -38,7 +38,8 @@ import { stallGuard } from './llm-stall'
 export interface TurnThinkingObserver {
   /** Clears accumulated thinking when an LLM attempt restarts (e.g. after compaction). */
   reset(): void
-  onDelta(delta: string): void | Promise<void>
+  /** Keeps what was thought so far, for a turn that ends before `onComplete`. */
+  onDelta(delta: string): void
   onComplete(text: string, durationMs: number): void
 }
 
@@ -292,7 +293,7 @@ function observedThinking(llm: LlmAdapter): LlmAdapter {
           endedAt = Date.now()
           startedAt = thinking === '' ? endedAt : startedAt
           thinking += delta
-          await observer.onDelta(delta)
+          observer.onDelta(delta)
           await args.onThinkingDelta?.(delta)
         },
       })
@@ -520,9 +521,11 @@ export function createStubThinkingLlm(): LlmAdapter {
       const observer = args.signal ? thinkingObservers.get(args.signal) : undefined
       const startedAt = Date.now()
 
+      observer?.reset()
+      observer?.onDelta(thought)
+      await args.onThinkingDelta?.(thought)
+
       if (observer) {
-        observer.reset()
-        await observer.onDelta(thought)
         observer.onComplete(thought, Math.max(1, Date.now() - startedAt))
       }
 

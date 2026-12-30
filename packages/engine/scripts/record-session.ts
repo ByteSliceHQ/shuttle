@@ -441,7 +441,7 @@ async function main() {
             words.forEach((delta, index) => {
               recording.push({
                 at: Math.round(at - THOUGHT_MS - 60 + index * each),
-                type: 'shuttle.turn.thinking_delta',
+                type: 'agent.turn.thinking_delta',
                 payload: { delta, turn },
                 threadId: event.threadId ?? undefined,
                 ephemeral: true,

@@ -1207,6 +1207,7 @@ export function createSessionThread(
         case 'agent.turn.started':
         case 'agent.turn.stopped':
         case 'agent.turn.text_delta':
+        case 'agent.turn.thinking_delta':
         case 'agent.turn.usage':
         case 'approval.requested':
         case 'approval.timed_out':
@@ -1251,7 +1252,6 @@ export function createSessionThread(
         case 'shuttle.sandbox.moved':
         case 'shuttle.team.changed':
         case 'shuttle.turn.billed':
-        case 'shuttle.turn.thinking_delta':
         case 'shuttle.turn.thought':
         case 'shuttle.vendor.message':
         case 'shuttle.vendor.tool_finished':

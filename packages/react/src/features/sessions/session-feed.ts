@@ -2004,7 +2004,7 @@ export const streamingTurns: LiveFoldDefinition<StreamingTurns, SessionEvent> = 
       return { ...state, [threadId]: { turn: current.turn, thinking: '', text: current.text } }
     }
 
-    if (event.type === 'shuttle.turn.thinking_delta') {
+    if (event.type === 'agent.turn.thinking_delta') {
       const { turn, delta } = event.payload
 
       if (!hasText(delta)) {

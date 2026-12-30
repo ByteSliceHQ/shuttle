@@ -71,6 +71,10 @@ function summarizeAgent(event: DecodedSessionEvent): EventSummary | undefined {
     return { title: 'text delta', detail: event.payload.delta }
   }
 
+  if (event.type === 'agent.turn.thinking_delta') {
+    return { title: 'thinking delta', detail: event.payload.delta }
+  }
+
   if (event.type === 'agent.message') {
     const { message } = event.payload
     const calls = message.toolCalls?.length ?? 0
@@ -252,10 +256,6 @@ function summarizeShuttle(event: DecodedSessionEvent): EventSummary | undefined 
 
   if (event.type === 'shuttle.reflection.launched') {
     return { title: 'reflection launched', detail: event.payload.runId }
-  }
-
-  if (event.type === 'shuttle.turn.thinking_delta') {
-    return { title: 'thinking delta', detail: event.payload.delta }
   }
 
   if (event.type === 'shuttle.sandbox.moved') {

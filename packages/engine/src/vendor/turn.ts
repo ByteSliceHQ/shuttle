@@ -888,7 +888,8 @@ export async function runVendorTurn(
         case 'thought_delta': {
           await releaseHeldMessage()
           thinkingStartedAt ??= Date.now()
-          await thinking?.onDelta(event.delta)
+          thinking?.onDelta(event.delta)
+          await args.onThinkingDelta?.(event.delta)
           break
         }
 
