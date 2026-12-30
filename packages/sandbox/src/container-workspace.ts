@@ -17,6 +17,7 @@ import type { SandboxHost } from './host'
 import { isDemoRepo } from './names'
 import { parentDirectory } from './paths'
 import { repoAccess, repoUrls } from './repo-access'
+import { unsavedWorktreeRef } from './session-sync'
 import {
   BASE_CONFIG_KEY,
   LAYER_CONFIG_KEY,
@@ -214,6 +215,7 @@ export class ContainerWorkspace implements Workspace {
           `if [ ! -d ${shellQuote(target)} ]; then`,
           `  if [ -d ${shellQuote(source)}/.git ]; then`,
           `    start=$(git -C ${shellQuote(source)} rev-parse --verify 'HEAD^{commit}') &&`,
+          `    git -C ${shellQuote(source)} update-ref ${shellQuote(unsavedWorktreeRef(runId, name))} "$start" &&`,
           `    git -C ${shellQuote(source)} worktree add -B ${shellQuote(branch)} ${shellQuote(target)} "$start" &&`,
           `    ${recordBaseCommand(target, branch)} &&`,
           `    parent=$(git -C ${shellQuote(source)} symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##') &&`,

@@ -28,8 +28,13 @@ export interface SessionSandboxStub {
     at?: Readonly<Record<string, string>>,
   ): Promise<{ root: string }>
   ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult>
-  snapshotSession(runId: string, repo: RepoRef): Promise<{ snapshot: SessionSnapshot | null }>
+  snapshotSession(runId: string, repo: RepoRef, saved: boolean): Promise<SessionSave>
   restoreSession(runId: string, repo: RepoRef, snapshot: SessionSnapshot): Promise<{ ok: true }>
+  restoreLostSession(
+    runId: string,
+    repo: RepoRef,
+    snapshot: SessionSnapshot,
+  ): Promise<{ restored: boolean }>
   changeset(runId: string, repoName: string, baseBranch?: string): Promise<ChangesetResult>
   layerChangeset(
     runId: string,
@@ -95,6 +100,7 @@ export interface SessionSandboxStub {
   sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[] }>
   stop(): Promise<{ stopped: boolean }>
   destroy(): Promise<{ outcome: SandboxDestroyed }>
+  deletions(): Promise<{ count: number }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
@@ -128,6 +134,14 @@ export interface SessionSandboxStub {
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }
+
+/**
+ * What came of saving a session's work on one repository. Nothing is saved when the sandbox has no
+ * worktree of it (`absent`), or has one the session's earlier save was never restored to (`fresh`).
+ */
+export type SessionSave =
+  | { readonly snapshot: SessionSnapshot }
+  | { readonly snapshot: null; readonly why: 'absent' | 'fresh' }
 
 /** What came of asking for a sandbox's machine to be deleted. */
 export type SandboxDestroyed = 'deleted' | 'in-use' | 'kept'

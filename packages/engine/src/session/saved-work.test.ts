@@ -104,6 +104,7 @@ describe("confirming a session's work is saved", () => {
       entries: ['web', 'api', 'notes.md'],
       snapshot: async (dir) => ({
         snapshot: dir === 'web' ? { head: 'shuttle/x', snapshotSha: 'abc' } : null,
+        why: 'absent',
       }),
     })
 

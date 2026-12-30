@@ -45,6 +45,8 @@ type HandoffSandbox = Pick<
   | 'checkoutRef'
   | 'snapshotSession'
   | 'restoreSession'
+  | 'restoreLostSession'
+  | 'deletions'
   | 'runSetup'
   | 'placeFiles'
 >
@@ -109,7 +111,10 @@ export async function runSessionSetup(
 /** Preparations under way, by session, so concurrent tool calls share one. */
 const inFlight = new Map<string, Promise<string>>()
 
-/** Sandboxes already prepared for a session in this isolate, to skip repeating the setup. */
+/**
+ * Sandboxes already prepared for a session in this isolate, to skip repeating the setup: the
+ * sandbox's name, and how often its machine had been deleted by then.
+ */
 const prepared = new Map<string, string>()
 
 type CarriedWork = readonly {
@@ -117,12 +122,21 @@ type CarriedWork = readonly {
   readonly snapshot: SessionSnapshot
 }[]
 
+/** The repositories a session has work in. With none linked, that is the demo repository. */
+const reposWorkedOn = (repos: readonly RepoRef[]): readonly RepoRef[] =>
+  repos.length > 0 ? repos : [DEMO_REPO]
+
+/** The save of `repo` among `saved`. Saves are kept under the repository's directory. */
+const saveOf = (saved: CarriedWork, repo: RepoRef): SessionSnapshot | undefined =>
+  saved.find(({ snapshot }) => snapshot.repoName === repo.dir)?.snapshot
+
 /**
  * Moves the session from `from` to `to`. Returns what was carried, which is nothing when `from`
  * had nothing to move, and whether it came from the last save and not from `from` itself.
  *
- * `saved` is the session's work as it was last saved from `from`. It is used only when `from`
- * cannot be reached, so whatever changed there since that save stays behind on that machine.
+ * `saved` is the session's work as it was last saved. It is used for a repository `from` no longer
+ * has the work of, its machine having been deleted, and for all of them when `from` cannot be
+ * reached: whatever changed there since that save then stays behind on that machine.
  */
 export async function moveSession(
   from: HandoffSandbox,
@@ -137,7 +151,9 @@ export async function moveSession(
   // Everything is pushed before anything is rebuilt, so a failure leaves the old sandbox whole.
   try {
     for (const repo of repos) {
-      const { snapshot } = await from.snapshotSession(runId, repo)
+      const last = saveOf(saved, repo)
+      const save = await from.snapshotSession(runId, repo, last !== undefined)
+      const snapshot = save.snapshot ?? last
 
       if (snapshot) {
         snapshots.push({ repo, snapshot })
@@ -202,6 +218,26 @@ async function checkoutPull(
   )
 }
 
+/** Restores each repository's last save that `sandbox` no longer has. Says whether any was. */
+async function restoreLost(
+  sandbox: HandoffSandbox,
+  runId: string,
+  repos: readonly RepoRef[],
+  saved: CarriedWork,
+): Promise<boolean> {
+  let lost = false
+
+  for (const repo of reposWorkedOn(repos)) {
+    const snapshot = saveOf(saved, repo)
+
+    if (snapshot !== undefined) {
+      lost = (await sandbox.restoreLostSession(runId, repo, snapshot)).restored || lost
+    }
+  }
+
+  return lost
+}
+
 async function prepare(
   env: EngineEnv,
   storage: HandoffStorage | undefined,
@@ -213,11 +249,15 @@ async function prepare(
   const sandbox = sandboxStub(env, name)
   const home = storage ? await storage.get<string>(SANDBOX_HOME_KEY) : undefined
 
-  if (prepared.get(runId) === name && (home === undefined || home === name)) {
+  const { count } = await sandbox.deletions()
+  const ready = `${name}\n${count}`
+
+  if (prepared.get(runId) === ready && (home === undefined || home === name)) {
     return name
   }
 
-  // A session with no linked repository still has work to carry: the demo repository's.
+  const saved = storage && sandboxCarriesWork(name, env) ? await lastSavedWork(storage) : []
+
   const { carried, fromSave } =
     storage !== undefined &&
     home !== undefined &&
@@ -225,13 +265,7 @@ async function prepare(
     home !== name &&
     sandboxCarriesWork(home, env) &&
     sandboxCarriesWork(name, env)
-      ? await moveSession(
-          sandboxStub(env, home),
-          sandbox,
-          runId,
-          repos.length > 0 ? repos : [DEMO_REPO],
-          await savedWorkFrom(storage, home),
-        )
+      ? await moveSession(sandboxStub(env, home), sandbox, runId, reposWorkedOn(repos), saved)
       : { carried: [], fromSave: false }
 
   const moved = carried.length > 0
@@ -258,6 +292,10 @@ async function prepare(
     } satisfies SessionMove)
   }
 
+  // The session's own sandbox may have lost its disk since. Its work comes back before anything
+  // is made afresh there, or the session would carry on without it.
+  const lost = home === name && (await restoreLost(sandbox, runId, repos, saved))
+
   if (!moved) {
     await sandbox.ensureRepos(runId, [...repos], baseShas)
 
@@ -276,13 +314,13 @@ async function prepare(
   await runSessionSetup(env, sandbox, runId, binding)
 
   // After a move too: skills live beside the worktree, so they did not come with the session.
-  await placeSessionSkills(env, storage, sandbox, name, runId, binding)
+  await placeSessionSkills(env, storage, sandbox, name, runId, binding, lost)
 
   if (storage && home !== name) {
     await storage.put(SANDBOX_HOME_KEY, name)
   }
 
-  prepared.set(runId, name)
+  prepared.set(runId, ready)
 
   return name
 }
@@ -360,13 +398,17 @@ export interface SavedSnapshot {
   readonly at: number
   /** The sandbox the work was saved from. */
   readonly sandboxName: string
+  /** What was saved this time. */
   readonly repos: readonly {
     /** The repository's `dir`. */
     readonly name: string
     readonly head: string
     readonly snapshotSha: string
   }[]
-  /** Everything needed to rebuild the work somewhere else without asking that sandbox again. */
+  /**
+   * Everything needed to rebuild the work somewhere else without asking that sandbox again, with
+   * the earlier save of a repository that was not there to be saved this time.
+   */
   readonly carried?: CarriedWork
 }
 
@@ -375,15 +417,11 @@ type StoredSnapshot = Omit<SavedSnapshot, 'carried'> & {
   readonly carried?: readonly { readonly repo: PersistedRepo; readonly snapshot: SessionSnapshot }[]
 }
 
-/** The session's work as last saved from `sandboxName`, in the form another sandbox rebuilds from. */
-async function savedWorkFrom(storage: HandoffStorage, sandboxName: string): Promise<CarriedWork> {
+/** The session's work as last saved, in the form another sandbox rebuilds from. */
+async function lastSavedWork(storage: HandoffStorage): Promise<CarriedWork> {
   const saved = await storage.get<StoredSnapshot>(LAST_SNAPSHOT_KEY)
 
-  if (saved?.sandboxName !== sandboxName) {
-    return []
-  }
-
-  return (saved.carried ?? []).flatMap(({ repo, snapshot }) => {
+  return (saved?.carried ?? []).flatMap(({ repo, snapshot }) => {
     const read = readRepoRef(repo)
 
     return read === null ? [] : [{ repo: read, snapshot }]
@@ -412,15 +450,26 @@ export async function saveSessionWork(
   }
 
   const sandbox = sandboxStub(env, home)
+  const before = await lastSavedWork(storage)
   const saved = []
   const carried = []
 
-  for (const repo of repos.length > 0 ? repos : [DEMO_REPO]) {
-    const { snapshot } = await sandbox.snapshotSession(runId, repo)
+  for (const repo of reposWorkedOn(repos)) {
+    const last = saveOf(before, repo)
+    const save = await sandbox.snapshotSession(runId, repo, last !== undefined)
 
-    if (snapshot) {
+    if (save.snapshot !== null) {
+      const { snapshot } = save
+
       saved.push({ name: repo.dir, head: snapshot.head, snapshotSha: snapshot.snapshotSha })
       carried.push({ repo, snapshot })
+    } else if (save.why === 'fresh') {
+      throw new Error(
+        `Could not save ${repo.dir}: the work this session saved before has not been restored to its sandbox, and saving now would replace it`,
+      )
+    } else if (last !== undefined) {
+      // Not in this sandbox any more, so its last save is still the newest copy there is.
+      carried.push({ repo, snapshot: last })
     }
   }
 

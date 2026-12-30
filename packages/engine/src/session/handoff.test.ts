@@ -97,6 +97,8 @@ function world(
 
   const sandboxes = {
     getByName: (name: string) => ({
+      deletions: async () => ({ count: 0 }),
+      restoreLostSession: async () => ({ restored: false }),
       ensureRepos: async (
         _runId: string,
         _repos: readonly unknown[],
@@ -123,7 +125,9 @@ function world(
 
         calls.push(target.dir === 'glue' ? `${name} snapshot` : `${name} snapshot ${target.dir}`)
 
-        return { snapshot: empty.includes(name) ? null : snapshotOf(name) }
+        return empty.includes(name)
+          ? { snapshot: null, why: 'absent' }
+          : { snapshot: snapshotOf(name) }
       },
       restoreSession: async (_runId: string, _repo: typeof repo, snapshot: SessionSnapshot) => {
         calls.push(`${name} restore ${snapshot.snapshotSha}`)
@@ -454,7 +458,13 @@ describe("a session placed on a person's own machine", () => {
   })
 })
 
-function saver(mode: string | undefined, home: string | undefined, empty = false) {
+function saver(
+  mode: string | undefined,
+  home: string | undefined,
+  empty = false,
+  /** Repositories the sandbox has no worktree of. */
+  absent: readonly string[] = [],
+) {
   const asked: string[] = []
 
   const values = new Map<string, StoredValue>(
@@ -467,7 +477,9 @@ function saver(mode: string | undefined, home: string | undefined, empty = false
     getByName: (name: string) => ({
       snapshotSession: async (_runId: string, target: { dir: string }) => {
         asked.push(`${name} ${target.dir}`)
-        return { snapshot: empty ? null : snapshotOf(name) }
+        return empty || absent.includes(target.dir)
+          ? { snapshot: null, why: 'absent' }
+          : { snapshot: snapshotOf(name) }
       },
     }),
   }
@@ -503,6 +515,30 @@ describe('saveSessionWork', () => {
     })
 
     expect(record()).toEqual(saved)
+  })
+
+  test('a repository no longer in the sandbox keeps the save it had', async () => {
+    const { env, storage, record } = saver('daytona', ALICE, false, ['api'])
+    const api = githubRepo('acme', 'api')
+    const earlier = { ...snapshotOf('an-earlier-save'), repoName: 'api' }
+
+    await storage.put(LAST_SNAPSHOT_KEY, {
+      at: 1,
+      sandboxName: ALICE,
+      repos: [],
+      carried: [{ repo: api, snapshot: earlier }],
+    })
+
+    await saveSessionWork(env, storage, run, [repo, api], 1234)
+
+    // Only what was saved now is said to be saved now.
+    expect(record()).toMatchObject({
+      repos: [{ name: 'glue' }],
+      carried: [
+        { repo, snapshot: snapshotOf(ALICE) },
+        { repo: api, snapshot: earlier },
+      ],
+    })
   })
 
   test('a session with no linked repository saves its demo repository', async () => {

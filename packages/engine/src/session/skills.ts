@@ -96,7 +96,8 @@ export async function sessionSkills(
 /**
  * Asks the host which skills the session gets and makes the sandbox hold exactly those. The
  * files are written only when they differ from what the sandbox was last given, so a prepared
- * sandbox costs one question of the host and nothing more. Says what is now in place: with no
+ * sandbox costs one question of the host and nothing more. `lost` says the sandbox has a new disk
+ * since, so they are written whatever was placed before. Says what is now in place: with no
  * port, nothing; when the host or the sandbox fails, what was there before, and why it failed.
  */
 export async function placeSessionSkills(
@@ -106,6 +107,7 @@ export async function placeSessionSkills(
   sandboxName: string,
   runId: string,
   binding: Pick<SandboxBinding, 'environment' | 'session'>,
+  lost = false,
 ): Promise<SkillsPlacement> {
   const port = env.SKILLS
 
@@ -127,7 +129,7 @@ export async function placeSessionSkills(
     const resolved = resolveSkills(runId, bundles)
     const digest = await filesDigest(resolved.files)
 
-    if (before?.digest === digest) {
+    if (before?.digest === digest && !lost) {
       return { ...unchanged, failed: null }
     }
 

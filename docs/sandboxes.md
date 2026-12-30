@@ -112,6 +112,9 @@ does:
   anything while the rest were saved, the machine is kept and the answer names it. It is kept too
   while an agent, a command or a terminal is at work in it. What git ignores is not saved, and goes
   with the disk.
+- A session whose machine was deleted gets its last save back the next time it is given work, before
+  its agent runs. A worktree the save was not restored to is never saved over it: the save fails
+  instead and says so.
 
 **When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).
 Archil has no call that changes a sandbox's image or puts its root disk under another one, so a new
