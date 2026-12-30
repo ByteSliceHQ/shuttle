@@ -214,7 +214,7 @@ function NextStep({ render, ...props }: PartProps<'p'>) {
     props: mergeProps<'p'>(
       {
         children:
-          'To save what is in a repository, open a session on it and tell the agent: “Put every commit, stash and change that is not on this session’s branches on branches named after it, including commits left behind by a reset or a deleted branch.” Then delete the machine again.',
+          'To save what is in a repository, open a session on it and tell the agent: “Put every commit, stash, tag and change that is not on this session’s branches on branches named after it, including commits left behind by a reset or a deleted branch. Then remove the stashes, tags and worktrees they were in.” After that, delete the machine again.',
       },
       props,
     ),
