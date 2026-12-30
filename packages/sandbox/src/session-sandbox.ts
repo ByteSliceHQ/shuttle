@@ -45,6 +45,7 @@ import {
 import { sessionsOnDisk, type SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
 import type { SandboxDestroyed, SessionSave } from './stub'
+import { unsavedOnDisk, type UnsavedRepository } from './unsaved-on-disk'
 import { resolvePath, worktreeRepoPath } from './workspace'
 import type {
   ChangesetResult,
@@ -554,12 +555,22 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   }
 
   /**
-   * What the run's repository has here that no save holds, in words. See `leftBehind`. Asked once
-   * the session is saved, before the machine is deleted.
+   * What the run's worktree has here that no save holds, in words. See `leftBehind`. Asked once the
+   * session is saved, before the machine is deleted.
    */
   async leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }> {
     return this.serializeSetup(async () => ({
       left: await leftBehind(await this.workspace(), runId, repo.dir, moved),
+    }))
+  }
+
+  /**
+   * Every repository here with something no session's save holds. See `unsavedOnDisk`. Asked once
+   * every session here is saved, before the machine is deleted.
+   */
+  async unsavedOnDisk(): Promise<{ repositories: UnsavedRepository[] }> {
+    return this.serializeSetup(async () => ({
+      repositories: await unsavedOnDisk(await this.workspace()),
     }))
   }
 

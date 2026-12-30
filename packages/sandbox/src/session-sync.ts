@@ -4,28 +4,23 @@ import { shellQuote } from './exec-argv'
 import type { SandboxHost } from './host'
 import type { SessionRemote } from './repo-access'
 import { orElse } from './text'
-import {
-  repoCheckoutPath,
-  worktreeRepoPath,
-  WORKTREES_ROOT,
-  type ExecOptions,
-  type ExecResult,
-} from './workspace'
+import { repoCheckoutPath, worktreeRepoPath, type ExecOptions, type ExecResult } from './workspace'
 import { baseCommitScript, GIT_IGNORING, IGNORE_SETUP } from './workspace-summary'
 
 /**
  * Moves a session's work between sandboxes through a git remote.
  *
- * `snapshotSession` records everything in a session's worktree for one repository (its branches,
- * and the uncommitted and untracked files on top of the one checked out) and pushes it to the
- * session's own branches on the remote. `restoreSession` rebuilds the same worktree somewhere
+ * `snapshotSession` records a session's work on one repository (its own branches, the branch it has
+ * checked out, and the uncommitted and untracked files on top of that) and pushes it to the
+ * session's own refs on the remote. `restoreSession` rebuilds the same worktree somewhere
  * else from that. The branch, the index and the working files end up as they were: a snapshot is
  * not a commit on the session's branch, and restoring one does not create any.
  *
  * Ignored files (dependencies, build output) are not carried. They are rebuilt where needed.
  *
- * A clone is shared by the sessions of its sandbox, so a branch that is not named after a session
- * is saved by each of them. What no save holds, such as a stash, `leftBehind` names.
+ * A clone is shared by the sessions of its sandbox, and they are not all for the same eyes: a save
+ * is restored on the machine of whoever works in the session next. So it holds nothing but what is
+ * the session's. What no save holds is named by `leftBehind` and `unsavedOnDisk`.
  */
 
 export interface SyncHost {
@@ -44,13 +39,19 @@ export interface SessionSnapshot {
   readonly snapshotSha: string
   /** Every branch in this repository that is named after the session. */
   readonly branches: readonly { readonly name: string; readonly sha: string }[]
-  /** Whether other branches were saved with it, at `sessionRemoteRefs`' `others`. */
-  readonly others?: boolean
+  /**
+   * Whether the branches were saved together, at `sessionRemoteRefs`' `branches`. An older save has
+   * a ref for each (`remoteBranchRef`).
+   */
+  readonly together?: boolean
   /** Git config the stack tools keep per branch (base commit, layer, parent). */
   readonly config: readonly { readonly key: string; readonly value: string }[]
 }
 
 const SYNC_TIMEOUT_MS = 300_000
+
+/** The reflog message of a restore that replaced nothing but what was already saved. */
+export const RESTORED = 'Shuttle restore'
 
 /**
  * Set in the clone while the session's worktree does not hold what the session last saved: from
@@ -145,34 +146,28 @@ export async function hasWorktrees(
  */
 export function sessionRemoteRefs(prefix: string, repoName: string) {
   return {
-    branches: `${prefix}b/`,
     work: `${prefix}w/${repoName}`,
     /** The commit the session's work started from, so a saved copy can say what changed. */
     base: `${prefix}x/${repoName}`,
     /**
-     * The branches not named after a session: one commit with each of their tips as a parent, and
-     * their names in its message. A ref for each would leave ones no longer there in the way of
-     * new ones, as `feature` is of `feature/one`.
+     * The session's branches: one commit with each of their tips as a parent, and their names in
+     * its message. A ref for each would leave ones no longer there in the way of new ones, as
+     * `…/a` is of `…/a/b`.
      */
-    others: `${prefix}o/${repoName}`,
+    branches: `${prefix}h/${repoName}`,
   }
 }
 
 /**
- * The remote name for one of the session's branches. Local branches are `shuttle/<runId>…`, and
- * the remote ones already sit under the run id, so it is not repeated: some stores refuse a ref
- * name that long.
+ * The remote name for one of the session's branches in a save made before they were saved together.
+ * Local branches are `shuttle/<runId>…`, and the remote ones already sit under the run id, so it is
+ * not repeated.
  */
-export function remoteBranchRef(
-  prefix: string,
-  runId: string,
-  repoName: string,
-  branch: string,
-): string {
+export function remoteBranchRef(prefix: string, runId: string, branch: string): string {
   const local = `shuttle/${runId}`
   const rest = branch.startsWith(local) ? branch.slice(local.length) : `/${branch}`
 
-  return `${sessionRemoteRefs(prefix, repoName).branches}s${rest}`
+  return `${prefix}b/s${rest}`
 }
 
 /** Matches the session's own branches: `shuttle/<runId>/…` and `shuttle/<runId>-stack<n>/…`. */
@@ -180,33 +175,29 @@ function sessionBranchPattern(runId: string): string {
   return `^shuttle/${runId.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(-stack[0-9]*)?/`
 }
 
-/**
- * Shell that sets `$others` to the local branches that are not the session's own, for a script run
- * in its worktree. Left out are the branches of another session with files here, which saves them
- * itself, and the one the clone has checked out while it has no commit of its own.
- */
-function otherBranchesScript(runId: string): string {
-  return [
-    'checkout=$(git --git-dir="$(git rev-parse --git-common-dir)" symbolic-ref -q --short HEAD || true)',
-    `others=$(git for-each-ref --format='%(refname)' refs/heads/ | while read -r name; do`,
-    '  name=${name#refs/heads/}',
-    // With both brackets: bash before 4 cannot read a lone one inside `$( )`.
-    '  case "$name" in (shuttle/*/*)',
-    '    owner=${name#shuttle/}',
-    `    owner=$(printf '%s' "\${owner%%/*}" | sed 's/-stack[0-9]*$//')`,
-    `    if [ "$owner" = ${shellQuote(runId)} ] || [ -d ${WORKTREES_ROOT}/"$owner" ]; then continue; fi;;`,
-    '  esac',
-    '  if [ "$name" = "$checkout" ]; then',
-    `    own=$(git rev-list -1 "refs/heads/$name" --not HEAD --remotes --branches=${shellQuote(`shuttle/${runId}/*`)}) || exit 1`,
-    '    if [ -z "$own" ]; then continue; fi',
-    '  fi',
-    '  echo "$name"',
-    'done)',
-  ].join('\n')
-}
-
 /** `git commit-tree` as Shuttle, for the commits a save is made of. */
 const COMMIT_TREE = 'git -c user.name=Shuttle -c user.email=shuttle@local commit-tree'
+
+/**
+ * `git push` of the refs it is given and nothing else, whatever the repository's own settings and
+ * hooks would have it push, sign or refuse.
+ */
+const PUSH =
+  'git -c push.pushOption= push --quiet --force --no-verify --no-signed --no-follow-tags --recurse-submodules=no'
+
+/** Shell that sets `$tree` to the working directory as it stands. The real index is untouched. */
+const WORKING_TREE = [
+  // Keep force-staged ignored files, but re-read tracked contents so cached stat data cannot hide an edit.
+  'index=$(mktemp)',
+  'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
+  IGNORE_SETUP,
+  `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -u -- .`,
+  `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add --renormalize -- .`,
+  `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -A`,
+  'rm -f "$ignore"',
+  'tree=$(GIT_INDEX_FILE="$index" git write-tree)',
+  'rm -f "$index"',
+]
 
 /**
  * Runs `script` in `cwd`, with the remote's credential in the command's environment only: it never
@@ -239,7 +230,6 @@ export function parseSnapshot(repoName: string, output: string): SessionSnapshot
   const fields = { head: '', headSha: '', snapshotSha: '' }
   const branches: { name: string; sha: string }[] = []
   const config: { key: string; value: string }[] = []
-  let others = false
 
   for (const line of output.split('\n')) {
     const space = line.indexOf(' ')
@@ -267,10 +257,6 @@ export function parseSnapshot(repoName: string, output: string): SessionSnapshot
         break
       }
 
-      case 'OTHERS':
-        others = true
-        break
-
       case 'CONFIG': {
         const at = rest.indexOf(' ')
 
@@ -290,14 +276,12 @@ export function parseSnapshot(repoName: string, output: string): SessionSnapshot
     throw new Error(`Could not snapshot ${repoName}: the worktree reported no branch or commit`)
   }
 
-  const snapshot = { repoName, ...fields, branches, config }
-
-  return others ? { ...snapshot, others } : snapshot
+  return { repoName, ...fields, branches, together: true, config }
 }
 
 /**
- * Pushes the repository's branches and a snapshot of its working directory for `repoName` to
- * `remote`, and returns what was pushed.
+ * Pushes the session's branches and a snapshot of its working directory for `repoName` to `remote`,
+ * and returns what was pushed.
  */
 export async function snapshotSession(
   host: SyncHost,
@@ -313,42 +297,23 @@ export async function snapshotSession(
     // A session always works on a branch; a detached HEAD has no branch to come back to.
     `head=$(git symbolic-ref -q --short HEAD) || { echo 'no branch is checked out' >&2; exit 1; }`,
     'headSha=$(git rev-parse HEAD)',
-    // Keep force-staged ignored files, but re-read tracked contents so cached stat data cannot hide an edit.
-    'index=$(mktemp)',
-    'cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true',
-    IGNORE_SETUP,
-    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -u -- .`,
-    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add --renormalize -- .`,
-    `GIT_INDEX_FILE="$index" ${GIT_IGNORING} add -A`,
-    'rm -f "$ignore"',
-    'tree=$(GIT_INDEX_FILE="$index" git write-tree)',
-    'rm -f "$index"',
+    ...WORKING_TREE,
     `snapshot=$(${COMMIT_TREE} "$tree" -p "$headSha" -m "Shuttle snapshot")`,
-    `branches=$(git for-each-ref --format='%(refname:short)' refs/heads/shuttle/ | grep -E ${shellQuote(sessionBranchPattern(runId))} || true)`,
+    // `<commit> <name>` for each. The space keeps the name's own pattern at its start.
+    `tips=$(git for-each-ref --format='%(objectname) %(refname:short)' refs/heads/shuttle/ | grep -E ${shellQuote(sessionBranchPattern(runId).replace('^', ' '))} || true)`,
     baseCommitScript(defaultBranch),
     `set -- "$snapshot:${refs.work}"`,
     `if [ -n "$base" ]; then set -- "$@" "$base:${refs.base}"; fi`,
-    // Branch names hold no spaces, so the list splits cleanly on whitespace.
-    // The remote name drops the `shuttle/<runId>` the local one starts with: see `remoteBranchRef`.
-    `for name in $branches; do set -- "$@" "refs/heads/$name:${refs.branches}s\${name#shuttle/${runId}}"; done`,
-    `git push --quiet --force ${shellQuote(remote.url)} "$@"`,
-    otherBranchesScript(runId),
-    `parents() { for name in "$@"; do echo "-p $(git rev-parse "refs/heads/$name")"; done; }`,
     'none=$(git mktree < /dev/null)',
-    `saved=$(${COMMIT_TREE} "$none" -p "$snapshot" $(parents $branches) -m "Shuttle save")`,
-    'if [ -n "$others" ]; then',
-    `  all=$(for name in $others; do echo "$(git rev-parse "refs/heads/$name") $name"; done | ${COMMIT_TREE} "$none" -p "$saved" $(parents $others))`,
-    // On its own: a store that refuses one of these still has the session's own work, and
-    // `leftBehind` then names the branches it has not.
-    `  if git push --quiet --force ${shellQuote(remote.url)} "$all:${refs.others}"; then saved=$all; echo OTHERS; fi`,
-    'fi',
+    `saved=$(printf '%s' "$tips" | ${COMMIT_TREE} "$none" -p "$snapshot" $(printf '%s' "$tips" | sed 's/^/-p /; s/ [^ ]*$//'))`,
+    `${PUSH} ${shellQuote(remote.url)} "$@" "$saved:${refs.branches}"`,
     `git update-ref ${shellQuote(savedRef(runId, repoName))} "$saved"`,
     `git update-ref ${shellQuote(snapshotRef(runId, repoName))} "$snapshot"`,
     `git update-ref -d ${shellQuote(unsavedWorktreeRef(runId, repoName))}`,
     'echo "HEAD $head"',
     'echo "HEADSHA $headSha"',
     'echo "SNAPSHOT $snapshot"',
-    'for name in $branches; do echo "BRANCH $(git rev-parse "refs/heads/$name") $name"; done',
+    `printf '%s' "$tips" | sed 's/^/BRANCH /'; echo`,
     String.raw`git config --get-regexp '^branch\.shuttle/' | while read -r key value; do`,
     `  if printf '%s' "$key" | grep -qE ${shellQuote(sessionBranchPattern(runId).replace('^', String.raw`^branch\.`))}; then echo "CONFIG $key $value"; fi`,
     'done',
@@ -361,9 +326,10 @@ export async function snapshotSession(
 }
 
 /**
- * What is in the session's repository here and in no save, in words, such as `a stash`. Asked
- * before a disk is deleted, once the session has been saved. Files git ignores are not looked at.
- * `moved` is a session that works somewhere else now, whose worktree here is an old copy.
+ * What is in the session's own worktree here and in no save, in words: a repository inside it, a
+ * merge that is not finished. Asked before a disk is deleted, once the session has been saved.
+ * Files git ignores are not looked at. `moved` is a session that works somewhere else now, whose
+ * worktree here is an old copy. The rest of the repository is `unsavedOnDisk`'s.
  */
 export async function leftBehind(
   host: SyncHost,
@@ -372,50 +338,35 @@ export async function leftBehind(
   moved = false,
 ): Promise<string[]> {
   const snapshot = shellQuote(snapshotRef(runId, repoName))
-  const unsaved = `--not --remotes --glob='refs/shuttle/saved/*'`
 
   const script = [
     'set -e',
-    IGNORE_SETUP,
-    // A question git could not answer ends the script, so it is never taken for a no.
-    `loose() { found=$(git -C "$1" rev-list -1 "$2" ${unsaved}) || exit 1; [ -n "$found" ]; }`,
-    `dirty() { found=$(${GIT_IGNORING} -C "$1" status --porcelain) || exit 1; [ -n "$found" ]; }`,
-    'if git rev-parse -q --verify refs/stash > /dev/null; then echo "LEFT a stash"; fi',
-    otherBranchesScript(runId),
-    'for name in $others; do',
-    '  if loose . "refs/heads/$name"; then echo "LEFT the branch $name"; fi',
-    'done',
-    // All tags at once: a repository can have thousands.
-    `tagged=$(git rev-list -1 --tags ${unsaved})`,
-    'if [ -n "$tagged" ]; then',
-    `  git for-each-ref --count=1 --contains "$tagged" --format='LEFT the tag %(refname:strip=2)' refs/tags/`,
-    'fi',
-    `git for-each-ref --format='%(refname)' | { grep -vE '^refs/(heads|tags|remotes|shuttle|bisect)/|^refs/stash$' || true; } | while read -r ref; do`,
-    '  if loose . "$ref"; then echo "LEFT $ref"; fi',
-    'done',
-    // The clone itself, and any worktree an agent made. A session's own are its to save.
-    `git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r path; do`,
-    `  case "$path" in (${WORKTREES_ROOT}/*) continue;; esac`,
-    '  if [ ! -d "$path" ]; then continue; fi',
-    '  if dirty "$path"; then echo "LEFT changes in $path"; fi',
-    '  if ! git -C "$path" symbolic-ref -q HEAD > /dev/null && loose "$path" HEAD; then echo "LEFT commits in $path"; fi',
-    'done',
-    // A repository inside this one is saved as the name of a commit, without its files.
-    `if git rev-parse -q --verify ${snapshot} > /dev/null; then`,
-    `  git -c core.quotePath=false ls-tree -r ${snapshot} | awk -F '\t' '/^160000 /{print $2}' | while read -r path; do`,
-    '    if [ ! -e "$path/.git" ]; then continue; fi',
-    `    if ! git config -f .gitmodules --get-regexp '[.]path$' 2> /dev/null | cut -d ' ' -f 2- | grep -qxF -- "$path" || dirty "$path" || loose "$path" --all || loose "$path" HEAD; then`,
-    '      echo "LEFT the repository in $path"',
-    '    fi',
-    '  done',
-    'fi',
     ...(moved
-      ? []
+      ? [
+          ...WORKING_TREE,
+          `if [ "$tree" != "$(git rev-parse -q --verify ${shellQuote(`${snapshotRef(runId, repoName)}^{tree}`)} || true)" ]; then`,
+          '  echo "LEFT changes made after it moved to another machine"',
+          'fi',
+        ]
       : [
           'for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do',
           '  if [ -e "$(git rev-parse --git-path "$state")" ]; then echo "LEFT a merge, rebase or cherry-pick that is not finished"; break; fi',
           'done',
         ]),
+    IGNORE_SETUP,
+    // A question git could not answer ends the script, so it is never taken for a no.
+    'loose() { found=$(git -C "$1" rev-list -1 "$2" --not --remotes) || exit 1; [ -n "$found" ]; }',
+    `dirty() { found=$(${GIT_IGNORING} -C "$1" status --porcelain) || exit 1; [ -n "$found" ]; }`,
+    // A repository inside this one is saved as the name of a commit, without its files.
+    `if git rev-parse -q --verify ${snapshot} > /dev/null; then`,
+    `  inside=$(git -c core.quotePath=false ls-tree -r ${snapshot} | awk -F '\t' '/^160000 /{print $2}' | while read -r path; do`,
+    '    if [ ! -e "$path/.git" ]; then continue; fi',
+    `    if ! git config -f .gitmodules --get-regexp '[.]path$' 2> /dev/null | cut -d ' ' -f 2- | grep -qxF -- "$path" || dirty "$path" || loose "$path" --all || loose "$path" HEAD; then`,
+    '      echo inside',
+    '    fi',
+    '  done)',
+    '  if [ -n "$inside" ]; then echo "LEFT a repository inside it"; fi',
+    'fi',
     'rm -f "$ignore"',
   ].join('\n')
 
@@ -440,9 +391,10 @@ export async function leftBehind(
  * already be cloned here. A worktree this sandbox still has from an earlier turn is replaced:
  * the snapshot is newer than anything left behind.
  *
- * A branch that is not named after the session may be here already, and be another session's work.
- * It is moved forward to the saved one or left where it is ahead of it. Where the two have parted,
- * the saved one is put beside it, at `shuttle/<runId>-saved/<name>`.
+ * The branch it was on may be here already and be another session's, when it is not named after this
+ * one. It is moved forward to the saved one, or, where that would lose something, the saved one is
+ * put beside it at `shuttle/<runId>-saved/<name>`. A branch of the session's own is replaced; one
+ * with commits made here since it was saved is kept there too.
  */
 export async function restoreSession(
   host: SyncHost,
@@ -459,28 +411,51 @@ export async function restoreSession(
 
   const refspecs = [
     `+${refs.work}:${local}`,
-    ...snapshot.branches.map(
-      (branch) =>
-        `+${remoteBranchRef(remote.refs, runId, snapshot.repoName, branch.name)}:refs/heads/${branch.name}`,
-    ),
-    ...(snapshot.others === true ? [`+${refs.others}:${saved}`] : []),
+    ...(snapshot.together === true
+      ? [`+${refs.branches}:${saved}`]
+      : snapshot.branches.map(
+          (branch) =>
+            `+${remoteBranchRef(remote.refs, runId, branch.name)}:refs/heads/${branch.name}`,
+        )),
   ]
 
-  // Puts the branch `$1` at the commit `$2`, and says where that was in `$at`.
-  const place = [
-    'place() {',
-    '  at=$1',
+  const aside = shellQuote(`shuttle/${runId}-saved/`)
+
+  // Puts the session's branch `$1` at the commit `$2`. One of its branches that is in the way, as
+  // `…/a` is of `…/a/b`, goes. Commits a save never held are put aside first.
+  const placeOwn = [
+    'place_own() {',
+    // Most are not here yet, or have not moved.
+    '  here=$(git rev-parse -q --verify "refs/heads/$1" || true)',
+    '  if [ "$here" = "$2" ]; then return 0; fi',
+    `  if [ -z "$here" ] && git update-ref "refs/heads/$1" "$2" 2> /dev/null; then return 0; fi`,
+    `  for old in $(git for-each-ref --format='%(refname:short)' refs/heads/shuttle/ | grep -E ${shellQuote(sessionBranchPattern(runId))} || true); do`,
+    '    case "$old/" in ("$1/"*) ;; (*) case "$1/" in ("$old/"*) ;; (*) continue;; esac;; esac',
+    '    at=$(git rev-parse "refs/heads/$old")',
+    '    if ! git merge-base --is-ancestor "$at" "$2" && { [ -z "$was" ] || ! git merge-base --is-ancestor "$at" "$was"; }; then',
+    `      git update-ref "refs/heads/"${aside}"$(git rev-parse --short "$at")" "$at"`,
+    '    fi',
+    '    if [ "$old" != "$1" ]; then git update-ref -d "refs/heads/$old"; fi',
+    '  done',
+    `  git update-ref -m ${shellQuote(RESTORED)} "refs/heads/$1" "$2"`,
+    '}',
+  ]
+
+  // Puts the branch `$1`, which is not the session's own, at the commit `$2`, and says in `$head`
+  // where that was.
+  const placeHead = [
+    'place_head() {',
+    '  head=$1',
     '  here=$(git rev-parse -q --verify "refs/heads/$1" || true)',
     '  if [ "$here" = "$2" ]; then return 0; fi',
     '  if [ -n "$here" ]; then',
-    '    if [ "$1" != "$head" ] && git merge-base --is-ancestor "$2" "$here"; then return 0; fi',
-    '    if ! git merge-base --is-ancestor "$here" "$2" || git worktree list --porcelain | grep -qxF "branch refs/heads/$1"; then at=; fi',
+    '    if ! git merge-base --is-ancestor "$here" "$2" || git worktree list --porcelain | grep -qxF "branch refs/heads/$1"; then head=; fi',
     '  fi',
     // Also when git refuses the name, as it does `feature` beside `feature/one`.
-    '  if [ -n "$at" ] && git update-ref "refs/heads/$at" "$2" 2> /dev/null; then return 0; fi',
-    `  at=${shellQuote(`shuttle/${runId}-saved/`)}$1`,
-    '  if git rev-parse -q --verify "refs/heads/$at" > /dev/null; then at=$at-$(git rev-parse --short "$2"); fi',
-    '  git update-ref "refs/heads/$at" "$2"',
+    '  if [ -n "$head" ] && git update-ref "refs/heads/$head" "$2" 2> /dev/null; then return 0; fi',
+    `  head=${aside}$1`,
+    '  if git rev-parse -q --verify "refs/heads/$head" > /dev/null; then head=$head-$(git rev-parse --short "$2"); fi',
+    '  git update-ref "refs/heads/$head" "$2"',
     '}',
   ]
 
@@ -495,17 +470,19 @@ export async function restoreSession(
     `  git worktree remove --force ${shellQuote(target)} 2>/dev/null || rm -rf ${shellQuote(target)}`,
     '  git worktree prune',
     'fi',
-    `git fetch --quiet --force ${shellQuote(remote.url)} ${refspecs.map(shellQuote).join(' ')}`,
+    `was=$(git rev-parse -q --verify ${shellQuote(saved)} || true)`,
+    `git fetch --quiet --force --no-tags ${shellQuote(remote.url)} ${refspecs.map(shellQuote).join(' ')}`,
     `head=${shellQuote(snapshot.head)}`,
-    ...place,
-    ...(snapshot.others === true
+    ...(snapshot.together === true
       ? [
-          `while read -r sha name; do if [ -n "$name" ] && [ "$name" != "$head" ]; then place "$name" "$sha"; fi; done <<< "$(git log -1 --format=%B ${shellQuote(saved)})"`,
+          ...placeOwn,
+          `while read -r sha name; do if [ -n "$name" ]; then place_own "$name" "$sha"; fi; done <<< "$(git log -1 --format=%B ${shellQuote(saved)})"`,
         ]
       : []),
-    // The snapshot sits on the commit its branch was at, so this also restores a save made before
-    // other branches were kept.
-    ...(ownHead ? [] : [`place "$head" "$(git rev-parse ${shellQuote(`${local}^`)})"`, 'head=$at']),
+    // The snapshot sits on the commit its branch was at.
+    ...(ownHead
+      ? []
+      : [...placeHead, `place_head "$head" "$(git rev-parse ${shellQuote(`${local}^`)})"`]),
     `mkdir -p ${shellQuote(target.slice(0, target.lastIndexOf('/')))}`,
     `git worktree add --quiet --force ${shellQuote(target)} "$head"`,
     // The working files become the snapshot's while HEAD and the index stay on the branch, so

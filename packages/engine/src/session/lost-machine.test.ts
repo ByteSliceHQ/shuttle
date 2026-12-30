@@ -20,7 +20,7 @@ import type { SandboxEnv } from '@shuttle/sandbox/env'
 import { userSandboxName } from '@shuttle/sandbox/names'
 import type { SessionSnapshot } from '@shuttle/sandbox/session-sync'
 import type { SessionSandboxStub } from '@shuttle/sandbox/stub'
-import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
+import { repoCheckoutPath, worktreeRepoPath } from '@shuttle/sandbox/workspace'
 
 import { deleteMachine } from '../api/delete-machine'
 import type { EngineEnv } from '../env'
@@ -216,10 +216,20 @@ function session() {
 
   const binding = { sandboxName: 'folder:f1', repos: [repo] }
 
-  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: a session's storage is read and written only by key here, which the memory storage answers.
-  const storage = memoryStorage([
-    [SANDBOX_BINDING_KEY, { ...binding, repos: [{ ...repo, origin: { ...repo.origin } }] }],
-  ]) as unknown as DurableObjectStorage
+  const storages = new Map<string, DurableObjectStorage>()
+
+  const storageOf = (run: string): DurableObjectStorage => {
+    // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: a session's storage is read and written only by key here, which the memory storage answers.
+    const made = memoryStorage([
+      [SANDBOX_BINDING_KEY, { ...binding, repos: [{ ...repo, origin: { ...repo.origin } }] }],
+    ]) as unknown as DurableObjectStorage
+
+    const known = storages.get(run) ?? made
+
+    storages.set(run, known)
+
+    return known
+  }
 
   const env: EngineEnv = fakeEnv({
     SHUTTLE_WORKSPACE_MODE: 'archil',
@@ -227,12 +237,12 @@ function session() {
     SANDBOX: { getByName: sandboxOf } as never,
     // SAFETY: deleting a machine asks each session's run only for these two.
     LOOMS_RUN: {
-      getByName: () => ({
+      getByName: (run: string) => ({
         confirmWorkSaved: async (sandboxName: string, entries: readonly string[]) =>
           confirmWorkSaved(
             env,
-            storage,
-            runId,
+            storageOf(run),
+            run,
             { sandboxName, entries },
             { activity: 'idle', tail: 1 },
           ),
@@ -241,38 +251,54 @@ function session() {
     } as never,
   })
 
-  const file = (path: string, sandboxName = machine) =>
-    join(diskOf(sandboxName), worktreeRepoPath(runId, name), path)
+  /** The session `run`, on the person's machine unless someone else's message moves it. */
+  const sessionOf = (run: string) => {
+    const storage = storageOf(run)
+
+    const file = (path: string, sandboxName = machine) =>
+      join(diskOf(sandboxName), worktreeRepoPath(run, name), path)
+
+    return {
+      runId: run,
+      storage,
+      file,
+      /** What a message does first: the session's sandbox made ready. */
+      message: async (from = owner) => {
+        await storage.put(SPONSOR_STORAGE_KEY, from)
+        await prepareSessionSandbox(env, storage, run, binding)
+      },
+      /** What stopping does. */
+      stop: () => saveSessionWork(env, storage, run, [repo]),
+      /** The file as the store's copy of the session has it. */
+      savedCopy: (path: string) =>
+        runSync(['git', 'show', `${refs(run)}w/${name}:${path}`], bare, root),
+      /** Git in the session's worktree, as an agent runs it there. */
+      git: (...args: string[]) => gitIn(join(file('README.md'), '..'), ...args),
+    }
+  }
 
   return {
+    ...sessionOf(runId),
     env,
-    storage,
-    file,
+    repo,
+    /** Another session of the same person's, on the same repository. */
+    another: () => sessionOf(scopedRunId(ORG, `session_other_${name}`)),
     sandbox: () => sandboxOf(machine),
-    /** What a message does first: the session's sandbox made ready. */
-    message: async (from = owner) => {
-      await storage.put(SPONSOR_STORAGE_KEY, from)
-      await prepareSessionSandbox(env, storage, runId, binding)
-    },
-    /** What stopping does. */
-    stop: () => saveSessionWork(env, storage, runId, [repo]),
     deleteMachine: () => deleteMachine(env, sandboxOf(machine), machine),
-    /** The file as the store's copy of the session has it. */
-    savedCopy: (path: string) =>
-      runSync(['git', 'show', `${refs(runId)}w/${name}:${path}`], bare, root),
-    /** Git in the session's worktree, as an agent runs it there. */
-    git: (...args: string[]) =>
-      runSync(
-        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
-        join(file('README.md'), '..'),
-        root,
-      ),
     /** The provider loses the machine: nothing in Shuttle asked for it. */
     loseMachine: () => rmSync(diskOf(machine), { recursive: true, force: true }),
-    runId,
-    repo,
+    /** The clone a person's sessions on this repository share. */
+    clone: (who = owner) => join(diskOf(userSandboxName(ORG, who)), repoCheckoutPath(name)),
+    /** The repository in the store. */
+    bare,
   }
 }
+
+function gitIn(cwd: string, ...args: string[]): string {
+  return runSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], cwd, root)
+}
+
+type Made = ReturnType<typeof session>
 
 /** Commits `path` on whatever branch is checked out. */
 function commit(
@@ -425,79 +451,160 @@ describe("work outside the session's own branch", () => {
     expect(readFileSync(file('later.md'), 'utf8')).toBe('not committed\n')
   }, 30_000)
 
-  test('every other branch comes back too, whatever it is called', async () => {
+  test('its own branches come back, and one renamed under another does not stop its saves', async () => {
     const made = session()
-    const { message, deleteMachine: remove, git: run } = made
-    const names = ['feature', 'shuttle/fix-login', 'shuttle/fix/login', 'team/a']
+    const { message, stop, deleteMachine: remove, git: run, runId } = made
 
     await message()
 
     const own = run('symbolic-ref', '--short', 'HEAD')
 
-    for (const name of names) {
-      run('checkout', '-q', '-b', name, own)
-      commit(made, `${name.replaceAll('/', '-')}.md`)
-    }
-
+    run('checkout', '-q', '-b', `shuttle/${runId}/a`)
+    commit(made, 'a.md')
     run('checkout', '-q', own)
-
-    const before = names.map((name) => run('rev-parse', name))
-
-    expect(await remove()).toEqual({ deleted: true })
-    await message()
-
-    expect(run('symbolic-ref', '--short', 'HEAD')).toBe(own)
-    expect(names.map((name) => run('rev-parse', name))).toEqual(before)
-  }, 30_000)
-
-  test('a branch renamed over another since the last save is saved again', async () => {
-    const made = session()
-    const { message, stop, deleteMachine: remove, git: run } = made
-
-    await message()
-    run('branch', 'feature')
     await stop()
-    run('branch', '-D', 'feature')
-    run('branch', 'feature/one')
+    run('branch', '-m', `shuttle/${runId}/a`, `shuttle/${runId}/a/b`)
     await stop()
 
+    const branches = () => run('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')
+    const before = branches()
+
+    expect(before).toContain('/a/b ')
     expect(await remove()).toEqual({ deleted: true })
     await message()
-
-    expect(run('for-each-ref', '--format=%(refname:short)', 'refs/heads/feature')).toBe(
-      'feature/one',
-    )
+    expect(branches()).toBe(before)
   }, 30_000)
 
-  test('a save made before other branches were kept is restored on the branch it was on', async () => {
+  test('a branch renamed elsewhere is restored over what it was called here', async () => {
     const made = session()
-    const { message, stop, deleteMachine: remove, git: run, file, storage } = made
+    const { message, git: run, runId, clone } = made
 
     await message()
+    run('checkout', '-q', '-b', `shuttle/${runId}/a`)
+    commit(made, 'a.md')
+    await message('bob')
+
+    const bob = join(made.file('README.md', userSandboxName(ORG, 'bob')), '..')
+
+    gitIn(bob, 'branch', '-m', `shuttle/${runId}/a`, `shuttle/${runId}/a/b`)
+    // Made on the first machine since the session left it.
+    commit(made, 'since.md')
+
+    const since = run('rev-parse', 'HEAD')
+
+    await message()
+
+    expect(run('symbolic-ref', '--short', 'HEAD')).toBe(`shuttle/${runId}/a/b`)
+    expect(gitIn(clone(), 'branch', '--contains', since)).toContain(`shuttle/${runId}-saved/`)
+  }, 30_000)
+
+  test('a save made when each branch had a ref of its own is restored', async () => {
+    const made = session()
+    const { message, deleteMachine: remove, git: run, file, storage, runId, repo, bare } = made
+
+    await message()
+    commit(made, 'own.md')
+
+    const own = run('rev-parse', 'HEAD')
+
     run('checkout', '-q', '-b', 'feature')
     commit(made, 'work.md')
-    await stop()
-
-    const { others: _, ...older } =
-      z
-        .looseObject({ carried: z.array(z.looseObject({ snapshot: z.looseObject({}) })) })
-        .parse(await storage.get(LAST_SNAPSHOT_KEY)).carried[0]?.snapshot ?? {}
 
     expect(await remove()).toEqual({ deleted: true })
 
+    gitIn(bare, 'update-ref', `${refs(runId)}b/s/${repo.dir}`, own)
+    gitIn(bare, 'update-ref', '-d', `${refs(runId)}h/${repo.dir}`)
+
     const saved = z
-      .looseObject({ carried: z.array(z.looseObject({})) })
+      .looseObject({ carried: z.array(z.looseObject({ snapshot: z.looseObject({}) })) })
       .parse(await storage.get(LAST_SNAPSHOT_KEY))
 
     await storage.put(LAST_SNAPSHOT_KEY, {
       ...saved,
-      carried: saved.carried.map((each) => ({ ...each, snapshot: older })),
+      carried: saved.carried.map((each) => ({
+        ...each,
+        snapshot: { ...each.snapshot, together: undefined },
+      })),
     })
 
     await message()
 
     expect(run('symbolic-ref', '--short', 'HEAD')).toBe('feature')
+    expect(run('rev-parse', `shuttle/${runId}/${repo.dir}`)).toBe(own)
     expect(existsSync(file('work.md'))).toBe(true)
+  }, 30_000)
+})
+
+describe('a session moved to another person', () => {
+  test('takes its own work and nothing another session left in the clone', async () => {
+    const shared = session()
+    const secret = shared.another()
+
+    await shared.message()
+    await secret.message()
+    secret.git('checkout', '-q', '-b', 'secret-plan')
+    commit(secret, 'secret.md')
+    writeFileSync(secret.file('draft.md'), 'secret draft\n')
+
+    const hidden = secret.git('rev-parse', 'HEAD')
+
+    shared.git('checkout', '-q', '-b', 'feature')
+    commit(shared, 'shared.md')
+    await secret.stop()
+    await shared.message('bob')
+
+    const clone = shared.clone('bob')
+
+    expect(gitIn(clone, 'for-each-ref')).not.toContain('secret-plan')
+    expect(gitIn(clone, 'cat-file', '--batch-all-objects', '--batch-check')).not.toContain(hidden)
+    expect(gitIn(clone, 'rev-parse', 'feature')).toBe(shared.git('rev-parse', 'feature'))
+
+    // Nor does anything the shared session keeps in the store lead to it.
+    const stored = gitIn(shared.bare, 'for-each-ref', '--format=%(refname)', refs(shared.runId))
+
+    expect(gitIn(shared.bare, 'rev-list', ...stored.split('\n'))).not.toContain(hidden)
+  }, 30_000)
+})
+
+describe('a save, whatever the repository is set to', () => {
+  test('pushes to the session and nowhere else, and runs no hook', async () => {
+    const made = session()
+    const { message, stop, git: run, file, clone, bare } = made
+    const inner = git.create(`inner${count}`)
+    const seed = join(root, `inner-seed-${count}`)
+
+    mkdirSync(seed)
+    gitIn(seed, 'init', '-q', '-b', 'main')
+    gitIn(seed, 'commit', '-q', '--allow-empty', '-m', 'inner')
+    gitIn(seed, 'push', '-q', inner, 'main')
+
+    await message()
+    run('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', inner, 'inner')
+    gitIn(file('inner'), 'commit', '-q', '--allow-empty', '-m', 'not for the submodule’s remote')
+    commit(made, 'work.md')
+    run('tag', '-a', 'v1', '-m', 'one')
+
+    for (const [key, value] of [
+      ['submodule.recurse', 'true'],
+      ['push.recurseSubmodules', 'on-demand'],
+      ['push.followTags', 'true'],
+      ['push.gpgSign', 'true'],
+      ['push.pushOption', 'ci.skip'],
+    ] as const) {
+      run('config', key, value)
+    }
+
+    mkdirSync(join(clone(), '.git/hooks'), { recursive: true })
+    writeFileSync(join(clone(), '.git/hooks/pre-push'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+
+    expect(await stop()).not.toBeNull()
+    expect(gitIn(inner, 'log', '--format=%s', 'main')).toBe('inner')
+
+    const elsewhere = gitIn(bare, 'for-each-ref', '--format=%(refname)')
+      .split('\n')
+      .filter((ref) => !ref.startsWith(refs(made.runId)))
+
+    expect(elsewhere).toEqual(['refs/heads/main'])
   }, 30_000)
 })
 
@@ -516,9 +623,19 @@ async function kept(
   expect(existsSync(made.file('README.md'))).toBe(true)
 
   return !answer.deleted && answer.kept.reason === 'unsaved'
-    ? answer.kept.sessions[0]?.why
+    ? [...answer.kept.sessions, ...answer.kept.repositories].map(({ why }) => why).join(' ')
     : undefined
 }
+
+/** Why it was kept, once `prepare` left something in a worktree in a folder git ignores. */
+const keptFor = (prepare: (inner: string) => void) =>
+  kept(({ file, git: run }) => {
+    writeFileSync(file('.gitignore'), '.claude/\n')
+    run('worktree', 'add', '-q', '--detach', '.claude/worktrees/secret-plan')
+    prepare(file('.claude/worktrees/secret-plan'))
+  })
+
+const branchOf = (made: Made) => made.git('symbolic-ref', '--short', 'HEAD')
 
 describe('a machine with something no save holds', () => {
   test('is kept for a stash', async () => {
@@ -527,23 +644,159 @@ describe('a machine with something no save holds', () => {
       run('stash')
     })
 
-    expect(why).toContain('stash')
+    expect(why).toBe('It has a stash that no save holds.')
   }, 30_000)
 
-  test('is kept for a commit no branch has', async () => {
-    const tagged = await kept((made) => {
-      const own = made.git('symbolic-ref', '--short', 'HEAD')
+  test('is kept for commits its session does not save, without naming where they are', async () => {
+    const left = {
+      'on another branch': (made: Made) => {
+        const back = branchOf(made)
+        made.git('checkout', '-q', '-b', 'secret-plan')
+        commit(made, 'work.md')
+        made.git('checkout', '-q', back)
+      },
+      'on a branch since deleted': (made: Made) => {
+        const back = branchOf(made)
+        made.git('checkout', '-q', '-b', 'secret-plan')
+        commit(made, 'work.md')
+        made.git('checkout', '-q', back)
+        made.git('branch', '-q', '-D', 'secret-plan')
+      },
+      'on no branch, and left': (made: Made) => {
+        const back = branchOf(made)
+        made.git('checkout', '-q', '--detach')
+        commit(made, 'work.md')
+        made.git('checkout', '-q', back)
+      },
+      'on a branch named like the remote’s': (made: Made) => {
+        const back = branchOf(made)
+        made.git('checkout', '-q', '-b', 'origin/main')
+        commit(made, 'work.md')
+        made.git('checkout', '-q', back)
+      },
+      'reset away': (made: Made) => {
+        commit(made, 'work.md')
+        made.git('reset', '-q', '--hard', 'HEAD~1')
+      },
+    } satisfies Record<string, (made: Made) => void>
 
-      made.git('checkout', '-q', '--detach')
-      commit(made, 'loose.md')
-      made.git('tag', 'keep-me')
-      made.git('checkout', '-q', own)
+    const answers = await Promise.all(
+      Object.entries(left).map(async ([where, prepare]) => `${where}: ${await kept(prepare)}`),
+    )
+
+    expect(answers).toEqual(
+      Object.keys(left).map((where) => `${where}: It has commits that no save holds.`),
+    )
+  }, 60_000)
+
+  test('is kept while its session is on no branch', async () => {
+    expect(await kept(({ git: run }) => run('checkout', '-q', '--detach'))).toContain('no branch')
+  }, 30_000)
+
+  test('is kept for a tag on a commit made here', async () => {
+    const why = await kept((made) => {
+      commit(made, 'work.md')
+      made.git('tag', 'secret-tag')
     })
 
-    const detached = await kept(({ git: run }) => run('checkout', '-q', '--detach'))
+    expect(why).toBe('It has tags that no save holds.')
+  }, 30_000)
 
-    expect(tagged).toContain('keep-me')
-    expect(detached).toContain('no branch')
+  test('is kept for a commit made after its session moved away', async () => {
+    const made = session()
+
+    await made.message()
+    await made.message('bob')
+    made.git('commit', '-q', '--allow-empty', '-m', 'since')
+
+    expect(await made.deleteMachine()).toMatchObject({
+      kept: { repositories: [{ why: 'It has commits that no save holds.' }] },
+    })
+  }, 30_000)
+
+  test('is kept for changes made after its session moved away', async () => {
+    const made = session()
+
+    await made.message()
+    await made.message('bob')
+    writeFileSync(made.file('since.md'), 'since\n')
+
+    expect(await made.deleteMachine()).toMatchObject({
+      kept: { sessions: [{ sessionId: made.runId }] },
+    })
+  }, 30_000)
+
+  test('is kept for commits of a session whose worktree was removed', async () => {
+    const answers = await Promise.all(
+      [true, false].map(async (folderStays) => {
+        const { another, clone, deleteMachine: remove } = session()
+        const gone = another()
+        const worktree = join(gone.file('README.md'), '..')
+
+        await gone.message()
+        commit(gone, 'work.md')
+        gitIn(clone(), 'worktree', 'remove', '--force', worktree)
+        rmSync(join(worktree, '..'), { recursive: true, force: true })
+
+        if (folderStays) {
+          mkdirSync(join(worktree, '..'))
+        }
+
+        return remove()
+      }),
+    )
+
+    const refused = {
+      deleted: false,
+      kept: {
+        reason: 'unsaved',
+        sessions: [],
+        repositories: [{ why: 'It has commits that no save holds.' }],
+      },
+    }
+
+    expect(answers).toMatchObject([refused, refused])
+  }, 30_000)
+
+  test('is kept for a worktree in a folder its repository ignores', async () => {
+    const [changed, committed] = await Promise.all([
+      keptFor((inner) => writeFileSync(join(inner, 'README.md'), 'changed\n')),
+      keptFor((inner) => gitIn(inner, 'commit', '-q', '--allow-empty', '-m', 'there')),
+    ])
+
+    expect(changed).toBe('It has changes in another worktree that no save holds.')
+    expect(committed).toBe('It has commits that no save holds.')
+  }, 30_000)
+
+  test('is deleted when what is left is a commit that was amended or rebased', async () => {
+    const made = session()
+    const { message, deleteMachine: remove, git: run } = made
+
+    await message()
+    commit(made, 'one.md')
+    run('commit', '-q', '--amend', '-m', 'better')
+    commit(made, 'two.md')
+    run('rebase', '-q', '--force-rebase', 'main')
+
+    expect(await remove()).toEqual({ deleted: true })
+  }, 30_000)
+
+  test('is deleted when each session is on a branch of its own', async () => {
+    const made = session()
+    const other = made.another()
+
+    for (const [each, name] of [
+      [made, 'one'],
+      [other, 'two'],
+    ] as const) {
+      await each.message()
+      each.git('checkout', '-q', '-b', name)
+      commit(each, `${name}.md`)
+      each.git('branch', `under-${name}`)
+      commit(each, `${name}-more.md`)
+    }
+
+    expect(await made.deleteMachine()).toEqual({ deleted: true })
   }, 30_000)
 
   test('is kept for a repository inside the repository', async () => {
@@ -562,7 +815,7 @@ describe('a machine with something no save holds', () => {
       )
     })
 
-    expect(why).toContain('inner')
+    expect(why).toContain('a repository inside it')
   }, 30_000)
 
   test('is kept for a merge that is not finished', async () => {
@@ -587,7 +840,7 @@ describe('a machine with something no save holds', () => {
       writeFileSync(join(other, 'README.md'), 'changed there\n')
     })
 
-    expect(why).toContain('elsewhere')
+    expect(why).toBe('It has changes in another worktree that no save holds.')
   }, 30_000)
 
   test('is deleted when only files git ignores would go', async () => {
