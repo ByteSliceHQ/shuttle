@@ -96,7 +96,8 @@ function cloudflare(): Machine {
       const ran = runHere(argv)
 
       return {
-        pid: 1,
+        // A real kill may be sent to this, so it names no process: 1 would mean every one we own.
+        pid: 999_999_999,
         output: async (): Promise<HostOutput> => {
           const { stdout, stderr, exitCode } = await ran
 

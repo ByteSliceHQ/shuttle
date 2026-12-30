@@ -17,6 +17,7 @@ function tools(kill: (execId: string) => Promise<{ stopped: boolean }>) {
 
   const sandbox = {
     ensureRepos: async () => ({ root: '/workspace/repos' }),
+    deletions: async () => ({ count: 0 }),
     ensureWorktree: async () => ({ ok: true }),
     exec: (_command: string, options?: ExecOptions) => {
       execs.push(options?.execId)
