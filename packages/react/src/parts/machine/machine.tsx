@@ -90,7 +90,8 @@ function Losses({ render, ...props }: PartProps<'ul'>) {
             <li>You are signed out of your coding agents in the cloud.</li>
             <li>Files git ignores, such as dependencies and build output, are not saved.</li>
             <li>
-              Every session’s work is saved first. If any of it cannot be, the machine is kept.
+              Every session’s work is saved first, and comes back when you next use the session. If
+              any of it cannot be saved, the machine is kept.
             </li>
           </>
         ),
