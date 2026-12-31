@@ -121,6 +121,19 @@ describe('codex turn', () => {
     }
   })
 
+  test('goes on when an agent it started to help it finishes first', async () => {
+    const command = { id: 'item_helper_cmd', kind: 'command', title: 'git diff' }
+    const [opened, ...rest] = await turn('turn')
+
+    // The helper's command is work of this turn. Its words, its count and its end are not.
+    expect(await turn('helper')).toEqual([
+      ...(opened === undefined ? [] : [opened]),
+      { type: 'tool_started', ...command, kind: 'command' },
+      { type: 'tool_finished', ...command, kind: 'command', status: 'completed', exitCode: 0 },
+      ...rest,
+    ])
+  })
+
   test('an abort interrupts the turn', async () => {
     const controller = new AbortController()
     const pending = turn('hang', {}, controller.signal)

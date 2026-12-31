@@ -16,8 +16,9 @@ import {
 /**
  * A stand-in for `codex app-server` that speaks just enough of the protocol for the bridge tests.
  * FAKE_CODEX_MODE picks the behaviour: `turn` (default), `hang`, `stubborn` (a `hang` that
- * ignores SIGTERM and SIGINT and outlives its input), `crash`, `login` or `steer` (a turn that
- * waits for one `turn/steer`, then answers with the steered text). With
+ * ignores SIGTERM and SIGINT and outlives its input), `crash`, `login`, `steer` (a turn that
+ * waits for one `turn/steer`, then answers with the steered text) or `helper` (a turn whose agent
+ * starts another to help it, which finishes first). With
  * FAKE_CODEX_ENV_FILE set, it writes the home it ran in there when a turn starts; with
  * FAKE_CODEX_PID_FILE, its pid when it starts.
  */
@@ -46,6 +47,35 @@ let active = false
 function complete(status: string): void {
   active = false
   note('turn/completed', { turn: turn(status) })
+}
+
+/** An agent the turn's own started: it works, reports and ends its turn while the other goes on. */
+function playHelper(): void {
+  const threadId = 'thr_helper'
+  const command = { type: 'commandExecution', id: 'item_helper_cmd', command: 'git diff' }
+
+  note('item/started', { threadId, item: command })
+
+  note('item/completed', {
+    threadId,
+    item: { ...command, status: 'completed', aggregatedOutput: '', exitCode: 0 },
+  })
+
+  note('item/agentMessage/delta', { threadId, delta: 'Two risks.' })
+  note('item/completed', { threadId, item: { type: 'reasoning', id: 'r', summary: ['Hm.'] } })
+
+  note('item/completed', {
+    threadId,
+    item: { type: 'agentMessage', id: 'item_helper_msg', text: 'Two risks for the parent agent.' },
+  })
+
+  note('thread/tokenUsage/updated', {
+    threadId,
+    tokenUsage: { last: { inputTokens: 7, outputTokens: 7 }, modelContextWindow: 400_000 },
+  })
+
+  note('error', { threadId, error: { message: 'the helper failed' }, willRetry: false })
+  note('turn/completed', { threadId, turn: { ...turn('completed'), id: 'turn_helper' } })
 }
 
 function playTurn(): void {
@@ -143,6 +173,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 
       if (mode === 'crash') {
         process.exit(7)
+      }
+
+      if (mode === 'helper') {
+        playHelper()
+        playTurn()
       }
 
       if (mode === 'turn') {

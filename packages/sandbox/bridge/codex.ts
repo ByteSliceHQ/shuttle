@@ -132,6 +132,8 @@ function decodeItem(value: JsonValue | undefined): CodexItem | undefined {
 
 /** What a notification from `codex app-server` carries, whichever of these it has. */
 interface NotificationParams {
+  /** The conversation it is of: the turn's own, or that of an agent this one started to help it. */
+  readonly threadId?: string
   readonly delta?: string
   readonly item?: CodexItem
   readonly tokenUsage?: {
@@ -174,6 +176,7 @@ function decodeNotification(raw: JsonValue | undefined): NotificationParams {
   const turn = objectField(raw, 'turn')
 
   return {
+    threadId: stringField(raw, 'threadId'),
     delta: stringField(raw, 'delta'),
     item: decodeItem(field(raw, 'item')),
     tokenUsage: decodeTokenUsage(field(raw, 'tokenUsage')),
@@ -185,6 +188,17 @@ function decodeNotification(raw: JsonValue | undefined): NotificationParams {
     willRetry: booleanField(raw, 'willRetry'),
   }
 }
+
+/**
+ * What is passed on of an agent that Codex started to help the one whose turn this is. Its commands
+ * are work of the turn. What it says, thinks and counts is for the agent that started it, and its
+ * turn ending ends only its own.
+ */
+const HELPER_METHODS: ReadonlySet<string> = new Set(['item/started', 'item/completed'])
+const HELPER_WORDS: ReadonlySet<string> = new Set(['agentMessage', 'reasoning'])
+
+const isHelpersOwn = (method: string, { item }: NotificationParams): boolean =>
+  !HELPER_METHODS.has(method) || (item !== undefined && HELPER_WORDS.has(item.type))
 
 /** Codex runs commands as `/bin/bash -lc '<script>'`. Show the script, not the wrapper. */
 export function unwrapShell(command: string): string {
@@ -430,6 +444,13 @@ export async function runCodexTurn(
 
   const peer = connect(options, (method, raw) => {
     const params = decodeNotification(raw)
+
+    const isOfHelper =
+      params.threadId !== undefined && threadId !== undefined && params.threadId !== threadId
+
+    if (isOfHelper && isHelpersOwn(method, params)) {
+      return
+    }
 
     switch (method) {
       case 'item/agentMessage/delta': {
