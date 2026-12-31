@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, describe, expect, mock, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
 import { z } from 'zod'
 
@@ -344,24 +354,55 @@ describe('stopping a command', () => {
   })
 })
 
-test('a command signalled again while it ends leaves no note behind', async () => {
+test('a command signalled again while it removes its note still removes it', async () => {
   const execId = crypto.randomUUID()
-  const child = startHere(stoppableBashArgv(execId, 'sleep 30', 60))
+  const dir = mkdtempSync(join(tmpdir(), 'shuttle-slow-rm-'))
+  const began = join(dir, 'began')
+
+  // Slow enough for the second signal to arrive while it runs.
+  writeFileSync(join(dir, 'rm'), `#!/bin/bash\n: > '${began}'\nsleep 0.5\nexec /bin/rm "$@"\n`, {
+    mode: 0o755,
+  })
+
+  const child = Bun.spawn(stoppableBashArgv(execId, 'sleep 30', 60), {
+    env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH ?? ''}` },
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
 
   expect(child.pid).toBeGreaterThan(1)
   expect(await eventually(() => notes(execId).length === 1)).toBe(true)
 
   // `child` leads a group of its own, so this reaches the command and nothing else.
-  while (child.exitCode === null && child.signalCode === null) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {
-      break
-    }
-
-    await Bun.sleep(0)
-  }
+  process.kill(-child.pid, 'SIGTERM')
+  expect(await eventually(() => existsSync(began))).toBe(true)
+  process.kill(-child.pid, 'SIGTERM')
 
   await child.exited
+  expect(notes(execId)).toEqual([])
+})
+
+test('a command stopped before it has started never runs', async () => {
+  const execId = crypto.randomUUID()
+  const ran = join(mkdtempSync(join(tmpdir(), 'shuttle-early-stop-')), 'ran')
+  const argv = stoppableBashArgv(execId, `: > '${ran}'; sleep 30`, 60)
+  const note = argv.find((part) => part.endsWith(execId)) ?? ''
+
+  // The shell waits to write its note until something reads it, so the signal comes before it has.
+  execFileSync('mkfifo', [note])
+
+  const child = startHere(argv)
+
+  expect(child.pid).toBeGreaterThan(1)
+  await Bun.sleep(300)
+  process.kill(-child.pid, 'SIGTERM')
+
+  // Without waiting for a writer: the shell may have gone already.
+  const reader = openSync(note, constants.O_RDONLY | constants.O_NONBLOCK)
+
+  expect(await child.exited).toBe(143)
+  closeSync(reader)
+  expect(existsSync(ran)).toBe(false)
   expect(notes(execId)).toEqual([])
 })
