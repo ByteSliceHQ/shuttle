@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
   chmodSync,
   existsSync,
@@ -80,6 +80,9 @@ async function carry(from: string, to: string, theirs: readonly string[] = ['roo
     carryIn(to, { url: `http://127.0.0.1:${String(port)}/`, token: 't', theirs }, 5000),
   ])
 }
+
+/** Each carry ends with a flush of the whole machine's disks, which is slow while others write. */
+setDefaultTimeout(30_000)
 
 describe('carrying files to a new machine', () => {
   test('every file arrives as it was, and both ends report the same', async () => {

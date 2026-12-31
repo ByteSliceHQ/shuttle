@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { archilHost } from './archil-host'
 import { ContainerWorkspace } from './container-workspace'
 import { daytonaHost } from './daytona-host'
+import { stoppableBashArgv } from './exec-argv'
 import type { HostOutput, SandboxHost } from './host'
 import { MemoryWorkspace } from './memory-workspace'
 import { openLocalMachine } from './providers/local'
@@ -341,4 +342,26 @@ describe('stopping a command', () => {
   test('has nothing to do where no processes run', async () => {
     expect(await new MemoryWorkspace().kill()).toBe(false)
   })
+})
+
+test('a command signalled again while it ends leaves no note behind', async () => {
+  const execId = crypto.randomUUID()
+  const child = startHere(stoppableBashArgv(execId, 'sleep 30', 60))
+
+  expect(child.pid).toBeGreaterThan(1)
+  expect(await eventually(() => notes(execId).length === 1)).toBe(true)
+
+  // `child` leads a group of its own, so this reaches the command and nothing else.
+  while (child.exitCode === null && child.signalCode === null) {
+    try {
+      process.kill(-child.pid, 'SIGTERM')
+    } catch {
+      break
+    }
+
+    await Bun.sleep(0)
+  }
+
+  await child.exited
+  expect(notes(execId)).toEqual([])
 })

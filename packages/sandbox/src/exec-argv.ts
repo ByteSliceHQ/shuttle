@@ -21,7 +21,8 @@ function processFile(execId: string): string {
  * Not every provider says which process a command became, and none has the same call to end one,
  * so the command notes it itself. `timeout` leads a process group of its own, and is the parent of
  * the shell that writes its id down. That shell outlives the signal that ends the command, for as
- * long as it takes to remove the note.
+ * long as it takes to remove the note. The signal comes twice, since `timeout` passes on the one it
+ * gets, so removing the note ignores it.
  */
 export function stoppableBashArgv(
   execId: string,
@@ -32,7 +33,7 @@ export function stoppableBashArgv(
     ...timedBashArgv('', timeoutSeconds).slice(0, 4),
     'bash',
     '-c',
-    'trap \'rm -f -- "$1"\' EXIT; trap : TERM; echo "$PPID" > "$1"; bash -lc "$2"',
+    'trap \'trap "" TERM; rm -f -- "$1"\' EXIT; trap : TERM; echo "$PPID" > "$1"; bash -lc "$2"',
     'bash',
     processFile(execId),
     command,
