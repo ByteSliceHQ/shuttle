@@ -297,6 +297,8 @@ export interface DraftReviewComment {
 }
 
 export interface SessionFeed {
+  /** Why the session's work was last not saved, until it is. */
+  readonly unsaved?: string
   readonly items: readonly FeedItem[]
   readonly routes: Readonly<Record<string, RouteInfo>>
   /** Steers and asides land before `shuttle.routed`, so they key on message id alone. */
@@ -1351,6 +1353,30 @@ function onSandboxMoved(feed: SessionFeed, event: FeedEvent<'shuttle.sandbox.mov
   })
 }
 
+/** Said once for each reason, not at every stop while it lasts. */
+function onSaveFailed(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.work.save_failed'>,
+): SessionFeed {
+  const { error } = event.payload
+
+  if (feed.unsaved === error) {
+    return feed
+  }
+
+  return {
+    ...appendItem(feed, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'error',
+      text: `Could not save this session's work, so its only copy is in its sandbox: ${error}`,
+    }),
+    unsaved: error,
+  }
+}
+
 function onTeamChanged(feed: SessionFeed, event: FeedEvent<'shuttle.team.changed'>): SessionFeed {
   const { codex, claudeCode, cursor, antigravity } = event.payload
 
@@ -1757,6 +1783,25 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
 
   if (event.type === 'shuttle.sandbox.moved') {
     return onSandboxMoved(feed, event)
+  }
+
+  if (event.type === 'shuttle.work.saved') {
+    return feed.unsaved === undefined ? feed : { ...feed, unsaved: undefined }
+  }
+
+  if (event.type === 'shuttle.work.save_failed') {
+    return onSaveFailed(feed, event)
+  }
+
+  if (event.type === 'shuttle.sandbox.move_failed') {
+    return appendItem(feed, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'error',
+      text: `Could not move, so the session stays where it was: ${event.payload.error}`,
+    })
   }
 
   if (event.type === 'shuttle.team.changed') {

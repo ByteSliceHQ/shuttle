@@ -375,6 +375,30 @@ type StoredSnapshot = Omit<SavedSnapshot, 'carried'> & {
   readonly carried?: readonly { readonly repo: PersistedRepo; readonly snapshot: SessionSnapshot }[]
 }
 
+/**
+ * The sandbox whose copy of the session's work has to be saved, or null when none does: the
+ * session's sandbox is shared, or the session has not worked anywhere yet.
+ */
+async function sandboxToSave(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+): Promise<string | null> {
+  const home = await storage.get<string>(SANDBOX_HOME_KEY)
+
+  return home !== undefined && home !== '' && sandboxIsPersonal(home, env) ? home : null
+}
+
+/** Whether there is anything to do when the session stops working: work to save, or a move to make. */
+export async function savesWhenStopped(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+): Promise<boolean> {
+  return (
+    (await sandboxToSave(env, storage)) !== null ||
+    (await storage.get<PendingPlacement>(PENDING_PLACEMENT_KEY)) !== undefined
+  )
+}
+
 /** The session's work as last saved from `sandboxName`, in the form another sandbox rebuilds from. */
 async function savedWorkFrom(storage: HandoffStorage, sandboxName: string): Promise<CarriedWork> {
   const saved = await storage.get<StoredSnapshot>(LAST_SNAPSHOT_KEY)
@@ -405,9 +429,9 @@ export async function saveSessionWork(
   repos: readonly RepoRef[],
   now = Date.now(),
 ): Promise<SavedSnapshot | null> {
-  const home = await storage.get<string>(SANDBOX_HOME_KEY)
+  const home = await sandboxToSave(env, storage)
 
-  if (home === undefined || home === '' || !sandboxIsPersonal(home, env)) {
+  if (home === null) {
     return null
   }
 
