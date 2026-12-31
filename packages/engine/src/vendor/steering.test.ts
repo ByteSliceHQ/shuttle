@@ -16,7 +16,7 @@ import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
 import { bindStepObserver, bindTurnThread, type VendorStep } from '../llm'
 import { memoryStorage } from '../testing/memory-storage'
 import { registerLiveVendorRun, relayEvent, vendorAskApprovalId } from './relay'
-import { runVendorTurn, unreadUserText, type VendorTurnDeps } from './turn'
+import { recapOf, runVendorTurn, unreadUserText, type VendorTurnDeps } from './turn'
 
 const RUN_ID = 'run 1'
 const THREAD_ID = 'thr_1'
@@ -202,7 +202,7 @@ describe('unreadUserText', () => {
         ],
         { promptedThrough },
       ),
-    ).toEqual({ text: 'Also lint', through: await printOf('Also lint') })
+    ).toMatchObject({ text: 'Also lint', through: await printOf('Also lint') })
   })
 
   test('passes over what the agent already took while it worked, by its message id', async () => {
@@ -220,14 +220,48 @@ describe('unreadUserText', () => {
         ],
         { promptedThrough, deliveredMidRun: ['msg_2'] },
       ),
-    ).toEqual({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
+    ).toMatchObject({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
   })
 
   test('with no record of the last prompt, reads everything since the last reply', async () => {
     expect(await unreadUserText([user('old'), assistant('ok'), user('one'), user('two')])).toEqual({
       text: 'one\n\ntwo',
+      since: await printOf('old'),
       through: await printOf('two'),
+      before: recapOf([user('old'), assistant('ok')]),
     })
+  })
+
+  test('a recap keeps what was first asked for and the newest of the rest', () => {
+    const long = 'x'.repeat(5900)
+
+    const recap = recapOf([
+      user('Build a booking page'),
+      ...[1, 2, 3, 4, 5].flatMap((n) => [user(`${n} ${long}`), assistant(`Done ${n}`)]),
+    ])
+
+    expect(recap).toContain('The person: Build a booking page')
+    expect(recapOf([user('old'), assistant('ok')])).toContain('The person: old\n\nYou: ok')
+    expect(recap).toContain('You: Done 5')
+    expect(recap).toContain('(Some of what was said is left out here.)')
+    expect(recap).not.toContain('The person: 1 ')
+    expect(recap.length).toBeLessThan(25_000)
+    expect(recapOf([])).toBe('')
+  })
+
+  test('a recap keeps the summary of what Looms left out, and not the instructions', async () => {
+    const { before } = await unreadUserText([
+      { role: 'system', content: 'You are the lead.' },
+      user('Build a booking page'),
+      { role: 'system', content: 'Summary of the conversation so far:\nPrices are in euros.' },
+      ...[1, 2, 3, 4, 5].flatMap((n) => [user(`${n} ${'x'.repeat(5900)}`), assistant(`Done ${n}`)]),
+      user('Go on'),
+    ])
+
+    expect(before).toContain('The person: Build a booking page\n\nSummary of the conversation')
+    expect(before).toContain('Prices are in euros.')
+    expect(before).toContain('You: Done 5')
+    expect(before).not.toContain('You are the lead.')
   })
 })
 
@@ -571,7 +605,10 @@ describe('interrupt and send', () => {
             : stopped.includes(runKey)
               ? [{ type: 'turn_done', status: 'interrupted', text: '' }]
               : offset === 0
-                ? [{ type: 'thread', vendorThreadId: 'cdx_1' }]
+                ? [
+                    { type: 'thread', vendorThreadId: 'cdx_1' },
+                    { type: 'text_delta', delta: 'Writing it with npm' },
+                  ]
                 : []
 
         const events = body.map((event) => {

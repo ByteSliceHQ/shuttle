@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -96,6 +98,27 @@ describe('codex turn', () => {
 
     expect(events[0]).toEqual({ type: 'thread', vendorThreadId: 'thr_existing' })
     expect(events.at(-1)).toMatchObject({ type: 'turn_done', status: 'completed' })
+  })
+
+  test('tells a new thread what was said, when the old one no longer exists', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'codex-input-')), 'input.json')
+
+    process.env.FAKE_CODEX_INPUT_FILE = file
+
+    try {
+      const recap = 'The person: Add a price box.'
+
+      const lost = await turn('turn', { vendorThreadId: 'lost', recap })
+
+      expect(lost[0]).toMatchObject({ type: 'thread', vendorThreadId: 'thr_new' })
+      expect(readFileSync(file, 'utf8')).toContain('<shuttle_recap>\\nThe person: Add a price box.')
+
+      // A conversation that is still there has it already.
+      await turn('turn', { vendorThreadId: 'thr_existing', recap })
+      expect(readFileSync(file, 'utf8')).not.toContain('price box')
+    } finally {
+      delete process.env.FAKE_CODEX_INPUT_FILE
+    }
   })
 
   test('an abort interrupts the turn', async () => {

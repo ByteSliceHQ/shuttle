@@ -185,6 +185,12 @@ interface VendorConversation {
   readonly proposals?: readonly BridgePullProposal[]
   /** The id of the proposal that was made a call last. */
   readonly raisedProposal?: string
+  /**
+   * What the conversation held before the prompt of the run it is in, until the agent shows it
+   * took that prompt. A run that was stopped or died before then goes back to it, so the person's
+   * words and Shuttle's notes go out again with the next prompt instead of being lost.
+   */
+  readonly unheard?: Pick<VendorConversation, 'promptedThrough' | 'deliveredMidRun' | 'notes'>
   /** A turn that has started but whose result has not been returned yet. */
   readonly pending?: {
     readonly runKey: string
@@ -262,8 +268,12 @@ async function fingerprint(content: string): Promise<string> {
   return shortHash(content)
 }
 
+/** Kept as `promptedThrough` when nothing came before what the agent has not read. */
+const NOTHING_HEARD = 'nothing'
+
 /**
- * What the agent has not read yet, and the fingerprint of the last of it. That is every person's
+ * What the agent has not read yet, with the fingerprint of the last of it (`through`) and of the
+ * person's message just before it (`since`), and a recap of the rest. Unread is every person's
  * message after the last one it was prompted with, less those it took while it worked (by their
  * lines' `messageId`). Messages
  * that arrive while a turn runs wait for the next one, so a turn often has several. With no
@@ -273,7 +283,12 @@ async function fingerprint(content: string): Promise<string> {
 export async function unreadUserText(
   messages: LlmCompleteArgs['messages'],
   heard: Pick<VendorConversation, 'promptedThrough' | 'deliveredMidRun'> = {},
-): Promise<{ readonly text: string; readonly through?: string }> {
+): Promise<{
+  readonly text: string
+  readonly since: string
+  readonly through?: string
+  readonly before: string
+}> {
   const prints = await Promise.all(
     messages.map(async (message) =>
       message.role === 'user' ? fingerprint(message.content) : undefined,
@@ -284,31 +299,96 @@ export async function unreadUserText(
     heard.promptedThrough === undefined ? -1 : prints.lastIndexOf(heard.promptedThrough)
 
   const start =
-    prompted >= 0
+    prompted >= 0 || heard.promptedThrough === NOTHING_HEARD
       ? prompted + 1
       : messages.findLastIndex((message) => message.role === 'assistant') + 1
 
   const taken = new Set(heard.deliveredMidRun ?? [])
-  const unread: { readonly content: string; readonly print: string }[] = []
+  const unread: string[] = []
+  const before: LlmCompleteArgs['messages'][number][] = []
 
   for (const [index, message] of messages.entries()) {
     const print = prints[index]
 
-    if (index < start || message.role !== 'user' || print === undefined) {
+    // The first line is the agent's standing instructions, which it is given anyway.
+    if (index === 0 && message.role === 'system') {
       continue
     }
 
-    if (message.messageId !== undefined && taken.has(message.messageId)) {
+    if (
+      index < start ||
+      message.role !== 'user' ||
+      print === undefined ||
+      (message.messageId !== undefined && taken.has(message.messageId))
+    ) {
+      before.push(message)
       continue
     }
 
-    unread.push({ content: message.content, print })
+    unread.push(message.content)
   }
 
-  const text = unread.map((message) => message.content).join('\n\n')
-  const through = unread.at(-1)?.print
+  const text = unread.join('\n\n')
 
-  return through === undefined ? { text } : { text, through }
+  // Past the messages it took while it worked too, which the next turn no longer has the ids of.
+  const through = unread.length === 0 ? undefined : prints.findLast((print) => print !== undefined)
+
+  const since = prints.slice(0, start).findLast((print) => print !== undefined) ?? NOTHING_HEARD
+  const said = { text, since, before: recapOf(before) }
+
+  return through === undefined ? said : { ...said, through }
+}
+
+/** The most of one message a recap holds, and the most of them all, in characters. */
+const RECAP_MESSAGE_MAX = 6000
+const RECAP_MAX = 24_000
+
+/**
+ * What was said in a session, for an agent that was not there: what it was first asked for, the
+ * summary Looms keeps in place of older messages (its only `system` line), then as much of the
+ * newest as fits. Empty when nothing was.
+ */
+export function recapOf(messages: LlmCompleteArgs['messages']): string {
+  const said = messages.filter(({ role, content }) => role !== 'tool' && content.trim() !== '')
+
+  if (said.length === 0) {
+    return ''
+  }
+
+  const lines = said.map(({ role, content }) => {
+    const text = content.trim().slice(0, RECAP_MESSAGE_MAX)
+
+    return role === 'system' ? text : `${role === 'user' ? 'The person' : 'You'}: ${text}`
+  })
+
+  const opening =
+    Math.max(
+      0,
+      said.findLastIndex(({ role }) => role === 'system'),
+    ) + 1
+
+  const first = lines.slice(0, opening)
+  const kept: string[] = []
+  let left = RECAP_MAX - first.join('').length
+
+  for (const line of lines.slice(opening).toReversed()) {
+    left -= line.length
+
+    if (left < 0) {
+      kept.unshift('(Some of what was said is left out here.)')
+      break
+    }
+
+    kept.unshift(line)
+  }
+
+  return [
+    'What was said in this session so far, oldest first. The work it led to is in the worktree. Go on from here.',
+    ...first,
+    ...kept,
+  ]
+    .join('\n\n')
+    .replaceAll('</shuttle_recap>', '')
 }
 
 /**
@@ -439,8 +519,10 @@ export async function runVendorTurn(
 
   // Shuttle ran the pull request the agent proposed, and the person approved, published or
   // discarded it. The next one it proposed follows. With none left that is the end of this turn:
-  // the agent hears how it went next time.
-  const settled = proposalToolResult(args)
+  // the agent hears how it went next time. A message that came while it worked is the exception:
+  // Looms counts it as answered by this turn, so the agent reads it now, with how it went. A turn
+  // that began to and was cut short has its run already, and rejoins it.
+  const settled = conversation.pending === undefined ? proposalToolResult(args) : null
 
   if (settled !== null) {
     const outcome = describeProposalOutcome(settled.result)
@@ -453,18 +535,23 @@ export async function runVendorTurn(
 
     const told = {
       ...withoutProposals(conversation),
-      notes: [...(conversation.notes ?? []), outcome.forAgent],
+      // Once, however often this is asked again: an agent that could not start is told later.
+      notes: [...new Set([...(conversation.notes ?? []), outcome.forAgent])],
     }
 
     await save(next === undefined ? told : { ...told, proposals, raisedProposal: next.id })
 
-    return withProposal(
-      {
-        message: { role: 'assistant', content: outcome.forPerson },
-        usage: { input: 0, output: 0 },
-      },
-      next,
-    )
+    const waiting = next === undefined && (await unreadUserText(args.messages, told)).text.trim()
+
+    if (waiting === false || waiting === '') {
+      return withProposal(
+        {
+          message: { role: 'assistant', content: outcome.forPerson },
+          usage: { input: 0, output: 0 },
+        },
+        next,
+      )
+    }
   }
 
   const inspects = deps.browser !== false
@@ -567,6 +654,7 @@ export async function runVendorTurn(
         ...withoutNotes(withoutProposals(conversation)),
         pending,
         deliveredMidRun: [],
+        unheard: beforePrompt(conversation, unread.since),
       }
 
       // A person wrote before the agent's other proposals had their turn. They still stand.
@@ -645,6 +733,10 @@ export async function runVendorTurn(
         request.vendorThreadId = vendorThreadId
       }
 
+      if (unread.before !== '') {
+        request.recap = unread.before
+      }
+
       const started = { runKey, mode: 'turn' as const, request }
       const sessionValues = (await deps.environmentValues?.()) ?? {}
       const processEnv = { ...sessionValues, ...stored?.env }
@@ -652,7 +744,10 @@ export async function runVendorTurn(
       const withEnv =
         Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
 
-      const run = ownHome ? { ...withEnv, ownHome: true } : withEnv
+      // Kept for the session and the person paying: an agent can neither go on with a conversation
+      // held on someone else's sign-in, nor read one from another session in the sandbox.
+      const conversations = await shortHash(`${deps.runId}\n${billedTo ?? ''}`)
+      const run = ownHome ? { ...withEnv, ownHome: true, conversations } : withEnv
 
       homeOf = ownHome ? runKey : undefined
 
@@ -872,6 +967,10 @@ export async function runVendorTurn(
     }
 
     const handle = async (event: BridgeEvent) => {
+      if (conversation.unheard !== undefined && showsPromptTaken(event)) {
+        await save(withoutUnheard(conversation))
+      }
+
       switch (event.type) {
         case 'thread': {
           await save({ ...conversation, vendorThreadId: event.vendorThreadId })
@@ -1196,8 +1295,15 @@ export async function runVendorTurn(
  */
 function resumable(conversation: VendorConversation): VendorConversation {
   const vendorThreadId = present(conversation.vendorThreadId)
-  const promptedThrough = present(conversation.promptedThrough)
-  const deliveredMidRun = conversation.deliveredMidRun ?? []
+
+  const {
+    notes,
+    promptedThrough,
+    deliveredMidRun = [],
+  } = conversation.unheard ?? {
+    promptedThrough: present(conversation.promptedThrough),
+    deliveredMidRun: conversation.deliveredMidRun,
+  }
 
   const kept: Writable<VendorConversation> = {}
 
@@ -1209,11 +1315,70 @@ function resumable(conversation: VendorConversation): VendorConversation {
     kept.promptedThrough = promptedThrough
   }
 
+  if (notes !== undefined) {
+    kept.notes = notes
+  }
+
   if (deliveredMidRun.length > 0) {
     kept.deliveredMidRun = deliveredMidRun
   }
 
   return kept
+}
+
+/**
+ * What a conversation goes back to when the prompt about to be sent never reaches the agent.
+ * `since` is the last message before that prompt, which an agent new to the session has no record
+ * of: what another agent answered before it is not its to answer again.
+ */
+function beforePrompt(
+  conversation: VendorConversation,
+  since: string,
+): NonNullable<VendorConversation['unheard']> {
+  const before: Writable<NonNullable<VendorConversation['unheard']>> = { promptedThrough: since }
+
+  if (conversation.deliveredMidRun !== undefined) {
+    before.deliveredMidRun = conversation.deliveredMidRun
+  }
+
+  if (conversation.notes !== undefined) {
+    before.notes = conversation.notes
+  }
+
+  return before
+}
+
+/** Whether an event could only follow the agent reading its prompt. */
+function showsPromptTaken(event: BridgeEvent): boolean {
+  switch (event.type) {
+    case 'thread':
+    case 'usage':
+    case 'steer_held':
+    case 'login_prompt':
+    case 'login_done':
+      return false
+    case 'turn_done':
+      return event.status === 'completed'
+    case 'text_delta':
+    case 'thought_delta':
+    case 'thought':
+    case 'message':
+    case 'tool_started':
+    case 'tool_finished':
+    case 'pr_proposed':
+    case 'browser_query':
+    case 'steer_delivered':
+    case 'user_question':
+    case 'plan_updated':
+    case 'preview_opened':
+      return true
+  }
+}
+
+function withoutUnheard(conversation: VendorConversation): VendorConversation {
+  const { unheard: _unheard, ...rest } = conversation
+
+  return rest
 }
 
 function withoutNotes(conversation: VendorConversation): VendorConversation {
