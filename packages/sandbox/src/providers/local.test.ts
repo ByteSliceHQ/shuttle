@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { RunnerInbound, RunnerOutbound } from '@shuttle/runner-protocol'
 
+import { ContainerWorkspace } from '../container-workspace'
 import { failureOf } from '../test-failure'
 import { fakeEnv } from '../testing/fake-env'
 import { isSandboxOffline, openLocalMachine } from './local'
@@ -46,13 +47,12 @@ function sandbox(answer: (frame: RunnerInbound, reply: (frame: RunnerOutbound) =
 const b64 = (text: string) => base64(new TextEncoder().encode(text))
 
 describe("a sandbox on a person's machine", () => {
-  test('runs a command through the runner and reports its pid before its output', async () => {
+  test('runs a command through the runner', async () => {
     const { machine, connect } = sandbox((frame, reply) => {
       if (frame.type === 'req' && frame.op === 'exec') {
         expect(frame.argv).toEqual(['echo', 'hi'])
         expect(frame.cwd).toBe('/workspace')
         expect(new TextDecoder().decode(fromBase64(frame.stdin ?? ''))).toBe('input')
-        reply({ type: 'started', id: frame.id, pid: 42 })
 
         reply({
           type: 'res',
@@ -69,12 +69,52 @@ describe("a sandbox on a person's machine", () => {
       await machine.host()
     ).exec(['echo', 'hi'], { cwd: '/workspace', stdin: new Blob(['input']).stream() })
 
-    expect(process.pid).toBe(42)
-
     const output = await process.output()
 
     expect(new TextDecoder().decode(output.stdout)).toBe('hi\n')
     expect(output.exitCode).toBe(0)
+  })
+
+  test('sends the runner a stop for a command it is running', async () => {
+    const asked: string[][] = []
+    let first = ''
+
+    const { machine, connect } = sandbox((frame, reply) => {
+      if (frame.type !== 'req' || frame.op !== 'exec') {
+        return
+      }
+
+      asked.push([...frame.argv])
+
+      // The command goes on until it is stopped, and the runner says nothing of it until then.
+      if (asked.length === 2) {
+        for (const [id, exitCode] of [
+          [frame.id, 0],
+          [first, 143],
+        ] as const) {
+          reply({ type: 'res', id, ok: true, result: { stdout: '', stderr: '', exitCode } })
+        }
+      } else {
+        first = frame.id
+      }
+    })
+
+    connect()
+
+    const workspace = new ContainerWorkspace(() => machine.host(), fakeEnv({}))
+    const running = workspace.exec('make', { execId: 'local-stop' })
+
+    while (asked.length === 0) {
+      await Bun.sleep(1)
+    }
+
+    await workspace.kill('local-stop')
+
+    expect(asked).toHaveLength(2)
+    // Both name the command the same way, so the stop finds it.
+    expect(asked[1]?.at(-1)).toContain('local-stop')
+    expect(asked[0]).toContain(asked[1]?.at(-1) ?? '')
+    expect((await running).exitCode).toBe(143)
   })
 
   test('reads and writes files as bytes, and says when one is missing', async () => {

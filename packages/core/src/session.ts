@@ -664,6 +664,12 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** The id the message was sent with (`agent.steered`'s `messageId`). */
     messageId: Schema.String,
   }),
+  /** A turn was stopped, and a command it ran could not be, so it may still be running. */
+  'command.left_running': Schema.Struct({
+    command: Schema.String,
+    /** Why it could not be stopped. */
+    reason: Schema.String,
+  }),
   /**
    * The session's plan, whole, each time it changes: the host laid it out or changed it, or an
    * agent moved a step along with `update_plan`. `revision` goes up by one with every write, so

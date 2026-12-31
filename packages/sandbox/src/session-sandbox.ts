@@ -418,9 +418,9 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     return { diff: await (await this.workspace()).gitDiff(cwd) }
   }
 
-  async kill(execId?: string): Promise<{ ok: true }> {
-    await (await this.workspace()).kill(execId)
-    return { ok: true }
+  /** Stops a command by the id it was run with. Says whether there was one to stop. */
+  async kill(execId: string): Promise<{ stopped: boolean }> {
+    return { stopped: await (await this.workspace()).kill(execId) }
   }
 
   /**

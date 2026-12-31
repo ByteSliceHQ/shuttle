@@ -39,6 +39,14 @@ session (LoomsRun DO)          decides which sandbox a turn runs in, and moves t
 `SandboxHost.exec` takes `onOutput`, which every provider calls: Archil with each piece of output
 as the command prints it, the others once per stream when the command ends.
 
+Stopping a command works the same on every provider, and asks nothing of a host but `exec`. A
+workspace runs each command under `timeout`, which leads a process group, and the command's shell
+notes that group's id in `/tmp/.shuttle-exec-<id>` for as long as it runs. `kill(execId)` runs a
+second command that signals the group. It answers whether there was anything to stop, and fails
+when a running command could not be stopped. One whose machine is still starting is never sent. A
+stopped turn waits ten seconds at most for that answer, and says the command may still be running
+when none came.
+
 A provider may end whatever a command left in its process group once the command returns; Archil
 does. Anything meant to outlive its command is therefore started in a process group of its own
 before the command moves on (bash's `set -m`; `setsid` alone races that end). Agent runs are

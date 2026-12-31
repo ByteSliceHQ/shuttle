@@ -1245,6 +1245,7 @@ export function createSessionThread(
         case 'runtime.wait.registered':
         case 'shuttle.agent.replied':
         case 'shuttle.browser.requested':
+        case 'shuttle.command.left_running':
         case 'shuttle.plan.refused':
         case 'shuttle.pr.discarded':
         case 'shuttle.preview.opened':
