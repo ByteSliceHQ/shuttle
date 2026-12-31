@@ -61,7 +61,7 @@ import {
 } from './session/place-skills'
 import { planStore, recordHostPlan } from './session/plan'
 import { readSessionProgress } from './session/progress'
-import { confirmWorkSaved, type WorkSaved } from './session/saved-work'
+import { confirmWorkSaved, isSavingWork, type WorkSaved } from './session/saved-work'
 import { readSessionLaunch } from './session/session-launch'
 import { readSessionStacks } from './session/session-stacks'
 import type { SessionStacks } from './session/stack-state'
@@ -188,12 +188,14 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
   /** Saves this session's work and says whether that is all of `entries`, what it has on `sandboxName`. */
   async confirmWorkSaved(sandboxName: string, entries: readonly string[]): Promise<WorkSaved> {
+    const now = await this.getSessionActivitySnapshot()
+
     return confirmWorkSaved(
       this.engineEnv(),
       this.ctx.storage,
       this.ctx.id.name ?? '',
       { sandboxName, entries },
-      await this.getSessionActivitySnapshot(),
+      now === null ? null : { ...now, saving: isSavingWork(await this.getRun()) },
     )
   }
 

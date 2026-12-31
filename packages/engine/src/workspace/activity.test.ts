@@ -162,6 +162,149 @@ describe('workspace activity projector', () => {
     expect(signals[0]?.idempotencyKey).toBe('activity:session_abc:2')
   })
 
+  describe("saving a session's work when it stops", () => {
+    const turn = [
+      launchedEvent(0, 5),
+      envelope({ type: 'agent.turn.started', seq: 1, ts: 10, payload: { turn: 1 } }),
+    ]
+
+    const parked = envelope({
+      type: 'approval.requested',
+      seq: 2,
+      ts: 20,
+      payload: { approvalId: 'gate_1', title: 'Ship it?', actions: [] },
+    })
+
+    /** A session that worked in a person's own sandbox. */
+    async function worked(options: {
+      readonly own?: () => Promise<void>
+      readonly status?: string
+      readonly snapshot?: () => Promise<{ snapshot: null; why: 'absent' }>
+    }) {
+      const own: RecordedSignal[] = []
+      const storage = createMemoryStorage()
+
+      await storage.put('shuttle:sandbox-home', 'user:org1:user_1')
+
+      const env = fakeEnv({
+        SHUTTLE_WORKSPACE_RUN_ID: 'shuttle-workspace',
+        SHUTTLE_WORKSPACE_MODE: 'archil',
+        // SAFETY: the projector reaches runs only through these two.
+        LOOMS_RUN: {
+          getByName: (runId: string) => ({
+            status: async () => ({ status: options.status ?? 'running' }),
+            signal: async (events: RecordedSignal[]) => {
+              if (runId === 'session_abc') {
+                await options.own?.()
+                own.push(...events)
+              }
+            },
+          }),
+        } as never,
+        // SAFETY: saving asks a sandbox only for snapshots.
+        SANDBOX: { getByName: () => ({ snapshotSession: options.snapshot }) } as never,
+      })
+
+      const projector = createWorkspaceActivityProjector(env, 'session_abc', storage)
+
+      await projector.project(turn)
+
+      return { own, projector }
+    }
+
+    test('is asked of the session, once it stops', async () => {
+      const { own, projector } = await worked({})
+
+      expect(own).toEqual([])
+
+      await projector.project([parked])
+
+      expect(own).toMatchObject([
+        {
+          type: 'shuttle.work.save_requested',
+          payload: { seq: 2 },
+          idempotencyKey: 'shuttle-save:2',
+        },
+      ])
+    })
+
+    test('is asked again when the session could not be told', async () => {
+      let down = true
+
+      const { own, projector } = await worked({
+        own: async () => {
+          if (down) {
+            throw new Error('the run did not answer')
+          }
+        },
+      })
+
+      expect(projector.project([parked])).rejects.toThrow('the run did not answer')
+
+      await sleep(0)
+      down = false
+      await projector.project([parked])
+
+      expect(own).toHaveLength(1)
+    })
+
+    test('is done from here when the run ended after the events it was given', async () => {
+      let saves = 0
+
+      const { own, projector } = await worked({
+        status: 'failed',
+        own: async () => {
+          throw new Error('the run has ended')
+        },
+        snapshot: async () => {
+          saves += 1
+
+          return { snapshot: null, why: 'absent' }
+        },
+      })
+
+      await projector.project([parked])
+
+      expect(saves).toBe(1)
+      expect(own).toEqual([])
+    })
+
+    test('is done from here for a run that has ended, and tried again when it fails', async () => {
+      let saves = 0
+
+      const { own, projector } = await worked({
+        snapshot: async () => {
+          saves += 1
+
+          if (saves === 1) {
+            throw new Error('the machine is starting')
+          }
+
+          return { snapshot: null, why: 'absent' }
+        },
+      })
+
+      const ended = envelope({
+        type: 'runtime.run.cancelled',
+        seq: 2,
+        ts: Date.now(),
+        payload: { reason: 'stopped' },
+      })
+
+      const first = await projector.project([ended]).then(
+        () => 'done',
+        (cause: unknown) => String(cause),
+      )
+
+      expect(first).toContain('the machine is starting')
+
+      await projector.project([ended])
+
+      expect(saves).toBe(2)
+      expect(own).toEqual([])
+    })
+  })
+
   test('settles a conversational lead to idle on agent.turn.settled and keeps parallel workers working', async () => {
     const signals: RecordedSignal[] = []
     const storage = createMemoryStorage()

@@ -29,7 +29,8 @@ function fakeLooms(failSignal: boolean) {
   const stub = {
     getRun: async () => ({ startIdentity: 'started' }),
     launch: async () => {},
-    fetch: async () => new Response('{}', { status: 404 }),
+    // A workspace with no folders, and no playbook.
+    fetch: async () => Response.json({ value: null }),
     setAccess: async () => {},
     placeSandbox: async () => {},
     signal: async (events: unknown[]) => {

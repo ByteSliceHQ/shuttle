@@ -10,15 +10,7 @@ import {
   type SandboxSpec,
 } from '../backend'
 import { nonEmpty } from '../text'
-import {
-  ANNOUNCE_PID,
-  collect,
-  HTTP_SCRIPT,
-  readAnnouncedPid,
-  sandboxHttpResponseSchema,
-  stdinOf,
-  text,
-} from './shared'
+import { collect, HTTP_SCRIPT, sandboxHttpResponseSchema, stdinOf, text } from './shared'
 
 /**
  * A sandbox in a container, driven through a Docker-compatible command line (`docker`, `podman`).
@@ -193,7 +185,6 @@ export class OciBackend implements LocalBackend {
       readonly cwd?: string
       readonly env?: Readonly<Record<string, string>>
       readonly stdin?: Uint8Array
-      readonly started?: (pid: number) => void
     },
   ): Promise<ExecOutput> {
     await this.ensure()
@@ -211,10 +202,6 @@ export class OciBackend implements LocalBackend {
         // never appears in a command line another process on this machine could read.
         ...Object.keys(env).flatMap((name) => ['--env', name]),
         this.container,
-        'bash',
-        '-c',
-        ANNOUNCE_PID,
-        'bash',
         ...argv,
       ],
       {
@@ -227,7 +214,7 @@ export class OciBackend implements LocalBackend {
 
     const [out, err, exitCode] = await Promise.all([
       collect(child.stdout),
-      readAnnouncedPid(child.stderr, options.started),
+      collect(child.stderr),
       child.exited,
     ])
 

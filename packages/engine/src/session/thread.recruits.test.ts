@@ -295,7 +295,6 @@ describe('a session whose helper has ended', () => {
         toolCallId: 'call_1',
         status: 'completed',
         messageId: 'helper_report_thr_helper',
-        lead: true,
       },
     ])
 
@@ -308,7 +307,6 @@ describe('a session whose helper has ended', () => {
         toolCallId: 'call_1',
         status: 'completed',
         messageId: 'helper_report_thr_helper',
-        lead: true,
       }),
     ])
 
@@ -517,7 +515,6 @@ function reportPassed(): EventEnvelope {
     toolCallId: 'call_1',
     status: 'completed',
     messageId: 'helper_report_thr_helper',
-    lead: true,
   })
 }
 

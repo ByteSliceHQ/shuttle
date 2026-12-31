@@ -39,6 +39,14 @@ session (LoomsRun DO)          decides which sandbox a turn runs in, and moves t
 `SandboxHost.exec` takes `onOutput`, which every provider calls: Archil with each piece of output
 as the command prints it, the others once per stream when the command ends.
 
+Stopping a command works the same on every provider, and asks nothing of a host but `exec`. A
+workspace runs each command under `timeout`, which leads a process group, and the command's shell
+notes that group's id in `/tmp/.shuttle-exec-<id>` for as long as it runs. `kill(execId)` runs a
+second command that signals the group. It answers whether there was anything to stop, and fails
+when a running command could not be stopped. One whose machine is still starting is never sent. A
+stopped turn waits ten seconds at most for that answer, and says the command may still be running
+when none came.
+
 A provider may end whatever a command left in its process group once the command returns; Archil
 does. Anything meant to outlive its command is therefore started in a process group of its own
 before the command moves on (bash's `set -m`; `setsid` alone races that end). Agent runs are
@@ -143,8 +151,8 @@ does:
 - A save holds the branch that is checked out with its history, whoever made it. A session
   others can open that checks out a branch of a private session on the same machine gives them its
   commits.
-- It is kept too while an agent, a command or a terminal is at work in it, and when it was used
-  after its sessions were looked at.
+- It is kept too while an agent, a command or a terminal is at work in it, while a session is still
+  saving its work after it stopped, and when it was used after its sessions were looked at.
 - What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
   disk. So do untracked files and folders with the names of those (`NEVER_WORK` in
   `workspace-summary.ts`, such as `dist` and `.vercel`), also where the repository does not ignore
@@ -208,6 +216,15 @@ default build sees `process.versions.node` and loads `undici` for every control-
 and the first call fails with `No such module "undici"`. Shuttle's client was run in workerd
 (`wrangler dev`) against a local stand-in for Archil: a control-plane call, a process connection
 with the token as a subprotocol, a command's streamed output and its exit.
+
+Every call has a time limit (`archil-deadline.ts`) and fails with `ArchilTimeoutError` when Archil
+does not answer in it. A read is tried again; so is following a running command. Anything else is
+not, since it may have been carried out: a sandbox whose making was never confirmed is looked for
+by name. A process connection that leaves a start, an attach, a kill or a resize unanswered is
+dropped, and other commands on it are followed again on a new one. Three waits have no limit of
+their own: a preview request, which a person's own server answers; a command's exit, which is as
+long as the command's own limit; and the host's own reads and writes of a file, which end when
+something else sent on their connection is not answered.
 
 Tests run against an in-memory Archil (`testing/archil-fake.ts`) built from Archil's API spec and
 its SDK's protocol scenarios. `archil.live.test.ts` runs against the real service when
@@ -283,8 +300,11 @@ constant first.
 - A move made from the pill is recorded in the session as `shuttle.sandbox.moved`.
 - A machine only runs its owner's turns. When someone else gives the session work, that turn
   runs in the cloud and the work follows.
-- Work is saved to the git store every time a session stops working. A session can therefore
-  leave a machine that is closed or offline: the cloud sandbox is rebuilt from the last save.
+- Work is saved to the git store every time a session stops working. The save is an effect of the
+  session (`shuttle.saveWork`): it is tried up to five times over a few minutes, and the session's log
+  says what came of it, `shuttle.work.saved` or `shuttle.work.save_failed`. The session shows the
+  second. A move that was waiting is made after the save, and `shuttle.sandbox.move_failed` says when
+  it could not be. A session can therefore leave a machine that is closed or offline: the cloud sandbox is rebuilt from the last save.
   Whatever changed on the machine after that save stays there, and the pill says so.
 - In Shuttle's own app the saves of a linked GitHub repository are in the organization's copy of
   it in Code Storage. That copy is deleted, saves included, as soon as no folder of the

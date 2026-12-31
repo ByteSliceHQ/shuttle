@@ -133,6 +133,8 @@ export interface LeadPromptInput {
   readonly speakerIds?: readonly string[]
   /** The name of the agent that leads the session's team. */
   readonly lead: string
+  /** True for a session on a pull request, whose lead reads the repositories and changes nothing. */
+  readonly reviews: boolean
   /** The steps the session's host gave it, as they stand. Absent or empty: none. */
   readonly givenPlan?: readonly PlanItem[]
 }
@@ -147,8 +149,9 @@ export function buildLeadInput(input: LeadPromptInput): string {
       ? `\n\nPlaybook v${input.playbookVersion}:\n${input.lessons.map((lesson) => `- ${lesson.text}`).join('\n')}`
       : ''
 
-  const repoBlock =
-    input.repos.length > 0
+  const repoBlock = input.reviews
+    ? ''
+    : input.repos.length > 0
       ? `\n\nLinked repositories (edit only these session worktrees; Shuttle publishes PRs from them):\n${input.repos
           .map((repo) => `- ${repo.label}: ${worktreeRepoPath(input.runId, repo.dir)}`)
           .join('\n')}`

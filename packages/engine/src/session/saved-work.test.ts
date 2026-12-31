@@ -68,13 +68,13 @@ function world(options: {
 
   return {
     asked,
-    confirm: (activity: 'idle' | 'working' | null = 'idle') =>
+    confirm: (activity: 'idle' | 'working' | null = 'idle', saving = false) =>
       confirmWorkSaved(
         env,
         storage,
         RUN,
         { sandboxName: MACHINE, entries: options.entries ?? ['web'] },
-        activity === null ? null : { activity, tail: 7 },
+        activity === null ? null : { activity, tail: 7, saving },
       ),
   }
 }
@@ -85,6 +85,15 @@ describe("confirming a session's work is saved", () => {
 
     expect(await confirm()).toMatchObject({ saved: true, tail: 7 })
     expect(asked).toEqual(['web', 'api'])
+  })
+
+  test('is a no while the session is still saving, and only where it works', async () => {
+    const here = world({ home: MACHINE, repos: [repo('web')] })
+    const moved = world({ home: 'user:org1:user_2', repos: [repo('web')] })
+
+    expect(await here.confirm('idle', true)).toMatchObject({ saved: false })
+    expect(here.asked).toEqual([])
+    expect(await moved.confirm('idle', true)).toMatchObject({ saved: true })
   })
 
   test('a session that moved away left only an old copy', async () => {

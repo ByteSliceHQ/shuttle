@@ -23,6 +23,7 @@ import {
   type ArchilCreateRequest,
   type ArchilSandbox,
 } from '../archil-client'
+import { ArchilTimeoutError, within } from '../archil-deadline'
 import { archilHost } from '../archil-host'
 import {
   CARRY_ROUTE,
@@ -315,6 +316,26 @@ export class ArchilMachine implements SandboxMachine {
   }
 
   /**
+   * Waits for one of the things done before the first command, which every other command waits for
+   * too. One that never ends gives its connection up, so the next command is not sent on it.
+   */
+  private async prepared<T>(
+    processes: SandboxProcesses,
+    what: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await within(this.archil().limits.prepareMs, what, work)
+    } catch (cause) {
+      if (cause instanceof ArchilTimeoutError) {
+        processes.abandon(cause)
+      }
+
+      throw cause
+    }
+  }
+
+  /**
    * Makes the config directories a person's sandbox pins (`PINNED_CONFIG_ENV`), once each time
    * it is found running, before anything runs there. A host's sandbox pins none. A failure is
    * logged and never fails the command it came before: the vendor that needs a missing directory
@@ -327,11 +348,13 @@ export class ArchilMachine implements SandboxMachine {
 
     this.pinned ??= (async () => {
       try {
-        const made = await processes.run(pinnedConfigDirsCommand())
+        const exit = await this.prepared(processes, 'make the config directories', async () => {
+          const made = await processes.run(pinnedConfigDirsCommand())
 
-        await made.closeStdin()
+          await made.closeStdin()
 
-        const exit = await made.wait()
+          return made.wait()
+        })
 
         if (exit.exitCode !== 0) {
           console.warn(
@@ -369,7 +392,11 @@ export class ArchilMachine implements SandboxMachine {
         // The machine's own processes, not `host()`: that would come back here.
         const host = archilHost(processes, { personal: false })
 
-        if ((await syncAgentBridge(host, install)) === 'written') {
+        const synced = await this.prepared(processes, 'put the agent bridge in place', () =>
+          syncAgentBridge(host, install),
+        )
+
+        if (synced === 'written') {
           console.info(
             `Archil sandbox ${this.name}: put agent bridge ${install.bridge.digest} in place`,
           )

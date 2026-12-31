@@ -395,6 +395,10 @@ export async function applyPendingPlacement(
   return true
 }
 
+/** Why a save is refused that would replace one its sandbox never got. The next message restores it. */
+export const NOT_RESTORED =
+  'the work this session saved before has not been restored to its sandbox'
+
 /** The last time the session's work was saved to its git store, and what was saved. */
 export const LAST_SNAPSHOT_KEY = 'shuttle:last-snapshot'
 
@@ -419,6 +423,30 @@ export interface SavedSnapshot {
 /** A save as storage holds it: one an earlier release made carries repositories in the old shape. */
 type StoredSnapshot = Omit<SavedSnapshot, 'carried'> & {
   readonly carried?: readonly { readonly repo: PersistedRepo; readonly snapshot: SessionSnapshot }[]
+}
+
+/**
+ * The sandbox whose copy of the session's work has to be saved, or null when none does: the
+ * session's sandbox is shared, or the session has not worked anywhere yet.
+ */
+async function sandboxToSave(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+): Promise<string | null> {
+  const home = await storage.get<string>(SANDBOX_HOME_KEY)
+
+  return home !== undefined && home !== '' && sandboxIsPersonal(home, env) ? home : null
+}
+
+/** Whether there is anything to do when the session stops working: work to save, or a move to make. */
+export async function savesWhenStopped(
+  env: EngineEnv,
+  storage: Pick<DurableObjectStorage, 'get'>,
+): Promise<boolean> {
+  return (
+    (await sandboxToSave(env, storage)) !== null ||
+    (await storage.get<PendingPlacement>(PENDING_PLACEMENT_KEY)) !== undefined
+  )
 }
 
 /** The session's work as last saved, in the form another sandbox rebuilds from. */
@@ -447,9 +475,9 @@ export async function saveSessionWork(
   repos: readonly RepoRef[],
   now = Date.now(),
 ): Promise<SavedSnapshot | null> {
-  const home = await storage.get<string>(SANDBOX_HOME_KEY)
+  const home = await sandboxToSave(env, storage)
 
-  if (home === undefined || home === '' || !sandboxIsPersonal(home, env)) {
+  if (home === null) {
     return null
   }
 
@@ -469,7 +497,7 @@ export async function saveSessionWork(
       carried.push({ repo, snapshot })
     } else if (save.why === 'fresh') {
       throw new Error(
-        `Could not save ${repo.dir}: the work this session saved before has not been restored to its sandbox, and saving now would replace it`,
+        `Could not save ${repo.dir}: ${NOT_RESTORED}, and saving now would replace it`,
       )
     } else if (last !== undefined) {
       // Not in this sandbox any more, so its last save is still the newest copy there is.

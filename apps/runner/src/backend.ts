@@ -25,8 +25,6 @@ export interface LocalBackend {
       readonly cwd?: string
       readonly env?: Readonly<Record<string, string>>
       readonly stdin?: Uint8Array
-      /** Called with the command's process id inside the sandbox once it is running. */
-      readonly started?: (pid: number) => void
     },
   ): Promise<ExecOutput>
   /** Rejects with a `MissingFileError` when there is no such file. */

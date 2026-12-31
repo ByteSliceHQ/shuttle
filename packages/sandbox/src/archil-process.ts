@@ -7,6 +7,8 @@ import {
 } from '@archildata/api-types/process'
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf'
 
+import { ARCHIL_LIMITS, ArchilTimeoutError, within, type ArchilLimits } from './archil-deadline'
+
 /**
  * Archil's process protocol, `archil.connect.v2`, written for a Cloudflare Worker or Durable
  * Object as much as for Bun.
@@ -52,10 +54,14 @@ export interface ProcessSocket {
   onClose(listener: () => void): void
 }
 
-/** Opens a socket to `url` offering `protocols`, resolving once it is open. */
+/**
+ * Opens a socket to `url` offering `protocols`, resolving once it is open. One that is not open
+ * when `signal` is aborted is given up on, and closed.
+ */
 export type OpenProcessSocket = (
   url: string,
   protocols: readonly string[],
+  signal: AbortSignal,
 ) => Promise<ProcessSocket>
 
 /** Where a connection goes: the control plane hands these out per sandbox. */
@@ -72,8 +78,11 @@ function isArrayBuffer(value: ArrayBuffer | ArrayBufferView | Blob | string): va
  * The standard `WebSocket`: in a Worker, an outbound socket; in Bun, Bun's. Binary messages are
  * asked for as `ArrayBuffer`.
  */
-export const openWebSocket: OpenProcessSocket = async (url, protocols) => {
+export const openWebSocket: OpenProcessSocket = async (url, protocols, signal) => {
   const socket = new WebSocket(url, [...protocols])
+  const giveUp = () => socket.close()
+
+  signal.addEventListener('abort', giveUp, { once: true })
 
   socket.binaryType = 'arraybuffer'
 
@@ -89,7 +98,7 @@ export const openWebSocket: OpenProcessSocket = async (url, protocols) => {
       () => reject(new Error('Archil process connection closed before opening')),
       { once: true },
     )
-  })
+  }).finally(() => signal.removeEventListener('abort', giveUp))
 
   return {
     protocol: socket.protocol,
@@ -774,6 +783,10 @@ class ControlChannel implements ChannelListener {
 /**
  * The processes of one sandbox, over connections opened on demand and shared while they have
  * room. There is no fork, pause or resume here: this client only runs and follows processes.
+ *
+ * Every request ends within its limit. One that Archil does not answer fails with
+ * `ArchilTimeoutError` and takes its connection with it, so the next is made on a new one; other
+ * processes on that connection are lost to it, and can be attached to again.
  */
 export class SandboxProcesses {
   private connection: Connection | null = null
@@ -782,6 +795,7 @@ export class SandboxProcesses {
   constructor(
     private readonly endpoint: () => Promise<ProcessEndpoint>,
     private readonly openSocket: OpenProcessSocket = openWebSocket,
+    private readonly limits: ArchilLimits = ARCHIL_LIMITS,
   ) {}
 
   /** Starts `command` (a shell command line) and returns once it has started. */
@@ -822,6 +836,13 @@ export class SandboxProcesses {
     })
   }
 
+  /** Gives up on the connection in use, as when a process on it is never heard from again. */
+  abandon(cause: Error): void {
+    if (this.connection !== null) {
+      this.drop(this.connection, cause)
+    }
+  }
+
   /** Closes every connection. Processes keep running in the sandbox. */
   close(): void {
     this.connection?.close(new Error('Archil process connection closed'))
@@ -847,7 +868,12 @@ export class SandboxProcesses {
 
       try {
         request(channel, connection)
-        await channel.ready.promise
+
+        await this.answered(
+          connection,
+          expected === 'started' ? 'start a command, which may be running' : 'follow a command',
+          channel.ready.promise,
+        )
 
         return channel
       } catch (cause) {
@@ -878,7 +904,30 @@ export class SandboxProcesses {
 
     control = new ControlChannel(connection, channelId, expected)
     connection.send(channelId, body)
-    await control.done.promise
+    await this.answered(connection, `${body.case} a command`, control.done.promise)
+  }
+
+  /** Waits for the answer to a request on `connection`, and drops the connection without one. */
+  private async answered(
+    connection: Connection,
+    asked: string,
+    answer: Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await within(this.limits.processMs, asked, () => answer)
+    } catch (cause) {
+      if (cause instanceof ArchilTimeoutError) {
+        this.drop(connection, cause)
+      }
+
+      throw cause
+    }
+  }
+
+  /** Gives up on a connection. What was followed on it can be attached to again. */
+  private drop(connection: Connection, cause: Error): void {
+    this.retire(connection)
+    connection.close(new ProcessConnectionLost('Archil stopped answering', { cause }))
   }
 
   private retire(connection: Connection): void {
@@ -909,10 +958,13 @@ export class SandboxProcesses {
   private async open(): Promise<Connection> {
     const endpoint = await this.endpoint()
 
-    const socket = await this.openSocket(endpoint.url, [
-      PROCESS_PROTOCOL,
-      `${TOKEN_SUBPROTOCOL_PREFIX}${endpoint.token}`,
-    ])
+    const socket = await within(this.limits.openMs, 'open a process connection', (signal) =>
+      this.openSocket(
+        endpoint.url,
+        [PROCESS_PROTOCOL, `${TOKEN_SUBPROTOCOL_PREFIX}${endpoint.token}`],
+        signal,
+      ),
+    )
 
     if (socket.protocol !== PROCESS_PROTOCOL) {
       socket.close()

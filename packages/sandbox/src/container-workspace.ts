@@ -11,7 +11,7 @@ import {
   type SetupRequest,
   type SetupResult,
 } from './environment'
-import { shellQuote, timedBashArgv } from './exec-argv'
+import { NOTHING_TO_STOP, shellQuote, stopArgv, stoppableBashArgv } from './exec-argv'
 import { FileTurns } from './file-turns'
 import type { SandboxHost } from './host'
 import { isDemoRepo } from './names'
@@ -113,26 +113,19 @@ export function checkoutRefScript(input: {
   ].join(' && ')
 }
 
-/**
- * Stops a command started by `timedBashArgv`. `kill` is run through bash because the sandbox
- * image has no `kill` program, only the shell's own. `timeout` leads a process group, so the
- * group is signalled: stopping only `timeout` would leave what it started running, holding the
- * command's output open.
- */
-export function killArgv(pid: number): string[] {
-  return ['bash', '-c', 'kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1"', 'bash', String(pid)]
-}
+/** What a command stopped before it was sent exits with: as one ended by `SIGTERM` does. */
+const STOPPED_EXIT = 143
 
 /**
  * Real Linux workspace on a `SandboxHost`: a Durable Object container or a Daytona sandbox.
  */
 export class ContainerWorkspace implements Workspace {
-  /** One sandbox serves every worker in a session, so kills must target a specific exec. */
-  private readonly activePids = new Map<string, number>()
+  /**
+   * Commands under way, by the id a caller stops them with: one sandbox serves every worker in a
+   * session, so stopping names one command. `sent` is false until the host has been given it.
+   */
+  private readonly running = new Map<string, { sent: boolean; stopped: boolean }>()
   private readonly turns = new FileTurns()
-
-  /** Commands under way, whether or not the host could report a pid for them. */
-  private running = 0
 
   constructor(
     /** The host to run on, started if it has to be. Asked for on every operation. */
@@ -522,7 +515,7 @@ export class ContainerWorkspace implements Workspace {
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
-    return this.execWithTimeout(command, options, await this.host())
+    return this.execWithTimeout(command, options)
   }
 
   async runSetup(runId: string, request: SetupRequest): Promise<SetupResult> {
@@ -564,18 +557,37 @@ export class ContainerWorkspace implements Workspace {
   }
 
   busy(): boolean {
-    return this.running > 0
+    return this.running.size > 0
   }
 
-  async kill(execId?: string): Promise<void> {
-    const pid = execId === undefined ? undefined : this.activePids.get(execId)
+  async kill(execId: string): Promise<boolean> {
+    const command = this.running.get(execId)
 
-    if (pid === undefined) {
-      return
+    if (command === undefined) {
+      return false
+    }
+
+    command.stopped = true
+
+    // Its machine is still being started. It is never sent there now.
+    if (!command.sent) {
+      return true
     }
 
     const host = await this.host()
-    await host.exec(killArgv(pid)).then((process) => process.output())
+    const stopping = await (await host.exec(stopArgv(execId))).output()
+
+    if (stopping.exitCode === 0) {
+      return true
+    }
+
+    if (stopping.exitCode === NOTHING_TO_STOP && !this.running.has(execId)) {
+      return false
+    }
+
+    throw new Error(
+      `the command could not be stopped: ${orElse(new TextDecoder().decode(stopping.stderr).trim(), 'its process was not found')}`,
+    )
   }
 
   private async seedDemoRepo(host: SandboxHost): Promise<void> {
@@ -619,25 +631,36 @@ export class ContainerWorkspace implements Workspace {
     }
   }
 
+  /** Runs a command, on `host` when the caller has it already. */
   private async execWithTimeout(
     command: string,
-    options: ExecOptions | undefined,
-    host: SandboxHost,
+    options?: ExecOptions,
+    host?: SandboxHost,
   ): Promise<ExecResult> {
     const timeoutMs = Math.min(
       Math.max(1, options?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS),
       MAX_EXEC_TIMEOUT_MS,
     )
 
-    const timeoutSeconds = Math.max(1, Math.ceil(timeoutMs / 1000))
     const execId = options?.execId ?? crypto.randomUUID()
+    const state = { sent: false, stopped: false }
 
-    this.running++
+    // Before the host is asked for: starting a machine takes a while, and the command can be
+    // stopped meanwhile.
+    this.running.set(execId, state)
 
     try {
-      return await this.runTimed(command, options, host, timeoutMs, timeoutSeconds, execId)
+      const machine = host ?? (await this.host())
+
+      if (state.stopped) {
+        return { stdout: '', stderr: 'Stopped before it started\n', exitCode: STOPPED_EXIT }
+      }
+
+      state.sent = true
+
+      return await this.runTimed(command, options, machine, timeoutMs, execId)
     } finally {
-      this.running--
+      this.running.delete(execId)
     }
   }
 
@@ -646,25 +669,22 @@ export class ContainerWorkspace implements Workspace {
     options: ExecOptions | undefined,
     host: SandboxHost,
     timeoutMs: number,
-    timeoutSeconds: number,
     execId: string,
   ): Promise<ExecResult> {
-    const process = await host.exec(timedBashArgv(command, timeoutSeconds), {
+    const timeoutSeconds = Math.max(1, Math.ceil(timeoutMs / 1000))
+
+    const process = await host.exec(stoppableBashArgv(execId, command, timeoutSeconds), {
       cwd: nonEmpty(options?.cwd),
       env: options?.env,
     })
 
-    const { pid } = process
-
-    if (pid !== undefined) {
-      this.activePids.set(execId, pid)
-    }
-
-    const raceKill = new Promise<ExecResult>((resolve) => {
+    return new Promise<ExecResult>((resolve) => {
       const timer = setTimeout(() => {
-        if (pid !== undefined) {
-          void host.exec(killArgv(pid)).then((proc) => proc.output())
-        }
+        this.kill(execId).catch((cause: unknown) => {
+          console.warn(
+            `A command that ran past its limit may still be running: ${cause instanceof Error ? cause.message : String(cause)}`,
+          )
+        })
 
         resolve({
           stdout: '',
@@ -698,12 +718,6 @@ export class ContainerWorkspace implements Workspace {
         },
       )
     })
-
-    try {
-      return await raceKill
-    } finally {
-      this.activePids.delete(execId)
-    }
   }
 }
 

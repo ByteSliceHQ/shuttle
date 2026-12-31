@@ -56,6 +56,46 @@ const readCall = (id: string, turn: number) => ({
 })
 
 describe('session feed', () => {
+  test('says when a stopped command may still be running', () => {
+    const feed = fold([
+      event('shuttle.command.left_running', {
+        command: 'bun run dev\n--port 3000',
+        reason: 'the sandbox did not answer in 10 seconds',
+      }),
+    ])
+
+    expect(feed.items).toMatchObject([
+      {
+        kind: 'notice',
+        tone: 'error',
+        text: 'A command may still be running in the sandbox, because it could not be stopped (the sandbox did not answer in 10 seconds): bun run dev …',
+      },
+    ])
+  })
+
+  test('says once that work could not be saved, until it is', () => {
+    const failed = (seqAt: number) =>
+      event('shuttle.work.save_failed', { seq: seqAt, error: 'the store is down' })
+
+    const lasting = fold([failed(1), failed(2)])
+
+    expect(lasting.items).toMatchObject([
+      {
+        kind: 'notice',
+        tone: 'error',
+        text: "Could not save this session's work, so its only copy is in its sandbox: the store is down",
+      },
+    ])
+
+    const again = fold([
+      failed(1),
+      event('shuttle.work.saved', { seq: 2, repos: ['web'] }),
+      failed(3),
+    ])
+
+    expect(again.items).toHaveLength(2)
+  })
+
   test('opens with the goal from the root thread', () => {
     const feed = fold([started({ goal: 'Ship it' })])
 
@@ -1146,7 +1186,6 @@ function reported(status: 'completed' | 'failed' | 'stopped') {
     toolCallId: 'rec_1',
     status,
     messageId: 'helper_report_thr_helper',
-    lead: true,
   })
 }
 

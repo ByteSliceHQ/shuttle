@@ -60,8 +60,6 @@ export const helloFrame = z.object({
 
 export type HelloFrame = z.infer<typeof helloFrame>
 
-const startedFrame = z.object({ type: z.literal('started'), id: z.string(), pid: z.number() })
-
 const okResponse = z.object({
   type: z.literal('res'),
   id: z.string(),
@@ -83,7 +81,6 @@ const termExitFrame = z.object({ type: z.literal('term.exit'), term: z.string() 
 /** Any frame a runner sends. */
 export const outboundFrame = z.union([
   helloFrame,
-  startedFrame,
   okResponse,
   failedResponse,
   termDataFrame,

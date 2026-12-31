@@ -43,6 +43,11 @@ const SpawnedRoleSchema = Schema.Union([
   Schema.Literal('member'),
 ])
 
+/** Whether an agent started in this role leads its session: the reviewer of a pull request does. */
+export function leadsSession(role: Schema.Schema.Type<typeof SpawnedRoleSchema>): boolean {
+  return role === 'lead' || role === 'reviewer'
+}
+
 /** The person a message came from. */
 export const MessageAuthorSchema = Schema.Struct({ id: Schema.String, name: Schema.String })
 
@@ -356,8 +361,6 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
       Schema.Literal('stopped'),
     ]),
     messageId: Schema.String,
-    /** True when the report went to the session's lead, which owes it an answer. */
-    lead: Schema.optional(Schema.Boolean),
   }),
   /**
    * An agent ended an exchange: it answered, or could not. Recorded right after Looms' own
@@ -587,6 +590,17 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
     /** True when the work came from the last save because the machine could not be reached. */
     fromSave: Schema.Boolean,
   }),
+  /** A move that was waiting for the session to stop could not be made. It stays where it was. */
+  'sandbox.move_failed': Schema.Struct({ error: Schema.String }),
+  /** The session stopped working, so its work is to be saved. `seq` is the event it stopped at. */
+  'work.save_requested': Schema.Struct({ seq: Schema.Finite }),
+  /**
+   * The session's work was saved to its git store: the directories of the repositories it covers,
+   * and none when there was nothing to save.
+   */
+  'work.saved': Schema.Struct({ seq: Schema.Finite, repos: Schema.Array(Schema.String) }),
+  /** The session's work could not be saved, and is only in its sandbox. The next stop tries again. */
+  'work.save_failed': Schema.Struct({ seq: Schema.Finite, error: Schema.String }),
   // The developer changed which vendor agents the lead may hand work to. Recorded so the session
   // history shows when an agent joined or left the team.
   'team.changed': Schema.Struct({
@@ -663,6 +677,12 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
   'steer.delivered': Schema.Struct({
     /** The id the message was sent with (`agent.steered`'s `messageId`). */
     messageId: Schema.String,
+  }),
+  /** A turn was stopped, and a command it ran could not be, so it may still be running. */
+  'command.left_running': Schema.Struct({
+    command: Schema.String,
+    /** Why it could not be stopped. */
+    reason: Schema.String,
   }),
   /**
    * The session's plan, whole, each time it changes: the host laid it out or changed it, or an
