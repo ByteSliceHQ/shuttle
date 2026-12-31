@@ -554,7 +554,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   ): Promise<SessionSave> {
     return this.serializeSetup(async () => {
       const { workspace, remote } = await this.syncEnds(runId, repo)
-      const state = await worktreeState(workspace, runId, repo.dir)
+      const state = await worktreeState(workspace, runId, repo.dir, last)
 
       if (state === 'absent' || (state === 'fresh' && last !== null)) {
         return { snapshot: null, why: state }
@@ -605,7 +605,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
   ): Promise<{ restored: boolean }> {
     // Looked at and restored in one step, so a second caller finds what the first one restored.
     return this.prepare(async () => {
-      if ((await worktreeState(await this.workspace(), runId, repo.dir)) === 'present') {
+      if ((await worktreeState(await this.workspace(), runId, repo.dir, snapshot)) === 'present') {
         return { restored: false }
       }
 
