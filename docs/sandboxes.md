@@ -164,9 +164,10 @@ Every call has a time limit (`archil-deadline.ts`) and fails with `ArchilTimeout
 does not answer in it. A read is tried again; so is following a running command. Anything else is
 not, since it may have been carried out: a sandbox whose making was never confirmed is looked for
 by name. A process connection that leaves a start, an attach, a kill or a resize unanswered is
-dropped, and other commands on it are followed again on a new one. Two waits have no limit of
-their own: a preview request, which a person's own server answers, and a command's exit, which is
-as long as the command's own limit.
+dropped, and other commands on it are followed again on a new one. Three waits have no limit of
+their own: a preview request, which a person's own server answers; a command's exit, which is as
+long as the command's own limit; and the host's own reads and writes of a file, which end when
+something else sent on their connection is not answered.
 
 Tests run against an in-memory Archil (`testing/archil-fake.ts`) built from Archil's API spec and
 its SDK's protocol scenarios. `archil.live.test.ts` runs against the real service when
