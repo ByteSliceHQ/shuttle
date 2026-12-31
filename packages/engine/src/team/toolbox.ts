@@ -3,6 +3,7 @@ import { createUpdatePlanTool } from '../agents/tools/plan'
 import { createProposePullRequestTool } from '../agents/tools/pulls'
 import { createStackLayerTool } from '../agents/tools/stack'
 import type { EngineEnv } from '../env'
+import { createBrowsePreviewTool } from '../tools/browse-preview'
 import { createInspectBrowserTool } from '../tools/browser'
 import { createHistoryTools } from '../tools/history'
 import { createSandboxTools } from '../tools/sandbox'
@@ -28,6 +29,11 @@ export interface ShuttleToolbox {
   readonly shell: TeamTool
   /** `inspect_browser`: the page the person has open in the Browser tab. */
   readonly browser: TeamTool
+  /**
+   * `browse_preview`: unattended headless browser restricted to the session's own loopback
+   * preview (requires a browser-enabled sandbox image or local `agent-browser`).
+   */
+  readonly previewBrowser: TeamTool
   /** `share_file`: shows people a file from the sandbox in the conversation. */
   readonly share: TeamTool
   /** `stack_layer` and `propose_pull_request`. Publishing still waits on its approval gate. */
@@ -59,6 +65,10 @@ export function createToolbox(run: TeamRun): ShuttleToolbox {
     ],
     shell: { tool: sandbox.bash, access: 'write' },
     browser: { tool: createInspectBrowserTool(), access: 'read' },
+    previewBrowser: {
+      tool: createBrowsePreviewTool(run.env, run.runId, run.storage),
+      access: 'read',
+    },
     share: { tool: sandbox.shareFile, access: 'write' },
     pulls: [
       { tool: createStackLayerTool(run.env, run.runId, run.storage), access: 'write' },

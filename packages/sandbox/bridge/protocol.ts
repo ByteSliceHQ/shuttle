@@ -8,6 +8,11 @@
  * library, because the bridge runs where no `node_modules` exist.
  */
 import {
+  decodePreviewBrowserPolicy,
+  SHUTTLE_BROWSE_PREVIEW,
+  type PreviewBrowserPolicy,
+} from './browser/protocol.ts'
+import {
   arrayField,
   booleanField,
   isJsonObject,
@@ -19,6 +24,15 @@ import {
   type JsonObject,
   type JsonValue,
 } from './json.ts'
+
+export { SHUTTLE_BROWSE_PREVIEW }
+
+/** Settings for the sandbox's unattended preview browser (`browse_preview`). */
+export interface BridgePreviewBrowserConfig {
+  readonly session: string
+  readonly screenshotDir: string
+  readonly policy?: PreviewBrowserPolicy
+}
 
 export type BridgeHarness = 'codex' | 'claude-code' | 'cursor' | 'antigravity' | `acp:${string}`
 
@@ -56,12 +70,16 @@ export interface BridgeTurnRequest {
     readonly updatePlan?: boolean
     /** The agent may open a page for the person: a port it serves, or an HTML file. */
     readonly openPreview?: boolean
+    /** The agent may drive an unattended headless browser against the session's own loopback preview. */
+    readonly browsePreview?: boolean
   }
   /**
    * The root of the session's worktree, which holds one directory per repository. A file the
    * agent opens as a page is named from here. Absent: the agent cannot open a file.
    */
   readonly worktree?: string
+  /** Session id, screenshot directory and port allowlist for `browse_preview`. */
+  readonly previewBrowser?: BridgePreviewBrowserConfig
 }
 
 /** The prompt as it is sent: opened by what was said before, unless the conversation has it. */
@@ -955,6 +973,32 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
   }
 
   const tools = objectField(value, 'shuttleTools')
+  const rawPreviewBrowser = objectField(value, 'previewBrowser')
+
+  const pbSession =
+    rawPreviewBrowser === undefined ? undefined : stringField(rawPreviewBrowser, 'session')
+
+  const pbScreenshotDir =
+    rawPreviewBrowser === undefined ? undefined : stringField(rawPreviewBrowser, 'screenshotDir')
+
+  const pbPolicy =
+    rawPreviewBrowser === undefined || rawPreviewBrowser.policy === undefined
+      ? undefined
+      : decodePreviewBrowserPolicy(rawPreviewBrowser.policy)
+
+  let previewBrowser: BridgePreviewBrowserConfig | undefined
+
+  if (
+    pbSession !== undefined &&
+    pbSession !== '' &&
+    pbScreenshotDir !== undefined &&
+    pbScreenshotDir !== ''
+  ) {
+    previewBrowser =
+      pbPolicy === undefined
+        ? { session: pbSession, screenshotDir: pbScreenshotDir }
+        : { session: pbSession, screenshotDir: pbScreenshotDir, policy: pbPolicy }
+  }
 
   return {
     harness,
@@ -975,8 +1019,10 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
             askUser: booleanField(tools, 'askUser'),
             updatePlan: booleanField(tools, 'updatePlan'),
             openPreview: booleanField(tools, 'openPreview'),
+            browsePreview: booleanField(tools, 'browsePreview'),
           },
     worktree: stringField(value, 'worktree'),
+    previewBrowser,
   }
 }
 

@@ -164,4 +164,79 @@ describe('microsandboxProvider', () => {
       void server.stop(true)
     }
   })
+
+  test('forwards per-sandbox image and resource headers when MICROSANDBOX_SANDBOXES matches', async () => {
+    const seenHeaders: Record<string, string | null>[] = []
+
+    const server = Bun.serve({
+      port: 0,
+      fetch: async (request) => {
+        seenHeaders.push({
+          image: request.headers.get('x-microsandbox-image'),
+          vcpus: request.headers.get('x-microsandbox-vcpus'),
+          memory: request.headers.get('x-microsandbox-memory-mib'),
+          labels: request.headers.get('x-microsandbox-labels'),
+        })
+
+        return Response.json({ exitCode: 0, stdoutBase64: '', stderrBase64: '' })
+      },
+    })
+
+    try {
+      // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- SAFETY: microsandboxProvider does not touch DurableObjectState.
+      const ctx = {} as unknown as DurableObjectState
+
+      const policy = {
+        sandboxFor: (name: string) =>
+          name.startsWith('session:qa-')
+            ? {
+                image: 'shuttle-sandbox:browser',
+                vcpuCount: 4,
+                memoryMib: 6144,
+                labels: { kind: 'qa' },
+              }
+            : null,
+      }
+
+      const qaMachine = microsandboxProvider.open({
+        ctx,
+        env: {
+          SHUTTLE_WORKSPACE_MODE: 'microsandbox',
+          MICROSANDBOX_URL: `http://127.0.0.1:${server.port}`,
+          MICROSANDBOX_SANDBOXES: policy,
+        },
+        name: 'session:qa-1',
+      })
+
+      const regularMachine = microsandboxProvider.open({
+        ctx,
+        env: {
+          SHUTTLE_WORKSPACE_MODE: 'microsandbox',
+          MICROSANDBOX_URL: `http://127.0.0.1:${server.port}`,
+          MICROSANDBOX_SANDBOXES: policy,
+        },
+        name: 'session:code-1',
+      })
+
+      await (await (await qaMachine.host()).exec(['true'])).output()
+      await (await (await regularMachine.host()).exec(['true'])).output()
+
+      expect(seenHeaders).toEqual([
+        {
+          image: 'shuttle-sandbox:browser',
+          vcpus: '4',
+          memory: '6144',
+          labels: '{"kind":"qa"}',
+        },
+        {
+          image: null,
+          vcpus: null,
+          memory: null,
+          labels: null,
+        },
+      ])
+    } finally {
+      void server.stop(true)
+    }
+  })
 })

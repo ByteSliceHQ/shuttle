@@ -1,4 +1,5 @@
 import type { ConnectableHarness } from '@shuttle/api'
+import type { PreviewBrowserPolicy } from '@shuttle/sandbox/bridge/browser/protocol'
 import type { SandboxEnv } from '@shuttle/sandbox/env'
 import type { SandboxBindingEnv } from '@shuttle/sandbox/stub'
 import type { DurableObjectNamespaceLike } from '@swirls/looms/cloudflare'
@@ -52,4 +53,10 @@ export interface EngineEnv extends SandboxEnv, SandboxBindingEnv {
    * deciding where a session works outside a turn asks the same port a turn does.
    */
   readonly CREDENTIALS?: CredentialPort
+  /**
+   * Unattended headless preview browser setting (`ShuttleHost.previewBrowser`), put here by
+   * `resolveHost`. When set, vendor turns offer `browse_preview` over MCP and `ShuttleToolbox`
+   * applies its port policy.
+   */
+  readonly PREVIEW_BROWSER?: boolean | PreviewBrowserPolicy
 }

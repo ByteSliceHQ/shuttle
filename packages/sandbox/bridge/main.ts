@@ -331,7 +331,8 @@ async function runTurn(
     tools?.browser === true ||
     tools?.askUser === true ||
     tools?.updatePlan === true ||
-    tools?.openPreview === true
+    tools?.openPreview === true ||
+    tools?.browsePreview === true
       ? shuttleMcpCommand(dir)
       : undefined
 

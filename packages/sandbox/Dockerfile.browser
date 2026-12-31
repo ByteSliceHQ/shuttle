@@ -1,0 +1,24 @@
+# Browser-enabled sandbox image for sessions that use `browse_preview` (such as live QA).
+#
+# Built on top of the base sandbox image (`packages/sandbox/Dockerfile`) or a host's own session
+# image so ordinary coding sessions do not carry Chromium or its shared libraries.
+#
+# Example build:
+#   docker build -f packages/sandbox/Dockerfile -t shuttle-sandbox:base packages/sandbox
+#   docker build -f packages/sandbox/Dockerfile.browser \
+#     --build-arg BASE_IMAGE=shuttle-sandbox:base \
+#     -t shuttle-sandbox:browser packages/sandbox
+ARG BASE_IMAGE=shuttle-sandbox:latest
+FROM ${BASE_IMAGE}
+
+# agent-browser (Apache-2.0, Rust CLI + persistent CDP daemon) drives headless Chromium for
+# Shuttle's `browse_preview` tool, with `--allowed-domains` and `--content-boundaries`.
+ARG AGENT_BROWSER_VERSION=0.45.1
+RUN npm install -g --no-fund --no-audit agent-browser@${AGENT_BROWSER_VERSION} \
+  && npm cache clean --force \
+  && agent-browser install --with-deps \
+  && rm -rf /var/lib/apt/lists/* \
+  && agent-browser --version
+
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

@@ -232,6 +232,7 @@ export function traitsOfTeams(teams: readonly ShuttleTeam[]): AgentTraitsOf {
         readOnly: agent.readOnly,
         turnLimited: agent.turnLimited && !leads.has(agent.name),
         instructsVendor: agent.instructsVendor,
+        previewBrowser: agent.previewBrowser,
       },
     ]),
   )

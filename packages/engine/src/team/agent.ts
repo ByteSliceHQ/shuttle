@@ -2,6 +2,7 @@ import { Predicate } from 'effect'
 import { z } from 'zod'
 
 import { AgentMode } from '@shuttle/api'
+import type { PreviewBrowserPolicy } from '@shuttle/sandbox/bridge/browser/protocol'
 import { defineAgent, type AgentDefinition } from '@swirls/looms/agent'
 
 import { AttachmentInputSchema } from '../agents/attachment-input'
@@ -61,6 +62,12 @@ interface Declared {
    * lead is never limited. Left out: true.
    */
   readonly turnLimited?: boolean
+  /**
+   * Enables Shuttle's unattended headless preview browser (`browse_preview`) when this agent runs
+   * on a vendor harness, optionally restricting loopback ports. Native agents opt in by including
+   * `shuttle.previewBrowser` in `tools`.
+   */
+  readonly previewBrowser?: boolean | PreviewBrowserPolicy
 }
 
 /** What an agent's instructions are written from. */
@@ -314,6 +321,7 @@ export function defineShuttleAgent(input: DeclaredAgent | WrappedAgent): Shuttle
     readOnly,
     turnLimited: input.turnLimited ?? true,
     instructsVendor: !isWrapped(input),
+    previewBrowser: input.previewBrowser,
     conversational: isWrapped(input) ? null : input.conversational === true,
     helper,
     define: (run, mates = []) => {

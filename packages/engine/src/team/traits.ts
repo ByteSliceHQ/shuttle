@@ -1,3 +1,5 @@
+import type { PreviewBrowserPolicy } from '@shuttle/sandbox/bridge/browser/protocol'
+
 /**
  * What the session's permissions need to know of an agent, whoever declared it. Nothing here
  * goes by an agent's name: a host's agent is held to the same rules as Shuttle's own.
@@ -17,6 +19,11 @@ export interface AgentTraits {
    * a vendor agent is not sent.
    */
   readonly instructsVendor: boolean
+  /**
+   * When set, vendor turns for this agent expose Shuttle's unattended `browse_preview` MCP tool
+   * (with its loopback port policy, if given).
+   */
+  readonly previewBrowser?: boolean | PreviewBrowserPolicy
 }
 
 /** The traits an agent was declared with, or null for one no team declares. */

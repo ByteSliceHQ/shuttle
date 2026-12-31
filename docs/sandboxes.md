@@ -79,14 +79,19 @@ to (`session:<runId>` for one a host started), whoever gives it work, and the Ar
 refuses to make a person's sandbox at all.
 
 The image is built from `packages/sandbox/Dockerfile`, pushed to a registry Archil can pull from,
-and named by its digest (Archil images are amd64 only).
+and named by its digest (Archil images are amd64 only). Sessions that run the unattended preview
+browser (`browse_preview`) layer `packages/sandbox/Dockerfile.browser` on top of the base image so
+ordinary coding sandboxes stay slim; select that image per sandbox via `ARCHIL_SANDBOXES` on
+Archil or `MICROSANDBOX_SANDBOXES` on local `microsandbox` (which forwards `x-microsandbox-image`,
+`x-microsandbox-vcpus`, `x-microsandbox-memory-mib` and `x-microsandbox-labels` headers to the
+local daemon).
 
 A sandbox keeps the image it was made from for as long as it exists, so one kept across releases
 would keep an older release's agent bridge and miss its tools. Each
 time the sandbox object finds its machine running, before the first command, it compares the
 digest in `/opt/shuttle-bridge/.shuttle-bridge-digest` with the bridge `@swirls/shuttle` was built
 with and, when they differ, writes that bridge's entrypoints (`main.ts`, `lsp/cli.ts`,
-`lsp/daemon.ts`, each one self-contained) over the image's. The bridge follows the Shuttle
+`lsp/daemon.ts`, `browser/cli.ts`, each one self-contained) over the image's. The bridge follows the Shuttle
 release; the vendors' tools follow the image, which a person's sandbox is moved to (below). A failure is logged and tried again before the next
 command.
 

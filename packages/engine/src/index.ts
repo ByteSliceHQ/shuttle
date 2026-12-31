@@ -36,6 +36,41 @@ export {
 } from './team/grant'
 export { type ShuttleToolbox, type TeamRun } from './team/toolbox'
 export { shuttleInstructions, type ShuttleInstructions } from './team/instructions'
+export {
+  BROWSE_PREVIEW_INSTRUCTIONS,
+  BROWSE_PREVIEW_TOOL,
+  BrowsePreviewInput,
+  createBrowsePreviewTool,
+  resolvePreviewBrowserSetting,
+  type BrowsePreviewToolOptions,
+  type PreviewBrowserSetting,
+} from './tools/browse-preview'
+export {
+  allowedDomainsFor,
+  browserScreenshotDir,
+  browserSessionKey,
+  SHUTTLE_BROWSE_PREVIEW,
+  validatePreviewUrl,
+  type PreviewBrowserAction,
+  type PreviewBrowserEngine,
+  type PreviewBrowserInput,
+  type PreviewBrowserMethod,
+  type PreviewBrowserPolicy,
+  type PreviewBrowserReadWhat,
+  type PreviewBrowserResult,
+  type PreviewBrowserSubmission,
+  type PreviewBrowserTogetherItem,
+  type PreviewBrowserViewport,
+} from '@shuttle/sandbox/bridge/browser/protocol'
+export {
+  MICROSANDBOX_IMAGE_HEADER,
+  MICROSANDBOX_LABELS_HEADER,
+  MICROSANDBOX_MEMORY_HEADER,
+  MICROSANDBOX_VCPUS_HEADER,
+  microsandboxSpecHeaders,
+  type MicrosandboxPolicy,
+  type MicrosandboxSpec,
+} from '@shuttle/sandbox/microsandbox'
 export type { AgentTraits } from './team/traits'
 export type { EngineEnv } from './env'
 export type { LoomsRunStub } from './looms-stub'

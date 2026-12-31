@@ -418,6 +418,7 @@ export function resolveLlm(
           // An agent a team declared by its instructions is that on a vendor agent too.
           agentInstructions:
             traitsOf(args.agent.name)?.instructsVendor === true ? args.instructions : undefined,
+          previewBrowser: traitsOf(args.agent.name)?.previewBrowser ?? env.PREVIEW_BROWSER,
           shareInstructions: shareInstructions(runId),
           skills: await sessionSkills(storage, runId, sandboxName),
           collectShared: () =>

@@ -563,6 +563,18 @@ const host = createShuttleHost({
   send the same event, under a run key of the session kept for them. The route hands an
   answer under that key to the session's run, where the call waits, through
   `ShuttleRun.answerBrowserQuery`; their tool cannot ask for a screenshot.
+- **Unattended preview browser (`browse_preview`).** For QA or verification sessions where nobody
+  has a Browser tab open, Shuttle ships `browse_preview` on both native Shuttle agents
+  (`ShuttleToolbox.previewBrowser`, marked `read` so `readOnly` QA agents can hold it) and vendor
+  agents (`ShuttleHost.previewBrowser` or `defineShuttleAgent({ previewBrowser })`, served over
+  Shuttle's stdio MCP server with inline PNG screenshots). It drives `agent-browser` inside the
+  sandbox against loopback preview addresses only (`localhost`, `127.0.0.1`, `[::1]`, optionally
+  narrowed to `allowedPorts`), framing page output inside `<preview_data>` tags and adding a
+  `together` action for concurrent loopback submissions. Sessions that use it run on an image
+  built with `packages/sandbox/Dockerfile.browser` (selected per session via `ARCHIL_SANDBOXES` on
+  Archil or `MICROSANDBOX_SANDBOXES` on local `microsandbox`) or a local machine with
+  `agent-browser` installed; set `SHUTTLE_BROWSER_ENGINE=obscura` in the sandbox to benchmark
+  Obscura in place of Chromium.
 - **The session's team.** The parts read `GET /sessions/{id}/agents` once a session has started
   and show each agent as its team declares it: a thread is named by its agent's `label`, with a
   number when the agent runs more than once (`Helper 2`), and described by its `description`. A

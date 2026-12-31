@@ -164,6 +164,7 @@ function standingFor(
         : standing.previews
       : '',
     names.has(shuttle.browser.tool.name) ? standing.browser : '',
+    names.has(shuttle.previewBrowser.tool.name) ? standing.previewBrowser : '',
     writes ? standing.uncommitted : '',
     standing.skills,
   ]

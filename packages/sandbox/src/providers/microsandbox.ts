@@ -4,6 +4,7 @@ import { ContainerWorkspace } from '../container-workspace'
 import type { SandboxEnv } from '../env'
 import type { HostExecOptions, HostOutput, HostProcess, SandboxHost } from '../host'
 import { deliverWhole } from '../host-output'
+import { microsandboxSpecHeaders } from '../microsandbox'
 import { previewUnavailableResponse } from '../preview-proxy'
 import { nonEmpty } from '../text'
 import type { Workspace } from '../workspace'
@@ -106,13 +107,40 @@ class MicrosandboxMachine implements SandboxMachine {
     return `${daemonBase(this.env)}/sandboxes/${encodeURIComponent(this.name)}${suffix}`
   }
 
+  private requestHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const specHeaders = microsandboxSpecHeaders(
+      this.env.MICROSANDBOX_SANDBOXES?.sandboxFor(this.name),
+    )
+
+    const merged = new Headers(extra)
+
+    for (const [key, value] of [
+      ['x-microsandbox-image', specHeaders['x-microsandbox-image']],
+      ['x-microsandbox-vcpus', specHeaders['x-microsandbox-vcpus']],
+      ['x-microsandbox-memory-mib', specHeaders['x-microsandbox-memory-mib']],
+      ['x-microsandbox-labels', specHeaders['x-microsandbox-labels']],
+    ] as const) {
+      if (value !== undefined) {
+        merged.set(key, value)
+      }
+    }
+
+    const token = nonEmpty(this.env.MICROSANDBOX_TOKEN)
+
+    if (token !== undefined) {
+      merged.set('authorization', `Bearer ${token}`)
+    }
+
+    return Object.fromEntries(merged.entries())
+  }
+
   async host(): Promise<SandboxHost> {
     if (this.cachedHost !== null) {
       return this.cachedHost
     }
 
     const endpoint = (suffix: string) => this.endpoint(suffix)
-    const headers = (extra?: Record<string, string>) => authHeaders(this.env, extra)
+    const headers = (extra?: Record<string, string>) => this.requestHeaders(extra)
 
     const readBytes = async (path: string): Promise<Uint8Array> => {
       const response = await fetch(endpoint('/read-bytes'), {
