@@ -331,6 +331,11 @@ function promptedIndex(
   return answered >= 0 ? answered : marks.findLastIndex((known) => known?.print === promptedThrough)
 }
 
+/** The mark of the last person's message among `marks`. */
+function lastMark(marks: readonly (MessageMark | undefined)[]): string | undefined {
+  return marks.findLast((known) => known !== undefined)?.mark
+}
+
 /** Kept as `promptedThrough` when nothing came before what the agent has not read. */
 const NOTHING_HEARD = 'nothing'
 
@@ -388,9 +393,6 @@ export async function unreadUserText(
   }
 
   const text = unread.join('\n\n')
-
-  const lastMark = (known: readonly (MessageMark | undefined)[]) =>
-    known.findLast((each) => each !== undefined)?.mark
 
   // Past the messages it took while it worked too, which the next turn no longer has the ids of.
   const through = unread.length === 0 ? undefined : lastMark(marks)
