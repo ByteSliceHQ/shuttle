@@ -1,5 +1,12 @@
 # @swirls/shuttle
 
+## 0.44.0
+
+### Minor Changes
+
+- 7d90832: A session opens only for the people its access record names. One with no record, or one that cannot be read, opens for no one and is listed nowhere. Sessions started through `startHeadlessSession` or Shuttle's own routes have a record already. A host that starts a run itself calls `setAccess` first, with `ORGANIZATION_ACCESS` for a session that belongs to the whole organization. Automatic reviews started before this release have no record and stay open to the organization, as they were.
+- 7d90832: Reading or editing a session's file goes through one check of its path, which also follows links on the machine. A path or link that leaves the session's worktree answers 400. A host with its own `SessionSandboxStub` adds `readWorktreeFile` and `writeWorktreeFile`.
+
 ## 0.43.0
 
 ### Minor Changes
