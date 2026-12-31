@@ -108,6 +108,19 @@ describe('claude turn', () => {
     expect(events.at(-1)).toMatchObject({ type: 'turn_done', status: 'completed' })
   })
 
+  test('tells a new session what was said, and not one that is still there', async () => {
+    const recap = 'The person: Add a price box.'
+    const lost = await turn('echo-prompt', { vendorThreadId: 'lost', recap })
+    const kept = await turn('echo-prompt', { vendorThreadId: 'sess_old', recap })
+
+    expect(lost.at(-1)).toMatchObject({
+      type: 'turn_done',
+      text: `<shuttle_recap>\n${recap}\n</shuttle_recap>\n\n${request.prompt}`,
+    })
+
+    expect(kept.at(-1)).toMatchObject({ type: 'turn_done', text: request.prompt })
+  })
+
   test('reports a signed-out agent as a failed turn with its message', async () => {
     expect((await turn('unauthenticated')).at(-1)).toEqual({
       type: 'turn_done',

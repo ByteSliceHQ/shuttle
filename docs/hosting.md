@@ -481,7 +481,11 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   are removed when the next turn in that sandbox starts. A run counts as alive only in the boot of
   the machine it started in and with the start time its process had at launch, so a pid reused
   after a restart (a container's too, which keeps the host's boot id) is not taken for it, and
-  nothing is removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer than that can
+  nothing is removed through a link at `~/.shuttle/homes`. The agent's
+  conversations (`~/.codex/sessions`, `~/.claude/projects`) are the session's, not one turn's: they
+  are kept at `~/.shuttle/conversations` and linked into each home, and hold no sign-in. An agent
+  whose conversation is gone all the same, as when its sandbox was replaced, starts another and is
+  given a recap of what was said in the session. A sandbox stopped mid-turn for longer than that can
   lose the sign-in the agent refreshed during the turn; the person then signs in again. Only variables that point into the home
   directory move: a session environment value such as `CODEX_HOME=/elsewhere` stays where it
   points and is shared by every run in the sandbox. Two people's turns at once never see or

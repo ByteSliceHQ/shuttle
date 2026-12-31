@@ -220,8 +220,19 @@ const HOME_VARIABLES = [
 ] as const
 
 /**
+ * Where the vendors keep their conversations, under a home directory. A run's own home goes when
+ * its turn ends, so these are kept in the sandbox and linked into the next: without them the
+ * agent begins every turn having forgotten the session. None of them holds a sign-in.
+ */
+const CONVERSATION_DIRS = ['.codex/sessions', '.claude/projects'] as const
+
+/** Where a sandbox keeps the conversations of runs with homes of their own, under its home. */
+const CONVERSATIONS_DIR = '.shuttle/conversations'
+
+/**
  * Runs `command` with `$HOME` set to the run's own home, made if it is missing. The tools
- * installed under the sandbox's `~/.local` stay reachable from it; no sign-in is kept there.
+ * installed under the sandbox's `~/.local` stay reachable from it, and so do the session's
+ * conversations; no sign-in is kept there.
  */
 function inOwnHome(runKey: string, command: readonly string[]): string[] {
   if (!RUN_KEY.test(runKey)) {
@@ -236,6 +247,13 @@ function inOwnHome(runKey: string, command: readonly string[]): string[] {
     'mkdir -p "$new"',
     'chmod 700 "$new"',
     '[ -e "$old/.local" ] && [ ! -e "$new/.local" ] && ln -s "$old/.local" "$new/.local"',
+    `for dir in ${CONVERSATION_DIRS.join(' ')}; do`,
+    `  kept="$old/${CONVERSATIONS_DIR}/$dir"`,
+    '  [ -e "$new/$dir" ] && continue',
+    '  mkdir -p "$kept" "$(dirname "$new/$dir")"',
+    '  chmod 700 "$kept" "$(dirname "$new/$dir")"',
+    '  ln -s "$kept" "$new/$dir"',
+    'done',
     `for name in ${HOME_VARIABLES.join(' ')}; do`,
     '  value="${!name:-}"',
     '  case "$value" in "$old" | "$old"/*) export "$name=$new${value#"$old"}" ;; esac',

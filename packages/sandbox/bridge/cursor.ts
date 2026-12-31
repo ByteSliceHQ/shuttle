@@ -22,6 +22,7 @@ import {
 } from './json.ts'
 import {
   clipToolOutput,
+  promptOf,
   type BridgeEmit,
   type BridgeModel,
   type BridgeToolKind,
@@ -122,11 +123,13 @@ export const CURSOR_BACKGROUND_SHELL_TIMEOUT_SECONDS = 5
  * message of a conversation. A resumed conversation already has them.
  */
 function cursorPrompt(request: BridgeTurnRequest, resume: string | undefined): string {
+  const prompt = promptOf(request, Boolean(resume))
+
   if (resume || !request.instructions) {
-    return request.prompt
+    return prompt
   }
 
-  return `<shuttle_instructions>\n${request.instructions}\n</shuttle_instructions>\n\n${request.prompt}`
+  return `<shuttle_instructions>\n${request.instructions}\n</shuttle_instructions>\n\n${prompt}`
 }
 
 interface ContentBlock {

@@ -8,7 +8,7 @@ import { isJsonObject, objectField, parseJson, stringField, type JsonValue } fro
 
 /**
  * A stand-in for the Claude Code CLI that prints just enough of its output for the bridge tests.
- * FAKE_CLAUDE_MODE picks the behaviour: `turn` (default), `hang`, `unauthenticated`,
+ * FAKE_CLAUDE_MODE picks the behaviour: `turn` (default), `hang`, `echo-prompt`, `unauthenticated`,
  * `plugins`, which answers with the plugin folders it was started with, and `steer`, which reads
  * its input stream as Claude Code does: it runs a tool, takes the next message written beside its
  * result (replaying it), answers with what it heard, and exits once its input closes. With
@@ -52,6 +52,15 @@ if (args[0] === 'auth' && args[1] === 'login') {
 
   if (resume === 'lost') {
     process.stderr.write('No conversation found with session ID: lost\n')
+
+    print({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      session_id: 'lost',
+      errors: ['No conversation found with session ID: lost'],
+    })
+
     process.exit(1)
   }
 
@@ -77,7 +86,12 @@ if (args[0] === 'auth' && args[1] === 'login') {
     process.exit(0)
   }
 
-  if (mode === 'steer') {
+  if (mode === 'echo-prompt') {
+    createInterface({ input: process.stdin }).once('line', (line) => {
+      print({ type: 'result', is_error: false, result: textOf(line), session_id: session })
+      process.exit(0)
+    })
+  } else if (mode === 'steer') {
     const read: string[] = []
     const inputFile = process.env.FAKE_CLAUDE_INPUT_FILE
 

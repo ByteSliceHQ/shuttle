@@ -32,6 +32,11 @@ export interface BridgeTurnRequest {
   readonly effort?: string
   /** The vendor's own conversation id from an earlier turn. Set to continue that conversation. */
   readonly vendorThreadId?: string
+  /**
+   * What was said in the session before `prompt`, for an agent that starts a conversation of its
+   * own: the first of its kind in the session, or one whose earlier conversation is gone.
+   */
+  readonly recap?: string
   /** Extra standing instructions, such as playbook lessons. */
   readonly instructions?: string
   /**
@@ -57,6 +62,13 @@ export interface BridgeTurnRequest {
    * agent opens as a page is named from here. Absent: the agent cannot open a file.
    */
   readonly worktree?: string
+}
+
+/** The prompt as it is sent: opened by what was said before, unless the conversation has it. */
+export function promptOf(request: BridgeTurnRequest, resumed: boolean): string {
+  return resumed || request.recap === undefined || request.recap === ''
+    ? request.prompt
+    : `<shuttle_recap>\n${request.recap}\n</shuttle_recap>\n\n${request.prompt}`
 }
 
 /**
@@ -951,6 +963,7 @@ export function decodeTurnRequest(value: JsonValue | undefined): BridgeTurnReque
     model: stringField(value, 'model'),
     effort: stringField(value, 'effort'),
     vendorThreadId: stringField(value, 'vendorThreadId'),
+    recap: stringField(value, 'recap'),
     instructions: stringField(value, 'instructions'),
     plugins: arrayField(value, 'plugins')?.filter(isString),
     shuttleTools:

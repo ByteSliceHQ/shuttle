@@ -782,6 +782,44 @@ describe('agent runs', () => {
     }
   })
 
+  test('a run with its own home finds the conversations of the runs before it', async () => {
+    const { container, options, home } = localContainer('turn')
+
+    const start = async (runKey: string) => {
+      await startAgentRun(
+        container,
+        {
+          runKey,
+          mode: 'turn',
+          request,
+          files: { '.codex/auth.json': btoa('mine') },
+          ownHome: true,
+        },
+        options,
+      )
+
+      await follow(container, runKey, options)
+
+      return join(home, '.shuttle/homes', runKey)
+    }
+
+    const first = await start('turn_one')
+
+    writeFileSync(join(first, '.codex/sessions/rollout-1.jsonl'), 'asked')
+    writeFileSync(join(first, '.claude/projects/chat.jsonl'), 'asked')
+    await removeAgentHome(container, 'turn_one')
+    expect(existsSync(first)).toBe(false)
+
+    const second = await start('turn_two')
+
+    expect(readFileSync(join(second, '.codex/sessions/rollout-1.jsonl'), 'utf8')).toBe('asked')
+    expect(readFileSync(join(second, '.claude/projects/chat.jsonl'), 'utf8')).toBe('asked')
+
+    // The sign-in went with the first run's home, and is not among what is kept.
+    await removeAgentHome(container, 'turn_two')
+    expect(readdirSync(join(home, '.shuttle/conversations/.codex'))).toEqual(['sessions'])
+  })
+
   test('a config directory the environment names is made before the agent starts', async () => {
     const { container, options, home } = localContainer('turn')
     const codexHome = join(home, 'pinned/.codex')
