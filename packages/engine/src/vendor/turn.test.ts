@@ -37,6 +37,7 @@ import {
   OPEN_PREVIEW_INSTRUCTIONS,
   PORT_INSTRUCTIONS,
   PULL_REQUEST_INSTRUCTIONS,
+  recapOf,
   runVendorTurn,
   SANDBOX_INSTRUCTIONS,
   UPDATE_PLAN_INSTRUCTIONS,
@@ -281,6 +282,7 @@ describe('runVendorTurn', () => {
         runKey: 'run_1_key',
         mode: 'turn',
         ownHome: true,
+        conversations: '8a2bb065b97f7dcc',
         request: {
           harness: 'codex',
           prompt: 'Add a README',
@@ -292,6 +294,10 @@ describe('runVendorTurn', () => {
             MID_RUN_MESSAGES_INSTRUCTIONS,
           ].join('\n'),
           shuttleTools: { proposePullRequest: false, browser: true },
+          recap: recapOf([
+            { role: 'user', content: 'first task' },
+            { role: 'assistant', content: 'ok' },
+          ]),
         },
         files: { '.codex/auth.json': 'b2xk' },
       },
@@ -493,17 +499,21 @@ describe('runVendorTurn', () => {
 
     await runVendorTurn(
       deps(first.sandbox, { storage, member: { threadId: 'task_1' } }),
-      args({ instructions: 'You are Codex.' }),
+      args({ instructions: 'You are Codex.', run: { ...args().run, threadId: 'task_1' } }),
     )
 
     const second = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'fixed' }]])
 
     await runVendorTurn(
       deps(second.sandbox, { storage, member: { threadId: 'task_2' }, newRunKey: () => 'key2' }),
-      args({ instructions: 'You are Codex.' }),
+      args({ instructions: 'You are Codex.', run: { ...args().run, threadId: 'task_2' } }),
     )
 
-    expect(second.started[0]?.request).toMatchObject({ vendorThreadId: 'thr_member' })
+    // Asked for in the same words, it is a task of its own all the same.
+    expect(second.started[0]?.request).toMatchObject({
+      prompt: 'Add a README',
+      vendorThreadId: 'thr_member',
+    })
   })
 
   test('a second task for a busy member runs in a conversation of its own', async () => {
@@ -592,6 +602,297 @@ describe('runVendorTurn', () => {
     expect(pending).rejects.toThrow('Aborted')
     await pending.catch(() => {})
     expect(stopped).toEqual(['run_1_key'])
+  })
+
+  test('a turn stopped before the agent took its prompt sends it again with the next message', async () => {
+    const storage = memoryStorage()
+    const controller = new AbortController()
+    const early = fakeSandbox([[{ type: 'thread', vendorThreadId: 'thr_1' }], [], []])
+
+    await runVendorTurn(
+      deps(early.sandbox, {
+        storage,
+        sleep: async () => {
+          controller.abort()
+        },
+      }),
+      args({
+        signal: controller.signal,
+        messages: [{ role: 'user', content: 'Add a phone number to the form.' }],
+      }),
+    ).catch(() => {})
+
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    const messages = [
+      { role: 'user' as const, content: 'Add a phone number to the form.' },
+      { role: 'user' as const, content: 'ok carry on, and ask for their name too' },
+    ]
+
+    await runVendorTurn(deps(after.sandbox, { storage }), args({ messages }))
+
+    expect(after.started[0]?.request).toHaveProperty(
+      'prompt',
+      'Add a phone number to the form.\n\nok carry on, and ask for their name too',
+    )
+
+    // It took that prompt, so the next has only what is new.
+    const later = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(later.sandbox, { storage }),
+      args({
+        messages: [
+          ...messages,
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'Thanks. Make it green.' },
+        ],
+      }),
+    )
+
+    expect(later.started[0]?.request).toHaveProperty('prompt', 'Thanks. Make it green.')
+  })
+
+  test('the same words sent again are sent to the agent again', async () => {
+    const storage = memoryStorage()
+
+    const say = async (messages: LlmCompleteArgs['messages']) => {
+      const ran = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+      await runVendorTurn(deps(ran.sandbox, { storage }), args({ messages }))
+
+      return ran.started[0]?.request
+    }
+
+    const messages: LlmCompleteArgs['messages'] = [
+      { role: 'user', content: 'Build a booking page' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm1' },
+    ]
+
+    expect(await say(messages)).toHaveProperty('prompt', 'continue')
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm2' },
+    )
+
+    expect(await say(messages)).toHaveProperty('prompt', 'continue')
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'Ship it', messageId: 'm3' },
+    )
+
+    expect(await say(messages)).toHaveProperty('prompt', 'Ship it')
+  })
+
+  test('the same words sent again after a turn stopped at once are both sent', async () => {
+    const storage = memoryStorage()
+    const first = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    const messages: LlmCompleteArgs['messages'] = [
+      { role: 'user', content: 'continue', messageId: 'm1' },
+    ]
+
+    await runVendorTurn(deps(first.sandbox, { storage }), args({ messages }))
+
+    const controller = new AbortController()
+    const stopped = fakeSandbox([[], [], []])
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm2' },
+    )
+
+    await runVendorTurn(
+      deps(stopped.sandbox, {
+        storage,
+        sleep: async () => {
+          controller.abort()
+        },
+      }),
+      args({ signal: controller.signal, messages }),
+    ).catch(() => {})
+
+    expect(stopped.started[0]?.request).toHaveProperty('prompt', 'continue')
+
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    messages.push({ role: 'user', content: 'continue', messageId: 'm3' })
+
+    await runVendorTurn(deps(after.sandbox, { storage }), args({ messages }))
+
+    // The stopped one never reached the agent. The first did, and is not sent again.
+    expect(after.started[0]?.request).toHaveProperty('prompt', 'continue\n\ncontinue')
+  })
+
+  test('a conversation stored before messages had marks is sent a repeated message', async () => {
+    const storage = memoryStorage()
+
+    await runVendorTurn(
+      deps(fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]]).sandbox, {
+        storage,
+      }),
+      args({ messages: [{ role: 'user', content: 'continue', messageId: 'm1' }] }),
+    )
+
+    const [key = ''] = storage.values.keys()
+
+    // As it was stored: a hash of the text alone.
+    await storage.put(key, { vendorThreadId: 'thr_1', promptedThrough: 'e256ee8e7aff6957' })
+
+    const next = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(next.sandbox, { storage }),
+      args({
+        messages: [
+          { role: 'user', content: 'continue', messageId: 'm1' },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'continue', messageId: 'm2' },
+        ],
+      }),
+    )
+
+    expect(next.started[0]?.request).toMatchObject({ prompt: 'continue', vendorThreadId: 'thr_1' })
+    expect(storage.values.get(key)).toMatchObject({ promptedThrough: 'id:m2' })
+  })
+
+  test('an agent is told what was said before, for when its own conversation is gone', async () => {
+    const storage = memoryStorage()
+
+    const first = fakeSandbox([
+      [
+        { type: 'thread', vendorThreadId: 'thr_1' },
+        { type: 'turn_done', status: 'completed', text: 'Added it.' },
+      ],
+    ])
+
+    const asked = { role: 'user' as const, content: 'Add a price box.' }
+
+    await runVendorTurn(deps(first.sandbox, { storage }), args({ messages: [asked] }))
+    expect(first.started[0]?.request).not.toHaveProperty('recap')
+
+    const next = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(next.sandbox, { storage }),
+      args({
+        messages: [
+          asked,
+          { role: 'assistant', content: 'Added it.' },
+          { role: 'user', content: 'Put it live.' },
+        ],
+      }),
+    )
+
+    expect(next.started[0]?.request).toMatchObject({
+      prompt: 'Put it live.',
+      vendorThreadId: 'thr_1',
+      recap: recapOf([asked, { role: 'assistant', content: 'Added it.' }]),
+    })
+  })
+
+  test('a first turn that failed before the agent took its prompt sends it again', async () => {
+    const storage = memoryStorage()
+
+    const failed = fakeSandbox([
+      [{ type: 'turn_done', status: 'failed', text: '', error: '401 unauthorized' }],
+    ])
+
+    const first = { role: 'user' as const, content: 'Add a phone number to the form.' }
+
+    const result = await runVendorTurn(
+      deps(failed.sandbox, { storage }),
+      args({ messages: [first] }),
+    )
+
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(after.sandbox, { storage }),
+      args({ messages: [first, result.message, { role: 'user', content: 'Connected. Go on.' }] }),
+    )
+
+    expect(after.started[0]?.request).toHaveProperty(
+      'prompt',
+      'Add a phone number to the form.\n\nConnected. Go on.',
+    )
+  })
+
+  test('an agent new to the session is not sent what another answered when its first turn fails', async () => {
+    const storage = memoryStorage()
+
+    const failed = fakeSandbox([
+      [{ type: 'turn_done', status: 'failed', text: '', error: '401 unauthorized' }],
+    ])
+
+    const messages = [
+      { role: 'user' as const, content: 'Build a booking page.' },
+      { role: 'assistant' as const, content: 'Built it.' },
+      { role: 'user' as const, content: 'Add a phone number.' },
+    ]
+
+    const result = await runVendorTurn(deps(failed.sandbox, { storage }), args({ messages }))
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(after.sandbox, { storage }),
+      args({ messages: [...messages, result.message, { role: 'user', content: 'Go on.' }] }),
+    )
+
+    expect(after.started[0]?.request).toMatchObject({
+      prompt: 'Add a phone number.\n\nGo on.',
+      recap: recapOf([...messages.slice(0, 2), result.message]),
+    })
+  })
+
+  test('a message taken mid-run is not sent again when the next turn is stopped at once', async () => {
+    const storage = memoryStorage()
+
+    const first = fakeSandbox([
+      [
+        { type: 'thread', vendorThreadId: 'thr_1' },
+        { type: 'steer_delivered', messageId: 'm2' },
+        { type: 'turn_done', status: 'completed', text: 'Both done.' },
+      ],
+    ])
+
+    const messages = [
+      { role: 'user' as const, content: 'Rename the button' },
+      { role: 'user' as const, content: 'And the link', messageId: 'm2' },
+    ]
+
+    await runVendorTurn(deps(first.sandbox, { storage }), args({ messages: messages.slice(0, 1) }))
+
+    const next = [
+      ...messages,
+      { role: 'assistant' as const, content: 'Both done.' },
+      { role: 'user' as const, content: 'Make it green' },
+    ]
+
+    const controller = new AbortController()
+    const stopped = fakeSandbox([[], [], []])
+
+    await runVendorTurn(
+      deps(stopped.sandbox, {
+        storage,
+        sleep: async () => {
+          controller.abort()
+        },
+      }),
+      args({ signal: controller.signal, messages: next }),
+    ).catch(() => {})
+
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(after.sandbox, { storage }),
+      args({ messages: [...next, { role: 'user', content: 'Go on' }] }),
+    )
+
+    expect(after.started[0]?.request).toHaveProperty('prompt', 'Make it green\n\nGo on')
   })
 
   test('stores the sign-in again only when the agent refreshed it', async () => {
@@ -1416,6 +1717,121 @@ describe('pull requests from a vendor agent', () => {
     const again = after.started[0]?.mode === 'turn' ? after.started[0].request.prompt : ''
 
     expect(again).toBe('And the docs')
+  })
+
+  test('a message that came while the agent worked is read once its work is published', async () => {
+    const storage = memoryStorage()
+    const first = fakeSandbox(proposed)
+
+    await runVendorTurn(
+      deps(first.sandbox, { storage }),
+      args({ tools: [proposeTool], messages: [{ role: 'user', content: 'Rename the button' }] }),
+    )
+
+    const ran = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'Both done' }]])
+
+    const messages = [
+      { role: 'user' as const, content: 'Rename the button' },
+      // Looms keeps it before the reply of the turn it came in.
+      { role: 'user' as const, content: 'And on the other pages', messageId: 'm2' },
+      {
+        role: 'assistant' as const,
+        content: 'Done.',
+        toolCalls: [{ id: 'vendor_pr_p1', name: 'propose_pull_request', arguments: {} }],
+      },
+      {
+        role: 'tool' as const,
+        toolCallId: 'vendor_pr_p1',
+        content: JSON.stringify({ approvalId: 'pr_publish_1', pulls: [] }),
+      },
+    ]
+
+    const turn = await runVendorTurn(
+      deps(ran.sandbox, { storage }),
+      args({ tools: [proposeTool], messages }),
+    )
+
+    const prompt = ran.started[0]?.mode === 'turn' ? ran.started[0].request.prompt : ''
+
+    expect(prompt).toContain('And on the other pages')
+    expect(prompt).not.toContain('Rename the button')
+    expect(prompt).toContain('<shuttle_update>')
+    expect(turn.message.content).toBe('Both done')
+
+    // Asked again, as after a lost result, it is not read twice.
+    const again = fakeSandbox([])
+
+    await runVendorTurn(deps(again.sandbox, { storage }), args({ tools: [proposeTool], messages }))
+    expect(again.started).toEqual([])
+  })
+
+  test('a message taken mid-run does not start the agent again once its work is published', async () => {
+    const storage = memoryStorage()
+
+    const done = { type: 'turn_done', status: 'completed', text: 'ok' } as const
+    const first = fakeSandbox([[{ type: 'steer_delivered', messageId: 'm2' }, done]])
+    const asked = { role: 'user' as const, content: 'Rename the button' }
+
+    await runVendorTurn(
+      deps(first.sandbox, { storage }),
+      args({ tools: [proposeTool], messages: [asked] }),
+    )
+
+    // Sent before the run began, so the run never took it, and the one after it was.
+    const later = [
+      asked,
+      { role: 'user' as const, content: 'In the header', messageId: 'm1' },
+      { role: 'user' as const, content: 'And make it green', messageId: 'm2' },
+      { role: 'assistant' as const, content: 'ok' },
+    ]
+
+    const second = fakeSandbox(proposed)
+
+    await runVendorTurn(
+      deps(second.sandbox, { storage }),
+      args({ tools: [proposeTool], messages: later }),
+    )
+
+    expect(second.started[0]?.request).toHaveProperty('prompt', 'In the header')
+
+    const third = fakeSandbox([[done]])
+
+    await runVendorTurn(
+      deps(third.sandbox, { storage }),
+      args({
+        tools: [proposeTool],
+        messages: [
+          ...later,
+          {
+            role: 'assistant',
+            content: 'Done.',
+            toolCalls: [{ id: 'vendor_pr_p1', name: 'propose_pull_request', arguments: {} }],
+          },
+          {
+            role: 'tool',
+            toolCallId: 'vendor_pr_p1',
+            content: JSON.stringify({ approvalId: 'pr_publish_1', pulls: [] }),
+          },
+        ],
+      }),
+    )
+
+    expect(third.started).toEqual([])
+  })
+
+  test("keeps each person's conversations apart in a session others share", async () => {
+    const names: (string | undefined)[] = []
+
+    for (const billedTo of ['alice', 'bob', 'alice']) {
+      const ran = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+      await runVendorTurn(deps(ran.sandbox, { billedTo }), args())
+      names.push(ran.started[0]?.conversations)
+    }
+
+    expect(names[0]).toBeDefined()
+    expect(names[2]).toBe(names[0])
+    expect(names[1]).not.toBe(names[0])
   })
 
   test('says what became of a proposal that failed or was discarded', () => {

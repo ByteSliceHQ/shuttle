@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 import {
+  arrayField,
   booleanField,
   decodeEach,
   field,
@@ -18,6 +19,7 @@ import {
 } from './json.ts'
 import {
   clipToolOutput,
+  promptOf,
   type BridgeEmit,
   type BridgeReadInput,
   type BridgeSteer,
@@ -131,6 +133,8 @@ interface StreamLine {
   }
   readonly is_error?: boolean
   readonly result?: string
+  /** Why a run ended before the agent replied, in place of `result`. */
+  readonly errors?: readonly string[]
   readonly error?: string
   /** A user message's id. On a replay, the one it was sent with. */
   readonly uuid?: string
@@ -233,6 +237,7 @@ function decodeStreamLine(value: JsonValue | undefined): StreamLine | undefined 
     message: decodeMessage(field(value, 'message')),
     is_error: booleanField(value, 'is_error'),
     result: stringField(value, 'result'),
+    errors: arrayField(value, 'errors')?.filter(isString),
     error: stringField(value, 'error'),
     uuid: stringField(value, 'uuid'),
     isReplay: booleanField(value, 'isReplay'),
@@ -333,7 +338,7 @@ function runAttempt(
     }
 
     // The prompt goes first: a message waiting since before the run must follow it, not lead.
-    child.stdin.write(claudeInputLine(request.prompt))
+    child.stdin.write(claudeInputLine(promptOf(request, Boolean(resume))))
 
     const tools = new Map<string, { kind: BridgeToolKind; title: string }>()
     let finalText = ''
@@ -518,7 +523,7 @@ function runAttempt(
           finalText = line.result ?? ''
 
           if (line.is_error) {
-            failure ??= line.result || 'claude reported an error'
+            failure ??= line.result || line.errors?.join('\n') || 'claude reported an error'
           }
 
           // A message written while the agent gave this reply is taken after it, as one more

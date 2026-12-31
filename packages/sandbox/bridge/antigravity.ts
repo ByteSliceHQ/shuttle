@@ -20,6 +20,7 @@ import {
 import {
   ANTIGRAVITY_TOKEN_FILE,
   clipToolOutput,
+  promptOf,
   type BridgeEmit,
   type BridgeModel,
   type BridgeToolKind,
@@ -129,11 +130,13 @@ function mcpRunDir(mcp: AntigravityOptions['mcp']): string | undefined {
  * conversation. A resumed conversation already has them.
  */
 function antigravityPrompt(request: BridgeTurnRequest, resume: string | undefined): string {
+  const prompt = promptOf(request, resume !== undefined)
+
   if (resume !== undefined || request.instructions === undefined || request.instructions === '') {
-    return request.prompt
+    return prompt
   }
 
-  return `<shuttle_instructions>\n${request.instructions}\n</shuttle_instructions>\n\n${request.prompt}`
+  return `<shuttle_instructions>\n${request.instructions}\n</shuttle_instructions>\n\n${prompt}`
 }
 
 /** What `agy` reports about a tool call on a `tool` step. */

@@ -116,6 +116,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }
 
     case 'thread/resume': {
+      if (stringField(params, 'threadId') === 'lost') {
+        send(definedFields({ id, error: { code: -32600, message: 'no rollout found' } }))
+        break
+      }
+
       reply({ thread: { id: stringField(params, 'threadId') ?? null } })
       break
     }
@@ -127,6 +132,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         const { HOME = null, CODEX_HOME = null } = process.env
 
         writeFileSync(envFile, JSON.stringify({ HOME, CODEX_HOME }))
+      }
+
+      if (process.env.FAKE_CODEX_INPUT_FILE) {
+        writeFileSync(process.env.FAKE_CODEX_INPUT_FILE, JSON.stringify(params.input ?? null))
       }
 
       active = true

@@ -16,7 +16,7 @@ import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
 import { bindStepObserver, bindTurnThread, type VendorStep } from '../llm'
 import { memoryStorage } from '../testing/memory-storage'
 import { registerLiveVendorRun, relayEvent, vendorAskApprovalId } from './relay'
-import { runVendorTurn, unreadUserText, type VendorTurnDeps } from './turn'
+import { recapOf, runVendorTurn, unreadUserText, type VendorTurnDeps } from './turn'
 
 const RUN_ID = 'run 1'
 const THREAD_ID = 'thr_1'
@@ -184,7 +184,7 @@ const assistant = (content: string) => ({ role: 'assistant' as const, content })
 
 /** What a message is known by in a conversation's memory. */
 async function printOf(content: string): Promise<string> {
-  return (await unreadUserText([user(content)])).through ?? ''
+  return (await unreadUserText(args([user(content)]))).through ?? ''
 }
 
 describe('unreadUserText', () => {
@@ -193,16 +193,16 @@ describe('unreadUserText', () => {
 
     expect(
       await unreadUserText(
-        [
+        args([
           user('first'),
           assistant('ok'),
           user('Add a README'),
           user('Also lint'),
           assistant('Done'),
-        ],
+        ]),
         { promptedThrough },
       ),
-    ).toEqual({ text: 'Also lint', through: await printOf('Also lint') })
+    ).toMatchObject({ text: 'Also lint', through: await printOf('Also lint') })
   })
 
   test('passes over what the agent already took while it worked, by its message id', async () => {
@@ -210,24 +210,119 @@ describe('unreadUserText', () => {
 
     expect(
       await unreadUserText(
-        [
+        args([
           user('Add a README'),
           user('Use bun', 'msg_2'),
           // The same words sent again are another message, which the agent has not read.
           user('Use bun', 'msg_3'),
           assistant('Done'),
           user('Now ship it'),
-        ],
+        ]),
         { promptedThrough, deliveredMidRun: ['msg_2'] },
       ),
-    ).toEqual({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
+    ).toMatchObject({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
   })
 
   test('with no record of the last prompt, reads everything since the last reply', async () => {
-    expect(await unreadUserText([user('old'), assistant('ok'), user('one'), user('two')])).toEqual({
+    expect(
+      await unreadUserText(args([user('old'), assistant('ok'), user('one'), user('two')])),
+    ).toEqual({
       text: 'one\n\ntwo',
+      since: await printOf('old'),
       through: await printOf('two'),
+      before: recapOf([user('old'), assistant('ok')]),
     })
+  })
+
+  test('the same words sent twice are two messages', async () => {
+    const said = [user('continue', 'msg_1'), assistant('ok'), user('continue', 'msg_2')]
+    const first = await unreadUserText(args(said.slice(0, 1)))
+    const second = await unreadUserText(args(said), { promptedThrough: first.through })
+
+    expect(second).toMatchObject({ text: 'continue', since: first.through })
+    expect(second.through).not.toBe(first.through)
+
+    // Both were read, the second while the reply to the first was on its way.
+    const later = [...said.slice(0, 1), ...said.slice(2), assistant('ok'), user('Ship it', 'msg_3')]
+
+    expect(await unreadUserText(args(later), { promptedThrough: first.through })).toMatchObject({
+      text: 'continue\n\nShip it',
+    })
+
+    expect(await unreadUserText(args(later), { promptedThrough: second.through })).toMatchObject({
+      text: 'Ship it',
+    })
+  })
+
+  test('the same words are two messages when their lines have no id', async () => {
+    const said = [user('continue'), assistant('ok'), user('continue')]
+    const first = await unreadUserText(args(said.slice(0, 1)))
+    const second = await unreadUserText(args(said), { promptedThrough: first.through })
+
+    expect(second.text).toBe('continue')
+    expect((await unreadUserText(args(said), { promptedThrough: second.through })).text).toBe('')
+
+    // The line another thread of the same conversation opened on is not this one.
+    const elsewhere = args([user('continue')])
+
+    elsewhere.run = { ...elsewhere.run, threadId: 'thr_2' }
+
+    expect((await unreadUserText(elsewhere, { promptedThrough: first.through })).text).toBe(
+      'continue',
+    )
+  })
+
+  test('a conversation stored with a hash of the text alone goes on', async () => {
+    // The first eight bytes of the SHA-256 of "continue", as it was stored.
+    const promptedThrough = 'e256ee8e7aff6957'
+    const asked = user('continue', 'msg_1')
+    const again = user('continue', 'msg_2')
+
+    const read = async (...messages: LlmCompleteArgs['messages']) =>
+      (await unreadUserText(args(messages), { promptedThrough })).text
+
+    expect(await read(asked, assistant('ok'), user('Ship it'))).toBe('Ship it')
+    expect(await read(asked, user('Ship it'))).toBe('Ship it')
+    expect(await read(asked, assistant('ok'), again)).toBe('continue')
+    expect(await read(asked, assistant('ok'), again, user('Lint'))).toBe('continue\n\nLint')
+    expect(await read(asked, assistant('ok'), again, assistant('ok'), user('Lint'))).toBe('Lint')
+  })
+
+  test('a recap keeps what was first asked for and the newest of the rest', () => {
+    const long = 'x'.repeat(5900)
+
+    const recap = recapOf([
+      user('Build a booking page'),
+      ...[1, 2, 3, 4, 5].flatMap((n) => [user(`${n} ${long}`), assistant(`Done ${n}`)]),
+    ])
+
+    expect(recap).toContain('The person: Build a booking page')
+    expect(recapOf([user('old'), assistant('ok')])).toContain('The person: old\n\nYou: ok')
+    expect(recap).toContain('You: Done 5')
+    expect(recap).toContain('(Some of what was said is left out here.)')
+    expect(recap).not.toContain('The person: 1 ')
+    expect(recap.length).toBeLessThan(25_000)
+    expect(recapOf([])).toBe('')
+  })
+
+  test('a recap keeps the summary of what Looms left out, and not the instructions', async () => {
+    const { before } = await unreadUserText(
+      args([
+        { role: 'system', content: 'You are the lead.' },
+        user('Build a booking page'),
+        { role: 'system', content: 'Summary of the conversation so far:\nPrices are in euros.' },
+        ...[1, 2, 3, 4, 5].flatMap((n) => [
+          user(`${n} ${'x'.repeat(5900)}`),
+          assistant(`Done ${n}`),
+        ]),
+        user('Go on'),
+      ]),
+    )
+
+    expect(before).toContain('The person: Build a booking page\n\nSummary of the conversation')
+    expect(before).toContain('Prices are in euros.')
+    expect(before).toContain('You: Done 5')
+    expect(before).not.toContain('You are the lead.')
   })
 })
 
@@ -571,7 +666,10 @@ describe('interrupt and send', () => {
             : stopped.includes(runKey)
               ? [{ type: 'turn_done', status: 'interrupted', text: '' }]
               : offset === 0
-                ? [{ type: 'thread', vendorThreadId: 'cdx_1' }]
+                ? [
+                    { type: 'thread', vendorThreadId: 'cdx_1' },
+                    { type: 'text_delta', delta: 'Writing it with npm' },
+                  ]
                 : []
 
         const events = body.map((event) => {

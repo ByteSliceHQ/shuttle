@@ -17,6 +17,7 @@ import {
 import { JsonRpcPeer } from './jsonrpc.ts'
 import {
   clipToolOutput,
+  promptOf,
   type BridgeEmit,
   type BridgeModel,
   type BridgeSteer,
@@ -572,8 +573,10 @@ export async function runCodexTurn(
         }),
       )
 
+    let resumed = threadId !== undefined
+
     // Codex keeps conversations on the container disk. After the container is replaced the old
-    // thread is gone, so carry on in a new one instead of failing the turn.
+    // thread is gone, so carry on in a new one, told what was said, instead of failing the turn.
     const opened = decodeOpenedThread(
       threadId
         ? await peer
@@ -586,7 +589,11 @@ export async function runCodexTurn(
                 developerInstructions: nonEmpty(request.instructions),
               }),
             )
-            .catch(startThread)
+            .catch(() => {
+              resumed = false
+
+              return startThread()
+            })
         : await startThread(),
     )
 
@@ -601,7 +608,7 @@ export async function runCodexTurn(
       'turn/start',
       definedFields({
         threadId,
-        input: [{ type: 'text', text: request.prompt, text_elements: [] }],
+        input: [{ type: 'text', text: promptOf(request, resumed), text_elements: [] }],
         // Codex sends no reasoning at all unless a summary is asked for.
         summary: 'auto',
         model: nonEmpty(request.model),

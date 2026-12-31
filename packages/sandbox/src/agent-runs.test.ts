@@ -95,6 +95,28 @@ function localContainer(mode: string, { endsGroup = false } = {}) {
 
 const request = { harness: 'codex', prompt: 'Run the tests', cwd: '/tmp' } as const
 
+/** Runs a turn to its end in a home of its own, its conversations kept under `conversations`. */
+function startKeeping(container: AgentRunContainer, options: AgentRunOptions, home: string) {
+  return async (runKey: string, conversations: string): Promise<string> => {
+    await startAgentRun(
+      container,
+      {
+        runKey,
+        mode: 'turn',
+        request,
+        files: { '.codex/auth.json': btoa('mine') },
+        ownHome: true,
+        conversations,
+      },
+      options,
+    )
+
+    await follow(container, runKey, options)
+
+    return join(home, '.shuttle/homes', runKey)
+  }
+}
+
 /** Whether process `pid` is running. */
 function running(pid: number): boolean {
   try {
@@ -809,6 +831,59 @@ describe('agent runs', () => {
       expect(statSync(made).isDirectory()).toBe(true)
       expect(statSync(made).mode & 0o777).toBe(0o700)
     }
+  })
+
+  test('a run with its own home finds the conversations of the runs before it', async () => {
+    const { container, options, home } = localContainer('turn')
+    const start = startKeeping(container, options, home)
+    const first = await start('turn_one', 'alice')
+
+    writeFileSync(join(first, '.codex/sessions/rollout-1.jsonl'), 'asked')
+    writeFileSync(join(first, '.claude/projects/chat.jsonl'), 'asked')
+    await removeAgentHome(container, 'turn_one')
+    expect(existsSync(first)).toBe(false)
+
+    const second = await start('turn_two', 'alice')
+
+    expect(readFileSync(join(second, '.codex/sessions/rollout-1.jsonl'), 'utf8')).toBe('asked')
+    expect(readFileSync(join(second, '.claude/projects/chat.jsonl'), 'utf8')).toBe('asked')
+
+    // The sign-in went with the first run's home, and is not among what is kept.
+    await removeAgentHome(container, 'turn_two')
+    expect(readdirSync(join(home, '.shuttle/conversations/alice/.codex'))).toEqual(['sessions'])
+
+    // Another person, or another session, has none of it.
+    const other = await start('turn_three', 'bob')
+
+    expect(readdirSync(join(other, '.codex/sessions'))).toEqual([])
+    expect(readdirSync(join(other, '.claude/projects'))).toEqual([])
+  })
+
+  test('a run whose conversations cannot be kept goes on without them', async () => {
+    const { container, options, home } = localContainer('turn')
+
+    mkdirSync(join(home, '.shuttle'))
+    writeFileSync(join(home, '.shuttle/conversations'), 'in the way')
+
+    const own = await startKeeping(container, options, home)('turn_one', 'alice')
+
+    expect(existsSync(join(own, '.codex/auth.json'))).toBe(true)
+  })
+
+  test('sweeps conversations nobody has gone on with for a month, and only those', async () => {
+    const { container, options, home } = localContainer('turn')
+    const kept = join(home, '.shuttle/conversations')
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60_000)
+
+    for (const name of ['old', 'used-again', 'new']) {
+      mkdirSync(join(kept, name, '.codex/sessions'), { recursive: true })
+    }
+
+    utimesSync(join(kept, 'old'), old, old)
+    utimesSync(join(kept, 'used-again'), old, old)
+    await startKeeping(container, options, home)('turn_one', 'used-again')
+    await sweepAgentHomes(container, options)
+    expect(readdirSync(kept).toSorted()).toEqual(['new', 'used-again'])
   })
 
   test('a config directory the environment names is made before the agent starts', async () => {
