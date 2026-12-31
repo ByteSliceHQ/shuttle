@@ -304,6 +304,26 @@ describe('unreadUserText', () => {
     expect(recap.length).toBeLessThan(25_000)
     expect(recapOf([])).toBe('')
   })
+
+  test('a recap keeps the summary of what Looms left out, and not the instructions', async () => {
+    const { before } = await unreadUserText(
+      args([
+        { role: 'system', content: 'You are the lead.' },
+        user('Build a booking page'),
+        { role: 'system', content: 'Summary of the conversation so far:\nPrices are in euros.' },
+        ...[1, 2, 3, 4, 5].flatMap((n) => [
+          user(`${n} ${'x'.repeat(5900)}`),
+          assistant(`Done ${n}`),
+        ]),
+        user('Go on'),
+      ]),
+    )
+
+    expect(before).toContain('The person: Build a booking page\n\nSummary of the conversation')
+    expect(before).toContain('Prices are in euros.')
+    expect(before).toContain('You: Done 5')
+    expect(before).not.toContain('You are the lead.')
+  })
 })
 
 describe('mid-run messages', () => {

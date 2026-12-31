@@ -481,11 +481,8 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   are removed when the next turn in that sandbox starts. A run counts as alive only in the boot of
   the machine it started in and with the start time its process had at launch, so a pid reused
   after a restart (a container's too, which keeps the host's boot id) is not taken for it, and
-  nothing is removed through a link at `~/.shuttle/homes`. The agent's
-  conversations (`~/.codex/sessions`, `~/.claude/projects`) are the session's, not one turn's: they
-  are kept at `~/.shuttle/conversations` and linked into each home, and hold no sign-in. An agent
-  whose conversation is gone all the same, as when its sandbox was replaced, starts another and is
-  given a recap of what was said in the session. A sandbox stopped mid-turn for longer than that can
+  nothing is removed through a link at `~/.shuttle/homes`. A sandbox stopped mid-turn for longer
+  than those 30 minutes can
   lose the sign-in the agent refreshed during the turn; the person then signs in again. Only variables that point into the home
   directory move: a session environment value such as `CODEX_HOME=/elsewhere` stays where it
   points and is shared by every run in the sandbox. Two people's turns at once never see or
@@ -493,6 +490,12 @@ const shuttle = serveShuttle(host(env), { modules: [...shuttleApiModules, connec
   connected the agent stops before the agent starts. The agents still run as the same user in one
   machine, so while two turns run at once an agent that goes looking can read the other's home:
   give people whose sign-ins must stay apart sandboxes of their own.
+  The agent's conversations (`~/.codex/sessions`, `~/.claude/projects`) outlive the turn. Each
+  person's in each session are kept apart, in a directory of their own under
+  `~/.shuttle/conversations`, and linked into the home of each of their turns there. They hold no
+  sign-in, and go once nobody has gone on with them for 30 days. An agent that finds no
+  conversation of its own, as after another person's turn or in a new sandbox, starts one and is
+  given a recap of what was said in the session.
 - **The page.** The parts read `GET /capabilities`. On a host that does not mount the module they
   show no agents to connect, the message box never waits for a sign-in, and the agent picker
   offers Shuttle's own loop alone. `ConnectionsPanel` is the page that signs in; a host with a page

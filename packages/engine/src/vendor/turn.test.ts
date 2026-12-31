@@ -282,6 +282,7 @@ describe('runVendorTurn', () => {
         runKey: 'run_1_key',
         mode: 'turn',
         ownHome: true,
+        conversations: '8a2bb065b97f7dcc',
         request: {
           harness: 'codex',
           prompt: 'Add a README',
@@ -1762,6 +1763,75 @@ describe('pull requests from a vendor agent', () => {
 
     await runVendorTurn(deps(again.sandbox, { storage }), args({ tools: [proposeTool], messages }))
     expect(again.started).toEqual([])
+  })
+
+  test('a message taken mid-run does not start the agent again once its work is published', async () => {
+    const storage = memoryStorage()
+
+    const done = { type: 'turn_done', status: 'completed', text: 'ok' } as const
+    const first = fakeSandbox([[{ type: 'steer_delivered', messageId: 'm2' }, done]])
+    const asked = { role: 'user' as const, content: 'Rename the button' }
+
+    await runVendorTurn(
+      deps(first.sandbox, { storage }),
+      args({ tools: [proposeTool], messages: [asked] }),
+    )
+
+    // Sent before the run began, so the run never took it, and the one after it was.
+    const later = [
+      asked,
+      { role: 'user' as const, content: 'In the header', messageId: 'm1' },
+      { role: 'user' as const, content: 'And make it green', messageId: 'm2' },
+      { role: 'assistant' as const, content: 'ok' },
+    ]
+
+    const second = fakeSandbox(proposed)
+
+    await runVendorTurn(
+      deps(second.sandbox, { storage }),
+      args({ tools: [proposeTool], messages: later }),
+    )
+
+    expect(second.started[0]?.request).toHaveProperty('prompt', 'In the header')
+
+    const third = fakeSandbox([[done]])
+
+    await runVendorTurn(
+      deps(third.sandbox, { storage }),
+      args({
+        tools: [proposeTool],
+        messages: [
+          ...later,
+          {
+            role: 'assistant',
+            content: 'Done.',
+            toolCalls: [{ id: 'vendor_pr_p1', name: 'propose_pull_request', arguments: {} }],
+          },
+          {
+            role: 'tool',
+            toolCallId: 'vendor_pr_p1',
+            content: JSON.stringify({ approvalId: 'pr_publish_1', pulls: [] }),
+          },
+        ],
+      }),
+    )
+
+    expect(third.started).toEqual([])
+  })
+
+  test("keeps each person's conversations apart in a session others share", async () => {
+    const names: (string | undefined)[] = []
+
+    for (const billedTo of ['alice', 'bob', 'alice']) {
+      const ran = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+      await runVendorTurn(deps(ran.sandbox, { billedTo }), args())
+      names.push(ran.started[0]?.conversations)
+    }
+
+    expect(names[0]).toBeDefined()
+    expect(names[2]).toBe(names[0])
+    expect(names[1]).not.toBe(names[0])
   })
 
   test('says what became of a proposal that failed or was discarded', () => {

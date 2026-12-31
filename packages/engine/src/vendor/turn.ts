@@ -364,11 +364,16 @@ export async function unreadUserText(
       : messages.findLastIndex((message) => message.role === 'assistant') + 1
 
   const taken = new Set(heard.deliveredMidRun ?? [])
-  const unread: { readonly content: string; readonly mark: string }[] = []
+  const unread: string[] = []
   const before: LlmCompleteArgs['messages'][number][] = []
 
   for (const [index, message] of messages.entries()) {
     const known = marks[index]
+
+    // The first line is the agent's standing instructions, which it is given anyway.
+    if (index === 0 && message.role === 'system') {
+      continue
+    }
 
     if (
       index < start ||
@@ -379,14 +384,17 @@ export async function unreadUserText(
       continue
     }
 
-    unread.push({ content: message.content, mark: known.mark })
+    unread.push(message.content)
   }
 
-  const text = unread.map((message) => message.content).join('\n\n')
-  const through = unread.at(-1)?.mark
+  const text = unread.join('\n\n')
 
-  const since =
-    marks.slice(0, start).findLast((known) => known !== undefined)?.mark ?? NOTHING_HEARD
+  const lastMark = (known: readonly (MessageMark | undefined)[]) =>
+    known.findLast((each) => each !== undefined)?.mark
+
+  // Past the messages it took while it worked too, which the next turn no longer has the ids of.
+  const through = unread.length === 0 ? undefined : lastMark(marks)
+  const since = lastMark(marks.slice(0, start)) ?? NOTHING_HEARD
 
   const said = { text, since, before: recapOf(before) }
 
@@ -398,28 +406,34 @@ const RECAP_MESSAGE_MAX = 6000
 const RECAP_MAX = 24_000
 
 /**
- * What was said in a session, for an agent that was not there: what it was first asked for, then
- * as much of the newest as fits. Empty when nothing was.
+ * What was said in a session, for an agent that was not there: what it was first asked for, the
+ * summary Looms keeps in place of older messages (its only `system` line), then as much of the
+ * newest as fits. Empty when nothing was.
  */
 export function recapOf(messages: LlmCompleteArgs['messages']): string {
-  const lines = messages.flatMap(({ role, content }) => {
-    const text = content.trim().slice(0, RECAP_MESSAGE_MAX)
+  const said = messages.filter(({ role, content }) => role !== 'tool' && content.trim() !== '')
 
-    return text === '' || (role !== 'user' && role !== 'assistant')
-      ? []
-      : [`${role === 'user' ? 'The person' : 'You'}: ${text}`]
-  })
-
-  const [first, ...rest] = lines
-
-  if (first === undefined) {
+  if (said.length === 0) {
     return ''
   }
 
-  const kept: string[] = []
-  let left = RECAP_MAX - first.length
+  const lines = said.map(({ role, content }) => {
+    const text = content.trim().slice(0, RECAP_MESSAGE_MAX)
 
-  for (const line of rest.toReversed()) {
+    return role === 'system' ? text : `${role === 'user' ? 'The person' : 'You'}: ${text}`
+  })
+
+  const opening =
+    Math.max(
+      0,
+      said.findLastIndex(({ role }) => role === 'system'),
+    ) + 1
+
+  const first = lines.slice(0, opening)
+  const kept: string[] = []
+  let left = RECAP_MAX - first.join('').length
+
+  for (const line of lines.slice(opening).toReversed()) {
     left -= line.length
 
     if (left < 0) {
@@ -432,7 +446,7 @@ export function recapOf(messages: LlmCompleteArgs['messages']): string {
 
   return [
     'What was said in this session so far, oldest first. The work it led to is in the worktree. Go on from here.',
-    first,
+    ...first,
     ...kept,
   ]
     .join('\n\n')
@@ -583,7 +597,8 @@ export async function runVendorTurn(
 
     const told = {
       ...withoutProposals(conversation),
-      notes: [...(conversation.notes ?? []), outcome.forAgent],
+      // Once, however often this is asked again: an agent that could not start is told later.
+      notes: [...new Set([...(conversation.notes ?? []), outcome.forAgent])],
     }
 
     await save(next === undefined ? told : { ...told, proposals, raisedProposal: next.id })
@@ -791,7 +806,10 @@ export async function runVendorTurn(
       const withEnv =
         Object.keys(processEnv).length === 0 ? started : { ...started, env: processEnv }
 
-      const run = ownHome ? { ...withEnv, ownHome: true } : withEnv
+      // Kept for the session and the person paying: an agent can neither go on with a conversation
+      // held on someone else's sign-in, nor read one from another session in the sandbox.
+      const conversations = await shortHash(`${deps.runId}\n${billedTo ?? ''}`)
+      const run = ownHome ? { ...withEnv, ownHome: true, conversations } : withEnv
 
       homeOf = ownHome ? runKey : undefined
 
