@@ -99,6 +99,7 @@ async function session(
     storage,
     seen,
     save: () => looms.signal(runId, [requestSave({ seq: 7 })]),
+    cancel: () => looms.cancel(runId),
     status: async () => {
       const run = await looms.getRun(runId)
 
@@ -135,6 +136,19 @@ describe("saving a session's work when it stops", () => {
     expect(await types()).not.toContain('shuttle.work.save_failed')
     expect(await activity()).toBe('idle')
     expect(await saving()).toBe(true)
+  })
+
+  test('is not under way any more once the run has ended', async () => {
+    const { save, seen, cancel, saving } = await session(async () => {
+      throw new Error('the machine is starting')
+    })
+
+    await save()
+    await seen('runtime.effect.retry.scheduled')
+    expect(await saving()).toBe(true)
+
+    await cancel()
+    expect(await saving()).toBe(false)
   })
 
   test('is not tried again over a save that was never restored', async () => {

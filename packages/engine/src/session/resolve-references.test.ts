@@ -4,7 +4,7 @@ import { scopedRunId } from '@shuttle/api'
 
 import { personalWorkspaceRunId, workspaceRunId } from '../config'
 import { readDigestSource } from '../session/digest-source'
-import type { SessionAccess } from '../tenancy/access'
+import { ORGANIZATION_ACCESS, type SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { resolveReferences, sessionDigest } from './resolve-references'
 
@@ -58,7 +58,10 @@ function envFor(access: Record<string, SessionAccess | null>) {
 
 describe('resolveReferences', () => {
   test('reads each workspace once for the whole message and each session once', async () => {
-    const { env, listingReads, digestReads } = envFor({})
+    const { env, listingReads, digestReads } = envFor({
+      [calc]: ORGANIZATION_ACCESS,
+      [login]: ORGANIZATION_ACCESS,
+    })
 
     const resolved = await resolveReferences(env, actor, here, '@Fix login and @Calculator', [
       { kind: 'session', sessionId: login, label: 'Fix login' },

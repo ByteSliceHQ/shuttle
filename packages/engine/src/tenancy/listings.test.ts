@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { personalWorkspaceRunId, workspaceRunId } from '../config'
 import { fakeEnv } from '../testing/fake-env'
+import { ORGANIZATION_ACCESS } from './access'
 import { listingChanges, listingRunIds } from './listings'
 
 const env = fakeEnv()
@@ -23,11 +24,11 @@ describe('listingRunIds', () => {
 
   test('a public session, or one Shuttle started, is listed for the organization', () => {
     expect(listingRunIds(env, ORG, access(['bob'], 'public'))).toEqual([shared])
-    expect(listingRunIds(env, ORG, null)).toEqual([shared])
+    expect(listingRunIds(env, ORG, ORGANIZATION_ACCESS)).toEqual([shared])
+  })
 
-    expect(listingRunIds(env, ORG, { ownerId: null, memberIds: [], visibility: 'public' })).toEqual(
-      [shared],
-    )
+  test('a session whose access is not known is listed nowhere', () => {
+    expect(listingRunIds(env, ORG, null)).toEqual([])
   })
 })
 

@@ -11,7 +11,7 @@ import { readSandboxBinding } from '../session/bind-sandbox'
 import { savesWhenStopped, saveSessionWork } from '../session/handoff'
 import { savingIsHopeless } from '../session/save-work'
 import { requestSave } from '../session/signals'
-import { readSessionAccess } from '../tenancy/access'
+import { sessionAccessOf } from '../tenancy/access'
 import { listingRunIds } from '../tenancy/listings'
 import {
   deriveSessionActivity,
@@ -232,7 +232,7 @@ export function createWorkspaceActivityProjector(
           : checkpoint.cursor
 
       // Read each time: the session may have been shared or made public since the last report.
-      const access = storage ? await readSessionAccess(storage) : null
+      const access = storage ? await sessionAccessOf(storage, runId) : null
 
       const listings =
         orgId !== null && orgId !== ''

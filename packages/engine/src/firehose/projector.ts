@@ -4,7 +4,7 @@ import type { Projector } from '@swirls/looms/projectors'
 
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
-import { isPublicSession, readSessionAccess } from '../tenancy/access'
+import { isPublicSession, sessionAccessOf } from '../tenancy/access'
 import { runKindFor } from './run-kind'
 import { firehoseStub } from './stub'
 
@@ -31,7 +31,7 @@ export async function isPrivateRun(
   const access =
     session === runId
       ? storage
-        ? await readSessionAccess(storage)
+        ? await sessionAccessOf(storage, runId)
         : null
       : await loomsStub(env.LOOMS_RUN, session).getAccess()
 

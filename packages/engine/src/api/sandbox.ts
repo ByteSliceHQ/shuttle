@@ -45,7 +45,7 @@ import {
   type SavedPlace,
 } from '@shuttle/sandbox/saved-work'
 import { scratchOf, storeOf } from '@shuttle/sandbox/stores'
-import { worktreeRepoPath } from '@shuttle/sandbox/workspace'
+import { worktreeFilePath, worktreeRepoPath, worktreeRoot } from '@shuttle/sandbox/workspace'
 import {
   branchesScript,
   fetchBranchScript,
@@ -53,6 +53,7 @@ import {
   type SummaryRepo,
   type WorkspaceRepoSummary,
 } from '@shuttle/sandbox/workspace-summary'
+import { realPathScript } from '@shuttle/sandbox/worktree-file'
 import { parseWorktreePaths, worktreePathsScript } from '@shuttle/sandbox/worktree-paths'
 
 import type { EngineEnv } from '../env'
@@ -220,33 +221,23 @@ function describeRepo(repo: RepoRef) {
   }
 }
 
-/** `path` relative to the session's worktree, or null when it is missing or points outside it. */
-function worktreePath(sessionRoot: string, path: string | undefined): string | null {
-  if (path === undefined || path === '') {
-    return null
-  }
-
-  const relative = path.startsWith('/')
-    ? path.startsWith(`${sessionRoot}/`)
-      ? path.slice(sessionRoot.length + 1)
-      : null
-    : path.replace(/^\.\//, '')
-
-  return relative !== null && relative !== '' && !relative.split('/').includes('..')
-    ? relative
-    : null
+/** `path`, asked for by whoever is looking, relative to the session's worktree. Null outside it. */
+function inWorktree(runId: string, path: string | undefined): string | null {
+  return path === undefined || path === ''
+    ? null
+    : worktreeFilePath(runId, path, worktreeRoot(runId))
 }
 
 /** Splits `<repository>/<path>` into the session repository it names and the path inside it. */
 async function repoFile(env: EngineEnv, runId: string, path: string | undefined) {
-  const relative = worktreePath(`/workspace/.wt/${runId}`, path)
+  const relative = inWorktree(runId, path)
   const slash = relative?.indexOf('/') ?? -1
 
   const repo = (await sessionRepos(env, runId)).find(
     (item) => item.dir === relative?.slice(0, slash),
   )
 
-  return relative !== null && relative !== '' && slash > 0 && repo !== undefined
+  return relative !== null && slash > 0 && repo !== undefined
     ? { repo, relative, inRepo: relative.slice(slash + 1) }
     : null
 }
@@ -366,8 +357,8 @@ async function diagnostics(
     return { status: 'unavailable', reason: 'The sandbox is asleep.' }
   }
 
-  const absolute = `/workspace/.wt/${runId}/${file.relative}`
-  let command = `[ -f ${LSP_CLI_PATH} ] && node ${LSP_CLI_PATH} diagnostics ${shellQuote(absolute)} --wait-ms ${LSP_DEFAULT_WAIT_MS}`
+  // A link out of the worktree is not followed: the script ends without naming a file.
+  let command = `[ -f ${LSP_CLI_PATH} ] && file=$(${realPathScript(runId, file.relative)}) && node ${LSP_CLI_PATH} diagnostics "$file" --wait-ms ${LSP_DEFAULT_WAIT_MS}`
 
   try {
     if (draft !== undefined) {
@@ -688,6 +679,13 @@ export const sandboxRouter = {
     const runId = input.id
     const sessionRoot = `/workspace/.wt/${runId}`
     const base = input.version === 'base' || input.version === 'head'
+    const relative = inWorktree(runId, input.path)
+
+    if (relative === null) {
+      throw badRequest('path must name a file in the session worktree')
+    }
+
+    const absolute = `${sessionRoot}/${relative}`
     const home = await sessionSandbox(env, runId)
 
     if (await isAsleep(home)) {
@@ -696,12 +694,6 @@ export const sandboxRouter = {
 
         if (!work) {
           throw notFound('The sandbox is asleep and this file was not saved')
-        }
-
-        const relative = worktreePath(sessionRoot, input.path)
-
-        if (relative === null) {
-          throw badRequest('path is required and must be in the session worktree')
         }
 
         // A saved copy measures from the session's start, and has no commit to show for a range.
@@ -716,7 +708,7 @@ export const sandboxRouter = {
             throw notFound('This saved copy does not record where the session started')
           }
 
-          return { path: `${sessionRoot}/${relative}`, content: started.content, ...from }
+          return { path: absolute, content: started.content, ...from }
         }
 
         const content = await readSavedFile(work.saved, relative)
@@ -725,14 +717,14 @@ export const sandboxRouter = {
           throw notFound('No such file')
         }
 
-        return { ...fileBody(`${sessionRoot}/${relative}`, content), ...from }
+        return { ...fileBody(absolute, content), ...from }
       })
     }
 
     // The file where its changes are measured from, or, for a range, at the commit they are
     // measured to. `content` is null when it did not exist there.
     if (base) {
-      const file = await repoFile(env, runId, input.path)
+      const file = await repoFile(env, runId, relative)
 
       if (!file) {
         throw badRequest('path must name a file in one of the session repositories')
@@ -750,23 +742,17 @@ export const sandboxRouter = {
       })
     }
 
-    const absolute = input.path.startsWith('/')
-      ? input.path
-      : `${sessionRoot}/${input.path.replace(/^\.\//, '')}`
+    const file = await reporting(() => home.stub.readWorktreeFile(runId, relative))
 
-    if (!absolute.startsWith(`${sessionRoot}/`) && absolute !== sessionRoot) {
-      throw badRequest('path escapes session worktree')
+    if (file.status === 'outside') {
+      throw badRequest('path must name a file in the session worktree')
     }
 
-    const result = await home.stub.readFile(absolute).catch((cause: unknown) => {
-      throw notFound(cause instanceof Error ? cause.message : String(cause))
-    })
-
-    if (result.missing === true) {
-      throw notFound(result.error)
+    if (file.status === 'missing') {
+      throw notFound('No such file')
     }
 
-    return { ...fileBody(absolute, result.content), source: 'sandbox' as const }
+    return { ...fileBody(absolute, file.content), source: 'sandbox' as const }
   }),
 
   diff: sandbox.diff.handler(async ({ input, context: { env } }) => {
@@ -783,7 +769,7 @@ export const sandboxRouter = {
         }
 
         if (input.path !== undefined && input.path !== '') {
-          const relative = worktreePath(sessionRoot, input.path)
+          const relative = inWorktree(runId, input.path)
 
           return {
             path: relative,
@@ -1009,8 +995,6 @@ export const sandboxRouter = {
       })
     }
 
-    const absolute = `/workspace/.wt/${runId}/${file.relative}`
-
     return reporting(async () => {
       // The worktree is made when an agent first works in the session, and only where nothing
       // stands in its place. A file written before that would leave a plain directory there,
@@ -1028,9 +1012,13 @@ export const sandboxRouter = {
       }
 
       if (input.expected !== undefined) {
-        const current = await home.stub.readFile(absolute)
+        const current = await home.stub.readWorktreeFile(runId, file.relative)
 
-        if (current.missing === true || current.content !== input.expected) {
+        if (current.status === 'outside') {
+          throw badRequest('path must name a file in the session worktree')
+        }
+
+        if (current.status === 'missing' || current.content !== input.expected) {
           throw new ORPCError('CONFLICT', {
             message:
               'This file changed while you were editing it. Reload it and make the edit again.',
@@ -1039,7 +1027,11 @@ export const sandboxRouter = {
         }
       }
 
-      await home.stub.writeFile(absolute, input.content)
+      const written = await home.stub.writeWorktreeFile(runId, file.relative, input.content)
+
+      if (written.status === 'outside') {
+        throw badRequest('path must name a file in the session worktree')
+      }
 
       return { ok: true as const, path: file.relative }
     })

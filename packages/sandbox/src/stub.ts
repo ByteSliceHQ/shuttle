@@ -20,6 +20,7 @@ import type {
   WorktreeResult,
 } from './workspace'
 import type { SummaryRepo, WorkspaceSummary } from './workspace-summary'
+import type { WorktreeFile, WorktreeWrite } from './worktree-file'
 
 /** RPC surface of SessionSandbox / WorkspaceSandbox. */
 export interface SessionSandboxStub {
@@ -57,6 +58,8 @@ export interface SessionSandboxStub {
     path: string,
     cwd?: string,
   ): Promise<{ content: string; missing?: false } | { content: null; missing: true; error: string }>
+  readWorktreeFile(runId: string, path: string): Promise<WorktreeFile>
+  writeWorktreeFile(runId: string, path: string, content: string): Promise<WorktreeWrite>
   writeFile(path: string, content: string, cwd?: string): Promise<{ ok: true }>
   readBytes(
     path: string,

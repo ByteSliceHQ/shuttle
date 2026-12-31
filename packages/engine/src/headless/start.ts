@@ -38,7 +38,12 @@ import {
 } from '../session/place-skills'
 import { say, stopRequested } from '../session/signals'
 import type { InterjectionKind } from '../session/thread'
-import { canOpenSession, type Actor, type SessionAccess } from '../tenancy/access'
+import {
+  canOpenSession,
+  ORGANIZATION_ACCESS,
+  type Actor,
+  type SessionAccess,
+} from '../tenancy/access'
 import { harnessOffered } from '../vendor/harnesses'
 import { NO_FOLDER } from '../workspace/scope'
 import { requestSession } from '../workspace/signals'
@@ -262,7 +267,7 @@ function accessFor(acting: ActingFor): SessionAccess {
   const owner = ownerOfActing(acting)
 
   return owner === null
-    ? { ownerId: null, memberIds: [], visibility: 'public' }
+    ? ORGANIZATION_ACCESS
     : { ownerId: owner, memberIds: [], visibility: 'private' }
 }
 

@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 
+import { scopedRunId } from '@shuttle/api'
+
 import {
+  ACCESS_STORAGE_KEY,
   canOpenSession,
   canShareSession,
   isPublicSession,
+  ORGANIZATION_ACCESS,
   readSessionAccess,
+  sessionAccessOf,
   SessionAccessSchema,
   type SessionAccess,
   writeSessionAccess,
@@ -18,6 +23,7 @@ function memoryStorage() {
   const values = new Map<string, unknown>()
 
   return {
+    values,
     // SAFETY: the fake hands back exactly what was `put`, so the caller's `T` is what it stored.
     get: async <T>(key: string) => values.get(key) as T | undefined,
     put: async (key: string, value: SessionAccess) => {
@@ -45,18 +51,64 @@ describe('session access', () => {
     expect(isPublicSession(privateSession)).toBe(false)
   })
 
-  test('a session Shuttle started is public', () => {
-    expect(canOpenSession(null, bob)).toBe(true)
-    expect(isPublicSession(null)).toBe(true)
+  test('a session Shuttle started is public because its record says so', () => {
+    expect(SessionAccessSchema.parse(ORGANIZATION_ACCESS)).toEqual(ORGANIZATION_ACCESS)
+    expect(canOpenSession(ORGANIZATION_ACCESS, bob)).toBe(true)
+    expect(isPublicSession(ORGANIZATION_ACCESS)).toBe(true)
+  })
 
-    // With no owner there is no one it could be private to, whatever was asked for.
-    expect(
-      SessionAccessSchema.parse({ ownerId: null, memberIds: [], visibility: 'private' }),
-    ).toEqual({
-      ownerId: null,
-      memberIds: [],
-      visibility: 'public',
-    })
+  test('a session with no record opens for no one', () => {
+    for (const person of [alice, bob, admin]) {
+      expect(canOpenSession(null, person)).toBe(false)
+    }
+
+    expect(isPublicSession(null)).toBe(false)
+  })
+
+  test('a record that cannot be read opens for no one', async () => {
+    for (const stored of [
+      'everyone',
+      { ownerId: 'alice' },
+      { memberIds: [], visibility: 'public' },
+      { ownerId: 7, memberIds: [], visibility: 'public' },
+    ]) {
+      const storage = memoryStorage()
+
+      storage.values.set(ACCESS_STORAGE_KEY, stored)
+
+      const access = await readSessionAccess(storage)
+
+      expect(access).toBeNull()
+      expect(canOpenSession(access, alice)).toBe(false)
+    }
+  })
+
+  test('an automatic review from before they had a record opens for its organization', async () => {
+    const review = scopedRunId('orgA0000000000000000000000000000', 'review-acme-api-7-aaaaaaaa')
+    const storage = memoryStorage()
+
+    expect(canOpenSession(await sessionAccessOf(storage, review), bob)).toBe(true)
+
+    // Any other session with no record is not known to be anyone's.
+    for (const other of ['session_1', 'review-acme-api-7', '3f0c-review-acme-api-7-aaaaaaaa']) {
+      expect(await sessionAccessOf(storage, other)).toBeNull()
+    }
+
+    // A record that is there decides, even one that cannot be read.
+    storage.values.set(ACCESS_STORAGE_KEY, 'everyone')
+
+    expect(await sessionAccessOf(storage, review)).toBeNull()
+  })
+
+  test('only the word public makes a session public, with an owner or without one', () => {
+    for (const ownerId of ['alice', null]) {
+      for (const visibility of [undefined, null, 'private', 'Public', true]) {
+        const access = SessionAccessSchema.parse({ ownerId, memberIds: [], visibility })
+
+        expect(access.visibility).toBe('private')
+        expect(canOpenSession(access, bob)).toBe(false)
+      }
+    }
   })
 
   test('only the owner changes who can open a session', () => {

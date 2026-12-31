@@ -152,13 +152,19 @@ export interface Workspace {
   runSetup(runId: string, request: SetupRequest): Promise<SetupResult>
 }
 
-export function resolvePath(path: string, cwd?: string): string {
-  if (path.startsWith('/')) {
-    return path
+/** `path` resolved against `cwd`, with every `.` and `..` taken out. */
+export function resolvePath(path: string, cwd = '/workspace'): string {
+  const parts: string[] = []
+
+  for (const part of (path.startsWith('/') ? path : `${cwd}/${path}`).split('/')) {
+    if (part === '..') {
+      parts.pop()
+    } else if (part !== '' && part !== '.') {
+      parts.push(part)
+    }
   }
 
-  const base = cwd ?? '/workspace'
-  return `${base.replace(/\/$/, '')}/${path}`
+  return `/${parts.join('/')}`
 }
 
 /** Where a sandbox keeps its clone of each repository. */
@@ -195,22 +201,7 @@ export function sessionWorkDir(runId: string, repos: readonly { readonly dir: st
  * sandbox.
  */
 export function insideSessionWorktree(runId: string, path: string, cwd?: string): boolean {
-  return `${normalPath(path, cwd)}/`.startsWith(`${worktreeRoot(runId)}/`)
-}
-
-/** `path` resolved against `cwd`, with every `.` and `..` taken out. */
-function normalPath(path: string, cwd?: string): string {
-  const parts: string[] = []
-
-  for (const part of resolvePath(path, cwd).split('/')) {
-    if (part === '..') {
-      parts.pop()
-    } else if (part !== '' && part !== '.') {
-      parts.push(part)
-    }
-  }
-
-  return `/${parts.join('/')}`
+  return `${resolvePath(path, cwd)}/`.startsWith(`${worktreeRoot(runId)}/`)
 }
 
 /**
@@ -219,7 +210,7 @@ function normalPath(path: string, cwd?: string): string {
  */
 export function worktreeFilePath(runId: string, path: string, cwd?: string): string | null {
   const root = `${worktreeRoot(runId)}/`
-  const full = normalPath(path, cwd)
+  const full = resolvePath(path, cwd)
 
   return full.startsWith(root) && full.length > root.length ? full.slice(root.length) : null
 }

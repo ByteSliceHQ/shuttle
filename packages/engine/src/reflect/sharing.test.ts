@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { scopedRunId } from '@shuttle/api'
 
-import type { SessionAccess } from '../tenancy/access'
+import { ORGANIZATION_ACCESS, type SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { mayShareLessons } from './sharing'
 
@@ -30,7 +30,11 @@ describe('mayShareLessons', () => {
       ),
     ).toBe(true)
 
-    expect(await mayShareLessons(envWith(null), session)).toBe(true)
+    expect(await mayShareLessons(envWith(ORGANIZATION_ACCESS), session)).toBe(true)
+  })
+
+  test('one whose access is not known keeps its lessons', async () => {
+    expect(await mayShareLessons(envWith(null), session)).toBe(false)
   })
 
   test('a run with no organization is not asked', async () => {

@@ -6,6 +6,7 @@ import { workspaceRunId } from '../config'
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
 import { admitSessionStart, openSessionStart, type SessionStartPort } from '../ports/session-start'
+import { ORGANIZATION_ACCESS } from '../tenancy/access'
 import { requestSession } from '../workspace/signals'
 import { pullsModule } from './scope'
 import { reviewerLinked } from './signals'
@@ -33,6 +34,9 @@ export function createLaunchReviewEffect(
         acting: null,
         repos: [input.fullName],
       })
+
+      // Recorded before the session exists: a session with no record opens for no one.
+      await loomsStub(env.LOOMS_RUN, input.runId).setAccess(ORGANIZATION_ACCESS)
 
       const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgOfRun(ctx.runId)))
 

@@ -208,6 +208,9 @@ describe('names and settings', () => {
     expect(isSignInPath('/root/.claude/.credentials.json')).toBe(true)
     expect(isSignInPath('/root/.codex/auth.json')).toBe(true)
     expect(isSignInPath('/root/.config/cursor/auth.json')).toBe(true)
+    expect(isSignInPath('/workspace/repo/../../root/.claude/.credentials.json')).toBe(true)
+    expect(isSignInPath('/root/./.claude//.credentials.json')).toBe(true)
+    expect(isSignInPath('/root/.claude/../notes.md')).toBe(false)
     expect(isSignInPath('/workspace/repo/README.md')).toBe(false)
   })
 
