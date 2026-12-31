@@ -1,5 +1,38 @@
 # @swirls/shuttle
 
+## 0.43.0
+
+### Minor Changes
+
+- a862c8e: Calls to Archil now have a time limit. A request, a process connection, or a start, attach, kill or resize that Archil never answers fails with an `ArchilTimeoutError` and drops its connection, so one lost answer no longer holds up every session on a machine. Reads are tried again, following a running command is tried again, and a sandbox whose creation was never confirmed is looked up by name instead of being created twice. A command is followed for as long as its own limit lets it run, and reading or writing one file through a connection that goes silent has no limit of its own yet.
+- 47f5d7e: People can delete their own cloud machine. `Shuttle.CloudMachine` goes on the page with their sign-ins: it asks for confirmation, says what is deleted, and when the machine is kept lists the sessions and repositories with work that is not known to be saved, each with why, and names the commits to save. It draws nothing for someone with no cloud machine. For a look of your own there are the `Machine` parts and `useMachine()`. `GET /workspace/machine` (`api.connections.machine`) says whether there is a machine to delete, without making or starting it. A host with a sandbox of its own in place of `SessionSandbox` adds `isDeletable()` to it.
+- ccf61a9: A session on a vendor agent keeps what people said to it.
+
+  - A message sent while the agent works is read before its turn closes. Before, one that came in a turn that ended in a pull request counted as answered without the agent having read it.
+  - A prompt the agent never took, because the session was stopped or the agent failed in its first seconds, is sent again with the next message.
+  - In a shared sandbox, the agent's conversation is kept from one turn to the next: the conversation files of Codex and Claude Code (`.codex/sessions`, `.claude/projects`), for each person in each session, at `~/.shuttle/conversations`. No sign-in is kept there, and what nobody has gone on with for 30 days is removed. A host that calls `startAgentRun` itself names them with the new optional `conversations`.
+  - An agent that starts a new conversation in a session that has already begun is told what was said so far. `BridgeTurnRequest` has a new optional `recap` for it.
+  - A Claude Code turn whose earlier conversation is gone starts a new one. Before, it failed with "claude reported an error".
+
+  The last two are in the sandbox's bridge. An Archil sandbox gets it with this release; on any other provider, rebuild the sandbox image.
+
+- 0f0debc: Disconnecting a person's last coding agent no longer deletes their cloud machine and its disk. It removes the sign-in and stops the machine. Deleting it is its own route, `DELETE /workspace/machine` (`api.connections.deleteMachine`), which has every session on the disk save its work first and keeps the machine, naming the sessions or repositories and why, when any of it is not known to be saved. Files git ignores are not saved, nor are untracked dependencies, caches and build output such as `dist`, whether git ignores them or not. Disconnecting also fails when the sign-in could not be removed, where it used to report success. The sandbox's `destroy()` answers `{ outcome: 'deleted' | 'in-use' | 'kept' }`.
+
+  A save holds the branches named after the session and the one it has checked out, and a session left on a branch of its own is restored on it. A machine with anything else is kept: a commit no save holds, wherever it is, a stash, a tag, changes in another worktree, a repository inside the repository with work of its own, or a merge that is not finished. Commits you amended, or that a rebase replaced or dropped, do not keep it once nothing else leads to them. The answer has the ids of the commits and stashes, and the docs say how to save them. Renaming a branch of the session no longer stops later saves, nor does a store that refuses to remove a branch, and a save runs no hook and pushes nothing but the session's own refs, whatever the repository is set to.
+
+  A session whose machine was deleted, or lost by its provider, now has its last save restored before it works again. It used to start from a fresh worktree, and its next save replaced the saved copy. A save that has not been restored is never replaced. Saves are kept in the store as before, so the version before this one can restore them.
+
+- 070b8ae: A session on a pull request now answers messages that name no agent. Its reviewer is the session's lead like any other: it takes the messages people send, is started again when it fails, on the same pull request and with the messages that were waiting, and the session shows as working only while it works. Such messages used to wait for ever for a lead that was never started, and the session showed as working all the while. `shuttle.agent.spawned` still names it with the role `reviewer`, now with its `generation`. `shuttle.helper.reported` no longer carries `lead`, since a report always goes to the lead. In a session on a pull request that is already open, the reviewer it has becomes its lead and is handed the messages that were waiting. If that reviewer had already failed, start a new review: the session does not know it failed.
+- b50d08c: Saving a session's work when it stops is now part of the session. A save that fails is tried again, up to five times over a few minutes, where it used to be tried once and only leave a warning in the Worker's log. The session records what came of it in new events, `shuttle.work.save_requested`, `shuttle.work.saved` and `shuttle.work.save_failed`, and its feed says when its work could not be saved. A move that was waiting for the session to stop is no longer made if the session has started working again, and one that fails is recorded as `shuttle.sandbox.move_failed`.
+- 60ba804: Stopping a turn now stops the command it was running, on every sandbox provider. On Archil, Daytona and microsandbox the command used to go on until its own time limit while the stop reported success. The sandbox's `kill(execId)` now needs the command's id and answers `{ stopped }`, `false` when there was nothing to stop, and it fails when a running command could not be stopped. `HostProcess` no longer has a `pid`. A stop waits at most ten seconds for the sandbox to answer. When a command could not be stopped, the session records `shuttle.command.left_running` and says that it may still be running. A host that switches over every session event needs a case for it.
+
+  Removed from what a host can import: `killArgv` from `@swirls/shuttle/sandbox/container-workspace`, the `started` message of `RunnerOutbound` in `@swirls/shuttle/runner-protocol`, and `MemoryWorkspace.resetAbort`. Deploy the Worker before a desktop runner of this version: with an older Worker, the new runner cannot stop a command before its time limit.
+
+### Patch Changes
+
+- 505d181: Saving an edit to a session's file, or moving a session, now answers 503 and changes nothing when the session or its sandbox does not say whether agents are working. A failed answer used to be taken for "nobody is", so an edit could be written, or a session's files carried away, under a running agent.
+- cc0dd21: A message that repeats an earlier one word for word ("continue", then "continue" again) reaches a vendor agent. Before, it counted as already read, and the agent was sent an empty prompt. The same goes for a task given to a team member twice in the same words. Sessions already under way go on where they were.
+
 ## 0.42.0
 
 ### Minor Changes
