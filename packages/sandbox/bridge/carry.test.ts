@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -14,10 +15,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import { type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
 import { failureOf } from '../src/test-failure.ts'
 import { carryIn, carryOut, decodeCarryIn, decodeCarryOut } from './carry.ts'
@@ -79,6 +80,35 @@ async function carry(from: string, to: string, theirs: readonly string[] = ['roo
     carryOut(from, port, OUT, 5000),
     carryIn(to, { url: `http://127.0.0.1:${String(port)}/`, token: 't', theirs }, 5000),
   ])
+}
+
+/** Answers one request with `body`, and ends or cuts off the answer once its reader has it all. */
+async function answering(body: Uint8Array, last: 'ended' | 'cut'): Promise<string> {
+  const server = createServer((_request, response) => {
+    response.writeHead(200)
+
+    response.write(body, () => {
+      // Long after `tar` has read the end of the archive, and has gone.
+      setTimeout(() => (last === 'ended' ? response.end() : response.destroy()), 500)
+    })
+
+    server.close()
+  })
+
+  const port = await freePort()
+
+  await new Promise<void>((resolve) => server.listen(port, resolve))
+
+  return `http://127.0.0.1:${String(port)}/`
+}
+
+/** The archive of a machine with one file, `root/file`. */
+function archive(): Uint8Array {
+  const from = newRoot()
+
+  put(from, 'root/file', 'theirs', '2026-12-20')
+
+  return execFileSync('tar', ['-C', from, '-cf', '-', 'root'])
 }
 
 /** Each carry ends with a flush of the whole machine's disks, which is slow while others write. */
@@ -190,6 +220,71 @@ describe('carrying files to a new machine', () => {
       expect(readdirSync(to)).toEqual([])
     } finally {
       server.close()
+    }
+  })
+
+  test('a stream that ends after `tar` has read all it needs has arrived whole', async () => {
+    const to = newRoot()
+    const body = archive()
+    const url = await answering(body, 'ended')
+
+    const received = await carryIn(to, { url, token: 't', theirs: [] }, 1000)
+
+    expect(received.bytes).toBe(body.byteLength)
+    expect(readFileSync(join(to, 'root/file'), 'utf8')).toBe('theirs')
+  })
+
+  test('a stream cut short fails even when `tar` had read all it needs', async () => {
+    const to = newRoot()
+    const url = await answering(archive(), 'cut')
+
+    expect(await failureOf(carryIn(to, { url, token: 't', theirs: [] }, 1000))).toContain('aborted')
+    expect(readdirSync(to)).toEqual([])
+  })
+
+  test('an archive that cannot be unpacked fails with what `tar` said', async () => {
+    const to = newRoot()
+    const url = await answering(new TextEncoder().encode('not an archive'.repeat(1000)), 'ended')
+
+    expect(await failureOf(carryIn(to, { url, token: 't', theirs: [] }, 1000))).toContain(
+      'tar ended with',
+    )
+
+    expect(readdirSync(to)).toEqual([])
+  })
+
+  test('the old machine fails when the new one leaves while its `tar` is ending', async () => {
+    const from = newRoot()
+    const bin = newRoot()
+    const path = process.env['PATH'] ?? ''
+
+    put(from, 'root/file', 'x', '2026-12-20')
+
+    // A `tar` that has said everything, and takes a while to exit.
+    writeFileSync(
+      join(bin, 'tar'),
+      `#!/bin/sh\nPATH='${path}'\ntar "$@"\nexec >&- 2>&-\nsleep 1\n`,
+      { mode: 0o755 },
+    )
+
+    process.env['PATH'] = `${bin}${delimiter}${path}`
+
+    try {
+      const port = await freePort()
+      const sending = failureOf(carryOut(from, port, OUT, 5000))
+
+      await new Promise<void>((resolve, reject) => {
+        get(`http://127.0.0.1:${String(port)}/`, (response) => {
+          response.once('data', () => {
+            response.destroy()
+            resolve()
+          })
+        }).on('error', reject)
+      })
+
+      expect(await sending).toContain('the new machine went away')
+    } finally {
+      process.env['PATH'] = path
     }
   })
 

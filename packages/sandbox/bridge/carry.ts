@@ -14,7 +14,7 @@ import {
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
-import { Transform } from 'node:stream'
+import { Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { arrayField, isJsonObject, isString, stringField, type JsonValue } from './json.ts'
@@ -136,6 +136,26 @@ function tar(args: readonly string[]) {
 }
 
 /**
+ * Writes to what `child` reads, and takes and drops what comes after it has stopped reading. `tar`
+ * stops at the end of the archive, which is before the end of the stream that carries it: were that
+ * a failure here, a copy that arrived whole would be cut off just short of its end. Whether `tar`
+ * stopped too early is for how it exited to say.
+ */
+function inputOf(child: ReturnType<typeof tar>['child']): Writable {
+  child.stdin.on('error', () => {})
+
+  return new Writable({
+    write(chunk: Uint8Array, _encoding, done) {
+      child.stdin.write(chunk, () => done())
+    },
+    final(done) {
+      child.stdin.end()
+      done()
+    },
+  })
+}
+
+/**
  * Serves the files to the first request on `port`, then stops listening. Rejects when nothing
  * asks for them in time, or they could not all be read and sent.
  */
@@ -168,13 +188,29 @@ export async function carryOut(
         const { child, ended } = tar(['-C', root, ...leave, '-cf', '-', '--', ...present])
         const { stream, report } = meter()
 
+        // Listened for from the start: the new machine can go away while `tar` is still ending.
+        const closed = new Promise<void>((sent, failed) => {
+          response.on('close', () => {
+            if (response.writableFinished) {
+              sent()
+            } else {
+              failed(new Error('the new machine went away before it had the files'))
+            }
+          })
+        })
+
+        // Read later than it may fail; `send` still sees the failure when it awaits this.
+        closed.catch(() => {})
+
         child.stdin.end()
         response.writeHead(200, { Connection: 'close' })
 
         const send = async () => {
           try {
-            await pipeline(child.stdout, stream, response, { end: false })
-            await ended
+            const served = pipeline(child.stdout, stream, response, { end: false })
+
+            // `closed` only fails before the response is ended, and then nobody is left to serve.
+            await Promise.race([closed, served.then(() => ended)])
           } catch (cause) {
             // Cut off rather than ended, so the other end cannot take a part for the whole.
             child.kill('SIGKILL')
@@ -183,17 +219,8 @@ export async function carryOut(
             throw cause
           }
 
-          await new Promise<void>((sent, failed) => {
-            response.on('close', () => {
-              if (response.writableFinished) {
-                sent()
-              } else {
-                failed(new Error('the new machine went away before it had the files'))
-              }
-            })
-
-            response.end()
-          })
+          response.end()
+          await closed
 
           return report()
         }
@@ -295,14 +322,15 @@ export async function carryIn(
     child.stdout.resume()
 
     try {
-      await pipeline(response, stream, child.stdin)
+      // Both: the stream has to reach its end, and `tar` to have unpacked it.
+      await Promise.all([pipeline(response, stream, inputOf(child)), ended])
     } catch (cause) {
+      response.destroy()
       child.kill('SIGKILL')
 
       throw cause
     }
 
-    await ended
     moveInto(arrivals, root, new Set(request.theirs.map((path) => join(root, path))))
   } finally {
     rmSync(arrivals, { recursive: true, force: true })
