@@ -23,6 +23,12 @@ async function run(
   return { stdout: text(output.stdout), stderr: text(output.stderr), exitCode: output.exitCode }
 }
 
+/** What this host keeps in `/tmp`. Other tests' commands come and go there, under a name of their own. */
+const temporaryFiles = () =>
+  readdirSync('/tmp').filter(
+    (name) => name.startsWith('.shuttle-') && !name.startsWith('.shuttle-exec-'),
+  )
+
 describe('daytonaHost exec', () => {
   test('keeps stdout, stderr and the exit code apart', async () => {
     expect(await run(['bash', '-c', 'echo out; echo err >&2; exit 3'])).toEqual({
@@ -83,11 +89,11 @@ describe('daytonaHost exec', () => {
   })
 
   test('leaves no temporary files behind', async () => {
-    const before = readdirSync('/tmp').filter((name) => name.startsWith('.shuttle-')).length
+    const before = temporaryFiles()
 
     await run(['cat'], { stdin: stream('x') })
 
-    expect(readdirSync('/tmp').filter((name) => name.startsWith('.shuttle-')).length).toBe(before)
+    expect(temporaryFiles().filter((name) => !before.includes(name))).toEqual([])
   })
 
   test('a command the sandbox cut off is reported as a failure', async () => {
