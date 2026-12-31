@@ -1130,17 +1130,20 @@ export const sandboxRouter = {
 
           // In the session's history, so it shows where each stretch of work happened.
           await run
-            .signal([
-              {
-                type: 'shuttle.sandbox.moved',
-                payload:
-                  device === undefined || device === ''
-                    ? { from, to, fromSave: moved.fromSave }
-                    : { from, to, fromSave: moved.fromSave, device },
-                idempotencyKey: `sandbox-moved:${moved.at}`,
-                origin: { type: 'external', actorId: actor.userId },
-              },
-            ])
+            .signal(
+              [
+                {
+                  type: 'shuttle.sandbox.moved',
+                  payload:
+                    device === undefined || device === ''
+                      ? { from, to, fromSave: moved.fromSave }
+                      : { from, to, fromSave: moved.fromSave, device },
+                  idempotencyKey: `sandbox-moved:${moved.at}`,
+                  origin: { type: 'external', actorId: actor.userId },
+                },
+              ],
+              { wake: 'schedule' },
+            )
             .catch(() => {})
         }
       } catch (cause) {

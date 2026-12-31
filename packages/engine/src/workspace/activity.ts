@@ -70,12 +70,20 @@ async function saveStopped(
   }
 
   if (checkpoint.state.runStatus === 'running') {
-    await loomsStub(env.LOOMS_RUN, runId).signal(
-      [requestSave({ seq: checkpoint.lastTransitionSeq })],
-      { wake: 'schedule' },
-    )
+    const run = loomsStub(env.LOOMS_RUN, runId)
 
-    return
+    try {
+      await run.signal([requestSave({ seq: checkpoint.lastTransitionSeq })], { wake: 'schedule' })
+
+      return
+    } catch (cause) {
+      // It may have ended in events that are not in this batch, and refuses every try since.
+      const status = await run.status().catch(() => null)
+
+      if (status === null || status.status === 'running') {
+        throw cause
+      }
+    }
   }
 
   const binding = await readSandboxBinding(storage, runId)

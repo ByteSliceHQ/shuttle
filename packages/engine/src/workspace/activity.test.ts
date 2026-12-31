@@ -178,6 +178,7 @@ describe('workspace activity projector', () => {
     /** A session that worked in a person's own sandbox. */
     async function worked(options: {
       readonly own?: () => Promise<void>
+      readonly status?: string
       readonly snapshot?: () => Promise<{ snapshot: null }>
     }) {
       const own: RecordedSignal[] = []
@@ -188,9 +189,10 @@ describe('workspace activity projector', () => {
       const env = fakeEnv({
         SHUTTLE_WORKSPACE_RUN_ID: 'shuttle-workspace',
         SHUTTLE_WORKSPACE_MODE: 'archil',
-        // SAFETY: the projector reaches runs only through `signal`.
+        // SAFETY: the projector reaches runs only through these two.
         LOOMS_RUN: {
           getByName: (runId: string) => ({
+            status: async () => ({ status: options.status ?? 'running' }),
             signal: async (events: RecordedSignal[]) => {
               if (runId === 'session_abc') {
                 await options.own?.()
@@ -244,6 +246,27 @@ describe('workspace activity projector', () => {
       await projector.project([parked])
 
       expect(own).toHaveLength(1)
+    })
+
+    test('is done from here when the run ended after the events it was given', async () => {
+      let saves = 0
+
+      const { own, projector } = await worked({
+        status: 'failed',
+        own: async () => {
+          throw new Error('the run has ended')
+        },
+        snapshot: async () => {
+          saves += 1
+
+          return { snapshot: null }
+        },
+      })
+
+      await projector.project([parked])
+
+      expect(saves).toBe(1)
+      expect(own).toEqual([])
     })
 
     test('is done from here for a run that has ended, and tried again when it fails', async () => {
