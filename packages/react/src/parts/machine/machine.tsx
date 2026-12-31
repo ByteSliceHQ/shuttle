@@ -89,8 +89,9 @@ function Losses({ render, ...props }: PartProps<'ul'>) {
             <li>The machine and everything on its disk are deleted, and cannot be brought back.</li>
             <li>You are signed out of your coding agents in the cloud.</li>
             <li>
-              Files git ignores, such as .env files, dependencies and build output, are not saved.
-              Neither is anything outside your sessions’ repositories.
+              Files git ignores, such as .env files, are not saved. Neither are dependencies, caches
+              and build output, such as dist folders, even when git does not ignore them, or
+              anything outside your sessions’ repositories.
             </li>
             <li>
               Every session’s work is saved first: its own branches, the branch it is on, and its
