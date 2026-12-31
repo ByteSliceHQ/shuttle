@@ -88,7 +88,7 @@ export function buildAgentBrowserArgs(options: {
   } else {
     // Chromium's network controls enforce domain allowlisting on navigations, subresources,
     // WebSockets and EventSource, and disable WebRTC.
-    args.push('--allowed-domains', allowedDomainsFor(options.policy))
+    args.push('--allowed-domains', allowedDomainsFor())
 
     if (options.executablePath !== undefined && options.executablePath !== '') {
       args.push('--executable-path', options.executablePath)

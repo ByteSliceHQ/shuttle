@@ -267,25 +267,11 @@ export function validatePreviewUrl(rawUrl: string, policy?: PreviewBrowserPolicy
 
 /**
  * Value passed to `agent-browser --allowed-domains`: restricts navigations, subresources,
- * WebSockets and EventSource streams to loopback preview hosts (and ports, when restricted).
+ * WebSockets and EventSource streams to loopback preview hostnames. `agent-browser` matches
+ * hostnames only (without `:port`), while {@link validatePreviewUrl} enforces `allowedPorts`.
  */
-export function allowedDomainsFor(policy?: PreviewBrowserPolicy): string {
-  const ports = (policy?.allowedPorts ?? []).filter(isValidPort)
-
-  if (ports.length === 0) {
-    return PREVIEW_BROWSER_LOOPBACK_HOSTS.join(',')
-  }
-
-  const uniquePorts = [...new Set(ports)]
-  const entries: string[] = []
-
-  for (const port of uniquePorts) {
-    for (const host of PREVIEW_BROWSER_LOOPBACK_HOSTS) {
-      entries.push(`${host}:${port}`)
-    }
-  }
-
-  return entries.join(',')
+export function allowedDomainsFor(): string {
+  return PREVIEW_BROWSER_LOOPBACK_HOSTS.join(',')
 }
 
 /**

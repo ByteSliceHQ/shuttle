@@ -51,16 +51,8 @@ describe('preview browser protocol & guardrails', () => {
     })
   })
 
-  test('formats allowed-domains for loopback hosts and optional ports', () => {
+  test('formats allowed-domains for loopback hostnames without ports', () => {
     expect(allowedDomainsFor()).toBe('localhost,127.0.0.1,[::1]')
-
-    expect(allowedDomainsFor({ allowedPorts: [4173] })).toBe(
-      'localhost:4173,127.0.0.1:4173,[::1]:4173',
-    )
-
-    expect(allowedDomainsFor({ allowedPorts: [3000, 4173, 3000] })).toBe(
-      'localhost:3000,127.0.0.1:3000,[::1]:3000,localhost:4173,127.0.0.1:4173,[::1]:4173',
-    )
   })
 
   test('validates required parameters per action', () => {
@@ -183,7 +175,7 @@ describe('agent-browser engine & args', () => {
       '--json',
       '--content-boundaries',
       '--allowed-domains',
-      'localhost:4173,127.0.0.1:4173,[::1]:4173',
+      'localhost,127.0.0.1,[::1]',
       'open',
       'http://127.0.0.1:4173/',
     ])
