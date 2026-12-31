@@ -1,5 +1,22 @@
 # @swirls/shuttle
 
+## 0.44.1
+
+### Patch Changes
+
+- e1fb96b: A Codex turn ends only when its own agent ends it. Codex can start other agents to help the one it was given, and it reports what they do on the same connection. The first of them to finish ended the whole turn: its report became the turn's answer, and the agent doing the work was stopped halfway. A helper's commands are still shown. What it says, thinks and counts is not passed on as the turn's.
+
+  The change is in the sandbox's bridge. An Archil sandbox gets it with this release; on any other provider, rebuild the sandbox image.
+
+- 5b5f031: Runs on `@swirls/looms` 0.45.1. A host that pins Looms beside Shuttle moves to 0.45.1 with this
+  release.
+
+  A session whose turns are stopped three times, or restarted and then stopped, no longer ends for good
+  at the next message. A session that has already failed that way stays failed.
+
+- 6593518: A command stopped just before it starts no longer runs for a few seconds first. Stopping a command
+  no longer sometimes leaves a small file of its own in the sandbox's `/tmp`.
+
 ## 0.44.0
 
 ### Minor Changes
