@@ -166,9 +166,9 @@ interface VendorConversation {
   /** The vendor's own conversation id, so the next turn continues it. */
   readonly vendorThreadId?: string
   /**
-   * A fingerprint of the last person's message the agent was prompted with. The next prompt is
-   * what came after it: a message that arrived while the agent worked sits before the agent's
-   * reply in the Looms history, so "after the last reply" would miss it.
+   * The mark (see `marksOf`) of the last person's message the agent was prompted with. The next
+   * prompt is what came after it: a message that arrived while the agent worked sits before the
+   * agent's reply in the Looms history, so "after the last reply" would miss it.
    */
   readonly promptedThrough?: string
   /**
@@ -264,15 +264,78 @@ async function shortHash(text: string): Promise<string> {
 }
 
 /** What a person's message is known by in a conversation's memory. */
-async function fingerprint(content: string): Promise<string> {
-  return shortHash(content)
+interface MessageMark {
+  readonly mark: string
+  /** A hash of its text alone: what conversations stored before messages had marks remember. */
+  readonly print: string
+}
+
+/**
+ * The mark of each person's message, and nothing for the other lines. A mark says which message
+ * it was, not what it said: people send the same words twice ("continue"). A message sent to an
+ * agent has an id. The line its thread opened on has none, so it is known by its thread, its text
+ * and how many such lines with that text came before it.
+ */
+async function marksOf({
+  messages,
+  run,
+}: Pick<LlmCompleteArgs, 'messages' | 'run'>): Promise<(MessageMark | undefined)[]> {
+  const prints = await Promise.all(
+    messages.map(async ({ role, content }) => (role === 'user' ? shortHash(content) : undefined)),
+  )
+
+  const repeats = new Map<string, number>()
+
+  return messages.map(({ messageId }, index) => {
+    const print = prints[index]
+
+    if (print === undefined) {
+      return undefined
+    }
+
+    if (messageId !== undefined) {
+      return { mark: `id:${messageId}`, print }
+    }
+
+    const repeat = repeats.get(print) ?? 0
+
+    repeats.set(print, repeat + 1)
+
+    return { mark: `line:${run.threadId}:${print}:${repeat}`, print }
+  })
+}
+
+/**
+ * Where the message a conversation was last prompted with is, or -1. A conversation stored with
+ * only a hash of the text cannot say which of several messages with that text it was. It takes the
+ * last one the agent has replied after: one with no reply after it is most likely new, and reading
+ * a message twice is better than not reading it.
+ */
+function promptedIndex(
+  messages: LlmCompleteArgs['messages'],
+  marks: readonly (MessageMark | undefined)[],
+  promptedThrough: string,
+): number {
+  const marked = marks.findLastIndex((known) => known?.mark === promptedThrough)
+
+  if (marked >= 0) {
+    return marked
+  }
+
+  const lastReply = messages.findLastIndex((message) => message.role === 'assistant')
+
+  const answered = marks.findLastIndex(
+    (known, index) => index < lastReply && known?.print === promptedThrough,
+  )
+
+  return answered >= 0 ? answered : marks.findLastIndex((known) => known?.print === promptedThrough)
 }
 
 /** Kept as `promptedThrough` when nothing came before what the agent has not read. */
 const NOTHING_HEARD = 'nothing'
 
 /**
- * What the agent has not read yet, with the fingerprint of the last of it (`through`) and of the
+ * What the agent has not read yet, with the mark of the last of it (`through`) and of the
  * person's message just before it (`since`), and a recap of the rest. Unread is every person's
  * message after the last one it was prompted with, less those it took while it worked (by their
  * lines' `messageId`). Messages
@@ -281,7 +344,7 @@ const NOTHING_HEARD = 'nothing'
  * it is every message since the agent's last reply.
  */
 export async function unreadUserText(
-  messages: LlmCompleteArgs['messages'],
+  args: Pick<LlmCompleteArgs, 'messages' | 'run'>,
   heard: Pick<VendorConversation, 'promptedThrough' | 'deliveredMidRun'> = {},
 ): Promise<{
   readonly text: string
@@ -289,14 +352,11 @@ export async function unreadUserText(
   readonly through?: string
   readonly before: string
 }> {
-  const prints = await Promise.all(
-    messages.map(async (message) =>
-      message.role === 'user' ? fingerprint(message.content) : undefined,
-    ),
-  )
+  const { messages } = args
+  const marks = await marksOf(args)
 
   const prompted =
-    heard.promptedThrough === undefined ? -1 : prints.lastIndexOf(heard.promptedThrough)
+    heard.promptedThrough === undefined ? -1 : promptedIndex(messages, marks, heard.promptedThrough)
 
   const start =
     prompted >= 0 || heard.promptedThrough === NOTHING_HEARD
@@ -304,29 +364,30 @@ export async function unreadUserText(
       : messages.findLastIndex((message) => message.role === 'assistant') + 1
 
   const taken = new Set(heard.deliveredMidRun ?? [])
-  const unread: { readonly content: string; readonly print: string }[] = []
+  const unread: { readonly content: string; readonly mark: string }[] = []
   const before: LlmCompleteArgs['messages'][number][] = []
 
   for (const [index, message] of messages.entries()) {
-    const print = prints[index]
+    const known = marks[index]
 
     if (
       index < start ||
-      message.role !== 'user' ||
-      print === undefined ||
+      known === undefined ||
       (message.messageId !== undefined && taken.has(message.messageId))
     ) {
       before.push(message)
       continue
     }
 
-    unread.push({ content: message.content, print })
+    unread.push({ content: message.content, mark: known.mark })
   }
 
   const text = unread.map((message) => message.content).join('\n\n')
-  const through = unread.at(-1)?.print
+  const through = unread.at(-1)?.mark
 
-  const since = prints.slice(0, start).findLast((print) => print !== undefined) ?? NOTHING_HEARD
+  const since =
+    marks.slice(0, start).findLast((known) => known !== undefined)?.mark ?? NOTHING_HEARD
+
   const said = { text, since, before: recapOf(before) }
 
   return through === undefined ? said : { ...said, through }
@@ -527,7 +588,7 @@ export async function runVendorTurn(
 
     await save(next === undefined ? told : { ...told, proposals, raisedProposal: next.id })
 
-    const waiting = next === undefined && (await unreadUserText(args.messages, told)).text.trim()
+    const waiting = next === undefined && (await unreadUserText(args, told)).text.trim()
 
     if (waiting === false || waiting === '') {
       return withProposal(
@@ -610,7 +671,7 @@ export async function runVendorTurn(
 
   try {
     if (!pending) {
-      const unread = await unreadUserText(args.messages, conversation)
+      const unread = await unreadUserText(args, conversation)
 
       // Everything new was taken while the agent worked, so it has answered it already. Looms
       // does not wake the agent for messages its turn reported delivered; this is for a turn whose

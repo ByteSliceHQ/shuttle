@@ -498,17 +498,21 @@ describe('runVendorTurn', () => {
 
     await runVendorTurn(
       deps(first.sandbox, { storage, member: { threadId: 'task_1' } }),
-      args({ instructions: 'You are Codex.' }),
+      args({ instructions: 'You are Codex.', run: { ...args().run, threadId: 'task_1' } }),
     )
 
     const second = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'fixed' }]])
 
     await runVendorTurn(
       deps(second.sandbox, { storage, member: { threadId: 'task_2' }, newRunKey: () => 'key2' }),
-      args({ instructions: 'You are Codex.' }),
+      args({ instructions: 'You are Codex.', run: { ...args().run, threadId: 'task_2' } }),
     )
 
-    expect(second.started[0]?.request).toMatchObject({ vendorThreadId: 'thr_member' })
+    // Asked for in the same words, it is a task of its own all the same.
+    expect(second.started[0]?.request).toMatchObject({
+      prompt: 'Add a README',
+      vendorThreadId: 'thr_member',
+    })
   })
 
   test('a second task for a busy member runs in a conversation of its own', async () => {
@@ -646,6 +650,112 @@ describe('runVendorTurn', () => {
     )
 
     expect(later.started[0]?.request).toHaveProperty('prompt', 'Thanks. Make it green.')
+  })
+
+  test('the same words sent again are sent to the agent again', async () => {
+    const storage = memoryStorage()
+
+    const say = async (messages: LlmCompleteArgs['messages']) => {
+      const ran = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+      await runVendorTurn(deps(ran.sandbox, { storage }), args({ messages }))
+
+      return ran.started[0]?.request
+    }
+
+    const messages: LlmCompleteArgs['messages'] = [
+      { role: 'user', content: 'Build a booking page' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm1' },
+    ]
+
+    expect(await say(messages)).toHaveProperty('prompt', 'continue')
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm2' },
+    )
+
+    expect(await say(messages)).toHaveProperty('prompt', 'continue')
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'Ship it', messageId: 'm3' },
+    )
+
+    expect(await say(messages)).toHaveProperty('prompt', 'Ship it')
+  })
+
+  test('the same words sent again after a turn stopped at once are both sent', async () => {
+    const storage = memoryStorage()
+    const first = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    const messages: LlmCompleteArgs['messages'] = [
+      { role: 'user', content: 'continue', messageId: 'm1' },
+    ]
+
+    await runVendorTurn(deps(first.sandbox, { storage }), args({ messages }))
+
+    const controller = new AbortController()
+    const stopped = fakeSandbox([[], [], []])
+
+    messages.push(
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'continue', messageId: 'm2' },
+    )
+
+    await runVendorTurn(
+      deps(stopped.sandbox, {
+        storage,
+        sleep: async () => {
+          controller.abort()
+        },
+      }),
+      args({ signal: controller.signal, messages }),
+    ).catch(() => {})
+
+    expect(stopped.started[0]?.request).toHaveProperty('prompt', 'continue')
+
+    const after = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    messages.push({ role: 'user', content: 'continue', messageId: 'm3' })
+
+    await runVendorTurn(deps(after.sandbox, { storage }), args({ messages }))
+
+    // The stopped one never reached the agent. The first did, and is not sent again.
+    expect(after.started[0]?.request).toHaveProperty('prompt', 'continue\n\ncontinue')
+  })
+
+  test('a conversation stored before messages had marks is sent a repeated message', async () => {
+    const storage = memoryStorage()
+
+    await runVendorTurn(
+      deps(fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]]).sandbox, {
+        storage,
+      }),
+      args({ messages: [{ role: 'user', content: 'continue', messageId: 'm1' }] }),
+    )
+
+    const [key = ''] = storage.values.keys()
+
+    // As it was stored: a hash of the text alone.
+    await storage.put(key, { vendorThreadId: 'thr_1', promptedThrough: 'e256ee8e7aff6957' })
+
+    const next = fakeSandbox([[{ type: 'turn_done', status: 'completed', text: 'ok' }]])
+
+    await runVendorTurn(
+      deps(next.sandbox, { storage }),
+      args({
+        messages: [
+          { role: 'user', content: 'continue', messageId: 'm1' },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'continue', messageId: 'm2' },
+        ],
+      }),
+    )
+
+    expect(next.started[0]?.request).toMatchObject({ prompt: 'continue', vendorThreadId: 'thr_1' })
+    expect(storage.values.get(key)).toMatchObject({ promptedThrough: 'id:m2' })
   })
 
   test('an agent is told what was said before, for when its own conversation is gone', async () => {

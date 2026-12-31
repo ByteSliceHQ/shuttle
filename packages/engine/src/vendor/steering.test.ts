@@ -184,7 +184,7 @@ const assistant = (content: string) => ({ role: 'assistant' as const, content })
 
 /** What a message is known by in a conversation's memory. */
 async function printOf(content: string): Promise<string> {
-  return (await unreadUserText([user(content)])).through ?? ''
+  return (await unreadUserText(args([user(content)]))).through ?? ''
 }
 
 describe('unreadUserText', () => {
@@ -193,13 +193,13 @@ describe('unreadUserText', () => {
 
     expect(
       await unreadUserText(
-        [
+        args([
           user('first'),
           assistant('ok'),
           user('Add a README'),
           user('Also lint'),
           assistant('Done'),
-        ],
+        ]),
         { promptedThrough },
       ),
     ).toMatchObject({ text: 'Also lint', through: await printOf('Also lint') })
@@ -210,26 +210,82 @@ describe('unreadUserText', () => {
 
     expect(
       await unreadUserText(
-        [
+        args([
           user('Add a README'),
           user('Use bun', 'msg_2'),
           // The same words sent again are another message, which the agent has not read.
           user('Use bun', 'msg_3'),
           assistant('Done'),
           user('Now ship it'),
-        ],
+        ]),
         { promptedThrough, deliveredMidRun: ['msg_2'] },
       ),
     ).toMatchObject({ text: 'Use bun\n\nNow ship it', through: await printOf('Now ship it') })
   })
 
   test('with no record of the last prompt, reads everything since the last reply', async () => {
-    expect(await unreadUserText([user('old'), assistant('ok'), user('one'), user('two')])).toEqual({
+    expect(
+      await unreadUserText(args([user('old'), assistant('ok'), user('one'), user('two')])),
+    ).toEqual({
       text: 'one\n\ntwo',
       since: await printOf('old'),
       through: await printOf('two'),
       before: recapOf([user('old'), assistant('ok')]),
     })
+  })
+
+  test('the same words sent twice are two messages', async () => {
+    const said = [user('continue', 'msg_1'), assistant('ok'), user('continue', 'msg_2')]
+    const first = await unreadUserText(args(said.slice(0, 1)))
+    const second = await unreadUserText(args(said), { promptedThrough: first.through })
+
+    expect(second).toMatchObject({ text: 'continue', since: first.through })
+    expect(second.through).not.toBe(first.through)
+
+    // Both were read, the second while the reply to the first was on its way.
+    const later = [...said.slice(0, 1), ...said.slice(2), assistant('ok'), user('Ship it', 'msg_3')]
+
+    expect(await unreadUserText(args(later), { promptedThrough: first.through })).toMatchObject({
+      text: 'continue\n\nShip it',
+    })
+
+    expect(await unreadUserText(args(later), { promptedThrough: second.through })).toMatchObject({
+      text: 'Ship it',
+    })
+  })
+
+  test('the same words are two messages when their lines have no id', async () => {
+    const said = [user('continue'), assistant('ok'), user('continue')]
+    const first = await unreadUserText(args(said.slice(0, 1)))
+    const second = await unreadUserText(args(said), { promptedThrough: first.through })
+
+    expect(second.text).toBe('continue')
+    expect((await unreadUserText(args(said), { promptedThrough: second.through })).text).toBe('')
+
+    // The line another thread of the same conversation opened on is not this one.
+    const elsewhere = args([user('continue')])
+
+    elsewhere.run = { ...elsewhere.run, threadId: 'thr_2' }
+
+    expect((await unreadUserText(elsewhere, { promptedThrough: first.through })).text).toBe(
+      'continue',
+    )
+  })
+
+  test('a conversation stored with a hash of the text alone goes on', async () => {
+    // The first eight bytes of the SHA-256 of "continue", as it was stored.
+    const promptedThrough = 'e256ee8e7aff6957'
+    const asked = user('continue', 'msg_1')
+    const again = user('continue', 'msg_2')
+
+    const read = async (...messages: LlmCompleteArgs['messages']) =>
+      (await unreadUserText(args(messages), { promptedThrough })).text
+
+    expect(await read(asked, assistant('ok'), user('Ship it'))).toBe('Ship it')
+    expect(await read(asked, user('Ship it'))).toBe('Ship it')
+    expect(await read(asked, assistant('ok'), again)).toBe('continue')
+    expect(await read(asked, assistant('ok'), again, user('Lint'))).toBe('continue\n\nLint')
+    expect(await read(asked, assistant('ok'), again, assistant('ok'), user('Lint'))).toBe('Lint')
   })
 
   test('a recap keeps what was first asked for and the newest of the rest', () => {
