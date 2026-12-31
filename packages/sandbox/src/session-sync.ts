@@ -83,19 +83,39 @@ function leftRef(runId: string, repoName: string): string {
  */
 export type WorktreeState = 'absent' | 'fresh' | 'present'
 
-/** Reads `WorktreeState`. Throws when it could not be read, so that is never taken for `absent`. */
+/**
+ * Reads `WorktreeState`. Throws when it could not be read, so that is never taken for `absent`.
+ *
+ * `last` is the save of it on record. A version of Shuttle from before the mark saves a worktree and
+ * leaves the mark, which would have the save restored over what was done since. Such a worktree is
+ * the session's work, and the mark is taken away: the save's commit is in the clone, made there
+ * after the worktree was, and no restore of it was started.
+ */
 export async function worktreeState(
   host: SyncHost,
   runId: string,
   repoName: string,
+  last: SessionSnapshot | null = null,
 ): Promise<WorktreeState> {
   const target = shellQuote(worktreeRepoPath(runId, repoName))
+  const mark = shellQuote(unsavedWorktreeRef(runId, repoName))
+
+  const savedHere =
+    last === null
+      ? []
+      : [
+          `if [ "$fresh" = commit ] && savedAt=$(git -C ${target} show -s --format=%ct ${shellQuote(last.snapshotSha)} 2> /dev/null); then`,
+          `  madeAt=$(sed -n '1s/.*> \\([0-9]*\\) .*/\\1/p' "$(git -C ${target} rev-parse --absolute-git-dir)/logs/HEAD" 2> /dev/null || true)`,
+          `  if [ -n "$madeAt" ] && [ "$savedAt" -ge "$madeAt" ]; then git -C ${target} update-ref -d ${mark} || exit 1; fresh=; fi`,
+          'fi',
+        ]
 
   const result = await host.exec(
     [
       `if [ ! -e ${target}/.git ]; then echo absent; exit 0; fi`,
-      `fresh=$(git -C ${target} for-each-ref --format=fresh ${shellQuote(unsavedWorktreeRef(runId, repoName))}) || exit 1`,
-      'echo "${fresh:-present}"',
+      `fresh=$(git -C ${target} for-each-ref --format='%(objecttype)' ${mark}) || exit 1`,
+      ...savedHere,
+      'if [ -n "$fresh" ]; then echo fresh; else echo present; fi',
     ].join('\n'),
   )
 
@@ -388,8 +408,8 @@ export async function snapshotSession(
 }
 
 /**
- * What is in the session's own worktree here and in no save, in words: a repository inside it, a
- * merge that is not finished. Asked before a disk is deleted, once the session has been saved.
+ * What is in the session's own worktree here and in no save, in words: a repository inside it, or
+ * in its place, a merge that is not finished. Asked before a disk is deleted, once the session has been saved.
  * Files git ignores are not looked at. `moved` is a session that works somewhere else now, whose
  * worktree here is an old copy. The rest of the repository is `unsavedOnDisk`'s.
  */
@@ -403,6 +423,11 @@ export async function leftBehind(
 
   const script = [
     'set -e',
+    // One an agent made or cloned where the worktree was: nothing else looks at what it holds.
+    'common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P); }',
+    'here=$(common_dir .)',
+    `clone=$(common_dir ${shellQuote(repoCheckoutPath(repoName))})`,
+    'if [ "$here" != "$clone" ]; then echo "LEFT a repository of its own where the session\'s was"; exit 0; fi',
     ...(moved
       ? [
           ...WORKING_TREE,
@@ -526,8 +551,9 @@ export async function restoreSession(
 
   const script = [
     'set -e',
-    // First, so a restore that stops half way is never taken for the session's work.
-    `git update-ref ${unsaved} HEAD`,
+    // First, so a restore that stops half way is never taken for the session's work. On a tree, which
+    // tells it from the mark a fresh worktree is made with.
+    `git update-ref ${unsaved} "$(git hash-object -w -t tree --stdin < /dev/null)"`,
     `if [ -e ${shellQuote(target)} ]; then`,
     // Git drops a worktree's own history with it, which can be all that leads to a commit made there.
     `  if gitdir=$(git -C ${shellQuote(target)} rev-parse --absolute-git-dir 2> /dev/null) && [ -s "$gitdir/logs/HEAD" ]; then`,

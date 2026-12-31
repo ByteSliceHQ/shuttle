@@ -146,7 +146,9 @@ does:
 - It is kept too while an agent, a command or a terminal is at work in it, and when it was used
   after its sessions were looked at.
 - What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
-  disk. So does everything outside the sessions' repositories, such as files in the home directory,
+  disk. So do untracked files and folders with the names of those (`NEVER_WORK` in
+  `workspace-summary.ts`, such as `dist` and `.vercel`), also where the repository does not ignore
+  them. So does everything outside the sessions' repositories, such as files in the home directory,
   and with the repositories: commits you amended, or that a rebase replaced or dropped, a tag on a commit that came from
   the repository's remote, the commits of a submodule that was since removed, and checkpoints.
 - A session whose machine was deleted, or lost by its provider, gets its last save back the next

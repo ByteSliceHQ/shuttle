@@ -414,6 +414,30 @@ describe('a save that was not restored', () => {
     expect(readFileSync(file('new.md'), 'utf8')).toBe('mine\n')
   }, 30_000)
 
+  test('is not restored over a worktree an older Shuttle saved, which leaves the mark of a fresh one', async () => {
+    const { message, stop, file, savedCopy, clone, runId, repo } = session()
+    const mark = `refs/shuttle/fresh/${runId}/${repo.dir}`
+
+    await message()
+    const start = gitIn(clone(), 'rev-parse', mark)
+
+    writeFileSync(file('new.md'), 'mine\n')
+    await stop()
+
+    // What the older one leaves behind: its save, and none of the refs this one keeps.
+    gitIn(clone(), 'update-ref', '-d', `refs/shuttle/saved/${runId}/${repo.dir}`)
+    gitIn(clone(), 'update-ref', '-d', `refs/shuttle/snapshots/${runId}/${repo.dir}`)
+    gitIn(clone(), 'update-ref', mark, start)
+    writeFileSync(file('later.md'), 'after\n')
+
+    await message()
+    expect(readFileSync(file('later.md'), 'utf8')).toBe('after\n')
+
+    await stop()
+    expect(savedCopy('new.md')).toBe('mine')
+    expect(savedCopy('later.md')).toBe('after')
+  }, 30_000)
+
   test('is restored again when the first try stopped half way', async () => {
     const { message, stop, deleteMachine: remove, file, savedCopy, storage } = session()
 
@@ -1024,6 +1048,20 @@ describe('a machine with something no save holds', () => {
     })
 
     expect(why).toContain('a repository inside it')
+  }, 30_000)
+
+  test('is kept for a repository made where its worktree was', async () => {
+    const why = await kept((made) => {
+      const worktree = join(made.file('README.md'), '..')
+
+      rmSync(worktree, { recursive: true })
+      runSync(['git', 'clone', '-q', made.clone(), worktree], root, root)
+      made.git('checkout', '-q', '-b', 'feature')
+      commit(made, 'feature.md')
+      made.git('checkout', '-q', '-')
+    })
+
+    expect(why).toContain("a repository of its own where the session's was")
   }, 30_000)
 
   test('is kept for a commit only the reflog of a submodule leads to, and not for one amended there', async () => {
