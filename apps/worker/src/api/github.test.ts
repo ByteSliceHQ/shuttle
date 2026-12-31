@@ -130,7 +130,7 @@ describe('disconnecting a GitHub account', () => {
     // With no tree to list it, the table is what says the account is connected.
     const response = await call(env, admin, 'DELETE', '/github/accounts/42')
 
-    expect(response?.status).toBe(500)
+    expect(response?.status).toBe(503)
     expect(await installationConnected(db, 42, 'org1')).toBe(true)
     expect(workspaceSignals(signals, 'org1')).toEqual([])
   })

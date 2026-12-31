@@ -93,6 +93,34 @@ async function isAsleep(home: { stub: SandboxStub; personal: boolean }): Promise
   return home.personal && !(await home.stub.isAwake().catch(() => ({ awake: true }))).awake
 }
 
+/** Refuses to go on when what must be known first could not be read, with the reason in the log. */
+function couldNotTell(what: string, cause: unknown): never {
+  console.error(`could not tell whether ${what}`, cause)
+
+  throw new ORPCError('SERVICE_UNAVAILABLE', {
+    message: `Could not tell whether ${what}, so nothing was changed. Try again in a moment.`,
+    cause,
+  })
+}
+
+/** Whether agents are working in the session. Throws when the session does not say. */
+async function isWorking(env: EngineEnv, runId: string): Promise<boolean> {
+  const snapshot = await loomsStub(env.LOOMS_RUN, runId)
+    .getSessionActivitySnapshot()
+    .catch((cause: unknown) => couldNotTell('agents are working in this session', cause))
+
+  return snapshot?.activity === 'working'
+}
+
+/** Whether a command is running in a sandbox. Throws when the sandbox does not say. */
+async function isBusy(env: EngineEnv, sandboxName: string): Promise<boolean> {
+  const { busy } = await sandboxStub(env, sandboxName)
+    .isBusy()
+    .catch((cause: unknown) => couldNotTell('a command is running in its sandbox', cause))
+
+  return busy
+}
+
 /** What went wrong, said to the caller as it was before: a 500 that carries the reason. */
 function failure(cause: unknown): Error {
   return cause instanceof ORPCError
@@ -975,11 +1003,7 @@ export const sandboxRouter = {
       })
     }
 
-    const activity = await loomsStub(env.LOOMS_RUN, runId)
-      .getSessionActivitySnapshot()
-      .catch(() => null)
-
-    if (activity?.activity === 'working') {
+    if (await isWorking(env, runId)) {
       throw new ORPCError('CONFLICT', {
         message: 'Agents are working in this session. Edit once they have finished.',
       })
@@ -1067,14 +1091,7 @@ export const sandboxRouter = {
       // too: a command running there would keep writing after its files had been carried away.
       const home = await run.getSandboxName()
 
-      const working =
-        (await run.getSessionActivitySnapshot().catch(() => null))?.activity === 'working' ||
-        (home !== null &&
-          (
-            await sandboxStub(env, home)
-              .isBusy()
-              .catch(() => ({ busy: false }))
-          ).busy)
+      const working = (await isWorking(env, runId)) || (home !== null && (await isBusy(env, home)))
 
       if (input.to === 'cloud') {
         const placement = await run.getSandboxPlacement()

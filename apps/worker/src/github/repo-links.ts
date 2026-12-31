@@ -1,10 +1,11 @@
 import { ORPCError } from '@orpc/server'
 import { z } from 'zod'
 
-import { RepoRefZ } from '@shuttle/api'
+import { RepoRefZ, WorkspaceFolder } from '@shuttle/api'
 import { githubFullName, readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
 import { workspaceRunId } from '@shuttle/engine/config'
 import { loomsStub } from '@shuttle/engine/looms-stub'
+import type { AutoReviewMode } from '@shuttle/engine/pulls/scope'
 import {
   codeStorageClient,
   codeStorageConfigured,
@@ -37,6 +38,12 @@ export interface FolderLink {
   readonly repo: RepoRef
 }
 
+/** A folder, as far as its repositories go. */
+export interface LinkedFolder {
+  readonly repos: readonly RepoRef[]
+  readonly autoReview?: AutoReviewMode
+}
+
 /** The repositories each folder links, read strictly: a tree that cannot be read is an error. */
 const FoldersProjection = z.object({
   value: z
@@ -44,7 +51,7 @@ const FoldersProjection = z.object({
       folders: z
         .record(
           z.string(),
-          z.object({
+          WorkspaceFolder.pick({ autoReview: true }).extend({
             // A `RepoRef`, or the record a link of an earlier release kept.
             repos: z
               .array(
@@ -69,11 +76,15 @@ const FoldersProjection = z.object({
 })
 
 /**
- * Every repository the organization's folders link. Reading must succeed: answering "none" for a
- * tree that could not be read would have its caller take a link away and leave the mirror behind,
- * or delete the mirror of a repository that is still linked.
+ * The organization's folders, by id, with the repositories each links. Reading must succeed:
+ * answering "none" for a tree that could not be read would have a caller start a session with no
+ * repositories, stop reviewing a repository's pull requests, take a link away and leave its mirror
+ * behind, or delete the mirror of a repository that is still linked.
  */
-export async function readFolderLinks(env: ShuttleEnv, orgId: string): Promise<FolderLink[]> {
+export async function readFolders(
+  env: ShuttleEnv,
+  orgId: string,
+): Promise<Readonly<Record<string, LinkedFolder>>> {
   const runId = workspaceRunId(env, orgId)
 
   const response = await loomsStub(env.LOOMS_RUN, runId).fetch(
@@ -81,17 +92,25 @@ export async function readFolderLinks(env: ShuttleEnv, orgId: string): Promise<F
   )
 
   if (!response.ok) {
-    throw new Error(`could not read the workspace's folders (${response.status})`)
+    throw new ORPCError('SERVICE_UNAVAILABLE', {
+      message: `could not read the workspace's folders (${response.status}). Try again.`,
+    })
   }
 
   const folders = FoldersProjection.parse(await response.json()).value?.folders ?? {}
 
-  return Object.entries(folders).flatMap(([folderId, folder]) =>
-    folder.repos.flatMap((persisted) => {
-      const repo = readRepoRef(persisted)
+  return Object.fromEntries(
+    Object.entries(folders).map(([folderId, folder]) => [
+      folderId,
+      { ...folder, repos: folder.repos.flatMap((repo) => readRepoRef(repo) ?? []) },
+    ]),
+  )
+}
 
-      return repo === null ? [] : [{ folderId, repo }]
-    }),
+/** Every repository the organization's folders link. */
+export async function readFolderLinks(env: ShuttleEnv, orgId: string): Promise<FolderLink[]> {
+  return Object.entries(await readFolders(env, orgId)).flatMap(([folderId, { repos }]) =>
+    repos.map((repo) => ({ folderId, repo })),
   )
 }
 
