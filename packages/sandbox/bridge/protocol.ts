@@ -78,7 +78,7 @@ export interface BridgeTurnRequest {
    * agent opens as a page is named from here. Absent: the agent cannot open a file.
    */
   readonly worktree?: string
-  /** Session id, screenshot directory and port allowlist for `browse_preview`. */
+  /** The agent's own browser, screenshot directory and port allowlist for `browse_preview`. */
   readonly previewBrowser?: BridgePreviewBrowserConfig
 }
 

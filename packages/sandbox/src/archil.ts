@@ -1,3 +1,4 @@
+import { shortHash } from '../bridge/hash'
 import {
   ArchilClient,
   type ArchilCreateRequest,
@@ -218,18 +219,6 @@ export function isSignInPath(path: string): boolean {
   const resolved = resolvePath(path)
 
   return SIGN_IN_PATHS.some((guarded) => covers(guarded, resolved))
-}
-
-/** A 64-bit FNV-1a hash in hex, to keep long names unique once shortened. */
-function shortHash(text: string): string {
-  let hash = 0xcbf29ce484222325n
-
-  for (const byte of new TextEncoder().encode(text)) {
-    hash ^= BigInt(byte)
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn
-  }
-
-  return hash.toString(16).padStart(16, '0')
 }
 
 /** Archil's longest sandbox name. */

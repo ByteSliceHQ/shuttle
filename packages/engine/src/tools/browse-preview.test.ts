@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  browserSessionKey,
   PREVIEW_BROWSER_CLI_PATH,
   PREVIEW_BROWSER_REQUEST_ENV,
 } from '@shuttle/sandbox/bridge/browser/protocol'
-import { isJsonObject, stringField } from '@shuttle/sandbox/bridge/json'
+import { isJsonObject, parseJson, stringField } from '@shuttle/sandbox/bridge/json'
 import type { ExecOptions } from '@shuttle/sandbox/workspace'
 import type { ToolContext } from '@swirls/looms/agent'
 import { typeIds } from '@swirls/looms/core'
@@ -19,10 +20,10 @@ import { memoryStorage } from '../testing/memory-storage'
 import { runVendorTurn, type VendorTurnDeps } from '../vendor/turn'
 import { createBrowsePreviewTool } from './browse-preview'
 
-function fakeContext(runId = 'o-acme-qa_1'): ToolContext {
+function fakeContext(threadId = 'thr_1'): ToolContext {
   return {
-    runId,
-    threadId: 'thr_1',
+    runId: 'o-acme-qa_1',
+    threadId,
     turn: 1,
     toolCallId: 'tc_1',
     effectId: 'eff_1',
@@ -146,7 +147,7 @@ describe('createBrowsePreviewTool', () => {
     expect(seen[0]?.command).not.toContain('4173')
 
     expect(JSON.parse(seen[0]?.env?.[PREVIEW_BROWSER_REQUEST_ENV] ?? '{}')).toMatchObject({
-      session: 'shuttle-o-acme-qa_1',
+      session: browserSessionKey('o-acme-qa_1', 'thr_1'),
       screenshotDir: '/workspace/.shuttle/o-acme-qa_1/browser',
       policy: { allowedPorts: [4173] },
       input: {
@@ -155,6 +156,33 @@ describe('createBrowsePreviewTool', () => {
         viewport: { width: 390, height: 844 },
       },
     })
+  })
+})
+
+describe('agents working at the same time', () => {
+  test('each keep a browser of their own from call to call', async () => {
+    const sessions: string[] = []
+
+    const env = fakeSandboxEnv({
+      onExec: (_command, execOptions) => {
+        const request = parseJson(execOptions?.env?.[PREVIEW_BROWSER_REQUEST_ENV] ?? '')
+
+        sessions.push(isJsonObject(request) ? (stringField(request, 'session') ?? '') : '')
+
+        return { stdout: JSON.stringify({ ok: true, action: 'read' }), stderr: '', exitCode: 0 }
+      },
+    })
+
+    // A tool is made once for the session and called by whichever agent holds it.
+    const tool = createBrowsePreviewTool(env, 'o-acme-qa_1')
+
+    for (const thread of ['thr_lead', 'thr_helper', 'thr_lead']) {
+      await tool.handler({ action: 'read' }, fakeContext(thread))
+    }
+
+    expect(sessions[0]).toBe(sessions[2] ?? '')
+    expect(sessions[0]).not.toBe(sessions[1])
+    expect(sessions).not.toContain('')
   })
 })
 
@@ -279,7 +307,7 @@ describe('ShuttleToolbox, ShuttleHost, and vendor turns for browse_preview', () 
       })
 
       expect(turn.request.previewBrowser).toEqual({
-        session: 'shuttle-o-acme-qa_1',
+        session: browserSessionKey('o-acme-qa_1', 'thr_1'),
         screenshotDir: '/workspace/.shuttle/o-acme-qa_1/browser',
         policy: { allowedPorts: [4173] },
       })

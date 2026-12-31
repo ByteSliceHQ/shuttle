@@ -1066,8 +1066,9 @@ async function browsePreview(
   }
 
   const request = readTurnRequest(dir)
+  // The directory is one turn's, so its name keeps agents apart where the request names no browser.
   const fallbackKey = basename(dir) || 'session'
-  const session = request?.previewBrowser?.session ?? browserSessionKey(fallbackKey)
+  const session = request?.previewBrowser?.session ?? browserSessionKey(fallbackKey, fallbackKey)
   const screenshotDir = request?.previewBrowser?.screenshotDir ?? browserScreenshotDir(fallbackKey)
   const policy = request?.previewBrowser?.policy
 

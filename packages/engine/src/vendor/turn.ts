@@ -788,11 +788,11 @@ export async function runVendorTurn(
           request.previewBrowser =
             previewBrowser.policy === undefined
               ? {
-                  session: browserSessionKey(deps.runId),
+                  session: browserSessionKey(deps.runId, args.run.threadId),
                   screenshotDir: browserScreenshotDir(deps.runId),
                 }
               : {
-                  session: browserSessionKey(deps.runId),
+                  session: browserSessionKey(deps.runId, args.run.threadId),
                   screenshotDir: browserScreenshotDir(deps.runId),
                   policy: previewBrowser.policy,
                 }

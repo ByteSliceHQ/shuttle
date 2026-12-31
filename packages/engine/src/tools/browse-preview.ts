@@ -221,13 +221,13 @@ export function createBrowsePreviewTool(
       const cliRequest: PreviewBrowserCliRequest =
         policy === undefined
           ? {
-              session: browserSessionKey(runId),
+              session: browserSessionKey(runId, ctx.threadId),
               screenshotDir: browserScreenshotDir(runId),
               input,
               timeoutMs,
             }
           : {
-              session: browserSessionKey(runId),
+              session: browserSessionKey(runId, ctx.threadId),
               screenshotDir: browserScreenshotDir(runId),
               input,
               policy,

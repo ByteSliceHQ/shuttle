@@ -88,13 +88,29 @@ describe('preview browser protocol & guardrails', () => {
   })
 
   test('builds safe session keys, screenshot paths, and clips long output', () => {
-    expect(browserSessionKey('o-acme-session_123')).toBe('shuttle-o-acme-session_123')
+    expect(browserSessionKey('o-acme-session_123', 'thr_1')).toMatch(
+      /^shuttle-o-acme-session_123-[0-9a-f]{16}$/,
+    )
 
     expect(browserScreenshotDir('o-acme/../../escape')).toBe(
       '/workspace/.shuttle/o-acme_.._.._escape/browser',
     )
 
     expect(clipBrowserOutput('a'.repeat(100), 20)).toContain('characters omitted')
+  })
+
+  test('names a browser for each agent, however long the ids are', () => {
+    const long = `o-acme-${'x'.repeat(120)}`
+
+    const names = [
+      browserSessionKey(long, 'thr_lead'),
+      browserSessionKey(long, 'thr_helper'),
+      browserSessionKey(`${long}y`, 'thr_lead'),
+    ]
+
+    expect(new Set(names).size).toBe(3)
+    expect(Math.max(...names.map((name) => name.length))).toBeLessThanOrEqual(64)
+    expect(browserSessionKey(long, 'thr_lead')).toBe(names[0] ?? '')
   })
 
   test('decodes CLI requests and results round-trip', () => {

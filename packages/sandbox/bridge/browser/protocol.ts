@@ -4,6 +4,7 @@
  * guards from `../json.ts`, not a schema library, because the bridge runs where no
  * `node_modules` exist.
  */
+import { shortHash } from '../hash.ts'
 import {
   arrayField,
   booleanField,
@@ -170,11 +171,16 @@ export function isValidPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1 && port <= 65_535
 }
 
-/** Normalizes a run id into a safe `agent-browser --session` name. */
-export function browserSessionKey(runId: string): string {
-  const cleaned = runId.replaceAll(/[^A-Za-z0-9_-]/g, '-').slice(0, 64)
+/**
+ * The `agent-browser --session` name of one agent's browser. Agents of a session work at the same
+ * time in one sandbox, so each thread has a browser of its own: sharing one, an agent would act on
+ * the page another had just opened. The hash keeps the two ids apart however long they are, and
+ * the name short enough for the socket `agent-browser` names after it.
+ */
+export function browserSessionKey(runId: string, threadId: string): string {
+  const cleaned = runId.replaceAll(/[^A-Za-z0-9_-]/g, '-').slice(0, 32)
 
-  return `shuttle-${cleaned === '' ? 'session' : cleaned}`
+  return `shuttle-${cleaned === '' ? 'session' : cleaned}-${shortHash(`${runId}\n${threadId}`)}`
 }
 
 /** Where a session's unattended browser stores screenshots: beside the worktree, never inside it. */

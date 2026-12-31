@@ -569,7 +569,8 @@ const host = createShuttleHost({
   agents (`ShuttleHost.previewBrowser` or `defineShuttleAgent({ previewBrowser })`, served over
   Shuttle's stdio MCP server with inline PNG screenshots). It drives `agent-browser` inside the
   sandbox against loopback preview addresses only (`localhost`, `127.0.0.1`, `[::1]`, optionally
-  narrowed to `allowedPorts`), framing page output inside `<preview_data>` tags and adding a
+  narrowed to `allowedPorts`), with a browser for each agent of the session so that agents working
+  at once do not change each other's page, framing page output inside `<preview_data>` tags and adding a
   `together` action for concurrent loopback submissions. Sessions that use it run on an image
   built with `packages/sandbox/Dockerfile.browser` (selected per session via `ARCHIL_SANDBOXES` on
   Archil or `MICROSANDBOX_SANDBOXES` on local `microsandbox`) or a local machine with
