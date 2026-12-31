@@ -8,7 +8,7 @@ import {
   type AskUserInput,
 } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
-import { decodeSessionInput } from '@shuttle/core/session'
+import { decodeSessionInput, leadsSession } from '@shuttle/core/session'
 import {
   decodeSessionEvent,
   type SessionEvent as DecodedSessionEvent,
@@ -297,6 +297,8 @@ export interface DraftReviewComment {
 }
 
 export interface SessionFeed {
+  /** Why the session's work was last not saved, until it is. */
+  readonly unsaved?: string
   readonly items: readonly FeedItem[]
   readonly routes: Readonly<Record<string, RouteInfo>>
   /** Steers and asides land before `shuttle.routed`, so they key on message id alone. */
@@ -1205,7 +1207,7 @@ function onAgentSpawned(feed: SessionFeed, event: FeedEvent<'shuttle.agent.spawn
   const generation = event.payload.generation ?? 0
 
   // A lead started again is worth a line; its first start, and anyone else's, is not.
-  if (role !== 'lead' || generation <= 0) {
+  if (!leadsSession(role) || generation <= 0) {
     return feed
   }
 
@@ -1349,6 +1351,30 @@ function onSandboxMoved(feed: SessionFeed, event: FeedEvent<'shuttle.sandbox.mov
       ? `Moved from ${place(from)} to ${place(to)} using its last save, because ${machine} was not connected. Anything changed there since is still on it.`
       : `Moved from ${place(from)} to ${place(to)}, with its branches and uncommitted files.`,
   })
+}
+
+/** Said once for each reason, not at every stop while it lasts. */
+function onSaveFailed(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.work.save_failed'>,
+): SessionFeed {
+  const { error } = event.payload
+
+  if (feed.unsaved === error) {
+    return feed
+  }
+
+  return {
+    ...appendItem(feed, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'error',
+      text: `Could not save this session's work, so its only copy is in its sandbox: ${error}`,
+    }),
+    unsaved: error,
+  }
 }
 
 function onTeamChanged(feed: SessionFeed, event: FeedEvent<'shuttle.team.changed'>): SessionFeed {
@@ -1665,6 +1691,23 @@ function onThreadEnded(
   )
 }
 
+function onLeftRunning(
+  feed: SessionFeed,
+  event: FeedEvent<'shuttle.command.left_running'>,
+): SessionFeed {
+  const [first = '', ...more] = event.payload.command.trim().split('\n')
+  const command = more.length > 0 || first.length > 120 ? `${first.slice(0, 120)} …` : first
+
+  return appendItem(feed, {
+    kind: 'notice',
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    tone: 'error',
+    text: `A command may still be running in the sandbox, because it could not be stopped (${event.payload.reason}): ${command}`,
+  })
+}
+
 function onTurnStopped(feed: SessionFeed, event: FeedEvent<'agent.turn.stopped'>): SessionFeed {
   return endTurn(
     appendItem(stopOpenCalls(flushPendingThought(feed, event.threadId), event.threadId, event.ts), {
@@ -1740,6 +1783,25 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
 
   if (event.type === 'shuttle.sandbox.moved') {
     return onSandboxMoved(feed, event)
+  }
+
+  if (event.type === 'shuttle.work.saved') {
+    return feed.unsaved === undefined ? feed : { ...feed, unsaved: undefined }
+  }
+
+  if (event.type === 'shuttle.work.save_failed') {
+    return onSaveFailed(feed, event)
+  }
+
+  if (event.type === 'shuttle.sandbox.move_failed') {
+    return appendItem(feed, {
+      kind: 'notice',
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      tone: 'error',
+      text: `Could not move, so the session stays where it was: ${event.payload.error}`,
+    })
   }
 
   if (event.type === 'shuttle.team.changed') {
@@ -1847,6 +1909,10 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
     return event.payload.status === 'stopped' ? onStoppedReply(feed, event) : feed
   }
 
+  if (event.type === 'shuttle.command.left_running') {
+    return onLeftRunning(feed, event)
+  }
+
   if (event.type === 'agent.turn.stopped') {
     return onTurnStopped(feed, event)
   }
@@ -1862,7 +1928,7 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
   }
 
   const feed =
-    decoded.type === 'shuttle.agent.spawned' && decoded.payload.role === 'lead'
+    decoded.type === 'shuttle.agent.spawned' && leadsSession(decoded.payload.role)
       ? markRead(before, heldMessages(before))
       : before
 

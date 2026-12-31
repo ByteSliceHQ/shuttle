@@ -85,6 +85,14 @@ export const reportSkills = shuttleModule.signal({
   build: (input) => shuttleModule.input('skills.placed', input),
 })
 
+/** Asks the session to save its work, once for each time it stops working. */
+export const requestSave = shuttleModule.signal({
+  description: "Save the session's work to its git store.",
+  input: Schema.Struct({ seq: Schema.Finite }),
+  build: ({ seq }) =>
+    shuttleModule.input('work.save_requested', { seq }, { idempotencyKey: `shuttle-save:${seq}` }),
+})
+
 /** Asks the session to propose a pull request of its work, as its PR button does. */
 export const requestPullRequest = shuttleModule.signal({
   description: 'Open the publish gate for a pull request of the session work.',
@@ -119,6 +127,22 @@ export const reportPlan = shuttleModule.signal({
     shuttleModule.input('plan.updated', input, {
       idempotencyKey: `shuttle-plan:${input.revision}`,
     }),
+})
+
+/** Records a command that could not be stopped with its turn. `execId` is the command's own. */
+export const reportLeftRunning = shuttleModule.signal({
+  description: 'Record a command that may still be running after its turn was stopped.',
+  input: Schema.Struct({
+    execId: Schema.String,
+    command: Schema.String,
+    reason: Schema.String,
+  }),
+  build: ({ execId, command, reason }) =>
+    shuttleModule.input(
+      'command.left_running',
+      { command, reason },
+      { idempotencyKey: `shuttle-left-running:${execId}` },
+    ),
 })
 
 /**

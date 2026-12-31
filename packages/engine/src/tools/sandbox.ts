@@ -15,19 +15,20 @@ import {
   sessionWorkDir,
   worktreeFilePath,
   worktreeRoot,
+  type ExecOptions,
 } from '@shuttle/sandbox/workspace'
 import { defineTool } from '@swirls/looms/agent'
 import type { JsonValue } from '@swirls/looms/core'
 
 import { shareSandboxFile } from '../assets/sandbox'
 import type { EngineEnv } from '../env'
-import { sandboxStub } from '../env'
+import { sandboxStub, type SessionSandboxStub } from '../env'
 import { loomsStub } from '../looms-stub'
 import { present } from '../present'
 import type { SandboxBinding } from '../session/bind-sandbox'
 import { readSandboxBinding, sandboxNameForSession } from '../session/bind-sandbox'
 import { prepareSessionSandbox } from '../session/handoff'
-import { reportPreview } from '../session/signals'
+import { reportLeftRunning, reportPreview } from '../session/signals'
 import { idleWaitRefusal } from './idle-wait'
 import {
   OPEN_PREVIEW_DESCRIPTION,
@@ -41,23 +42,55 @@ import { SHARE_FILE_TOOL } from './share-file'
 /** Longest a tool waits on `shuttle-lsp`: its own wait, plus starting the daemon and a server. */
 const DIAGNOSTICS_TIMEOUT_MS = LSP_DEFAULT_WAIT_MS + 3000
 
+/**
+ * Longest a stop waits to hear that the sandbox stopped a command. The sandbox itself waits up to
+ * five seconds for one that is only just starting.
+ */
+export const STOP_ANSWER_MS = 10_000
+
+/** What `answer` answers. Rejects when that takes longer than a stop may wait. */
+async function answeredInTime<T>(answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`the sandbox did not answer in ${STOP_ANSWER_MS / 1000} seconds`))
+    }, STOP_ANSWER_MS)
+  })
+
+  try {
+    return await Promise.race([answer, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
+
+/** Runs `run` until the turn is stopped. What it was doing in the sandbox finishes there unseen. */
+async function untilAborted<T>(signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  return withAbort(signal, run, async () => 'Aborted')
+}
+
+/**
+ * Runs `run`, and rejects once the turn is stopped, with what `onAbort` says came of stopping it.
+ */
 async function withAbort<T>(
   signal: AbortSignal | undefined,
   run: () => Promise<T>,
-  onAbort: () => Promise<void>,
+  onAbort: () => Promise<string>,
 ): Promise<T> {
   if (!signal) {
     return run()
   }
 
   if (signal.aborted) {
-    await onAbort()
     throw new Error('Aborted')
   }
 
   return new Promise<T>((resolve, reject) => {
     const onAbortEvent = () => {
-      void onAbort().finally(() => reject(new Error('Aborted')))
+      void onAbort().then((outcome) => reject(new Error(outcome)))
     }
 
     signal.addEventListener('abort', onAbortEvent, { once: true })
@@ -68,8 +101,71 @@ async function withAbort<T>(
   })
 }
 
+/** Told of a command that a stop could not end. */
+type OnLeftRunning = (left: {
+  readonly execId: string
+  readonly command: string
+  readonly reason: string
+}) => Promise<void>
+
+/**
+ * Runs a command in the sandbox, and stops it there when the turn is stopped. Looms has given up on
+ * the tool by then and keeps nothing it says, so `onLeftRunning` is what tells the session.
+ */
+async function runUntilAborted(
+  onLeftRunning: OnLeftRunning,
+  signal: AbortSignal | undefined,
+  sandbox: SessionSandboxStub,
+  command: string,
+  options: Omit<ExecOptions, 'execId'>,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const execId = crypto.randomUUID()
+
+  return withAbort(
+    signal,
+    () => sandbox.exec(command, { ...options, execId }),
+    async () => {
+      try {
+        const { stopped } = await answeredInTime(sandbox.kill(execId))
+
+        return stopped ? 'Aborted' : 'Aborted. There was no command left to stop.'
+      } catch (cause) {
+        const reason = reasonOf(cause)
+
+        console.warn(`A command may still be running in the sandbox after a stop: ${reason}`)
+
+        try {
+          await onLeftRunning({ execId, command, reason })
+        } catch (failed) {
+          console.warn(`The session could not be told of it: ${reasonOf(failed)}`)
+        }
+
+        return `Aborted, but the command may still be running in the sandbox: ${reason}`
+      }
+    },
+  )
+}
+
 export function createSandboxTools(env: EngineEnv, runId: string, storage?: DurableObjectStorage) {
   let bindingPromise: Promise<SandboxBinding> | null = null
+
+  const execUntilAborted = (
+    signal: AbortSignal | undefined,
+    sandbox: SessionSandboxStub,
+    command: string,
+    options: Omit<ExecOptions, 'execId'>,
+  ) =>
+    runUntilAborted(
+      async (left) => {
+        await loomsStub(env.LOOMS_RUN, runId).signal([reportLeftRunning(left)], {
+          wake: 'schedule',
+        })
+      },
+      signal,
+      sandbox,
+      command,
+      options,
+    )
 
   async function resolveBinding(): Promise<SandboxBinding> {
     bindingPromise ??= (async () => {
@@ -113,11 +209,6 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
           error: `${path} is outside this session's worktree. Files written there are not shown, saved or shared. Write inside ${worktreeRoot(runId)} instead; a relative path starts in ${cwd}.`,
         }
 
-  const onAbort = async (): Promise<void> => {
-    const binding = await resolveBinding()
-    await sandboxStub(env, binding.sandboxName).kill()
-  }
-
   /**
    * What the language server says about a file the agent just changed, so a type error shows up
    * in the same turn that caused it. Never fails the write it follows: a sandbox with no
@@ -134,20 +225,14 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
     }
 
     const sandbox = sandboxStub(env, sandboxName)
-    const execId = crypto.randomUUID()
     const file = shellQuote(resolvePath(path, cwd))
 
     try {
-      const result = await withAbort(
+      const result = await execUntilAborted(
         signal,
-        () =>
-          sandbox.exec(
-            `[ -f ${LSP_CLI_PATH} ] && node ${LSP_CLI_PATH} diagnostics ${file} --wait-ms ${LSP_DEFAULT_WAIT_MS}`,
-            { cwd, timeoutMs: DIAGNOSTICS_TIMEOUT_MS, execId },
-          ),
-        async () => {
-          await sandbox.kill(execId)
-        },
+        sandbox,
+        `[ -f ${LSP_CLI_PATH} ] && node ${LSP_CLI_PATH} diagnostics ${file} --wait-ms ${LSP_DEFAULT_WAIT_MS}`,
+        { cwd, timeoutMs: DIAGNOSTICS_TIMEOUT_MS },
       )
 
       return toolDiagnostics(result.stdout)
@@ -170,10 +255,8 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
       const { cwd } = await prepare()
       const binding = await resolveBinding()
 
-      const result = await withAbort(
-        ctx.signal,
-        () => sandboxStub(env, binding.sandboxName).readFile(path, cwd),
-        onAbort,
+      const result = await untilAborted(ctx.signal, () =>
+        sandboxStub(env, binding.sandboxName).readFile(path, cwd),
       )
 
       return {
@@ -203,10 +286,8 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
 
       const binding = await resolveBinding()
 
-      await withAbort(
-        ctx.signal,
-        () => sandboxStub(env, binding.sandboxName).writeFile(path, content, cwd),
-        onAbort,
+      await untilAborted(ctx.signal, () =>
+        sandboxStub(env, binding.sandboxName).writeFile(path, content, cwd),
       )
 
       return { path, ok: true, ...(await diagnose(path, cwd, binding.sandboxName, ctx.signal)) }
@@ -232,10 +313,8 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
 
       const binding = await resolveBinding()
 
-      const result = await withAbort(
-        ctx.signal,
-        () => sandboxStub(env, binding.sandboxName).editFile(path, old_text, new_text, cwd),
-        onAbort,
+      const result = await untilAborted(ctx.signal, () =>
+        sandboxStub(env, binding.sandboxName).editFile(path, old_text, new_text, cwd),
       )
 
       const diagnostics =
@@ -256,10 +335,8 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
       const { cwd } = await prepare()
       const binding = await resolveBinding()
 
-      const result = await withAbort(
-        ctx.signal,
-        () => sandboxStub(env, binding.sandboxName).grep(pattern, path, cwd),
-        onAbort,
+      const result = await untilAborted(ctx.signal, () =>
+        sandboxStub(env, binding.sandboxName).grep(pattern, path, cwd),
       )
 
       return { matches: result.matches }
@@ -285,23 +362,15 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
       const binding = await resolveBinding()
       const sandbox = sandboxStub(env, binding.sandboxName)
       const timeoutMs = (timeout_seconds ?? 120) * 1000
-      const execId = crypto.randomUUID()
 
       // The session's environment values, asked of the host now and given to this command only.
       const values = await environmentValues(env.ENVIRONMENT, runId, binding.environment)
 
-      return withAbort(
+      return execUntilAborted(
         ctx.signal,
-        () =>
-          sandbox.exec(
-            command,
-            Object.keys(values).length === 0
-              ? { cwd, timeoutMs, execId }
-              : { cwd, timeoutMs, execId, env: values },
-          ),
-        async () => {
-          await sandbox.kill(execId)
-        },
+        sandbox,
+        command,
+        Object.keys(values).length === 0 ? { cwd, timeoutMs } : { cwd, timeoutMs, env: values },
       )
     },
   })
@@ -317,16 +386,17 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
 
       // With several repositories the starting directory holds them rather than being one.
       if (repos.length > 1) {
-        const all = await withAbort(
+        const all = await execUntilAborted(
           ctx.signal,
-          () => sandbox.exec('for repo in */; do (cd "$repo" && git diff); done', { cwd }),
-          onAbort,
+          sandbox,
+          'for repo in */; do (cd "$repo" && git diff); done',
+          { cwd },
         )
 
         return { diff: all.stdout }
       }
 
-      const result = await withAbort(ctx.signal, () => sandbox.gitDiff(cwd), onAbort)
+      const result = await untilAborted(ctx.signal, () => sandbox.gitDiff(cwd))
 
       return { diff: result.diff }
     },
@@ -344,19 +414,16 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
       const { cwd } = await prepare()
       const binding = await resolveBinding()
 
-      const result = await withAbort(
-        ctx.signal,
-        () =>
-          shareSandboxFile({
-            bucket: env.ASSETS,
-            sandbox: sandboxStub(env, binding.sandboxName),
-            runId,
-            path,
-            cwd,
-            name: present(name),
-            sharedBy: ctx.threadId,
-          }),
-        onAbort,
+      const result = await untilAborted(ctx.signal, () =>
+        shareSandboxFile({
+          bucket: env.ASSETS,
+          sandbox: sandboxStub(env, binding.sandboxName),
+          runId,
+          path,
+          cwd,
+          name: present(name),
+          sharedBy: ctx.threadId,
+        }),
       )
 
       const shared: JsonValue = result.ok
@@ -392,15 +459,11 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
 
       if (input.port !== undefined) {
         const { port, path } = input
-        const execId = crypto.randomUUID()
 
-        const checked = await withAbort(
-          ctx.signal,
-          () => sandbox.exec(portCheckCommand(port, path), { cwd, timeoutMs: 15_000, execId }),
-          async () => {
-            await sandbox.kill(execId)
-          },
-        )
+        const checked = await execUntilAborted(ctx.signal, sandbox, portCheckCommand(port, path), {
+          cwd,
+          timeoutMs: 15_000,
+        })
 
         if (checked.exitCode !== 0) {
           return {
@@ -423,10 +486,11 @@ export function createSandboxTools(env: EngineEnv, runId: string, storage?: Dura
         }
       }
 
-      const found = await withAbort(
+      const found = await execUntilAborted(
         ctx.signal,
-        () => sandbox.exec(`test -f ${shellQuote(`${worktreeRoot(runId)}/${file}`)}`, { cwd }),
-        onAbort,
+        sandbox,
+        `test -f ${shellQuote(`${worktreeRoot(runId)}/${file}`)}`,
+        { cwd },
       )
 
       if (found.exitCode !== 0) {

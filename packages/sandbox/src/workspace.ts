@@ -137,7 +137,11 @@ export interface Workspace {
   listFiles(root: string): Promise<string[]>
   exec(command: string, options?: ExecOptions): Promise<ExecResult>
   gitDiff(cwd?: string): Promise<string>
-  kill(execId?: string): Promise<void>
+  /**
+   * Stops the command `exec` was given this id for, and what it started. False when no such
+   * command is running. Rejects when one is and could not be stopped.
+   */
+  kill(execId: string): Promise<boolean>
   /** Whether a command is running right now. Its effects are not in a snapshot taken now. */
   busy?(): boolean
   /**

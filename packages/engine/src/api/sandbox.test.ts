@@ -23,7 +23,10 @@ const actor: Actor = { userId: 'alice', orgId: 'org_a', role: 'member', name: 'A
 interface World {
   /** The sandbox the session bound, or null before it has. */
   home?: string | null
-  activity?: 'working' | 'idle'
+  /** `unreadable`: the session does not say. */
+  activity?: 'working' | 'idle' | 'unreadable'
+  /** The sandbox does not say whether a command is running. */
+  busyUnreadable?: boolean
   awake?: boolean
   placement?: { kind: 'local'; userId: string; deviceId: string } | null
   /** Files in the sandbox, by absolute path. */
@@ -59,7 +62,13 @@ function envWith(world: World = {}, overrides: Partial<EngineEnv> = {}) {
     }),
     getSessionRepos: async () => [],
     getSessionStacks: async () => world.stacks ?? {},
-    getSessionActivitySnapshot: async () => ({ activity: world.activity ?? 'idle', tail: 0 }),
+    getSessionActivitySnapshot: async () => {
+      if (world.activity === 'unreadable') {
+        throw new Error('the session did not answer')
+      }
+
+      return { activity: world.activity ?? 'idle', tail: 0 }
+    },
     placeSandbox: async (placement: SandboxPlacement | null) => {
       placed.push(placement)
 
@@ -74,7 +83,13 @@ function envWith(world: World = {}, overrides: Partial<EngineEnv> = {}) {
 
   const sandbox = {
     isAwake: async () => ({ awake: world.awake ?? true }),
-    isBusy: async () => ({ busy: false }),
+    isBusy: async () => {
+      if (world.busyUnreadable === true) {
+        throw new Error('the sandbox did not answer')
+      }
+
+      return { busy: false }
+    },
     getMode: async () => ({ mode: 'container' }),
     describe: async () => ({ online: world.online ?? true }),
     listFiles: async () => ({ files: Object.keys(files) }),
@@ -408,6 +423,15 @@ describe('saving an edit', () => {
     expect(body.error).toMatch(/Agents are working/)
   })
 
+  test('is refused when it is not known whether agents are working', async () => {
+    const { env, files } = envWith({ files: { [path]: 'one' }, activity: 'unreadable' })
+    const { status, body } = await call(env, 'POST', 'write', { path: 'demo/a.ts', content: 'two' })
+
+    expect(status).toBe(503)
+    expect(body.error).toMatch(/Could not tell whether agents are working/)
+    expect(files[path]).toBe('one')
+  })
+
   test('is refused with a 409 while the sandbox is asleep', async () => {
     const { env } = envWith({ awake: false, mode: 'daytona' })
     const { status, body } = await call(env, 'POST', 'write', { path: 'demo/a.ts', content: 'two' })
@@ -579,6 +603,18 @@ describe('where a session is', () => {
     expect(body.pending).toBe('local')
     expect(placed).toEqual([])
     expect(later).toHaveLength(1)
+  })
+
+  test.each([
+    ['whether agents are working', { activity: 'unreadable' }],
+    ['whether a command is running', { home: 'user:org_a:alice', busyUnreadable: true }],
+  ] as const)('is not moved when it is not known %s', async (_what, world) => {
+    const { env, placed, later } = envWith(world)
+    const { status } = await call(env, 'POST', 'place', { to: 'cloud' })
+
+    expect(status).toBe(503)
+    expect(placed).toEqual([])
+    expect(later).toEqual([])
   })
 
   test('a machine that is not connected is a 409', async () => {

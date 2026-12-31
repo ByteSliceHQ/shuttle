@@ -3,13 +3,12 @@ import { z } from 'zod'
 
 import {
   SessionTabsState,
-  WorkspaceFolder,
   WorkspaceTree,
   type FolderSyncReport,
   type WorkspaceSnapshot,
 } from '@shuttle/api'
-import { RepoRefZ, scopedRunId } from '@shuttle/api'
-import { githubFullName, githubOrigin, readRepoRef, type RepoRef } from '@shuttle/core/repo-ref'
+import { scopedRunId } from '@shuttle/api'
+import { githubFullName, githubOrigin, type RepoRef } from '@shuttle/core/repo-ref'
 import { deleteAsset, putAsset, uploadMediaType, type AssetRef } from '@shuttle/engine/assets/store'
 import {
   ensureNamedWorkspace,
@@ -65,6 +64,7 @@ import {
   deleteMirrors,
   deleteMirrorsWithoutLinks,
   readFolderLinks,
+  readFolders,
   unlinkedMirrors,
 } from '../github/repo-links'
 import { GITHUB_NOT_CONNECTED, githubTokenOf } from '../github/user-token'
@@ -78,35 +78,6 @@ const workspace = api.workspace
 function projectionOf<Value extends z.ZodType>(value: Value) {
   return z.object({ value: value.nullish() })
 }
-
-/**
- * A repository as the workspace's folders hold it: a `RepoRef`, or, linked by a release before
- * `RepoRef`, the GitHub record it replaced.
- */
-const PersistedRepoZ = z.union([
-  RepoRefZ,
-  z.object({
-    installationId: z.number(),
-    owner: z.string(),
-    name: z.string(),
-    fullName: z.string(),
-    defaultBranch: z.string(),
-    private: z.boolean(),
-  }),
-])
-
-const FoldersProjection = projectionOf(
-  z.object({
-    folders: z
-      .record(
-        z.string(),
-        WorkspaceFolder.pick({ autoReview: true }).extend({
-          repos: z.array(PersistedRepoZ).readonly().default([]),
-        }),
-      )
-      .optional(),
-  }),
-)
 
 const PlaybookProjection = projectionOf(
   z.object({
@@ -254,8 +225,8 @@ async function syncPullsOfFolder(
   await ensureWorkspaceQuietly(env, orgId)
   await ensurePullsQuietly(env, orgId)
 
-  const tree = await readWorkspaceFolders(env, orgId)
-  const folder = tree.folders[folderId]
+  const folders = await readFolders(env, orgId)
+  const folder = folders[folderId]
 
   if (!folder) {
     return null
@@ -281,9 +252,9 @@ async function pullAsPerson(
   await ensureWorkspaceQuietly(env, orgId)
   await ensurePullsQuietly(env, orgId)
 
-  const tree = await readWorkspaceFolders(env, orgId)
+  const folders = await readFolders(env, orgId)
 
-  const repo = tree.folders[input.folderId]?.repos.find(
+  const repo = folders[input.folderId]?.repos.find(
     (item) => githubFullName(item) === input.fullName,
   )
 
@@ -315,18 +286,22 @@ function badGateway(cause: unknown, fallback: string): ORPCError<'BAD_GATEWAY', 
   })
 }
 
+/**
+ * Tells the pull request inbox which folders follow a repository, and which of them have its pull
+ * requests reviewed. `leaving` is a folder about to unlink it, which is left out.
+ */
 export async function syncRepoPolicy(
   env: ShuttleEnv,
   orgId: string,
   fullName: string,
   installationId: number,
+  leaving?: string,
 ): Promise<void> {
   await ensurePullsQuietly(env, orgId)
-  const tree = await readWorkspaceFolders(env, orgId)
   const folders: { folderId: string; autoReview: AutoReviewMode }[] = []
 
-  for (const [folderId, folder] of Object.entries(tree.folders)) {
-    if (folder.repos.some((repo) => githubFullName(repo) === fullName)) {
+  for (const [folderId, folder] of Object.entries(await readFolders(env, orgId))) {
+    if (folderId !== leaving && folder.repos.some((repo) => githubFullName(repo) === fullName)) {
       folders.push({
         folderId,
         autoReview: folder.autoReview ?? 'off',
@@ -336,43 +311,6 @@ export async function syncRepoPolicy(
 
   const stub = loomsStub(env.LOOMS_RUN, pullsRunId(env, orgId))
   await stub.signal([setRepoPolicy({ fullName, installationId, folders })])
-}
-
-async function readWorkspaceFolders(
-  env: ShuttleEnv,
-  orgId: string,
-): Promise<{
-  folders: Record<
-    string,
-    {
-      repos: readonly RepoRef[]
-      autoReview?: AutoReviewMode
-    }
-  >
-}> {
-  const runId = workspaceRunId(env, orgId)
-  const stub = loomsStub(env.LOOMS_RUN, runId)
-
-  const response = await stub.fetch(
-    new Request(`https://shuttle.internal/runs/${runId}/projections/workspaceTree`, {
-      method: 'GET',
-    }),
-  )
-
-  if (!response.ok) {
-    return { folders: {} }
-  }
-
-  const body = FoldersProjection.parse(await response.json())
-
-  return {
-    folders: Object.fromEntries(
-      Object.entries(body.value?.folders ?? {}).map(([folderId, folder]) => [
-        folderId,
-        { ...folder, repos: folder.repos.flatMap((repo) => readRepoRef(repo) ?? []) },
-      ]),
-    ),
-  }
 }
 
 /** Repositories whose mirror could not be made, so the log says it once each. */
@@ -542,14 +480,14 @@ export const workspaceRouter = {
     // A new session is private, so it is listed in its owner's workspace and nowhere else.
     const personalRunId = personalWorkspaceRunId(env, orgId, actor.userId)
 
-    const [, , playbook, tree] = await Promise.all([
+    const [, , playbook, folders] = await Promise.all([
       ensureWorkspaceQuietly(env, orgId),
       ensureNamedWorkspace(env, personalRunId),
       loadPlaybook(env, orgId),
-      readWorkspaceFolders(env, orgId),
+      readFolders(env, orgId),
     ])
 
-    const repos = await startingRepos(env, orgId, folderId, tree.folders[folderId]?.repos ?? [])
+    const repos = await startingRepos(env, orgId, folderId, folders[folderId]?.repos ?? [])
 
     await admitPersonStart(env, actor, repos)
 
@@ -711,9 +649,6 @@ export const workspaceRouter = {
         await deleteMirrors(env, mirrors)
       }
 
-      const stub = loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId))
-      await stub.signal([unlinkRepo({ folderId, repoId })])
-
       const origin = repo === undefined ? null : githubOrigin(repo)
 
       if (origin !== null) {
@@ -722,8 +657,14 @@ export const workspaceRouter = {
           orgId,
           `${origin.owner}/${origin.name}`,
           origin.installationId ?? 0,
+          folderId,
         )
       }
+
+      // Last, because the link is what an unlink that failed half way is tried again from.
+      await loomsStub(env.LOOMS_RUN, workspaceRunId(env, orgId)).signal([
+        unlinkRepo({ folderId, repoId }),
+      ])
 
       return { folderId, repoId, unlinked: true as const }
     }),
@@ -747,9 +688,9 @@ export const workspaceRouter = {
       await ensureWorkspaceQuietly(env, orgId)
       await ensurePullsQuietly(env, orgId)
 
-      const tree = await readWorkspaceFolders(env, orgId)
+      const folders = await readFolders(env, orgId)
 
-      const repo = tree.folders[input.folderId]?.repos.find(
+      const repo = folders[input.folderId]?.repos.find(
         (item) => githubFullName(item) === input.fullName,
       )
 
@@ -840,13 +781,13 @@ export const workspaceRouter = {
       const { folderId, fullName, number } = input
       const personalRunId = personalWorkspaceRunId(env, orgId, actor.userId)
 
-      const [, , tree] = await Promise.all([
+      const [, , folders] = await Promise.all([
         ensureWorkspaceQuietly(env, orgId),
         ensureNamedWorkspace(env, personalRunId),
-        readWorkspaceFolders(env, orgId),
+        readFolders(env, orgId),
       ])
 
-      const repos = await startingRepos(env, orgId, folderId, tree.folders[folderId]?.repos ?? [])
+      const repos = await startingRepos(env, orgId, folderId, folders[folderId]?.repos ?? [])
 
       await admitPersonStart(env, actor, repos)
 

@@ -267,8 +267,28 @@ function summarizeShuttle(event: DecodedSessionEvent): EventSummary | undefined 
     }
   }
 
+  if (event.type === 'shuttle.sandbox.move_failed') {
+    return { title: 'move failed', detail: event.payload.error }
+  }
+
+  if (event.type === 'shuttle.work.save_requested') {
+    return { title: 'save requested' }
+  }
+
+  if (event.type === 'shuttle.work.saved') {
+    return { title: 'work saved', detail: event.payload.repos.join(', ') }
+  }
+
+  if (event.type === 'shuttle.work.save_failed') {
+    return { title: 'save failed', detail: event.payload.error }
+  }
+
   if (event.type === 'shuttle.team.changed') {
     return { title: 'team changed', detail: teamDetail(event.payload) }
+  }
+
+  if (event.type === 'shuttle.command.left_running') {
+    return { title: 'command not stopped', detail: event.payload.reason }
   }
 
   if (event.type === 'shuttle.vendor.turn_started') {

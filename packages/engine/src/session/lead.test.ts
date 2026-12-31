@@ -58,6 +58,7 @@ describe('lead state', () => {
       playbookVersion: 0,
       leadState: queued,
       lead: 'engineer',
+      reviews: false,
     })
 
     expect(prompt).toContain('Previous engineer ended (failed)')
@@ -79,6 +80,7 @@ describe('lead state', () => {
       playbookVersion: 0,
       leadState: initialLead(),
       lead: 'engineer',
+      reviews: false,
     }
 
     const prompt = buildLeadInput({
@@ -113,6 +115,7 @@ describe('lead state', () => {
       playbookVersion: 0,
       leadState: initialLead(),
       lead: 'engineer',
+      reviews: false,
     })
 
     expect(prompt).toContain('acme/glue: /workspace/.wt/session_1/glue')

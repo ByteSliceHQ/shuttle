@@ -355,7 +355,8 @@ const host = (env: Env): ShuttleHost => ({
   and keeps that team for its life: changing the default moves no session that is already open. A
   session with no team recorded, or on one the host no longer offers, runs on the default. A
   session on a pull request runs on the team named `review`: Shuttle's own reviewer unless the
-  host declares a team with that name. `startHeadlessSession` takes a `team` for one session, and
+  host declares a team with that name. Its lead takes the session's messages and is started again
+  when it fails, as any lead is, once the pull request is checked out. `startHeadlessSession` takes a `team` for one session, and
   refuses a name the host does not offer.
 - **Members.** The session follows each member on Shuttle's own loop that the lead hands work to,
   and each helper the lead recruits: it knows when each one ends, and a stop with no target
@@ -364,7 +365,8 @@ const host = (env: Env): ShuttleHost => ({
   goal: the lead has answered the latest message it was handed, nobody it handed work to is
   still working, and it has answered every report it was passed. A message that is only routed,
   with the lead still working on it, does not start it, and neither does a turn that was
-  stopped. An answer to a helper's report is not an answer to a person.
+  stopped. An answer to a helper's report is not an answer to a person. A session on a pull
+  request does not reflect.
 - **On a vendor harness.** In a session whose own harness is a vendor agent (`claude-code`,
   `codex`, …), that agent runs the lead's turns with tools of its own. A lead declared by its
   `instructions` has them sent to the vendor agent, ahead of Shuttle's standing ones, and is

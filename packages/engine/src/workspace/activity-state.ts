@@ -115,7 +115,8 @@ export function deriveActivityFromRunState(run: RunState): SessionActivity {
     }
   }
 
-  if (run.outstandingEffects.length > 0) {
+  // Saving what a session did is not the session working: it goes on after the session stopped.
+  if (run.outstandingEffects.some(({ effect }) => effect.type !== 'shuttle.saveWork')) {
     return 'working'
   }
 

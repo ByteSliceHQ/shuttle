@@ -16,9 +16,6 @@ export function stdinOf(bytes: Uint8Array | undefined): Blob | 'ignore' {
   return bytes === undefined ? 'ignore' : new Blob([new Uint8Array(bytes)])
 }
 
-/** Runs `"$@"` after printing the shell's own pid, which `exec` then hands to the command. */
-export const ANNOUNCE_PID = 'printf "%s\\n" "$$" >&2; exec "$@"'
-
 /** Reads one request as JSON on stdin, makes it against the sandbox's loopback, prints the answer. */
 export const HTTP_SCRIPT = `
 let text = ''
@@ -49,40 +46,4 @@ export async function collect(stream: ReadableStream<Uint8Array> | undefined): P
 
 export function text(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes)
-}
-
-/**
- * Reads the stderr of a command started through `ANNOUNCE_PID`. Its first line is the pid,
- * reported as soon as it arrives, which is long before the command ends; the rest is the
- * command's own stderr.
- */
-export async function readAnnouncedPid(
-  stream: ReadableStream<Uint8Array>,
-  started?: (pid: number) => void,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = []
-  let announced = false
-
-  for await (const chunk of stream) {
-    chunks.push(chunk)
-
-    if (!announced) {
-      const seen = Buffer.concat(chunks)
-      const line = seen.indexOf(0x0a)
-
-      if (line >= 0) {
-        announced = true
-
-        const pid = Number(seen.subarray(0, line).toString('utf8'))
-
-        if (Number.isInteger(pid) && pid > 0) {
-          started?.(pid)
-          chunks.length = 0
-          chunks.push(seen.subarray(line + 1))
-        }
-      }
-    }
-  }
-
-  return new Uint8Array(Buffer.concat(chunks))
 }

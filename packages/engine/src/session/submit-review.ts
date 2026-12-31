@@ -18,7 +18,8 @@ export function createSubmitReviewEffect(env: EngineEnv, storage?: DurableObject
     placement: 'local',
     input: Schema.Struct({
       approvalId: Schema.String,
-      threadId: Schema.optional(Schema.String),
+      /** The reviewer's thread. Null when it is no longer running. */
+      threadId: Schema.NullOr(Schema.String),
       fullName: Schema.String,
       number: Schema.Finite,
       commitId: Schema.String,
@@ -102,9 +103,7 @@ export function createSubmitReviewEffect(env: EngineEnv, storage?: DurableObject
       }
 
       const signals = recordReview(
-        input.threadId !== undefined && input.threadId !== ''
-          ? { ...reviewedAt, threadId: input.threadId }
-          : reviewedAt,
+        input.threadId === null ? reviewedAt : { ...reviewedAt, threadId: input.threadId },
       )
 
       await pullsStub.signal(Array.isArray(signals) ? signals : [signals])

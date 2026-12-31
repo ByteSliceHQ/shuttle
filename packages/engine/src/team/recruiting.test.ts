@@ -149,7 +149,6 @@ const Reported = z.object({
   toolCallId: z.string(),
   status: z.string(),
   messageId: z.string(),
-  lead: z.boolean().optional(),
 })
 
 const Refused = z.object({ toolCallId: z.string(), agent: z.string(), error: z.string() })
@@ -277,7 +276,6 @@ describe('an engineer that recruits a helper', () => {
         toolCallId: 'call_count',
         status: 'completed',
         messageId: `helper_report_${helper.childThreadId}`,
-        lead: true,
       })
 
       // It went as a message that waits for the engineer's turn, not one that breaks into it.
@@ -489,7 +487,7 @@ describe('an engineer that recruits a helper', () => {
 
       const [reported] = await payloadsOf(looms, runId, 'shuttle.helper.reported', Reported)
 
-      expect(reported).toMatchObject({ status: 'failed', toolCallId: 'call_count', lead: true })
+      expect(reported).toMatchObject({ status: 'failed', toolCallId: 'call_count' })
     } finally {
       await looms.stop()
     }
@@ -715,7 +713,7 @@ describe('a lead that hands a task to a member of its team', () => {
 
       const [reported] = await payloadsOf(looms, runId, 'shuttle.helper.reported', Reported)
 
-      expect(reported).toMatchObject({ agent: 'painter', status: 'completed', lead: true })
+      expect(reported).toMatchObject({ agent: 'painter', status: 'completed' })
     } finally {
       painting.open()
       await looms.stop()
