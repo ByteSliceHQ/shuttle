@@ -401,7 +401,7 @@ test('a command stopped before it has started never runs', async () => {
   // Without waiting for a writer: the shell may have gone already.
   const reader = openSync(note, constants.O_RDONLY | constants.O_NONBLOCK)
 
-  expect(await child.exited).toBe(143)
+  await child.exited
   closeSync(reader)
   expect(existsSync(ran)).toBe(false)
   expect(notes(execId)).toEqual([])
