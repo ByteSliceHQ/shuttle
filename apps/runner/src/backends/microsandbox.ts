@@ -26,15 +26,7 @@ import {
   toolsDigest,
 } from '../provision'
 import { nonEmpty } from '../text'
-import {
-  ANNOUNCE_PID,
-  collect,
-  HTTP_SCRIPT,
-  readAnnouncedPid,
-  sandboxHttpResponseSchema,
-  stdinOf,
-  text,
-} from './shared'
+import { collect, HTTP_SCRIPT, sandboxHttpResponseSchema, stdinOf, text } from './shared'
 
 /** What `msb inspect --format json` says about a sandbox. */
 const sandboxStatusSchema = z.object({ status: z.string().optional() })
@@ -333,7 +325,6 @@ export class MicrosandboxBackend implements LocalBackend {
       readonly cwd?: string
       readonly env?: Readonly<Record<string, string>>
       readonly stdin?: Uint8Array
-      readonly started?: (pid: number) => void
     },
   ): Promise<ExecOutput> {
     await this.ensure()
@@ -346,19 +337,12 @@ export class MicrosandboxBackend implements LocalBackend {
         this.runtime.msb,
         'exec',
         '--quiet',
-        // Without this the runtime holds everything the command prints until it ends, and the
-        // pid that lets a command be stopped would arrive too late to be of use.
-        '--stream',
         ...(workdir === undefined ? [] : ['--workdir', workdir]),
         // Named, not given: the runtime takes each value from its own environment, so a secret
         // never appears in a command line another process on this machine could read.
         ...Object.keys(env).flatMap((name) => ['--env', name]),
         this.name,
         '--',
-        'bash',
-        '-c',
-        ANNOUNCE_PID,
-        'bash',
         ...argv,
       ],
       {
@@ -371,7 +355,7 @@ export class MicrosandboxBackend implements LocalBackend {
 
     const [stdout, stderr, exitCode] = await Promise.all([
       collect(child.stdout),
-      readAnnouncedPid(child.stderr, options.started),
+      collect(child.stderr),
       child.exited,
     ])
 

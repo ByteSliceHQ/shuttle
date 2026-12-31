@@ -183,19 +183,22 @@ export const sessionsRouter = {
     const requestId = crypto.randomUUID()
     const repo = (input.repo ?? '').trim().slice(0, 200)
 
-    await loomsStub(env.LOOMS_RUN, input.id).signal([
-      {
-        ...requestPullRequest({
-          requestId,
-          title: (input.title ?? '').trim().slice(0, 300),
-          body: (input.body ?? '').trim().slice(0, 20_000),
-          draft: input.draft !== false,
-          repo: repo === '' ? undefined : repo,
-          requestedBy: actor.userId,
-        }),
-        origin: { type: 'external', actorId: actor.userId },
-      },
-    ])
+    await loomsStub(env.LOOMS_RUN, input.id).signal(
+      [
+        {
+          ...requestPullRequest({
+            requestId,
+            title: (input.title ?? '').trim().slice(0, 300),
+            body: (input.body ?? '').trim().slice(0, 20_000),
+            draft: input.draft !== false,
+            repo: repo === '' ? undefined : repo,
+            requestedBy: actor.userId,
+          }),
+          origin: { type: 'external', actorId: actor.userId },
+        },
+      ],
+      { wake: 'schedule' },
+    )
 
     return { approvalId: `pr_publish_${requestId}` }
   }),
@@ -247,12 +250,15 @@ export const sessionsRouter = {
   }),
 
   withdraw: sessions.withdraw.handler(async ({ input, context: { env, actor } }) => {
-    await loomsStub(env.LOOMS_RUN, input.id).signal([
-      {
-        ...withdraw({ messageId: input.messageId }),
-        origin: { type: 'external', actorId: actor.userId },
-      },
-    ])
+    await loomsStub(env.LOOMS_RUN, input.id).signal(
+      [
+        {
+          ...withdraw({ messageId: input.messageId }),
+          origin: { type: 'external', actorId: actor.userId },
+        },
+      ],
+      { wake: 'schedule' },
+    )
 
     return { messageId: input.messageId }
   }),
@@ -261,7 +267,8 @@ export const sessionsRouter = {
     const at = Date.now()
 
     // The agent's own thread ends its turn, and the session hears of it too: a stopped lead's
-    // helpers are the session's to stop.
+    // helpers are the session's to stop. This waits until the session has acted on both, also when
+    // its work is being saved: a message on the log before then would leave it working for good.
     await loomsStub(env.LOOMS_RUN, input.id).signal([
       stopRequested({ threadId: input.threadId, key: `ui:${at}` }),
       {
@@ -427,13 +434,16 @@ export const sessionsRouter = {
       // The change takes effect on the lead's next turn. Put it in the session's history so
       // "was Codex on the team when I asked?" can be answered from the events.
       await stub
-        .signal([
-          {
-            type: 'shuttle.team.changed',
-            payload: { ...saved.team },
-            idempotencyKey: `team:${crypto.randomUUID()}`,
-          },
-        ])
+        .signal(
+          [
+            {
+              type: 'shuttle.team.changed',
+              payload: { ...saved.team },
+              idempotencyKey: `team:${crypto.randomUUID()}`,
+            },
+          ],
+          { wake: 'schedule' },
+        )
         .catch(() => {})
 
       return saved

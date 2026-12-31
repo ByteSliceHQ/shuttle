@@ -45,17 +45,6 @@ import type { SandboxMachine, SandboxMachineInfo, SandboxProvider } from './type
  */
 
 /** Marks an error as "the machine is not connected", so a caller can fall back to saved work. */
-/** `Promise.withResolvers`, which is newer than the `lib` a host may compile with. */
-function deferred<Value>() {
-  const resolvers: ((value: Value) => void)[] = []
-
-  const promise = new Promise<Value>((resolve) => {
-    resolvers.push(resolve)
-  })
-
-  return { promise, resolve: (value: Value) => resolvers[0]?.(value) }
-}
-
 export const SANDBOX_OFFLINE = 'sandbox-offline'
 
 export function isSandboxOffline(cause: unknown): boolean {
@@ -73,7 +62,6 @@ interface Pending {
   /** Hands over the runner's answer; the request that is waiting reads it. */
   readonly answer: (frame: ResponseFrame) => void
   readonly reject: (cause: Error) => void
-  readonly started?: (pid: number) => void
   readonly timer: ReturnType<typeof setTimeout>
 }
 
@@ -144,7 +132,7 @@ class LocalMachine implements SandboxMachine {
 
   private call<Op extends RunnerRequest['op']>(
     request: Extract<RunnerRequest, { op: Op }>,
-    options: { readonly timeoutMs?: number; readonly started?: (pid: number) => void } = {},
+    options: { readonly timeoutMs?: number } = {},
   ): Promise<RunnerResults[Op]> {
     const schema: z.ZodType<RunnerResults[Op]> = resultSchemas[request.op]
     const wire: RunnerRequest = request
@@ -176,7 +164,6 @@ class LocalMachine implements SandboxMachine {
         },
         reject,
         timer,
-        started: options.started,
       })
 
       try {
@@ -201,8 +188,6 @@ class LocalMachine implements SandboxMachine {
             ? undefined
             : base64(await new Response(options.stdin).arrayBuffer())
 
-        const { promise: started, resolve: announce } = deferred<number | undefined>()
-
         const output: Promise<HostOutput> = this.call(
           {
             op: 'exec',
@@ -211,7 +196,7 @@ class LocalMachine implements SandboxMachine {
             env: options?.env,
             stdin: nonEmpty(stdin),
           },
-          { timeoutMs: EXEC_TIMEOUT_MS, started: announce },
+          { timeoutMs: EXEC_TIMEOUT_MS },
         ).then((result) => {
           const whole = {
             stdout: fromBase64(result.stdout),
@@ -225,16 +210,10 @@ class LocalMachine implements SandboxMachine {
           return whole
         })
 
-        // A command that failed to start has no pid to wait for. Whoever reads the output
-        // hears why.
-        output.then(
-          () => announce(undefined),
-          () => announce(undefined),
-        )
+        // Whoever reads the output hears why it failed.
+        output.catch(() => {})
 
-        const pid = await started
-
-        return { pid, output: () => output }
+        return { output: () => output }
       },
       readFile: async (path) =>
         new TextDecoder().decode(fromBase64((await this.call({ op: 'readBytes', path })).data)),
@@ -466,10 +445,6 @@ class LocalMachine implements SandboxMachine {
         }
 
         await this.ctx.hello.write(frame)
-
-        return
-      case 'started':
-        this.pending.get(frame.id)?.started?.(frame.pid)
 
         return
 

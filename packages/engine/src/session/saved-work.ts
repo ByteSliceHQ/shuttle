@@ -1,4 +1,5 @@
 import { DEMO_REPO } from '@shuttle/sandbox/names'
+import { isJsonObject, type RunState } from '@swirls/looms/core'
 
 import { sandboxStub, type EngineEnv } from '../env'
 import type { SessionActivity } from '../workspace/scope'
@@ -14,6 +15,13 @@ export type WorkSaved =
   | { readonly saved: true; readonly tail: number; readonly snapshots: readonly string[] }
   | { readonly saved: false; readonly why: string }
 
+/** Whether the session is saving its work after it stopped, or waiting to try that again. */
+export function isSavingWork(run: Pick<RunState, 'threads' | 'rootThreadId'>): boolean {
+  const state = run.threads[run.rootThreadId ?? '']?.state
+
+  return isJsonObject(state) && state.saving !== undefined
+}
+
 /**
  * Saves the session's work from a sandbox and says whether that is everything it has there
  * (`entries`, the names in its directory) but the files git ignores. Anything that could not be told is a no: the answer
@@ -24,7 +32,11 @@ export async function confirmWorkSaved(
   storage: DurableObjectStorage,
   runId: string,
   at: { readonly sandboxName: string; readonly entries: readonly string[] },
-  now: { readonly activity: SessionActivity; readonly tail: number } | null,
+  now: {
+    readonly activity: SessionActivity
+    readonly tail: number
+    readonly saving?: boolean
+  } | null,
 ): Promise<WorkSaved> {
   const home = await storage.get<string>(SANDBOX_HOME_KEY)
   const binding = await readSandboxBinding(storage, runId)
@@ -38,6 +50,11 @@ export async function confirmWorkSaved(
 
   if (!moved && now.activity === 'working') {
     return { saved: false, why: 'It is working.' }
+  }
+
+  // It would go on after the machine is gone, and make a new one to look for the work in.
+  if (!moved && now.saving === true) {
+    return { saved: false, why: 'It is still saving its work. Try again in a few minutes.' }
   }
 
   try {

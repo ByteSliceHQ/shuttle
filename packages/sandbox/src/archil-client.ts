@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { ARCHIL_LIMITS, ArchilTimeoutError, within, type ArchilLimits } from './archil-deadline'
 import {
   openWebSocket,
   SandboxProcesses,
@@ -48,6 +49,8 @@ export interface ArchilClientConfig {
   readonly openSocket?: OpenProcessSocket
   /** Pause between polls and retries, in milliseconds. Tests make it small. */
   readonly pollMs?: number
+  /** How long each kind of call may take. Tests make them small. */
+  readonly limits?: ArchilLimits
 }
 
 export const SANDBOX_STATES = [
@@ -235,6 +238,7 @@ export class ArchilClient {
   private readonly send: (request: Request) => Promise<Response>
   private readonly openSocket: OpenProcessSocket
   private readonly pollMs: number
+  readonly limits: ArchilLimits
 
   constructor(private readonly config: ArchilClientConfig) {
     const baseUrl =
@@ -251,6 +255,7 @@ export class ArchilClient {
     this.send = config.fetch ?? ((request) => fetch(request))
     this.openSocket = config.openSocket ?? openWebSocket
     this.pollMs = config.pollMs ?? 500
+    this.limits = config.limits ?? ARCHIL_LIMITS
   }
 
   /** The sandbox with this name, or null when there is none. */
@@ -340,7 +345,9 @@ export class ArchilClient {
 
   /**
    * Creates the sandbox and waits until it runs. A name already taken means it was created
-   * already, by an earlier attempt or a concurrent one, so that sandbox is returned instead.
+   * already, by an earlier attempt or a concurrent one, so that sandbox is returned instead. When
+   * Archil never answers, it may have made the sandbox all the same: it is looked for by name, and
+   * never asked for twice.
    */
   async createSandbox(request: ArchilCreateRequest): Promise<ArchilSandbox> {
     try {
@@ -350,17 +357,20 @@ export class ArchilClient {
           '/api/sandboxes?wait=true',
           sandboxResponse,
           JSON.stringify(createWire(request)),
+          this.limits.transitionMs,
         )
       ).data
 
       return await this.settle(created.id, 'pending')
     } catch (cause) {
-      if (cause instanceof ArchilApiError && cause.code === 'sandbox_name_conflict') {
-        const existing = await this.findSandbox(request.name)
+      const maybeMade =
+        cause instanceof ArchilTimeoutError ||
+        (cause instanceof ArchilApiError && cause.code === 'sandbox_name_conflict')
 
-        if (existing !== null) {
-          return existing
-        }
+      const existing = maybeMade ? await this.findSandbox(request.name) : null
+
+      if (existing !== null) {
+        return this.settle(existing.id, 'pending')
       }
 
       throw cause
@@ -377,6 +387,8 @@ export class ArchilClient {
         'POST',
         `/api/sandboxes/${encodeURIComponent(id)}/start?wait=true`,
         sandboxResponse,
+        undefined,
+        this.limits.transitionMs,
       )
     ).data
 
@@ -417,14 +429,17 @@ export class ArchilClient {
     }
   }
 
-  /** Sends a request to a sandbox's port hostname, over the same transport as the API. */
+  /**
+   * Sends a request to a sandbox's port hostname, over the same transport as the API. What answers
+   * is a person's own server, which may take as long as it likes, so this has no limit here.
+   */
   sendToPort(request: Request): Promise<Response> {
     return this.send(request)
   }
 
   /** The sandbox's processes, over connections opened when first needed. */
   processes(id: string): SandboxProcesses {
-    return new SandboxProcesses(() => this.connection(id), this.openSocket)
+    return new SandboxProcesses(() => this.connection(id), this.openSocket, this.limits)
   }
 
   private async connection(id: string): Promise<ProcessEndpoint> {
@@ -466,48 +481,71 @@ export class ArchilClient {
 
   /**
    * One call, retried as Archil's SDK retries: a region with no capacity is waited out for up to
-   * ten seconds, and a read that met a passing failure is tried again.
+   * ten seconds, and a read that met a passing failure, or no answer, is tried again. A call that
+   * changes something and is not answered in `limitMs` fails: it may have been carried out.
    */
   private async request<T>(
     method: 'GET' | 'POST' | 'DELETE',
     path: string,
     schema: z.ZodType<T>,
     body?: string,
+    limitMs = this.limits.answerMs,
   ): Promise<T> {
     const started = Date.now()
 
     for (let attempt = 0; ; attempt += 1) {
-      const headers = new Headers({
-        Authorization: `Bearer ${this.config.apiKey}`,
-        Accept: 'application/json',
-      })
+      try {
+        return await within(limitMs, `${method} ${path}`, (signal) =>
+          this.once(method, path, schema, body, signal),
+        )
+      } catch (cause) {
+        const throttled =
+          cause instanceof ArchilApiError && cause.code !== null && THROTTLED.has(cause.code)
 
-      const init: RequestInit = { method, headers }
+        const passing =
+          cause instanceof ArchilTimeoutError ||
+          (cause instanceof ArchilApiError && TRANSIENT.has(cause.status))
 
-      if (body !== undefined) {
-        headers.set('Content-Type', 'application/json')
-        init.body = body
-      }
+        const retry =
+          (throttled && Date.now() - started < THROTTLE_WAIT_MS) ||
+          (method === 'GET' && passing && attempt < MAX_RETRIES)
 
-      const response = await this.send(new Request(`${this.baseUrl}${path}`, init))
-
-      if (response.ok) {
-        return schema.parse(response.status === 204 ? null : await response.json())
-      }
-
-      const failure = await this.failure(response)
-      const throttled = failure.code !== null && THROTTLED.has(failure.code)
-
-      const retry =
-        (throttled && Date.now() - started < THROTTLE_WAIT_MS) ||
-        (method === 'GET' && TRANSIENT.has(response.status) && attempt < MAX_RETRIES)
-
-      if (!retry) {
-        throw failure
+        if (!retry) {
+          throw cause
+        }
       }
 
       await this.delay(Math.min(this.pollMs * 2 ** attempt, 2000))
     }
+  }
+
+  /** Sends one request and reads all of its answer. */
+  private async once<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    path: string,
+    schema: z.ZodType<T>,
+    body: string | undefined,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const headers = new Headers({
+      Authorization: `Bearer ${this.config.apiKey}`,
+      Accept: 'application/json',
+    })
+
+    const init: RequestInit = { method, headers, signal }
+
+    if (body !== undefined) {
+      headers.set('Content-Type', 'application/json')
+      init.body = body
+    }
+
+    const response = await this.send(new Request(`${this.baseUrl}${path}`, init))
+
+    if (!response.ok) {
+      throw await this.failure(response)
+    }
+
+    return schema.parse(response.status === 204 ? null : await response.json())
   }
 
   private async failure(response: Response): Promise<ArchilApiError> {
