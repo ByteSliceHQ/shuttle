@@ -43,6 +43,11 @@ const SpawnedRoleSchema = Schema.Union([
   Schema.Literal('member'),
 ])
 
+/** Whether an agent started in this role leads its session: the reviewer of a pull request does. */
+export function leadsSession(role: Schema.Schema.Type<typeof SpawnedRoleSchema>): boolean {
+  return role === 'lead' || role === 'reviewer'
+}
+
 /** The person a message came from. */
 export const MessageAuthorSchema = Schema.Struct({ id: Schema.String, name: Schema.String })
 
@@ -356,8 +361,6 @@ export const shuttleCatalog = defineEventCatalog('shuttle', {
       Schema.Literal('stopped'),
     ]),
     messageId: Schema.String,
-    /** True when the report went to the session's lead, which owes it an answer. */
-    lead: Schema.optional(Schema.Boolean),
   }),
   /**
    * An agent ended an exchange: it answered, or could not. Recorded right after Looms' own

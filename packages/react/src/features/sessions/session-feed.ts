@@ -8,7 +8,7 @@ import {
   type AskUserInput,
 } from '@shuttle/api'
 import type { RepoRef } from '@shuttle/core/repo-ref'
-import { decodeSessionInput } from '@shuttle/core/session'
+import { decodeSessionInput, leadsSession } from '@shuttle/core/session'
 import {
   decodeSessionEvent,
   type SessionEvent as DecodedSessionEvent,
@@ -1205,7 +1205,7 @@ function onAgentSpawned(feed: SessionFeed, event: FeedEvent<'shuttle.agent.spawn
   const generation = event.payload.generation ?? 0
 
   // A lead started again is worth a line; its first start, and anyone else's, is not.
-  if (role !== 'lead' || generation <= 0) {
+  if (!leadsSession(role) || generation <= 0) {
     return feed
   }
 
@@ -1883,7 +1883,7 @@ function reduceFeed(before: SessionFeed, event: SessionEvent): SessionFeed {
   }
 
   const feed =
-    decoded.type === 'shuttle.agent.spawned' && decoded.payload.role === 'lead'
+    decoded.type === 'shuttle.agent.spawned' && leadsSession(decoded.payload.role)
       ? markRead(before, heldMessages(before))
       : before
 
