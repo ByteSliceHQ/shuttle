@@ -423,6 +423,35 @@ export async function agentRunState(
   return state === 'running' || state === 'starting' || state === 'missing' ? state : 'exited'
 }
 
+/**
+ * The runs whose agent is working right now. They run on their own, apart from any command, so
+ * nothing else that counts commands knows of them. Throws when the sandbox could not be asked.
+ */
+export async function liveAgentRuns(
+  container: AgentRunContainer,
+  options: AgentRunOptions = {},
+): Promise<string[]> {
+  const script = [
+    ALIVE,
+    'for dir in "$1"/*; do',
+    `  if [ -e "$dir/${BRIDGE_PID_FILE}" ]; then pid="$dir/${BRIDGE_PID_FILE}"; else pid="$dir/${LAUNCH_PID_FILE}"; fi`,
+    '  if alive "$pid" "$dir"; then basename "$dir"; fi',
+    'done',
+    'exit 0',
+  ].join('\n')
+
+  const listed = await run(container, ['bash', '-c', script, 'bash', options.root ?? DEFAULTS.root])
+
+  if (listed.exitCode !== 0) {
+    throw new Error(`could not ask which agents are working: ${listed.stderr.trim()}`)
+  }
+
+  return new TextDecoder()
+    .decode(listed.stdout)
+    .split('\n')
+    .filter((key) => key !== '')
+}
+
 /** The end of what the bridge process printed, for saying why a run that died did. */
 export async function readAgentLog(
   container: AgentRunContainer,

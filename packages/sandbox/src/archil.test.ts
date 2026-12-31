@@ -692,6 +692,34 @@ describe('machine', () => {
     expect(await fake.client().getSandbox(sandbox?.id ?? '')).toBeNull()
   })
 
+  test('stop stops it at once and keeps its disk', async () => {
+    const fake = new FakeArchil()
+    const sandboxMachine = machine(fake)
+
+    await (await (await sandboxMachine.host()).exec(['true'])).output()
+
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(await sandboxMachine.stop()).toBe(true)
+    expect(sandbox?.status).toBe('stopped')
+    expect(forbiddenCalls(fake)).toEqual([])
+  })
+
+  test('is neither stopped nor deleted under a command that is running', async () => {
+    const fake = new FakeArchil()
+    const sandboxMachine = machine(fake)
+    const command = await (await sandboxMachine.host()).exec(['sleep', '1'])
+    const [sandbox] = [...fake.sandboxes.values()]
+
+    expect(await sandboxMachine.stop()).toBe(false)
+    expect(await sandboxMachine.destroy()).toBe(false)
+    expect(sandbox?.status).toBe('running')
+
+    await command.output()
+
+    expect(await sandboxMachine.destroy()).toBe(true)
+  })
+
   test("a person's sandbox makes its pinned config directories once, before anything runs", async () => {
     const fake = new FakeArchil()
     const sandboxMachine = machine(fake)

@@ -264,6 +264,7 @@ function memoryHost({
   // A sandbox with the session's repositories in place and nothing committed.
   const sandbox = {
     ensureRepos: async () => ({ ok: true }),
+    hasWorktrees: async () => ({ here: true }),
     ensureWorktree: async () => ({ ok: true }),
     stackStatus: async (_runId: string, repo: string) => ({
       repo,

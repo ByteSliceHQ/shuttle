@@ -16,6 +16,7 @@ import type { SessionActivity } from '../workspace/scope'
 import { SANDBOX_BINDING_KEY } from './bind-sandbox'
 import { LAST_SNAPSHOT_KEY, PENDING_PLACEMENT_KEY, SANDBOX_HOME_KEY } from './handoff'
 import { codingSession, shuttleSession } from './module'
+import { isSavingWork } from './saved-work'
 import { requestSave } from './signals'
 
 const MACHINE = 'user:org1:user_1'
@@ -105,6 +106,7 @@ async function session(
     },
     types: async () => (await looms.getEvents(runId)).map((event) => event.type),
     activity: async () => deriveActivityFromRunState(await looms.getRun(runId)),
+    saving: async () => isSavingWork(await looms.getRun(runId)),
   }
 }
 
@@ -121,15 +123,34 @@ describe("saving a session's work when it stops", () => {
   })
 
   test('is tried again when it fails, and the session is not working meanwhile', async () => {
-    const { save, seen, types, activity } = await session(async () => {
+    const { save, seen, types, activity, saving } = await session(async () => {
       throw new Error('the machine is starting')
     })
+
+    expect(await saving()).toBe(false)
 
     await save()
     await seen('runtime.effect.retry.scheduled')
 
     expect(await types()).not.toContain('shuttle.work.save_failed')
     expect(await activity()).toBe('idle')
+    expect(await saving()).toBe(true)
+  })
+
+  test('is not tried again over a save that was never restored', async () => {
+    const { save, seen, types, saving } = await session(async () => ({
+      snapshot: null,
+      why: 'fresh',
+    }))
+
+    await save()
+
+    expect(JSON.stringify(await seen('shuttle.work.save_failed'))).toContain(
+      'has not been restored',
+    )
+
+    expect(await types()).not.toContain('runtime.effect.retry.scheduled')
+    expect(await saving()).toBe(false)
   })
 
   test('says so when the work has nowhere to be saved to, without trying again', async () => {

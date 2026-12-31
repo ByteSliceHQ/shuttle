@@ -9,7 +9,6 @@ import { quietGitEnv, runSync, serveGit } from '@shuttle/git/store/testing/smart
 import {
   parseSnapshot,
   restoreSession,
-  remoteBranchRef,
   sessionRemoteRefs,
   snapshotSession,
   type SyncHost,
@@ -175,7 +174,8 @@ describe('moving a session between sandboxes', () => {
 
   alice.write('src/app.ts', 'export const layer = 2\n')
   alice.git('git add -A && git commit -q -m "layer two"')
-  // Some other session's branch in the same clone must not travel with this one.
+  // Another session's branch in the same clone must not travel with this one: it saves its own.
+  alice.sh(`mkdir -p ${worktreeRepoPath('o-orgA-session_other', REPO)}`)
   alice.git('git branch shuttle/o-orgA-session_other/glue')
 
   // Uncommitted: an edit, a staged new file, an untracked file, a deletion, and an ignored file.
@@ -227,10 +227,9 @@ describe('moving a session between sandboxes', () => {
     const { work, branches } = sessionRemoteRefs(access.refs, REPO)
 
     expect(refs).toContain(work)
-    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, BRANCH))
-    expect(refs).toContain(remoteBranchRef(access.refs, RUN, REPO, LAYER_2))
     // The run id appears once in a remote name, which keeps it short enough for every store.
-    expect(remoteBranchRef(access.refs, RUN, REPO, BRANCH)).toBe(`${branches}s/${REPO}`)
+    expect(refs).toContain(`${branches}s/${REPO}\n`)
+    expect(refs).toContain(`${branches}s-stack/${REPO}/2\n`)
     expect(refs).not.toContain('session_other')
     // The normal branch is untouched, and no branch was made.
     expect(refs.split('\n').filter((line) => line.includes('refs/heads/'))).toHaveLength(1)
@@ -291,6 +290,81 @@ describe('moving a session between sandboxes', () => {
   })
 })
 
+describe('a branch another session here may also use', () => {
+  const remote = createRemote()
+  const access = { url: remote, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const alice = createSandbox('alice-shared', remote)
+  const saved = `shuttle/${RUN}-saved`
+  const names = ['ahead', 'behind', 'parted', 'same', 'under']
+
+  alice.sh(
+    `git -C ${repoCheckoutPath(REPO)} worktree add -q -B ${BRANCH} ${worktreeRepoPath(RUN, REPO)} HEAD`,
+  )
+
+  for (const name of names) {
+    alice.git(`git checkout -q -b ${name} main && git commit -q --allow-empty -m "${name} saved"`)
+  }
+
+  test('is moved forward, or has the saved one put beside it where that would lose something', async () => {
+    const bob = createSandbox('bob-shared', remote)
+    const clone = repoCheckoutPath(REPO)
+    alice.git(`git push -q ${remote} ahead:refs/test/ahead same:refs/test/same`)
+
+    const made = bob.sh(
+      [
+        'set -e',
+        `cd ${clone}`,
+        `git fetch -q ${remote} refs/test/ahead:ahead refs/test/same:same`,
+        'commit() { git commit-tree "$(git rev-parse main^{tree})" -p "$1" -m "$2"; }',
+        'git branch -f ahead "$(commit ahead newer)"',
+        'git branch behind main',
+        'git branch parted "$(commit main other)"',
+        'git branch under/here main',
+      ].join('\n'),
+    )
+
+    expect(made.stderr).toBe('')
+
+    const tips = () =>
+      bob.sh("git for-each-ref --format='%(refname:short) %(objectname)' refs/heads", clone).stdout
+
+    const landed: Record<string, string> = {}
+
+    for (const name of names) {
+      const before = tips()
+
+      alice.git(`git checkout -q ${name}`)
+
+      await restoreSession(
+        bob.host,
+        RUN,
+        access,
+        await snapshotSession(alice.host, RUN, REPO, access),
+      )
+
+      landed[name] = bob.git('git symbolic-ref --short HEAD')
+
+      expect(bob.git('git rev-parse HEAD')).toBe(alice.git('git rev-parse HEAD'))
+      expect(bob.git('git status --porcelain')).toBe('')
+
+      const now = tips().split('\n')
+
+      // Nothing that was here moved, but for the one that only had to go forward.
+      expect(
+        before.split('\n').filter((line) => !now.includes(line) && !line.startsWith('behind ')),
+      ).toEqual([])
+    }
+
+    expect(landed).toEqual({
+      ahead: `${saved}/ahead`,
+      behind: 'behind',
+      parted: `${saved}/parted`,
+      same: 'same',
+      under: `${saved}/under`,
+    })
+  }, 30_000)
+})
+
 describe('parseSnapshot', () => {
   test('reads each record and keeps config values with spaces', () => {
     expect(
@@ -304,6 +378,8 @@ describe('parseSnapshot', () => {
       headSha: 'aaa',
       snapshotSha: 'bbb',
       branches: [{ name: 'shuttle/r/glue', sha: 'aaa' }],
+      apart: [],
+      gone: [],
       config: [{ key: 'branch.shuttle/r/glue.shuttleparent', value: 'a b' }],
     })
   })
@@ -377,7 +453,7 @@ describe('saving a session to a smart-HTTP store', () => {
       const refs = runSync(['git', 'for-each-ref', '--format=%(refname)'], bare, root)
 
       expect(refs).toContain(sessionRemoteRefs(remote.refs, REPO).work)
-      expect(refs).toContain(remoteBranchRef(remote.refs, RUN, REPO, BRANCH))
+      expect(refs).toContain(`${sessionRemoteRefs(remote.refs, REPO).branches}s/${REPO}`)
       expect(runSync(['git', 'show', `${snapshot.snapshotSha}:wip.txt`], bare, root)).toBe('wip')
       expect(server.requests.length).toBeGreaterThan(0)
       expect(server.requests.every((request) => request.authorized)).toBe(true)
@@ -389,4 +465,185 @@ describe('saving a session to a smart-HTTP store', () => {
       server.stop()
     }
   })
+})
+
+/**
+ * A save is read by whichever version the session runs on next: an older one while a release rolls
+ * out, or after it is rolled back. This is how 0.42 restores one, written out so that it stays as
+ * it was. It goes when no host can still be on 0.42.
+ */
+async function restoreAsBefore(
+  sandbox: ReturnType<typeof createSandbox>,
+  remote: { url: string; refs: string },
+  snapshot: Awaited<ReturnType<typeof snapshotSession>>,
+) {
+  const target = worktreeRepoPath(RUN, REPO)
+
+  const branches = snapshot.branches.map(
+    ({ name }) => `+${remote.refs}b/s${name.slice(`shuttle/${RUN}`.length)}:refs/heads/${name}`,
+  )
+
+  const script = [
+    'set -e',
+    `git fetch --quiet --force ${remote.url} +${remote.refs}w/${REPO}:refs/shuttle/snapshots/${RUN}/${REPO} ${branches.join(' ')}`,
+    `git worktree add --quiet --force ${target} ${snapshot.head}`,
+    `git -C ${target} restore --source=refs/shuttle/snapshots/${RUN}/${REPO} --worktree --no-overlay -- .`,
+    ...snapshot.config.map(({ key, value }) => `git -C ${target} config '${key}' '${value}'`),
+  ].join('\n')
+
+  const restored = await sandbox.host.exec(script, { cwd: repoCheckoutPath(REPO) })
+
+  expect(restored).toMatchObject({ stderr: '', exitCode: 0 })
+}
+
+test('the version before can restore a save, also over one of its own', async () => {
+  const store = createRemote()
+  const remote = { url: store, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const first = createSandbox('newer', store)
+
+  first.sh(
+    `git worktree add -q -b ${BRANCH} ${worktreeRepoPath(RUN, REPO)}`,
+    repoCheckoutPath(REPO),
+  )
+
+  first.write('one.md', 'one\n')
+  first.git('git add -A && git commit -q -m one')
+
+  // What an older save left in the store: a ref for each branch, one since renamed.
+  first.git(`git push -q ${store} HEAD:${remote.refs}b/s/${REPO} HEAD:${remote.refs}b/s/old`)
+
+  first.git(`git branch ${LAYER_2}`)
+  first.git(`git branch shuttle/${RUN}/old/renamed`)
+  first.write('two.md', 'two\n')
+  first.git('git add -A && git commit -q -m two')
+  first.write('three.md', 'not committed\n')
+
+  const snapshot = await snapshotSession(first.host, RUN, REPO, remote)
+  const second = createSandbox('older', store)
+
+  await restoreAsBefore(second, remote, snapshot)
+  expect(describeWorktree(second)).toEqual(describeWorktree(first))
+  expect(readFileSync(second.path('three.md'), 'utf8')).toBe('not committed\n')
+})
+
+/** A store that takes any ref and lets none be removed, until `allow` is called. */
+function refusesRemovals(store: string) {
+  const hook = join(store, 'hooks/update')
+
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, '#!/bin/sh\ncase "$3" in (*[!0]*) ;; (*) exit 1;; esac\n', { mode: 0o755 })
+
+  return { allow: () => rmSync(hook) }
+}
+
+/** A session with the branches `a` and `b` of its own, saved once. */
+async function savedOnce(store: string) {
+  const remote = { url: store, headers: {}, refs: `refs/shuttle/sessions/${RUN}/` }
+  const sandbox = createSandbox('branches', store)
+  const own = (name: string) => `shuttle/${RUN}/${name}`
+
+  sandbox.sh(
+    `git worktree add -q -b ${BRANCH} ${worktreeRepoPath(RUN, REPO)}`,
+    repoCheckoutPath(REPO),
+  )
+
+  for (const name of ['a', 'b']) {
+    sandbox.git(
+      `git checkout -q -b ${own(name)} main && git commit -q --allow-empty -m ${name} && git checkout -q ${BRANCH}`,
+    )
+  }
+
+  const save = (last: Awaited<ReturnType<typeof snapshotSession>> | null) =>
+    snapshotSession(sandbox.host, RUN, REPO, remote, 'main', last)
+
+  return {
+    sandbox,
+    remote,
+    own,
+    save,
+    first: await save(null),
+    /** The branches the store has a ref for. */
+    stored: () =>
+      sandbox
+        .git(`git ls-remote ${store} '${remote.refs}b/*' | cut -f 2`)
+        .split('\n')
+        .map((ref) => own(ref.slice(`${remote.refs}b/s/`.length))),
+    /** The session's branches where `snapshot` was restored, on a disk of its own. */
+    restored: async (snapshot: Awaited<ReturnType<typeof snapshotSession>>) => {
+      const other = createSandbox('elsewhere', store)
+
+      await restoreSession(other.host, RUN, remote, snapshot)
+
+      return describeWorktree(other).branches
+    },
+  }
+}
+
+describe('a branch the session no longer has', () => {
+  test('leaves the store with the save after the one that names it as gone', async () => {
+    const { sandbox, remote, own, save, first, stored, restored } = await savedOnce(createRemote())
+
+    sandbox.git(`git branch -q -D ${own('a')}`)
+
+    const second = await save(first)
+
+    // Still there: were this save cut off, the one on record would be restored, by either version.
+    expect(second.gone).toEqual([own('a')])
+    expect(stored()).toContain(own('a'))
+    await restoreAsBefore(createSandbox('older', remote.url), remote, first)
+
+    // It does not come back with the save that names it as gone.
+    expect(await restored(second)).toBe(describeWorktree(sandbox).branches)
+
+    const third = await save(second)
+
+    expect(third.gone).toEqual([])
+    expect(stored()).toEqual([own('b'), BRANCH])
+  }, 30_000)
+
+  test('does not stop the save when the store refuses to remove it, which is tried again', async () => {
+    const store = createRemote()
+    const removals = refusesRemovals(store)
+    const { sandbox, own, save, first, stored, restored } = await savedOnce(store)
+
+    sandbox.git(`git branch -q -D ${own('a')}`)
+
+    const second = await save(first)
+    const third = await save(second)
+
+    expect(third.gone).toEqual([own('a')])
+    expect(await restored(third)).toBe(describeWorktree(sandbox).branches)
+
+    removals.allow()
+    expect((await save(third)).gone).toEqual([])
+    expect(stored()).toEqual([own('b'), BRANCH])
+  }, 30_000)
+
+  test('does not stop the save of one renamed under it, also where the store keeps it', async () => {
+    const store = createRemote()
+    const removals = refusesRemovals(store)
+    const { sandbox, own, save, first, stored, restored } = await savedOnce(store)
+
+    sandbox.git(`git branch -m ${own('a')} ${own('a/deeper')}`)
+    sandbox.git(`git branch -m ${own('b')} ${own('c')}`)
+    // Also the one checked out.
+    sandbox.git(`git checkout -q ${own('a/deeper')} && git branch ${own('a/other')} HEAD~1`)
+
+    const second = await save(first)
+
+    expect(second.apart?.map(({ name }) => name).toSorted()).toEqual([
+      own('a/deeper'),
+      own('a/other'),
+    ])
+
+    expect(await restored(second)).toBe(describeWorktree(sandbox).branches)
+
+    removals.allow()
+
+    const third = await save(second)
+
+    expect(third).toMatchObject({ apart: [], gone: [] })
+    expect(stored()).toEqual([own('a/deeper'), own('a/other'), own('c'), BRANCH])
+    expect(await restored(third)).toBe(describeWorktree(sandbox).branches)
+  }, 30_000)
 })

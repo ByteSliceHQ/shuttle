@@ -19,6 +19,7 @@ function world() {
 
   const sandbox = {
     ensureRepos: async () => ({ root: '/workspace' }),
+    hasWorktrees: async () => ({ here: true }),
     ensureWorktree: async () => ({ root: '/workspace', repoDirs: [] }),
     exec: async (command: string, options?: ExecOptions) => {
       ran.push({ command, options })

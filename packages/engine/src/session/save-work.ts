@@ -6,7 +6,12 @@ import { EffectFailure, parseEffectId } from '@swirls/looms/core'
 import type { EngineEnv } from '../env'
 import { loomsStub } from '../looms-stub'
 import { readSandboxBinding } from './bind-sandbox'
-import { applyPendingPlacement, PENDING_PLACEMENT_KEY, saveSessionWork } from './handoff'
+import {
+  applyPendingPlacement,
+  NOT_RESTORED,
+  PENDING_PLACEMENT_KEY,
+  saveSessionWork,
+} from './handoff'
 import { shuttleModule } from './scope'
 
 const SAVE_TAG = 'save_work_'
@@ -35,11 +40,15 @@ function reasonOf(cause: unknown): string {
 }
 
 /**
- * Whether trying again could not help: the repository has nowhere to be saved to. An error that
- * came from the sandbox's object has lost its class and kept its message.
+ * Whether trying again could not help: the repository has nowhere to be saved to, or its last save
+ * has to be restored first, which the next message does. An error that came from the sandbox's
+ * object has lost its class and kept its message.
  */
 export function savingIsHopeless(cause: unknown): boolean {
-  return cause instanceof Error && cause.message.includes(new NoSessionStoreError().message)
+  return (
+    cause instanceof Error &&
+    [new NoSessionStoreError().message, NOT_RESTORED].some((why) => cause.message.includes(why))
+  )
 }
 
 /**

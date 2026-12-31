@@ -24,6 +24,7 @@ import {
 import {
   agentRunState,
   collectAgentFiles,
+  liveAgentRuns,
   readAgentEvents,
   readAgentLog,
   removeAgentHome,
@@ -388,6 +389,34 @@ describe('agent runs', () => {
 
     expect(middle.events).toEqual(events)
     expect(again).toEqual({ events: [], offset: middle.offset, done: false })
+  })
+
+  test('tells which agents are working, and throws when it cannot', async () => {
+    const { container, options } = localContainer('hang')
+
+    expect(await liveAgentRuns(container, options)).toEqual([])
+
+    await startAgentRun(container, { runKey: 'turn_1', mode: 'turn', request }, options)
+
+    expect(await liveAgentRuns(container, options)).toEqual(['turn_1'])
+
+    await stopAgentRun(container, 'turn_1', options)
+
+    expect(
+      await eventually(async () => (await liveAgentRuns(container, options)).length === 0),
+    ).toBe(true)
+
+    const broken: AgentRunContainer = {
+      exec: async () => ({
+        output: async () => ({
+          stdout: new ArrayBuffer(0),
+          stderr: new ArrayBuffer(0),
+          exitCode: 1,
+        }),
+      }),
+    }
+
+    expect(liveAgentRuns(broken, options)).rejects.toThrow('which agents are working')
   })
 
   test('starting the same run twice does not run the agent twice', async () => {

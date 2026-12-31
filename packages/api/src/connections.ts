@@ -95,6 +95,34 @@ export const LoginParams = ConnectionParams.extend({
   loginId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
 })
 
+/** Why a machine was kept. */
+export const MachineKept = z.discriminatedUnion('reason', [
+  /** An agent, a command or a terminal is at work in it. */
+  z.object({ reason: z.literal('in-use') }),
+  /**
+   * There is work on it that is not known to be saved: of these sessions, or in these repositories
+   * where it is no session's, each with why. `commits` are the ones to put on a branch named after a
+   * session for the repository's commits and stashes to be saved, at most 20 at a time.
+   */
+  z.object({
+    reason: z.literal('unsaved'),
+    sessions: z.array(z.object({ sessionId: z.string(), why: z.string() })).readonly(),
+    repositories: z
+      .array(
+        z.object({ name: z.string(), why: z.string(), commits: z.array(z.string()).readonly() }),
+      )
+      .readonly(),
+  }),
+])
+export type MachineKept = z.infer<typeof MachineKept>
+
+/** What came of asking for the person's cloud machine to be deleted. */
+export const MachineDeletion = z.discriminatedUnion('deleted', [
+  z.object({ deleted: z.literal(true) }),
+  z.object({ deleted: z.literal(false), kept: MachineKept }),
+])
+export type MachineDeletion = z.infer<typeof MachineDeletion>
+
 /**
  * Connecting a coding agent subscription. Sign-in is always the vendor CLI's own flow, run in a
  * sandbox container: Shuttle shows the link or code the CLI prints and passes back what the CLI
@@ -113,6 +141,13 @@ export const connectionsContract = {
     .route({ method: 'DELETE', path: '/workspace/connections/{harness}' })
     .input(ConnectionParams)
     .output(z.object({ removed: z.boolean() })),
+
+  /**
+   * Deletes the person's own cloud machine and its disk, sign-ins included, once the work of every
+   * session on it is known to be saved. What git ignores (dependencies, build output) is not saved
+   * and goes with it.
+   */
+  deleteMachine: oc.route({ method: 'DELETE', path: '/workspace/machine' }).output(MachineDeletion),
 
   /** The models the agent offers. */
   models: oc

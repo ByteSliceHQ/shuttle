@@ -52,9 +52,14 @@ export interface SandboxMachine {
   /** The Durable Object's alarm, for a provider that keeps its own timer (an idle stop). */
   alarm?(): Promise<void>
   /**
+   * Stops the machine and keeps its disk, for a provider that can. Resolves false when it was left
+   * running because a command or a terminal is open in it.
+   */
+  stop?(): Promise<boolean>
+  /**
    * Deletes the machine and everything on its disk, and checks that it is gone. Resolves false
-   * for a provider that keeps its machines (Daytona keeps a person's; Cloudflare and memory have
-   * nothing to delete).
+   * when it was kept because a command or a terminal is open in it. Left out by a provider that
+   * keeps its machines (Daytona keeps a person's; Cloudflare and memory have nothing to delete).
    */
   destroy?(): Promise<boolean>
   /** What is known about the machine, for showing to people. */

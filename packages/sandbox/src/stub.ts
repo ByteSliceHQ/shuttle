@@ -3,8 +3,10 @@ import type { AgentEventsPage, AgentRunInput, AgentRunState } from './agent-runs
 import type { SetupRequest, SetupResult } from './environment'
 import type { SandboxMachineInfo } from './providers/types'
 import type { SessionSandbox } from './session-sandbox'
-import type { SessionSnapshot } from './session-sync'
+import type { SessionSnapshot, WorktreeAsked } from './session-sync'
+import type { SessionOnDisk } from './sessions-on-disk'
 import type { PlacedFile } from './skills'
+import type { UnsavedRepository } from './unsaved-on-disk'
 import type {
   ChangesetResult,
   CheckoutRefInput,
@@ -27,8 +29,13 @@ export interface SessionSandboxStub {
     at?: Readonly<Record<string, string>>,
   ): Promise<{ root: string }>
   ensureWorktree(runId: string, repos: readonly RepoRef[]): Promise<WorktreeResult>
-  snapshotSession(runId: string, repo: RepoRef): Promise<{ snapshot: SessionSnapshot | null }>
+  snapshotSession(runId: string, repo: RepoRef, last: SessionSnapshot | null): Promise<SessionSave>
   restoreSession(runId: string, repo: RepoRef, snapshot: SessionSnapshot): Promise<{ ok: true }>
+  restoreLostSession(
+    runId: string,
+    repo: RepoRef,
+    snapshot: SessionSnapshot,
+  ): Promise<{ restored: boolean }>
   changeset(runId: string, repoName: string, baseBranch?: string): Promise<ChangesetResult>
   layerChangeset(
     runId: string,
@@ -91,7 +98,12 @@ export interface SessionSandboxStub {
   isAwake(): Promise<{ awake: boolean }>
   describe(): Promise<SandboxMachineInfo>
   disconnect(): Promise<{ ok: true }>
-  destroy(): Promise<{ destroyed: boolean }>
+  sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[]; seen: string }>
+  stop(): Promise<{ stopped: boolean }>
+  destroy(seen?: string): Promise<{ outcome: SandboxDestroyed }>
+  hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }>
+  leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }>
+  unsavedOnDisk(latest: readonly string[]): Promise<{ repositories: UnsavedRepository[] }>
   isBusy(): Promise<{ busy: boolean }>
   startAgentRun(input: AgentRunInput): Promise<{ started: boolean }>
   readAgentEvents(runKey: string, offset: number): Promise<AgentEventsPage>
@@ -125,6 +137,17 @@ export interface SessionSandboxStub {
   listAgentModels(harness: string): Promise<{ models: unknown[] }>
   fetch(request: Request): Promise<Response>
 }
+
+/**
+ * What came of saving a session's work on one repository. Nothing is saved when the sandbox has no
+ * worktree of it (`absent`), or has one the session's earlier save was never restored to (`fresh`).
+ */
+export type SessionSave =
+  | { readonly snapshot: SessionSnapshot }
+  | { readonly snapshot: null; readonly why: 'absent' | 'fresh' }
+
+/** What came of asking for a sandbox's machine to be deleted. */
+export type SandboxDestroyed = 'deleted' | 'in-use' | 'kept'
 
 /** The binding a host gives the sandbox package: the Durable Object namespace of `SessionSandbox`. */
 export interface SandboxBindingEnv {

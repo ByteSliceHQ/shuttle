@@ -12,6 +12,7 @@ import type { DefaultBranchesRefresh } from './session/default-branches'
 import type { DigestSource } from './session/digest-source'
 import type { PendingPlacement, SessionMove } from './session/handoff'
 import type { SessionSkills, SkillsRefresh } from './session/place-skills'
+import type { WorkSaved } from './session/saved-work'
 import type { SessionStacks } from './session/stack-state'
 import type { Team, TeamInput } from './team'
 import type { SessionAccess } from './tenancy/access'
@@ -78,6 +79,8 @@ export interface LoomsRunStub {
   getAccess(): Promise<SessionAccess | null>
   setAccess(access: SessionAccess): Promise<SessionAccess>
   getSandboxName(): Promise<string | null>
+  /** Saves this session's work and says whether that is all of `entries`, what it has on `sandboxName`. */
+  confirmWorkSaved(sandboxName: string, entries: readonly string[]): Promise<WorkSaved>
   getSandboxPlacement(): Promise<SandboxPlacement | null>
   placeSandbox(
     placement: SandboxPlacement | null,

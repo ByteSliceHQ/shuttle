@@ -112,9 +112,58 @@ does:
   which also discards any memory snapshot.
 - The client has no fork, pause, resume, public-port or network-policy call, and reads no disk
   checkpoint back; a test holds it to that.
-- When its person disconnects an agent and no other agent is signed in there, it is stopped,
-  deleted with its disk, and read back as gone. Its work was saved to the git store at the end of
-  each turn.
+- When its person disconnects an agent and no other agent is signed in there, it is stopped, unless
+  something is at work in it. It keeps its disk, which holds the work of the person's sessions.
+- `DELETE /workspace/machine` deletes it with its disk and its sign-ins, and reads it back as gone.
+  It first lists the sessions that have files on the disk and has each save its work to the git
+  store: the branches named after it, the branch it has checked out, and the files that are not
+  committed. If one of them is working, could not save, or did anything while the rest were saved,
+  the machine is kept and the answer names it. So it is when a session has a repository inside its
+  own, a merge or rebase that is not finished, or anything beside its repositories.
+- Then every repository on the disk is looked at once, and the machine is kept when one has
+  something no save holds: a stash, a commit, a tag on a commit made there, or changes in a worktree
+  an agent made. Whatever a branch or a checkout still leads to counts, and so does what only git's
+  reflog leads to, such as after `git reset` or once a branch was deleted. Two things do not: a
+  commit that an amend or a finished rebase replaced and nothing else leads to, and the branches of
+  a session that moved to another machine, as it left them. The answer names the repository and what
+  kind of thing it is, never a branch or a path, and has the ids of the commits and stashes in
+  `commits`.
+- To save those commits, put each on a branch whose name starts with that of the session's own branch:
+  every save holds those. That is `shuttle/` and the last two folders of the worktree's path, whichever
+  branch is checked out. Do it in a session on that repository **that only you can open**, since
+  whoever can open the session can read what is put there. Sharing that session later shares everything
+  put in it. Name the commits the answer has and no others: the sessions on a machine share one clone,
+  and other sessions' work is in it too. In the session's worktree, with the ids from the answer:
+
+  ```sh
+  own=shuttle/$(git rev-parse --show-toplevel | awk -F / '{ print $(NF - 1) "/" $NF }')
+  for commit in 1a2b3c4d 5e6f7a8b; do
+    git branch "$own-kept-$(git rev-parse --short "$commit")" "$commit"
+  done
+  ```
+
+  Then drop a stash that was among them. An answer names at most 20 commits for a repository, and the
+  next one the rest. Nothing has to be taken out of the reflog.
+
+- A tag has to be removed too, by the session that made it, once its commit is on such a branch, or
+  the file it is on is committed. Changes in another worktree have to be committed there; the next
+  answer then has those commits.
+- A save holds the branch that is checked out with its history, whoever made it. A session
+  others can open that checks out a branch of a private session on the same machine gives them its
+  commits.
+- It is kept too while an agent, a command or a terminal is at work in it, while a session is still
+  saving its work after it stopped, and when it was used after its sessions were looked at.
+- What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
+  disk. So do untracked files and folders with the names of those (`NEVER_WORK` in
+  `workspace-summary.ts`, such as `dist` and `.vercel`), also where the repository does not ignore
+  them. So does everything outside the sessions' repositories, such as files in the home directory,
+  and with the repositories: commits you amended, or that a rebase replaced or dropped, a tag on a commit that came from
+  the repository's remote, the commits of a submodule that was since removed, and checkpoints.
+- A session whose machine was deleted, or lost by its provider, gets its last save back the next
+  time it is given work, before its agent runs. When the branch it was on is not named after it and
+  another session has moved that branch on since, the saved one comes back as
+  `shuttle/<run>-saved/<name>`. A worktree the save was not restored to is never saved over it: the save fails
+  instead and says so.
 
 **When the deployment's image changes**, a person's sandbox is replaced (`archil-personal.ts`).
 Archil has no call that changes a sandbox's image or puts its root disk under another one, so a new

@@ -161,14 +161,20 @@ export function resolvePath(path: string, cwd?: string): string {
   return `${base.replace(/\/$/, '')}/${path}`
 }
 
+/** Where a sandbox keeps its clone of each repository. */
+export const REPOS_ROOT = '/workspace/repos'
+
 /** Where a repository is checked out in a sandbox, by its `dir`. */
 export function repoCheckoutPath(dir: string): string {
-  return `/workspace/repos/${dir}`
+  return `${REPOS_ROOT}/${dir}`
 }
 
 /** Shared session worktree root: one per run, not per worker thread. */
+/** Where every session's worktrees are, one directory per run id. */
+export const WORKTREES_ROOT = '/workspace/.wt'
+
 export function worktreeRoot(runId: string): string {
-  return `/workspace/.wt/${runId}`
+  return `${WORKTREES_ROOT}/${runId}`
 }
 
 export function worktreeRepoPath(runId: string, dir: string): string {

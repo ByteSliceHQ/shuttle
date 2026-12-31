@@ -179,7 +179,7 @@ describe('workspace activity projector', () => {
     async function worked(options: {
       readonly own?: () => Promise<void>
       readonly status?: string
-      readonly snapshot?: () => Promise<{ snapshot: null }>
+      readonly snapshot?: () => Promise<{ snapshot: null; why: 'absent' }>
     }) {
       const own: RecordedSignal[] = []
       const storage = createMemoryStorage()
@@ -259,7 +259,7 @@ describe('workspace activity projector', () => {
         snapshot: async () => {
           saves += 1
 
-          return { snapshot: null }
+          return { snapshot: null, why: 'absent' }
         },
       })
 
@@ -280,7 +280,7 @@ describe('workspace activity projector', () => {
             throw new Error('the machine is starting')
           }
 
-          return { snapshot: null }
+          return { snapshot: null, why: 'absent' }
         },
       })
 
