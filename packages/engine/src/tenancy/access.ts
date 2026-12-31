@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { isAutomaticReview } from '../pulls/review-run'
+
 /**
  * Who may open a session. The record lives in the session's own Durable Object storage, so the
  * check that guards a request reads it from the object the request is about to reach.
@@ -8,8 +10,10 @@ import { z } from 'zod'
  * shared with can open it, and nobody else in the organization learns that it exists. A public
  * session is open to the whole organization.
  *
- * A session with no record, or no owner (one Shuttle started itself, such as an automatic
- * review), is public.
+ * Whoever starts a session writes its record first, including for one with no owner that Shuttle
+ * starts itself (`ORGANIZATION_ACCESS`). So a session with no record, or one whose record cannot
+ * be read, is not known to be anyone's, and opens for no one. The one exception is an automatic
+ * review from before those had a record; see `sessionAccessOf`.
  */
 
 export const ACCESS_STORAGE_KEY = 'shuttle:access'
@@ -22,6 +26,13 @@ export interface SessionAccess {
   /** People the owner shared the session with. */
   readonly memberIds: readonly string[]
   readonly visibility: SessionVisibility
+}
+
+/** The record of a session that belongs to its organization, such as an automatic review. */
+export const ORGANIZATION_ACCESS: SessionAccess = {
+  ownerId: null,
+  memberIds: [],
+  visibility: 'public',
 }
 
 export type OrgRole = 'owner' | 'admin' | 'member'
@@ -59,19 +70,45 @@ export const SessionAccessSchema = z
   .transform(({ ownerId, memberIds, visibility }): SessionAccess => ({
     ownerId,
     memberIds: [...new Set(memberIds)].filter((id) => id !== ownerId),
-    // Without an owner there is no one a session could be private to.
-    visibility: ownerId !== null && visibility !== 'public' ? 'private' : 'public',
+    visibility: visibility === 'public' ? 'public' : 'private',
   }))
 
 /** Whether everyone in the organization can open the session. */
 export function isPublicSession(access: SessionAccess | null): boolean {
-  return access === null || access.visibility === 'public'
+  return access?.visibility === 'public'
 }
 
+/** The session's record. Null when there is none, or it cannot be read: no one may open it. */
 export async function readSessionAccess(storage: AccessStorage): Promise<SessionAccess | null> {
-  const parsed = SessionAccessSchema.safeParse(await storage.get(ACCESS_STORAGE_KEY))
+  const stored = await storage.get(ACCESS_STORAGE_KEY)
 
-  return parsed.success ? parsed.data : null
+  if (stored === undefined) {
+    return null
+  }
+
+  const parsed = SessionAccessSchema.safeParse(stored)
+
+  if (!parsed.success) {
+    console.warn('a session has an access record that cannot be read, so no one can open it')
+
+    return null
+  }
+
+  return parsed.data
+}
+
+/**
+ * Who may open the session `runId`: its record, or null when no one may. An automatic review from
+ * before those had a record is its organization's, as every automatic review is.
+ */
+export async function sessionAccessOf(
+  storage: AccessStorage,
+  runId: string,
+): Promise<SessionAccess | null> {
+  const unrecorded =
+    isAutomaticReview(runId) && (await storage.get(ACCESS_STORAGE_KEY)) === undefined
+
+  return unrecorded ? ORGANIZATION_ACCESS : readSessionAccess(storage)
 }
 
 export async function writeSessionAccess(
@@ -93,16 +130,23 @@ export function isOrgAdmin(actor: Pick<Actor, 'role'>): boolean {
   return actor.role === 'owner' || actor.role === 'admin'
 }
 
-/** A private session opens for its owner and its members only. Admins get no exception. */
+/**
+ * A private session opens for its owner and its members only. Admins get no exception, and
+ * neither does anyone for a session with no record.
+ */
 export function canOpenSession(
   access: SessionAccess | null,
   actor: Pick<Actor, 'userId'>,
 ): boolean {
-  if (access === null || isPublicSession(access)) {
-    return true
+  if (access === null) {
+    return false
   }
 
-  return access.ownerId === actor.userId || access.memberIds.includes(actor.userId)
+  return (
+    isPublicSession(access) ||
+    access.ownerId === actor.userId ||
+    access.memberIds.includes(actor.userId)
+  )
 }
 
 /** Only the owner decides who else may open a session. */

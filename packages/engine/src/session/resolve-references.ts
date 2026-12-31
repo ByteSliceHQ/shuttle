@@ -70,9 +70,8 @@ export async function resolveReferences(
         return { kind: 'file', path: reference.path }
       }
 
-      // Only a session the sender's workspaces list can be pointed at. That rules out every other
-      // run in the organization (workspaces, the playbook, ids that name nothing), whose access
-      // record is empty and so would pass the check below.
+      // Only a session the sender's workspaces list can be pointed at, which is also where its
+      // title and goal are read. Access to it is decided below.
       const listing = listed.get(reference.sessionId)
 
       if (listing === undefined) {

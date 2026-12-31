@@ -68,7 +68,7 @@ import type { SessionStacks } from './session/stack-state'
 import { DEFAULT_TEAM, readPinnedTeam, writeStoredTeam, type Team, type TeamInput } from './team'
 import { describeSessionTeam } from './team/describe'
 import { offeredTeams } from './team/offered'
-import { readSessionAccess, writeSessionAccess, type SessionAccess } from './tenancy/access'
+import { sessionAccessOf, writeSessionAccess, type SessionAccess } from './tenancy/access'
 import { CONNECTABLE_HARNESSES } from './vendor/harnesses'
 import {
   readVendorCatalogue,
@@ -161,7 +161,7 @@ export abstract class ShuttleRun<Env extends EngineEnv = EngineEnv>
 
   /** Who may open this session. Null when no one has been recorded, see `tenancy/access.ts`. */
   async getAccess(): Promise<SessionAccess | null> {
-    return readSessionAccess(this.ctx.storage)
+    return sessionAccessOf(this.ctx.storage, this.ctx.id.name ?? '')
   }
 
   async setAccess(access: SessionAccess): Promise<SessionAccess> {

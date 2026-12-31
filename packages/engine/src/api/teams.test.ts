@@ -8,6 +8,7 @@ import type { IdentityPort } from '../ports/identity'
 import { describeSessionTeam, type SessionLaunch } from '../team/describe'
 import { offeredTeams } from '../team/offered'
 import type { ShuttleTeam } from '../team/team'
+import { ORGANIZATION_ACCESS } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { solo, survey } from '../testing/teams'
 import { serveShuttle, sessionApi } from './serve'
@@ -39,7 +40,7 @@ interface Declared {
  */
 function hostWith(declared: Declared = {}, launch?: SessionLaunch): ShuttleHost {
   const stub = {
-    getAccess: async () => null,
+    getAccess: async () => ORGANIZATION_ACCESS,
     getAgentTeam: async () =>
       describeSessionTeam(
         offeredTeams(declared.teams, declared.defaultTeam),

@@ -15,8 +15,15 @@ export type WorkSaved =
   | { readonly saved: true; readonly tail: number; readonly snapshots: readonly string[] }
   | { readonly saved: false; readonly why: string }
 
-/** Whether the session is saving its work after it stopped, or waiting to try that again. */
-export function isSavingWork(run: Pick<RunState, 'threads' | 'rootThreadId'>): boolean {
+/**
+ * Whether the session is saving its work after it stopped, or waiting to try that again. A run that
+ * has ended does neither, whatever its thread last said: nothing is delivered to it any more.
+ */
+export function isSavingWork(run: Pick<RunState, 'status' | 'threads' | 'rootThreadId'>): boolean {
+  if (run.status !== 'running') {
+    return false
+  }
+
   const state = run.threads[run.rootThreadId ?? '']?.state
 
   return isJsonObject(state) && state.saving !== undefined

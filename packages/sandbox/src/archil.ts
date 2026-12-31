@@ -11,6 +11,7 @@ import type { SandboxEnv } from './env'
 import { shellQuote } from './exec-argv'
 import { terminalInput } from './terminal-input'
 import { nonEmpty } from './text'
+import { resolvePath } from './workspace'
 
 /**
  * Archil sandboxes: Firecracker microVMs whose root disk survives a stop and a start.
@@ -214,7 +215,9 @@ export function checkMounts(mounts: readonly ArchilMount[]): void {
 
 /** Whether `path` is a vendor's sign-in or settings path, or inside one. */
 export function isSignInPath(path: string): boolean {
-  return SIGN_IN_PATHS.some((guarded) => covers(guarded, path))
+  const resolved = resolvePath(path)
+
+  return SIGN_IN_PATHS.some((guarded) => covers(guarded, resolved))
 }
 
 /** A 64-bit FNV-1a hash in hex, to keep long names unique once shortened. */

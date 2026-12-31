@@ -67,6 +67,13 @@ describe('authorizeRun', () => {
     expect((await authorizeRun(env, actor('carol', ORG_A, 'owner'), session))?.status).toBe(404)
   })
 
+  test('a session with no access record is not found, whoever asks', async () => {
+    const { env } = envWith({})
+
+    expect((await authorizeRun(env, actor('alice'), session))?.status).toBe(404)
+    expect((await authorizeRun(env, actor('carol', ORG_A, 'owner'), session))?.status).toBe(404)
+  })
+
   test('a public session opens for everyone in its organization and no one outside it', async () => {
     const { env } = envWith({
       [session]: { ownerId: 'alice', memberIds: [], visibility: 'public' },

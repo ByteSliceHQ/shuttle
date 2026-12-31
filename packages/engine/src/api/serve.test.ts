@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { EngineEnv } from '../env'
 import type { ShuttleHost } from '../ports/host'
 import type { IdentityPort } from '../ports/identity'
-import type { SessionAccess } from '../tenancy/access'
+import { ORGANIZATION_ACCESS, type SessionAccess } from '../tenancy/access'
 import { fakeEnv } from '../testing/fake-env'
 import { firehoseApi, serveShuttle, sessionApi, type ApiModule, type ServeOptions } from './serve'
 
@@ -29,7 +29,7 @@ const byHeader: IdentityPort = {
 }
 
 /** A host whose runs answer `getAccess` and `getHarness`, and nothing else. */
-function hostWith(access: SessionAccess | null = null): ShuttleHost {
+function hostWith(access: SessionAccess = ORGANIZATION_ACCESS): ShuttleHost {
   const stub = {
     getAccess: async () => access,
     getHarness: async () => ({ harness: 'shuttle' }),

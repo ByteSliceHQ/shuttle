@@ -71,6 +71,13 @@ import {
   type SummaryRepo,
   type WorkspaceSummary,
 } from './workspace-summary'
+import {
+  isMissingFile,
+  readWorktreeFile,
+  writeWorktreeFile,
+  type WorktreeFile,
+  type WorktreeWrite,
+} from './worktree-file'
 
 /**
  * One sandbox Durable Object per place a session can work: a workspace folder
@@ -247,10 +254,7 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     } catch (cause) {
       // Missing paths are normal (stale File tabs, agent race). Return structured
       // absence instead of throwing so wrangler doesn't log Uncaught SandboxFileError.
-      if (
-        SandboxFileError.is(cause) ||
-        (cause instanceof Error && /ENOENT|No such file/i.test(cause.message))
-      ) {
+      if (SandboxFileError.is(cause) || isMissingFile(cause)) {
         return {
           content: null,
           missing: true,
@@ -260,6 +264,16 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
 
       throw cause
     }
+  }
+
+  /** A file of a session's worktree, for a person looking at the session. */
+  async readWorktreeFile(runId: string, path: string): Promise<WorktreeFile> {
+    return readWorktreeFile(await this.workspace(), this.machine.kind, runId, path)
+  }
+
+  /** Writes a file of a session's worktree, for a person editing it. */
+  async writeWorktreeFile(runId: string, path: string, content: string): Promise<WorktreeWrite> {
+    return writeWorktreeFile(await this.writable(), this.machine.kind, runId, path, content)
   }
 
   async writeFile(path: string, content: string, cwd?: string): Promise<{ ok: true }> {

@@ -1202,6 +1202,21 @@ describe('a machine used while it is being deleted', () => {
     expect(existsSync(file('README.md'))).toBe(true)
   }, 30_000)
 
+  test("is kept when a person's edit arrived after its work was looked at", async () => {
+    const { runId, repo, message, sandbox, file } = session()
+
+    await message()
+
+    const { seen } = await sandbox().sessionsOnDisk()
+
+    expect(await sandbox().writeWorktreeFile(runId, `${repo.dir}/late.md`, 'late\n')).toEqual({
+      status: 'written',
+    })
+
+    expect(await sandbox().destroy(seen)).toEqual({ outcome: 'in-use' })
+    expect(existsSync(file('README.md'))).toBe(true)
+  }, 30_000)
+
   test('gives a turn that starts during the deletion its work back', async () => {
     const { message, stop, sandbox, file } = session()
 

@@ -31,6 +31,8 @@ interface World {
   placement?: { kind: 'local'; userId: string; deviceId: string } | null
   /** Files in the sandbox, by absolute path. */
   files?: Record<string, string>
+  /** Files of the worktree, by path in it, that are links to somewhere else. */
+  outside?: readonly string[]
   /** What a command run in the sandbox prints. */
   stdout?: string
   /** What a command run in the sandbox exits with. Left out, 0. */
@@ -93,10 +95,21 @@ function envWith(world: World = {}, overrides: Partial<EngineEnv> = {}) {
     getMode: async () => ({ mode: 'container' }),
     describe: async () => ({ online: world.online ?? true }),
     listFiles: async () => ({ files: Object.keys(files) }),
-    readFile: async (path: string) =>
-      path in files
-        ? { content: files[path] }
-        : { content: null, missing: true, error: 'No such file' },
+    readWorktreeFile: async (_runId: string, path: string) =>
+      world.outside?.includes(path) === true
+        ? { status: 'outside' }
+        : `${ROOT}/${path}` in files
+          ? { status: 'found', content: files[`${ROOT}/${path}`] }
+          : { status: 'missing' },
+    writeWorktreeFile: async (_runId: string, path: string, content: string) => {
+      if (world.outside?.includes(path) === true) {
+        return { status: 'outside' }
+      }
+
+      files[`${ROOT}/${path}`] = content
+
+      return { status: 'written' }
+    },
     writeFile: async (path: string, content: string) => {
       files[path] = content
 
@@ -228,11 +241,58 @@ describe('reading a session’s files', () => {
     expect(z.string().safeParse(body.error).success).toBe(true)
   })
 
-  test('a path outside the worktree is refused', async () => {
-    const { status, body } = await call(envWith(world).env, 'GET', 'file?path=/etc/passwd')
+  // `outside` holds what a session's machine keeps beside its worktree.
+  const outside = {
+    files: {
+      ...world.files,
+      '/root/.claude/.credentials.json': 'secret',
+      [`${ROOT}/../../../root/.claude/.credentials.json`]: 'secret',
+      [`${ROOT}/demo/../../other/demo/a.ts`]: 'another session',
+    },
+  }
 
-    expect(status).toBe(400)
-    expect(body.error).toBe('path escapes session worktree')
+  test.each([
+    '/etc/passwd',
+    '../../../root/.claude/.credentials.json',
+    '..%2F..%2F..%2Froot%2F.claude%2F.credentials.json',
+    `${ROOT}/../../../root/.claude/.credentials.json`,
+    'demo/../../other/demo/a.ts',
+    './../../../root/.claude/.credentials.json',
+    '..',
+    '.',
+  ])('a path outside the worktree is refused: %s', async (path) => {
+    for (const version of ['', '&version=base', '&version=head']) {
+      const { status } = await call(envWith(outside).env, 'GET', `file?path=${path}${version}`)
+
+      expect(status).toBe(400)
+    }
+
+    const asleep = envWith({ ...outside, awake: false, mode: 'daytona' })
+    const { status } = await call(asleep.env, 'GET', `file?path=${path}`)
+
+    expect(status).toBeGreaterThanOrEqual(400)
+  })
+
+  test('a path that only looks encoded names a file, and is not decoded again', async () => {
+    const { status } = await call(
+      envWith(outside).env,
+      'GET',
+      'file?path=%252e%252e/%252e%252e/%252e%252e/root/.claude/.credentials.json',
+    )
+
+    expect(status).toBe(404)
+  })
+
+  test('a file that a link carries out of the worktree is refused', async () => {
+    const linked = { ...world, outside: ['demo/link'] }
+
+    expect((await call(envWith(linked).env, 'GET', 'file?path=demo/link')).status).toBe(400)
+
+    const { env, files } = envWith(linked)
+    const written = await call(env, 'POST', 'write', { path: 'demo/link', content: 'x' })
+
+    expect(written.status).toBe(400)
+    expect(Object.values(files)).not.toContain('x')
   })
 
   test('an asleep sandbox with nothing saved has nothing to list', async () => {
