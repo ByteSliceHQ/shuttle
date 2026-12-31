@@ -85,6 +85,11 @@ export type AgentRunInput = {
    * the directory with `removeAgentHome`, both by the run's key.
    */
   readonly ownHome?: boolean
+  /**
+   * For a run with a home of its own: the name its agent's conversations are kept under in the
+   * sandbox. Runs given the same name go on from each other's; without one they go with the home.
+   */
+  readonly conversations?: string
 } & (
   | { readonly mode: 'turn'; readonly request: BridgeTurnRequest }
   | { readonly mode: 'login'; readonly request: BridgeLoginRequest }
@@ -226,18 +231,39 @@ const HOME_VARIABLES = [
  */
 const CONVERSATION_DIRS = ['.codex/sessions', '.claude/projects'] as const
 
-/** Where a sandbox keeps the conversations of runs with homes of their own, under its home. */
+/**
+ * Where a sandbox keeps the conversations of runs with homes of their own, under its home: a
+ * directory for each name runs were given.
+ */
 const CONVERSATIONS_DIR = '.shuttle/conversations'
+
+/** How long conversations nobody goes on with are kept. */
+const CONVERSATION_DAYS = 30
 
 /**
  * Runs `command` with `$HOME` set to the run's own home, made if it is missing. The tools
- * installed under the sandbox's `~/.local` stay reachable from it, and so do the session's
- * conversations; no sign-in is kept there.
+ * installed under the sandbox's `~/.local` stay reachable from it, and so do the conversations
+ * kept under the name `conversations`; no sign-in is kept there. An agent whose conversations
+ * cannot be kept works without them.
  */
-function inOwnHome(runKey: string, command: readonly string[]): string[] {
-  if (!RUN_KEY.test(runKey)) {
+function inOwnHome(runKey: string, command: readonly string[], conversations?: string): string[] {
+  if (!RUN_KEY.test(runKey) || (conversations !== undefined && !RUN_KEY.test(conversations))) {
     throw new Error('invalid agent run key')
   }
+
+  const keep =
+    conversations === undefined
+      ? []
+      : [
+          `kept="$old/${CONVERSATIONS_DIR}/${conversations}"`,
+          `for dir in ${CONVERSATION_DIRS.join(' ')}; do`,
+          '  [ -e "$new/$dir" ] && continue',
+          '  mkdir -p "$kept/$dir" "$(dirname "$new/$dir")" &&',
+          '    chmod 700 "$kept" "$kept/$dir" "$(dirname "$new/$dir")" &&',
+          '    touch "$kept" &&',
+          '    ln -s "$kept/$dir" "$new/$dir" || true',
+          'done',
+        ]
 
   const script = [
     'set -e',
@@ -247,13 +273,7 @@ function inOwnHome(runKey: string, command: readonly string[]): string[] {
     'mkdir -p "$new"',
     'chmod 700 "$new"',
     '[ -e "$old/.local" ] && [ ! -e "$new/.local" ] && ln -s "$old/.local" "$new/.local"',
-    `for dir in ${CONVERSATION_DIRS.join(' ')}; do`,
-    `  kept="$old/${CONVERSATIONS_DIR}/$dir"`,
-    '  [ -e "$new/$dir" ] && continue',
-    '  mkdir -p "$kept" "$(dirname "$new/$dir")"',
-    '  chmod 700 "$kept" "$(dirname "$new/$dir")"',
-    '  ln -s "$kept" "$new/$dir"',
-    'done',
+    ...keep,
     `for name in ${HOME_VARIABLES.join(' ')}; do`,
     '  value="${!name:-}"',
     '  case "$value" in "$old" | "$old"/*) export "$name=$new${value#"$old"}" ;; esac',
@@ -296,7 +316,7 @@ export async function startAgentRun(
   const dir = runDir(input.runKey, options)
 
   const at = (command: string[]) =>
-    input.ownHome === true ? inOwnHome(input.runKey, command) : command
+    input.ownHome === true ? inOwnHome(input.runKey, command, input.conversations) : command
 
   if (input.files && Object.keys(input.files).length > 0) {
     const seeded = await run(container, at(bridgeArgv(options, 'seed')), {
@@ -748,6 +768,7 @@ const QUIET_MINUTES = 30
  * for `quietMinutes`, or a home with no run at all that old (one whose run never started).
  * A home whose run is alive, or stopped only lately, is kept: a turn whose reading failed comes
  * back to it. Covers a Worker or Durable Object that went away in the middle of a turn.
+ * Conversations no run has gone on with for `CONVERSATION_DAYS` go too.
  */
 export async function sweepAgentHomes(
   container: AgentRunContainer,
@@ -756,6 +777,8 @@ export async function sweepAgentHomes(
   const script = [
     ALIVE,
     'root="$1"; quiet="$2"; homes="$HOME/' + AGENT_HOMES_DIR + '"',
+    `old="$HOME/${CONVERSATIONS_DIR}"`,
+    `[ -d "$old" ] && [ ! -L "$old" ] && find "$old" -mindepth 1 -maxdepth 1 -type d -mtime +${CONVERSATION_DAYS} -exec rm -rf -- {} +`,
     // Removing through a link would remove whatever it points at.
     '[ -L "$homes" ] && exit 0',
     '[ -d "$homes" ] || exit 0',
