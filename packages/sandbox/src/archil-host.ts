@@ -1,4 +1,5 @@
 import { isSignInPath, PINNED_CONFIG_ENV } from './archil'
+import { ArchilTimeoutError } from './archil-deadline'
 import {
   ProcessConnectionLost,
   type AttachOptions,
@@ -33,6 +34,9 @@ export interface ProcessRunner {
  */
 const MAX_REATTACHES = 100
 
+/** How many times in all Archil may leave following a command again unanswered. */
+const MAX_UNANSWERED = 3
+
 /**
  * Gives `started` its input and returns its exit, following it again from the output already
  * taken each time its connection goes away before it exits, so a command that runs for a long
@@ -50,6 +54,7 @@ async function exitOf(
 ): Promise<ProcessExit> {
   let process = started
   let inputSent = false
+  let unanswered = 0
 
   for (let reattaches = 0; ; reattaches += 1) {
     try {
@@ -69,7 +74,14 @@ async function exitOf(
 
       return await process.wait()
     } catch (cause) {
-      if (!(cause instanceof ProcessConnectionLost) || reattaches >= MAX_REATTACHES) {
+      // Following it again changes nothing, so it can be asked for once more.
+      unanswered += cause instanceof ArchilTimeoutError ? 1 : 0
+
+      const again =
+        cause instanceof ProcessConnectionLost ||
+        (cause instanceof ArchilTimeoutError && unanswered < MAX_UNANSWERED)
+
+      if (!again || reattaches >= MAX_REATTACHES) {
         throw cause
       }
     }

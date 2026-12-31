@@ -86,7 +86,7 @@ export interface SessionSandboxStub {
     repoName: string,
     stray: string,
   ): Promise<{ ok: boolean; error?: string }>
-  kill(execId?: string): Promise<{ ok: true }>
+  kill(execId: string): Promise<{ stopped: boolean }>
   getMode(): Promise<{ mode: 'memory' | 'container' }>
   isAwake(): Promise<{ awake: boolean }>
   describe(): Promise<SandboxMachineInfo>

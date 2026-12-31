@@ -49,7 +49,6 @@ export class MemoryWorkspace implements Workspace {
   /** Per worktree key `${runId}/${repo}` → current layer and layer count per stack. */
   private readonly stackMeta = new Map<string, MemoryStackMeta>()
   private repoNames: string[] = []
-  private aborted = false
   private loaded = false
 
   constructor(
@@ -157,7 +156,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async stackStatus(runId: string, repoName: string, defaultBranch: string): Promise<StackStatus> {
-    this.throwIfAborted()
     await this.hydrate()
     const meta = this.stackMetaFor(runId, repoName)
     const changeset = await this.changeset(runId, repoName)
@@ -264,7 +262,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async changeset(runId: string, repoName: string): Promise<ChangesetResult> {
-    this.throwIfAborted()
     await this.hydrate()
 
     const baseSha = this.baseShas.get(repoName)
@@ -328,7 +325,6 @@ export class MemoryWorkspace implements Workspace {
     repo: RepoRef,
     ref: CheckoutRefInput,
   ): Promise<{ root: string }> {
-    this.throwIfAborted()
     await this.hydrate()
 
     if (!this.env) {
@@ -364,7 +360,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async readFile(path: string, cwd?: string): Promise<string> {
-    this.throwIfAborted()
     await this.hydrate()
     const resolved = resolvePath(path, cwd)
     const content = this.resolveOverlay(resolved)
@@ -383,7 +378,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   private async put(resolved: string, content: string): Promise<void> {
-    this.throwIfAborted()
     await this.hydrate()
     this.files.set(resolved, content)
     this.dirty.add(resolved)
@@ -397,7 +391,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async writeBytes(path: string, content: Uint8Array, cwd?: string): Promise<void> {
-    this.throwIfAborted()
     this.binaries.set(resolvePath(path, cwd), content)
   }
 
@@ -405,7 +398,6 @@ export class MemoryWorkspace implements Workspace {
     const resolved = resolvePath(path, cwd)
 
     return this.turns.take(resolved, async () => {
-      this.throwIfAborted()
       const current = await this.readFile(resolved)
 
       if (!current.includes(oldText)) {
@@ -421,7 +413,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async grep(pattern: string, path?: string, cwd?: string): Promise<string> {
-    this.throwIfAborted()
     await this.hydrate()
 
     const root = path !== undefined && path !== '' ? resolvePath(path, cwd) : (cwd ?? '/workspace')
@@ -453,7 +444,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async listFiles(root: string): Promise<string[]> {
-    this.throwIfAborted()
     await this.hydrate()
     const prefix = root.endsWith('/') ? root : `${root}/`
 
@@ -469,7 +459,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async exec(command: string, options?: ExecOptions): Promise<ExecResult> {
-    this.throwIfAborted()
     await this.hydrate()
     const cwd = options?.cwd ?? '/workspace'
     const trimmed = command.trim()
@@ -535,7 +524,6 @@ export class MemoryWorkspace implements Workspace {
   }
 
   async gitDiff(cwd?: string): Promise<string> {
-    this.throwIfAborted()
     await this.hydrate()
     const root = cwd ?? '/workspace'
     const lines: string[] = []
@@ -591,18 +579,9 @@ export class MemoryWorkspace implements Workspace {
     return lines.join('\n')
   }
 
-  async kill(): Promise<void> {
-    this.aborted = true
-  }
-
-  resetAbort(): void {
-    this.aborted = false
-  }
-
-  private throwIfAborted(): void {
-    if (this.aborted) {
-      throw new Error('Workspace operation aborted')
-    }
+  /** It runs no processes, so there is never one to stop. */
+  async kill(): Promise<boolean> {
+    return false
   }
 
   private async seedDemoRepo(): Promise<void> {

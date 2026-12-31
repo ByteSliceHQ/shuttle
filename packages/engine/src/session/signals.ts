@@ -129,6 +129,22 @@ export const reportPlan = shuttleModule.signal({
     }),
 })
 
+/** Records a command that could not be stopped with its turn. `execId` is the command's own. */
+export const reportLeftRunning = shuttleModule.signal({
+  description: 'Record a command that may still be running after its turn was stopped.',
+  input: Schema.Struct({
+    execId: Schema.String,
+    command: Schema.String,
+    reason: Schema.String,
+  }),
+  build: ({ execId, command, reason }) =>
+    shuttleModule.input(
+      'command.left_running',
+      { command, reason },
+      { idempotencyKey: `shuttle-left-running:${execId}` },
+    ),
+})
+
 /**
  * Records a page an agent opened for the person, once the agent's tool has checked that the
  * server answers or the file is there. `key` names the tool call, so one call is recorded once.

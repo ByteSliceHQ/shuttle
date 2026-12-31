@@ -287,6 +287,10 @@ function summarizeShuttle(event: DecodedSessionEvent): EventSummary | undefined 
     return { title: 'team changed', detail: teamDetail(event.payload) }
   }
 
+  if (event.type === 'shuttle.command.left_running') {
+    return { title: 'command not stopped', detail: event.payload.reason }
+  }
+
   if (event.type === 'shuttle.vendor.turn_started') {
     const { model } = event.payload
 

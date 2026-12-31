@@ -17,6 +17,7 @@ import { createRunSetupEffect } from './run-setup'
 import { createSaveWorkEffect } from './save-work'
 import { shuttleModule } from './scope'
 import {
+  reportLeftRunning,
   reportPlan,
   reportPreview,
   reportSkills,
@@ -65,6 +66,7 @@ export function shuttleSession(options: ShuttleSessionOptions) {
       reportPlan,
       reportPreview,
       stopRequested,
+      reportLeftRunning,
     },
     effects: {
       bindSandbox: createBindSandboxEffect(storage),

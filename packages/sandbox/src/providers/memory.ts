@@ -12,7 +12,6 @@ export const memoryProvider: SandboxProvider = {
       kind: 'memory',
       async workspace() {
         workspace ??= await MemoryWorkspace.restore(ctx.storage, env)
-        workspace.resetAbort()
 
         return workspace
       },

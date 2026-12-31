@@ -19,6 +19,7 @@ import type { EventEnvelope, EventInput, JsonValue } from '@swirls/looms/core'
 import type { ShuttleEnv } from '../env'
 import { fakeEnv } from '../testing/fake-env'
 import { handleApi } from './handler'
+import { syncRepoPolicy } from './workspace'
 
 const actor: Actor = {
   userId: 'user1',
@@ -418,15 +419,53 @@ describe('workspace routes', () => {
       unlinked: true,
     })
 
-    // The unlink itself, then the repository's review policy without this folder in it.
+    // The repository's review policy without this folder in it, then the unlink itself.
     expect(signals.map((item) => item.runId)).toEqual([
-      'o-org1-shuttle-workspace',
       'o-org1-shuttle-pulls',
+      'o-org1-shuttle-workspace',
     ])
 
-    expect(signals[0]?.events[0]).toMatchObject({
+    expect(signals[0]?.events[0]).toMatchObject({ payload: { folders: [] } })
+
+    expect(signals[1]?.events[0]).toMatchObject({
       payload: { folderId: 'f1', repoId: 'github-acme--glue' },
     })
+  })
+
+  // Each of these used to take folders it could not read for no folders at all.
+  test.each([
+    ['starting a session', 'POST', '/workspace/sessions', { folderId: 'f1', goal: 'Go' }],
+    ['syncing a folder', 'POST', '/workspace/folders/f1/pulls/sync', {}],
+    [
+      'unlinking a repository',
+      'DELETE',
+      '/workspace/folders/f1/repos',
+      { repoId: 'github-acme--glue' },
+    ],
+    [
+      'reviewing a pull request',
+      'POST',
+      '/workspace/folders/f1/pulls/acme%2Fglue/7/review',
+      { headSha: 'aaa', baseSha: 'bbb' },
+    ],
+  ])('%s is refused when the folders cannot be read', async (_what, method, path, body) => {
+    const { env, signals } = fakeRuns({})
+    const response = await send(env, method, path, body)
+
+    expect(response?.status).toBe(503)
+    expect(signals).toEqual([])
+  })
+
+  test('a review policy is not written from folders that could not be read', async () => {
+    const { env, signals } = fakeRuns({})
+
+    const wrote = await syncRepoPolicy(env, 'org1', 'acme/glue', 1).then(
+      () => 'written',
+      (cause: unknown) => String(cause),
+    )
+
+    expect(wrote).toContain("could not read the workspace's folders")
+    expect(signals).toEqual([])
   })
 
   test('a pull sync with no body names the folder in its path', async () => {

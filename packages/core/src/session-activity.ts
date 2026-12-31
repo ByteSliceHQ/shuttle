@@ -1,4 +1,4 @@
-import { decodeSessionInput, decodeSessionWaitTag } from './session'
+import { decodeSessionInput, decodeSessionWaitTag, leadsSession } from './session'
 import type { SessionEvent } from './session-events'
 import type { SessionActivity } from './workspace'
 
@@ -447,8 +447,7 @@ function onSpawned(
       : state
   }
 
-  // Only the session's lead, or the lead of its review, takes the lead's place here.
-  if (role !== 'lead' && role !== 'reviewer') {
+  if (!leadsSession(role)) {
     return state
   }
 

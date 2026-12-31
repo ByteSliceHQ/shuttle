@@ -99,7 +99,6 @@ function fromBase64(text: string): Uint8Array {
 async function answer(
   backend: LocalBackend,
   request: RunnerRequest,
-  started: (pid: number) => void,
   terminal: (term: string, cwd: string | undefined, cols: number, rows: number) => Promise<void>,
 ): Promise<RunnerResults[RunnerRequest['op']]> {
   switch (request.op) {
@@ -107,7 +106,6 @@ async function answer(
       const stdin = nonEmpty(request.stdin)
 
       const output = await backend.exec(request.argv, {
-        started,
         cwd: nonEmpty(request.cwd),
         env: request.env,
         stdin: stdin === undefined ? undefined : fromBase64(stdin),
@@ -194,7 +192,7 @@ export function connect(options: LinkOptions): Link {
       case 'req': {
         const { id } = frame
 
-        answer(backend, frame, (pid) => send({ type: 'started', id, pid }), openTerminal).then(
+        answer(backend, frame, openTerminal).then(
           (result) => send({ type: 'res', id, ok: true, result }),
           (cause: unknown) => {
             const error = cause instanceof Error ? cause.message : String(cause)
