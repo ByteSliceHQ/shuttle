@@ -454,6 +454,10 @@ export class ArchilMachine implements SandboxMachine {
     return awake
   }
 
+  async exists(): Promise<boolean> {
+    return (await this.find()) !== null
+  }
+
   async terminal(request: Request): Promise<Response> {
     const host = await this.host()
 

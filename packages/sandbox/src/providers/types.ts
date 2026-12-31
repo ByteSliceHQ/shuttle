@@ -62,6 +62,11 @@ export interface SandboxMachine {
    * keeps its machines (Daytona keeps a person's; Cloudflare and memory have nothing to delete).
    */
   destroy?(): Promise<boolean>
+  /**
+   * Whether there is a machine for `destroy` to delete, running or stopped. Asking never makes or
+   * starts one. Left out by a provider that never has a person's machine to delete.
+   */
+  exists?(): Promise<boolean>
   /** What is known about the machine, for showing to people. */
   describe?(): Promise<SandboxMachineInfo>
 }

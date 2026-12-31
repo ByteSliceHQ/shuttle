@@ -153,6 +153,8 @@ does:
   commits.
 - It is kept too while an agent, a command or a terminal is at work in it, while a session is still
   saving its work after it stopped, and when it was used after its sessions were looked at.
+  `GET /workspace/machine` says whether there is one to delete, without making or starting it. The
+  button is `Shuttle.CloudMachine`, on the Connections page in Shuttle's own app.
 - What git ignores, such as `.env`, dependencies and build output, is not saved and goes with the
   disk. So do untracked files and folders with the names of those (`NEVER_WORK` in
   `workspace-summary.ts`, such as `dist` and `.vercel`), also where the repository does not ignore

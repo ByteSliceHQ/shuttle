@@ -66,6 +66,9 @@ const TEAM = {
 
 const DEVICE = 'device_123456'
 
+/** Stands for `/workspace/machine`, the one route here that is not under `/workspace/connections`. */
+const MACHINE = 'machine'
+
 /** What the connection routes answer with, reading only the parts these tests look into. */
 const ReplySchema = z.looseObject({
   error: z.string().optional(),
@@ -75,6 +78,7 @@ const ReplySchema = z.looseObject({
   harness: z.string().optional(),
   connections: z.array(z.json()).optional(),
   models: z.array(z.looseObject({ id: z.string() })).optional(),
+  deletable: z.boolean().optional(),
 })
 
 /** A host whose workspace run and sandboxes are in memory, with a record of what was asked. */
@@ -168,6 +172,11 @@ function fakeWorker(
 
       return { outcome: 'deleted' as const }
     },
+    isDeletable: async () => {
+      calls.push(['isDeletable', name])
+
+      return { deletable: true }
+    },
   })
 
   const env = fakeEnv({
@@ -208,7 +217,10 @@ function fakeWorker(
 
     // The web app sends the content type on every call, with a body or without.
     const response = await serve(
-      new Request(`https://shuttle.test/workspace/connections${path}`, request),
+      new Request(
+        `https://shuttle.test/workspace/${path === MACHINE ? 'machine' : `connections${path}`}`,
+        request,
+      ),
     )
 
     if (!response) {
@@ -442,6 +454,40 @@ describe('DELETE /workspace/connections/{harness}', () => {
         body: { error: 'unknown harness' },
       })
     }
+  })
+})
+
+describe('/workspace/machine', () => {
+  const archil = { env: { SHUTTLE_WORKSPACE_MODE: 'archil' } }
+
+  test("says whether there is one to delete, asking only the person's own cloud sandbox", async () => {
+    const { call, calls } = fakeWorker(archil)
+
+    expect((await call('GET', MACHINE)).body).toEqual({ deletable: true })
+    expect(calls).toEqual([['isDeletable', 'user:org1:user_1']])
+  })
+
+  test('there is none where people have no machine of their own, nor on their own computer', async () => {
+    const shared = fakeWorker()
+    const desktop = fakeWorker(archil)
+
+    expect((await shared.call('GET', MACHINE)).body).toEqual({ deletable: false })
+
+    expect((await desktop.call('GET', MACHINE, { device: DEVICE })).body).toEqual({
+      deletable: false,
+    })
+
+    expect([...shared.calls, ...desktop.calls]).toEqual([])
+    expect((await shared.call('DELETE', MACHINE)).status).toBe(400)
+  })
+
+  test('deleting it forgets the sign-ins that were on its disk', async () => {
+    const { call, calls, stored } = fakeWorker(archil)
+    stored.set('codex', {})
+
+    expect((await call('DELETE', MACHINE)).body).toMatchObject({ deleted: true })
+    expect(calls).toEqual([['destroy', 'user:org1:user_1']])
+    expect(stored.size).toBe(0)
   })
 })
 

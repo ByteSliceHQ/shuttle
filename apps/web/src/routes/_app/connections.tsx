@@ -1,16 +1,20 @@
-import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
+import { noop, useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 
 import { api } from '@/api/client'
 import { host } from '@/host'
 import type { Connection, HarnessId } from '@shuttle/api'
-import { ConnectionsPanel, connectionsQuery } from '@shuttle/react'
+import { ConnectionsPanel, connectionsQuery, machineQuery, Shuttle } from '@shuttle/react'
 import { cn, RadioGroup, RadioGroupItem } from '@shuttle/react/ui'
 
 export const Route = createFileRoute('/_app/connections')({
-  loader: ({ context }) =>
-    context.queryClient.query({ ...connectionsQuery(host), staleTime: 'static' }),
+  loader: ({ context }) => {
+    // Not awaited: it asks the sandbox provider, and signing in must not wait for that.
+    void context.queryClient.query(machineQuery(host)).catch(noop)
+
+    return context.queryClient.query({ ...connectionsQuery(host), staleTime: 'static' })
+  },
   component: ConnectionsPage,
 })
 
@@ -167,6 +171,8 @@ function ConnectionsPage() {
             <p className="text-status-failed text-xs wrap-anywhere">{setDefault.error.message}</p>
           ) : null}
         </section>
+
+        <Shuttle.CloudMachine />
       </div>
     </div>
   )

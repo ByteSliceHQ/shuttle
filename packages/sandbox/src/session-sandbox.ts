@@ -453,6 +453,14 @@ export class SessionSandbox<Env extends SandboxEnv = SandboxEnv> extends Durable
     }
   }
 
+  /**
+   * Whether there is a machine behind this sandbox that `destroy` would delete. Asking never makes
+   * or starts one.
+   */
+  async isDeletable(): Promise<{ deletable: boolean }> {
+    return { deletable: (await this.machine.exists?.()) ?? false }
+  }
+
   /** The provider's own timer, such as stopping an idle machine. */
   override async alarm(): Promise<void> {
     await this.machine.alarm?.()

@@ -10,6 +10,7 @@ export { SessionPalette } from '../features/sessions/session-parts'
 // Until each is split into parts, with its look in `src/look`.
 export * from './composer'
 export * from './conversation'
+export * from './machine'
 export * from './questions'
 export { SessionComposer, useSessionComposerState } from './session-composer'
 export type {

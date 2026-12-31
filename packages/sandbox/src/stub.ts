@@ -101,6 +101,7 @@ export interface SessionSandboxStub {
   sessionsOnDisk(): Promise<{ sessions: SessionOnDisk[]; seen: string }>
   stop(): Promise<{ stopped: boolean }>
   destroy(seen?: string): Promise<{ outcome: SandboxDestroyed }>
+  isDeletable(): Promise<{ deletable: boolean }>
   hasWorktrees(runId: string, repos: readonly WorktreeAsked[]): Promise<{ here: boolean }>
   leftBehind(runId: string, repo: RepoRef, moved: boolean): Promise<{ left: string[] }>
   unsavedOnDisk(latest: readonly string[]): Promise<{ repositories: UnsavedRepository[] }>

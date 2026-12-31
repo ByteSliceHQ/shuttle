@@ -210,9 +210,9 @@ export default {
 
 One more module is left out of `shuttleApiModules`, because a host turns it on deliberately:
 
-| Module             | Serves                                                                                   | Needs                                             |
-| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `connectionsApi()` | Signing in to coding agents with a person's own subscription. `/workspace/connections/…` | A container sandbox and `SHUTTLE_CREDENTIALS_KEY` |
+| Module             | Serves                                                                                                                                                 | Needs                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| `connectionsApi()` | Signing in to coding agents with a person's own subscription, and deleting the machine they do it on. `/workspace/connections/…`, `/workspace/machine` | A container sandbox and `SHUTTLE_CREDENTIALS_KEY` |
 
 `shuttleApiModules` is all of the others. `runsApi` forwards to Durable Objects, so it is exported from
 `@swirls/shuttle/engine/worker`; the others, in `portableApiModules`, load anywhere. Every module

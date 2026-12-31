@@ -54,6 +54,7 @@ import type { ApiModule } from './serve'
  *   POST   /workspace/connections/:harness/login/:id/code         pass a code back
  *   POST   /workspace/connections/:harness/login/:id/cancel
  *   DELETE /workspace/connections/:harness                        disconnect
+ *   GET    /workspace/machine                                     whether there is one to delete
  *   DELETE /workspace/machine                                     delete the person's machine
  *   GET    /workspace/connections/:harness/models                 models the agent offers
  *   PUT    /workspace/connections/default                         harness for new sessions
@@ -480,6 +481,12 @@ function connectionsRouter() {
       return { removed }
     }),
 
+    machine: connections.machine.handler(async ({ context }) => {
+      const { sandbox, personal, onMachine } = places(context)
+
+      return { deletable: personal && !onMachine && (await sandbox.isDeletable()).deletable }
+    }),
+
     deleteMachine: connections.deleteMachine.handler(async ({ context }) => {
       const { credentials, sandbox, sandboxName, personal, onMachine } = places(context)
 
@@ -551,7 +558,9 @@ function connectionsRouter() {
 /**
  * Signing in to coding agents with a person's own subscription: the routes under
  * `/workspace/connections` that the Connections page, the sign-in gate in the message box and the
- * agent picker call, and `DELETE /workspace/machine`, which deletes the machine they sign in on. They answer only for the agents the host offers (`ShuttleHost.harnesses`).
+ * agent picker call, and `/workspace/machine`, which says whether they have a machine of their own
+ * to delete, and deletes it. They answer only for the agents the host offers
+ * (`ShuttleHost.harnesses`).
  * Sign-in runs the vendor CLI in a sandbox; where sandboxes are personal that is always the
  * person's own (`user:<org>:<user>`), from the desktop app it is the machine's, and otherwise one
  * kept for the person (`connections:<org>:<user>`). A finished sign-in is stored encrypted with
