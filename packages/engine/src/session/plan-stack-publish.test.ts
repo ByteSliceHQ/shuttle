@@ -24,6 +24,25 @@ describe('planStackPublish', () => {
     ).toEqual([])
   })
 
+  test('a stack merged with what landed republishes from its first layer', () => {
+    const plan = planStackPublish([
+      {
+        layer: 1,
+        branch: 'a',
+        parentBranch: 'main',
+        localTree: 't1',
+        publishedTree: 't1',
+        baseMoved: true,
+      },
+      { layer: 2, branch: 'b', parentBranch: 'a', localTree: 't2', publishedTree: 't2' },
+    ])
+
+    expect(plan.map((entry) => [entry.layer, entry.reason])).toEqual([
+      [1, 'rebased'],
+      [2, 'cascade'],
+    ])
+  })
+
   test('a new top layer is the only planned entry', () => {
     const plan = planStackPublish([
       {
