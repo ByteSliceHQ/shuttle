@@ -2,6 +2,7 @@ import type { GitEnv } from '@shuttle/git/env'
 
 import type { ArchilSandboxPolicy } from './archil'
 import type { EnvironmentPort } from './environment'
+import type { MicrosandboxPolicy } from './microsandbox'
 import type { SkillsPort } from './skills'
 import type { RepoSnapshotSource } from './snapshot-source'
 
@@ -48,6 +49,11 @@ export interface SandboxEnv extends GitEnv {
   readonly MICROSANDBOX_URL?: string
   /** Optional bearer token sent to the local microsandbox daemon. */
   readonly MICROSANDBOX_TOKEN?: string
+  /**
+   * Optional per-sandbox image and resource overrides for local `microsandbox` VMs (for example
+   * booting a browser-enabled image only for QA sessions). Unset: the daemon uses its default.
+   */
+  readonly MICROSANDBOX_SANDBOXES?: MicrosandboxPolicy
   readonly SHUTTLE_PREVIEW_HOST?: string
   /**
    * Where a sandbox with no machine reads a repository's files from. Unset: GitHub through

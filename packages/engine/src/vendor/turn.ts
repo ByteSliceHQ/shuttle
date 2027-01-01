@@ -3,7 +3,13 @@ import { z } from 'zod'
 import { askUserGate, AskUserInput } from '@shuttle/api'
 import { shuttleModule } from '@shuttle/core/session'
 import {
+  browserScreenshotDir,
+  browserSessionKey,
+  type PreviewBrowserPolicy,
+} from '@shuttle/sandbox/bridge/browser/protocol'
+import {
   SHUTTLE_ASK_USER,
+  SHUTTLE_BROWSE_PREVIEW,
   SHUTTLE_INSPECT_BROWSER,
   SHUTTLE_OPEN_PREVIEW,
   SHUTTLE_PROPOSE_PULL_REQUEST,
@@ -30,6 +36,7 @@ import { getStepObserver, getThinkingObserver, getTurnThread, type VendorStep } 
 import { present } from '../present'
 import { planUpdate, type PlanStore } from '../session/plan'
 import { reportPlan, reportPreview } from '../session/signals'
+import { BROWSE_PREVIEW_INSTRUCTIONS, resolvePreviewBrowserSetting } from '../tools/browse-preview'
 import { SHARE_FILE_TOOL } from '../tools/share-file'
 import { storedSignInFiles, vendorHarnessInfo } from './harnesses'
 import type { VendorModelChoice } from './models'
@@ -124,6 +131,12 @@ export interface VendorTurnDeps {
    * default.
    */
   readonly browser?: boolean
+  /**
+   * Enables Shuttle's unattended headless preview browser (`browse_preview`) on the shuttle MCP
+   * server, restricted strictly to loopback preview URLs (and optional `allowedPorts`). Off by
+   * default so standard sessions without a Chromium image do not advertise it.
+   */
+  readonly previewBrowser?: boolean | PreviewBrowserPolicy
   /** Shares the files the agent left to be shown, once its turn has ended. */
   readonly collectShared?: () => Promise<readonly { path: string; result: ShareResult }[]>
   readonly sleep?: (ms: number) => Promise<void>
@@ -213,6 +226,9 @@ export const PULL_REQUEST_INSTRUCTIONS = [
   'A pull request is for one repository. When you changed several, call propose_pull_request once for each and name it in repo. Calling it again for the same one replaces what you proposed for it.',
   'If propose_pull_request is not available, tell the user to press Open pull request at the top of the session instead.',
 ].join('\n')
+
+/** Added to the standing instructions when the agent may drive the unattended preview browser. */
+export const PREVIEW_BROWSER_INSTRUCTIONS = `${BROWSE_PREVIEW_INSTRUCTIONS} (${SHUTTLE_BROWSE_PREVIEW} from the shuttle MCP server.)`
 
 /** Added to the standing instructions when the agent may ask about the browser preview. */
 export const BROWSER_INSTRUCTIONS = [
@@ -619,6 +635,7 @@ export async function runVendorTurn(
   }
 
   const inspects = deps.browser !== false
+  const previewBrowser = resolvePreviewBrowserSetting(deps.previewBrowser)
   // The agent asks through a gate on the session's log, which only a turn that can write to it
   // raises.
   const asks = deps.signalRun !== undefined
@@ -746,6 +763,7 @@ export async function runVendorTurn(
           previews ? OPEN_PREVIEW_INSTRUCTIONS : PORT_INSTRUCTIONS,
           ...(canPropose ? [PULL_REQUEST_INSTRUCTIONS] : []),
           ...(inspects ? [BROWSER_INSTRUCTIONS] : []),
+          ...(previewBrowser.enabled ? [PREVIEW_BROWSER_INSTRUCTIONS] : []),
           ...(asks ? [ASK_USER_INSTRUCTIONS] : []),
           ...(plans ? [UPDATE_PLAN_INSTRUCTIONS] : []),
           ...(info.midRunSteer ? [MID_RUN_MESSAGES_INSTRUCTIONS] : []),
@@ -758,10 +776,26 @@ export async function runVendorTurn(
       const effort = present(deps.choice?.effort)
       const vendorThreadId = present(conversation.vendorThreadId)
 
-      if (canPropose || inspects || asks || previews) {
+      if (canPropose || inspects || previewBrowser.enabled || asks || previews) {
         const tools: Writable<NonNullable<BridgeTurnRequest['shuttleTools']>> = {
           proposePullRequest: canPropose,
           browser: inspects,
+        }
+
+        if (previewBrowser.enabled) {
+          tools.browsePreview = true
+
+          request.previewBrowser =
+            previewBrowser.policy === undefined
+              ? {
+                  session: browserSessionKey(deps.runId, args.run.threadId),
+                  screenshotDir: browserScreenshotDir(deps.runId),
+                }
+              : {
+                  session: browserSessionKey(deps.runId, args.run.threadId),
+                  screenshotDir: browserScreenshotDir(deps.runId),
+                  policy: previewBrowser.policy,
+                }
         }
 
         if (asks) {

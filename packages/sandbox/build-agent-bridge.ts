@@ -10,7 +10,7 @@ import { join } from 'node:path'
 const root = import.meta.dirname
 
 /** The bridge's entrypoints, by their path under the bridge directory. `lsp/cli.ts` starts `lsp/daemon.ts` beside it. */
-const ENTRYPOINTS = ['main.ts', 'lsp/cli.ts', 'lsp/daemon.ts'] as const
+const ENTRYPOINTS = ['main.ts', 'lsp/cli.ts', 'lsp/daemon.ts', 'browser/cli.ts'] as const
 
 const files: Record<string, string> = {}
 

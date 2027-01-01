@@ -40,6 +40,7 @@ import {
   BRIDGE_REQUEST_FILE,
   BRIDGE_STOPPED_FILE,
   SHUTTLE_ASK_USER,
+  SHUTTLE_BROWSE_PREVIEW,
   SHUTTLE_INSPECT_BROWSER,
   SHUTTLE_OPEN_PREVIEW,
   SHUTTLE_UPDATE_PLAN,
@@ -760,5 +761,114 @@ describe('plans and previews during a turn', () => {
       { type: 'preview_opened', id: previewId, target: { port: 5173 } },
       { type: 'turn_done', status: 'completed', text: 'done' },
     ])
+  })
+})
+
+function browserDir(enabled: boolean, allowedPorts?: readonly number[]) {
+  const dir = mkdtempSync(join(tmpdir(), 'shuttle-mcp-browse-'))
+  const screenshotDir = join(dir, 'shots')
+
+  const previewBrowser = enabled
+    ? allowedPorts === undefined
+      ? { session: 'shuttle-qa-run', screenshotDir }
+      : { session: 'shuttle-qa-run', screenshotDir, policy: { allowedPorts } }
+    : undefined
+
+  writeFileSync(
+    join(dir, BRIDGE_REQUEST_FILE),
+    JSON.stringify({
+      harness: 'claude-code',
+      prompt: 'Test the booking flow',
+      cwd: '/workspace/sessions/qa',
+      shuttleTools: enabled ? { browsePreview: true } : { browser: true },
+      previewBrowser,
+    }),
+  )
+
+  return { dir, screenshotDir }
+}
+
+describe('browse_preview over MCP', () => {
+  test('lists browse_preview only when enabled and refuses it otherwise', async () => {
+    const on = browserDir(true)
+    const off = browserDir(false)
+
+    expect(await listTools(on.dir)).toEqual([SHUTTLE_BROWSE_PREVIEW])
+    expect(await listTools(off.dir)).toEqual([SHUTTLE_INSPECT_BROWSER])
+
+    const refused = await handleMcpMessage(off.dir, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: SHUTTLE_BROWSE_PREVIEW,
+        arguments: { action: 'open', url: 'http://127.0.0.1:4173/' },
+      },
+    })
+
+    expect(isJsonObject(refused?.result) && refused.result.isError).toBe(true)
+  })
+
+  test('passes previewBrowser config to the runner and embeds PNG screenshots as image blocks', async () => {
+    const { dir, screenshotDir } = browserDir(true, [4173])
+
+    mkdirSync(screenshotDir, { recursive: true })
+    const pngPath = join(screenshotDir, 'booking.png')
+    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+
+    writeFileSync(pngPath, pngBytes)
+
+    const seen: unknown[] = []
+
+    const reply = await handleMcpMessage(
+      dir,
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: SHUTTLE_BROWSE_PREVIEW,
+          arguments: { action: 'screenshot', name: 'booking' },
+        },
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (req) => {
+        seen.push(req)
+
+        return {
+          ok: true,
+          action: 'screenshot',
+          url: 'http://127.0.0.1:4173/',
+          title: 'Kayaks',
+          screenshot: { path: pngPath, bytes: pngBytes.byteLength },
+        }
+      },
+    )
+
+    expect(seen).toEqual([
+      {
+        session: 'shuttle-qa-run',
+        screenshotDir,
+        policy: { allowedPorts: [4173] },
+        input: { action: 'screenshot', name: 'booking' },
+      },
+    ])
+
+    const result = isJsonObject(reply?.result) ? reply.result : undefined
+    const content = result && Array.isArray(result.content) ? result.content : []
+    const expectedBase64 = btoa(String.fromCharCode(...pngBytes))
+
+    expect(result?.isError).toBeUndefined()
+    expect(content).toHaveLength(2)
+    expect(content[0]).toMatchObject({ type: 'text' })
+
+    expect(content[1]).toEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: expectedBase64,
+    })
   })
 })

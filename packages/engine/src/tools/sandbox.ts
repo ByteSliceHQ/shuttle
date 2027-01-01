@@ -112,7 +112,7 @@ type OnLeftRunning = (left: {
  * Runs a command in the sandbox, and stops it there when the turn is stopped. Looms has given up on
  * the tool by then and keeps nothing it says, so `onLeftRunning` is what tells the session.
  */
-async function runUntilAborted(
+export async function runUntilAborted(
   onLeftRunning: OnLeftRunning,
   signal: AbortSignal | undefined,
   sandbox: SessionSandboxStub,

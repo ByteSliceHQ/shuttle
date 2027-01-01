@@ -2,6 +2,7 @@ import { SKILL_FILE, SKILLS_INDEX_FILE, skillsRoot } from '@shuttle/sandbox/skil
 
 import { UPDATE_PLAN_INSTRUCTIONS } from '../agents/tools/plan'
 import type { EngineEnv } from '../env'
+import { BROWSE_PREVIEW_INSTRUCTIONS } from '../tools/browse-preview'
 import { INSPECT_BROWSER_INSTRUCTIONS } from '../tools/browser'
 import { OPEN_PREVIEW_INSTRUCTIONS } from '../tools/open-preview'
 
@@ -85,6 +86,8 @@ export interface ShuttleInstructions {
   readonly plan: string
   /** When to read the page the person has open. For an agent with the browser tool. */
   readonly browser: string
+  /** When to drive the unattended loopback preview browser. For an agent with `browse_preview`. */
+  readonly previewBrowser: string
   /** That changes are left for Shuttle to publish. For any agent that edits files. */
   readonly uncommitted: string
   /** How pull requests and stacks work. For an agent with the pull request tools. */
@@ -119,6 +122,7 @@ export function shuttleInstructions(env: EngineEnv, runId: string): ShuttleInstr
     ].join(' '),
     plan: UPDATE_PLAN_INSTRUCTIONS,
     browser: INSPECT_BROWSER_INSTRUCTIONS,
+    previewBrowser: BROWSE_PREVIEW_INSTRUCTIONS,
     uncommitted: STANDING.uncommitted,
     pulls: [...STANDING.stacks, STANDING.published].join(' '),
     skills: skillsInstructions(env, runId) ?? '',

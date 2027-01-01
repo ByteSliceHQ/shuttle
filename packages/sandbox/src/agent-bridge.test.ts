@@ -113,6 +113,7 @@ describe('syncAgentBridge', () => {
 describe('the bundled bridge', () => {
   test('is one file per entrypoint, with nothing to import beside it', () => {
     expect(Object.keys(agentBridge.files).toSorted()).toEqual([
+      'browser/cli.ts',
       'lsp/cli.ts',
       'lsp/daemon.ts',
       'main.ts',

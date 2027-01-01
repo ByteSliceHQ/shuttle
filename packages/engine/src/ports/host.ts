@@ -1,6 +1,7 @@
 import type { ConnectableHarness, HostLlmProvider } from '@shuttle/api'
 import type { GitAccess, GithubPeople } from '@shuttle/git/access'
 import type { StoreAccess } from '@shuttle/git/store/port'
+import type { PreviewBrowserPolicy } from '@shuttle/sandbox/bridge/browser/protocol'
 import type { EnvironmentPort } from '@shuttle/sandbox/environment'
 import type { SkillsPort } from '@shuttle/sandbox/skills'
 import { defaultSnapshotSource, type RepoSnapshotSource } from '@shuttle/sandbox/snapshot-source'
@@ -167,6 +168,12 @@ export interface ShuttleHost {
    * The name of the team a session is on when it names none. Standalone: the first of `teams`.
    */
   readonly defaultTeam?: string
+  /**
+   * Enables Shuttle's unattended headless preview browser (`browse_preview`) for vendor turns and
+   * sets the default loopback port policy for `ShuttleToolbox.previewBrowser`. A host can also
+   * enable it per agent on `defineShuttleAgent({ previewBrowser })`. Standalone: disabled.
+   */
+  readonly previewBrowser?: boolean | PreviewBrowserPolicy
 }
 
 /** The projectors a run gets: Shuttle's own first, then the host's, in the order it gave them. */
@@ -240,6 +247,10 @@ export function resolveHost(host: ShuttleHost): ResolvedHost {
 
   if (host.lockSessionDefaults === true) {
     env = { ...env, SESSION_DEFAULTS_LOCKED: true }
+  }
+
+  if (host.previewBrowser !== undefined) {
+    env = { ...env, PREVIEW_BROWSER: host.previewBrowser }
   }
 
   const store = supplied.store ?? storeOf(host.env)
