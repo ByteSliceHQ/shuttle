@@ -27,6 +27,33 @@ function runStarted(seq: number, rootThreadId: string): ActivityEvent {
   }
 }
 
+/** A lead told something while its turn ran, and the turn's end as Codex's reaches the log. */
+const toldMidTurn = (deliveredMessageIds: string[]): ActivityEvent[] => {
+  const threadId = 'thr_lead'
+
+  const say = (seq: number, messageId: string): ActivityEvent => ({
+    seq,
+    type: 'agent.steered',
+    threadId,
+    payload: { turn: 0, messageId, message: { role: 'user', content: messageId, messageId } },
+  })
+
+  return [
+    threadStarted(1, threadId, 'agent', 'engineer'),
+    say(2, 'msg_1'),
+    // Read by the call under way, which the log is told of only as it ends.
+    say(3, 'msg_2'),
+    { seq: 4, type: 'agent.turn.started', threadId, payload: { turn: 1, messageCount: 2 } },
+    {
+      seq: 5,
+      type: 'agent.message',
+      threadId,
+      payload: { turn: 1, message: { role: 'assistant', content: 'Both are combined.' } },
+    },
+    { seq: 6, type: 'agent.turn.settled', threadId, payload: { turn: 1, deliveredMessageIds } },
+  ]
+}
+
 /** A thread's start. An agent starts with a message to read; the session starts with no sandbox. */
 function threadStarted(
   seq: number,
@@ -266,6 +293,18 @@ describe('sessionActivity reducer and thread tones', () => {
     })
 
     expect(state.activity).toBe('idle')
+  })
+
+  test('is idle once a turn ends that read what it was told while it ran', () => {
+    const state = toldMidTurn(['msg_2']).reduce(reduceSessionActivity, initialSessionActivityState)
+
+    expect(state.activity).toBe('idle')
+  })
+
+  test('keeps working where a turn ended before it read what it was told', () => {
+    const state = toldMidTurn([]).reduce(reduceSessionActivity, initialSessionActivityState)
+
+    expect(state.activity).toBe('working')
   })
 
   test('is idle after a result comes in for a call an interruption already closed', () => {

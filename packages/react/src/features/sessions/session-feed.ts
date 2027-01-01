@@ -204,7 +204,12 @@ export type FeedItem =
       /** The questions of an `ask_user` gate, each with the options to choose from. */
       readonly asks?: AskUserInput
       readonly thought?: ThoughtInfo
-      readonly decision?: { readonly answer: string | null; readonly ts?: number }
+      /** How it ended. `closed` when the agent stopped waiting before anyone answered it. */
+      readonly decision?: {
+        readonly answer: string | null
+        readonly ts?: number
+        readonly closed?: true
+      }
       /** Values the agent proposed, from the approval schema's field defaults. */
       readonly defaults?: Readonly<Record<string, JsonValue>>
       /** What happened after a PR publish approval. */
@@ -1524,20 +1529,55 @@ function onApprovalDecided(feed: SessionFeed, event: FeedEvent<'approval.decided
   const index = feed.questionIndex[approvalId]
   const question = index === undefined ? undefined : feed.items[index]
 
-  if (index === undefined || question?.kind !== 'question') {
+  // An answer to a question the agent had stopped waiting on reached no one.
+  if (
+    index === undefined ||
+    question?.kind !== 'question' ||
+    question.decision?.closed !== undefined
+  ) {
     return feed
   }
 
   const answer = outcome === 'approve' ? approvalAnswerText(payload) : null
+
+  return withDecision(feed, index, { ...question, decision: { answer, ts: event.ts } })
+}
+
+/** A question its agent no longer waits on, because its turn ended first: no answer is taken. */
+function onApprovalTimedOut(
+  feed: SessionFeed,
+  event: FeedEvent<'approval.timed_out'>,
+): SessionFeed {
+  const index = feed.questionIndex[event.payload.approvalId]
+  const question = index === undefined ? undefined : feed.items[index]
+
+  if (index === undefined || question?.kind !== 'question' || question.decision !== undefined) {
+    return feed
+  }
+
+  return withDecision(feed, index, {
+    ...question,
+    decision: { answer: null, ts: event.ts, closed: true },
+  })
+}
+
+/** The feed with a question ended, which no longer waits as the review to approve. */
+function withDecision(
+  feed: SessionFeed,
+  index: number,
+  question: Extract<FeedItem, { kind: 'question' }>,
+): SessionFeed {
   const items = [...feed.items]
 
-  items[index] = { ...question, decision: { answer, ts: event.ts } }
+  items[index] = question
 
   return {
     ...feed,
     items,
     pendingReviewApprovalId:
-      approvalId === feed.pendingReviewApprovalId ? undefined : feed.pendingReviewApprovalId,
+      question.approvalId === feed.pendingReviewApprovalId
+        ? undefined
+        : feed.pendingReviewApprovalId,
   }
 }
 
@@ -1836,6 +1876,10 @@ function reduceTyped(feed: SessionFeed, event: DecodedSessionEvent): SessionFeed
 
   if (event.type === 'approval.decided') {
     return onApprovalDecided(feed, event)
+  }
+
+  if (event.type === 'approval.timed_out') {
+    return onApprovalTimedOut(feed, event)
   }
 
   if (event.type === 'shuttle.review.submitted') {
