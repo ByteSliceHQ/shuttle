@@ -133,13 +133,20 @@ export async function mirrorRepoStack(
   const priorByLayer = new Map((prior?.layers ?? []).map((layer) => [layer.layer, layer]))
 
   const plan = planStackPublish(
-    summary.layers.map((layer) => ({
-      layer: layer.layer,
-      branch: layer.branch,
-      parentBranch: layer.parentBranch,
-      localTree: layer.treeSha,
-      publishedTree: priorByLayer.get(layer.layer)?.publishedTree ?? null,
-    })),
+    summary.layers.map((layer) => {
+      const was = priorByLayer.get(layer.layer)
+
+      return {
+        layer: layer.layer,
+        branch: layer.branch,
+        parentBranch: layer.parentBranch,
+        localTree: layer.treeSha,
+        publishedTree: was?.publishedTree ?? null,
+        // A stack stands on the default branch by its first layer. The ones above follow it.
+        baseMoved:
+          layer.layer === 1 && was?.baseSha !== undefined && was.baseSha !== summary.baseSha,
+      }
+    }),
   )
 
   const remoteByLayer = new Map<number, RemoteParent>([

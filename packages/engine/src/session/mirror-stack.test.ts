@@ -95,6 +95,10 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
     github,
     calls,
     stacks,
+    /** Puts a commit on the default branch that no session made. */
+    land: (sha: string, tree: Tree) => {
+      commits.set(sha, tree)
+    },
     pullBase: (number: number) => pulls.get(number)?.base,
     pullTitle: (number: number) => pulls.get(number)?.title,
     headTree: (branch: string) => commits.get(heads.get(branch) ?? ''),
@@ -148,7 +152,7 @@ describe('mirrorRepoStack', () => {
           .map((path) => [path, `${git(`git show ${branch}:${path}`)}\n`]),
       )
 
-    return { ops, runId, write, ...remote, publish, localTree, stacks: () => stacks }
+    return { ops, runId, git, write, ...remote, publish, localTree, stacks: () => stacks }
   }
 
   test('publishes a stack and a standalone PR from one session', async () => {
@@ -259,6 +263,38 @@ describe('mirrorRepoStack', () => {
 
     expect(again.layers.map((layer) => layer.outcome)).toEqual(['unchanged'])
     expect(calls).toEqual([])
+  })
+
+  // Both changed the same line and the session's was kept, so the files are the very ones it had
+  // published. Left where it was, its branch still conflicted with what it had been merged with.
+  test('a change merged with what landed is published again, though its files are the same', async () => {
+    const { ops, runId, write, publish, land, git: run, calls } = setup()
+
+    write('README.md', 'ours\n')
+    await publish()
+
+    run('git checkout -q main')
+    write('README.md', 'theirs\n')
+    run('git commit -q -am theirs && git update-ref refs/remotes/origin/main main')
+    const landed = run('git rev-parse main')
+    land(landed, { 'README.md': 'theirs\n' })
+    run(`git checkout -q shuttle/${runId}/${repo.dir}`)
+
+    // Landed, and not merged into the session's work yet: nothing of it changed.
+    expect((await publish()).layers.map(({ outcome }) => outcome)).toEqual(['unchanged'])
+
+    run('git merge -q -X ours -m merged main')
+    calls.length = 0
+
+    const merged = await publish()
+
+    expect(merged.layers.map(({ outcome, baseSha }) => [outcome, baseSha])).toEqual([
+      ['updated', landed],
+    ])
+
+    expect(calls[0]).toBe(`commit shuttle/${runId}/${repo.dir}`)
+    expect((await publish()).layers.map(({ outcome }) => outcome)).toEqual(['unchanged'])
+    expect((await ops.stackStatus(runId, repo.dir, 'main')).pending).toBe(false)
   })
 
   test('a pull request is opened as the person who chose to open it, and its commit is not theirs', async () => {
