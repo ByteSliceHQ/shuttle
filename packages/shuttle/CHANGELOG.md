@@ -1,5 +1,21 @@
 # @swirls/shuttle
 
+## 0.45.0
+
+### Minor Changes
+
+- 39cf588: Add an unattended headless preview browser (`browse_preview`) for both native Shuttle agents and vendor harnesses, plus per-sandbox image selection for local `microsandbox` sessions:
+
+  - `ShuttleToolbox.previewBrowser` (`access: 'read'`), `ShuttleInstructions.previewBrowser`, `createBrowsePreviewTool`, `ShuttleHost.previewBrowser`, and `defineShuttleAgent({ previewBrowser })` expose `browse_preview` (`open`, `read`, `click`, `fill`, `screenshot`, `together`, `close`) restricted to loopback preview origins and optional `allowedPorts`, with a browser of its own for each agent, backed by `agent-browser` (Chromium by default, `SHUTTLE_BROWSER_ENGINE=obscura` opt-in).
+  - Vendor harnesses receive `browse_preview` over Shuttle's stdio MCP server with inline PNG screenshot blocks.
+  - `packages/sandbox/Dockerfile.browser` layers `agent-browser` and Chromium onto the base sandbox image so standard coding sessions stay slim; `MICROSANDBOX_SANDBOXES` (`MicrosandboxPolicy` and `microsandboxSpecHeaders`) lets hosts select a per-sandbox image and size locally just as `ARCHIL_SANDBOXES` does on Archil.
+
+### Patch Changes
+
+- 02830f8: Moving a person's Archil sandbox to a new image no longer fails now and then with `aborted` when every file had arrived. The new sandbox hung up as soon as `tar` had read the end of the archive, which could be just before the old one had finished sending. It now reads to the end of what is sent, and a copy that is cut short still fails. An archive that cannot be unpacked now fails with what `tar` said about it. The old sandbox also stops at once, instead of waiting until the move runs out of time, when the new one goes away while its own `tar` is ending.
+
+  The change is in the sandbox's bridge. An Archil sandbox gets it with this release.
+
 ## 0.44.1
 
 ### Patch Changes
