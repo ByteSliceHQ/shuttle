@@ -697,13 +697,20 @@ export class ContainerWorkspace implements Workspace {
 
       const maxBytes = options?.maxOutputBytes ?? OUTPUT_CAP_BYTES
 
+      // Shuttle's own commands read exact bytes back, and say so with a cap of their own.
+      const shown = (bytes: ArrayBuffer) => {
+        const text = new TextDecoder().decode(bytes)
+
+        return options?.maxOutputBytes === undefined ? withoutBinary(text) : text
+      }
+
       process.output().then(
         (output) => {
           clearTimeout(timer)
 
           resolve({
-            stdout: truncateOutput(new TextDecoder().decode(output.stdout), maxBytes),
-            stderr: truncateOutput(new TextDecoder().decode(output.stderr), maxBytes),
+            stdout: truncateOutput(shown(output.stdout), maxBytes),
+            stderr: truncateOutput(shown(output.stderr), maxBytes),
             exitCode: output.exitCode,
           })
         },
@@ -719,6 +726,68 @@ export class ContainerWorkspace implements Workspace {
       )
     })
   }
+}
+
+/** A character no terminal shows: a control character, or what stands for a byte that is not text. */
+const isUnprintable = (code: number) =>
+  (code < 32 && code !== 9 && code !== 13 && code !== 27) || code === 127 || code === 0xfffd
+
+/** The share of a line that is unprintable from which the line is binary data and not text. */
+const BINARY_SHARE = 0.1
+
+/** How many lines of text in a row end a stretch of binary data, which has a few of its own. */
+const TEXT_LINES_AFTER_BINARY = 5
+
+const isBinary = (line: string) => {
+  let unprintable = 0
+
+  for (let at = 0; at < line.length; at += 1) {
+    unprintable += isUnprintable(line.charCodeAt(at)) ? 1 : 0
+  }
+
+  return unprintable > line.length * BINARY_SHARE
+}
+
+/**
+ * An agent's command output with its binary data named and not shown, such as the first lines of
+ * a compiled program. It tells a model nothing, and each of its bytes takes up to six characters
+ * in the conversation, so the output cap alone lets through enough to fill it. The text before
+ * and after it is kept.
+ */
+export const withoutBinary = (text: string): string => {
+  const kept: string[] = []
+  let hidden = 0
+  // Lines of text since the last binary one: part of the data, unless enough of them follow.
+  let since: string[] = []
+
+  const end = () => {
+    if (hidden > 0) {
+      kept.push(`[binary data, not shown: ${hidden} characters]`)
+    }
+
+    kept.push(...since)
+    hidden = 0
+    since = []
+  }
+
+  for (const line of text.split('\n')) {
+    if (isBinary(line)) {
+      hidden += since.reduce((sum, one) => sum + one.length, line.length)
+      since = []
+    } else if (hidden === 0) {
+      kept.push(line)
+    } else {
+      since.push(line)
+
+      if (since.length === TEXT_LINES_AFTER_BINARY) {
+        end()
+      }
+    }
+  }
+
+  end()
+
+  return kept.join('\n')
 }
 
 function truncateOutput(text: string, maxBytes: number): string {
