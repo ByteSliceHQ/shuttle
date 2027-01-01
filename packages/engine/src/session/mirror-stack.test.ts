@@ -98,6 +98,8 @@ function fakeGitHub(baseSha: string, baseTree: Tree) {
     pullBase: (number: number) => pulls.get(number)?.base,
     pullTitle: (number: number) => pulls.get(number)?.title,
     headTree: (branch: string) => commits.get(heads.get(branch) ?? ''),
+    /** Another change landed on the default branch. */
+    land: (sha: string, tree: Tree) => commits.set(sha, tree),
   }
 }
 
@@ -148,7 +150,7 @@ describe('mirrorRepoStack', () => {
           .map((path) => [path, `${git(`git show ${branch}:${path}`)}\n`]),
       )
 
-    return { ops, runId, write, ...remote, publish, localTree, stacks: () => stacks }
+    return { ops, runId, git, write, ...remote, publish, localTree, stacks: () => stacks }
   }
 
   test('publishes a stack and a standalone PR from one session', async () => {
@@ -259,6 +261,35 @@ describe('mirrorRepoStack', () => {
 
     expect(again.layers.map((layer) => layer.outcome)).toEqual(['unchanged'])
     expect(calls).toEqual([])
+  })
+
+  test('a merge of the default branch that kept the session’s side is published, on what it merged', async () => {
+    const { git, write, publish, calls, headTree, land } = setup()
+
+    write('title.txt', 'mine\n')
+    const first = await publish()
+
+    git('git branch landing main && git worktree add -q ../landing landing')
+    git('cd ../landing && echo theirs > title.txt && git add -A && git commit -q -m theirs')
+    const landed = git('git rev-parse landing')
+    land(landed, { 'README.md': 'base\n', 'title.txt': 'theirs\n' })
+    git(`git update-ref refs/remotes/origin/main ${landed}`)
+    git('git merge -q --no-edit -X ours origin/main')
+    calls.length = 0
+
+    const merged = await publish()
+
+    expect(merged.layers.map((layer) => layer.outcome)).toEqual(['updated'])
+    expect(merged.layers[0]!.baseSha).toBe(landed)
+    expect(merged.layers[0]!.publishedTree).toBe(first.layers[0]!.publishedTree)
+
+    expect(headTree(merged.layers[0]!.branch)).toEqual({
+      'README.md': 'base\n',
+      'title.txt': 'mine\n',
+    })
+
+    // And it is not published a third time with nothing new.
+    expect((await publish()).layers.map((layer) => layer.outcome)).toEqual(['unchanged'])
   })
 
   test('a pull request is opened as the person who chose to open it, and its commit is not theirs', async () => {
