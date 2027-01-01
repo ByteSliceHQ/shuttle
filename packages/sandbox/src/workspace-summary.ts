@@ -423,15 +423,29 @@ export function fetchBranchScript(branch: string): string {
  * The script that brings `origin/<branch>` up to date with the origin, whatever the sandbox
  * already has of it, and prints the commit it is now at. Nothing else moves: not the worktree,
  * nor any branch of the session's. No depth is asked for, so a shallow clone gets every commit
- * since the one it has and the branch can be merged. The credential is in the script's environment.
+ * since the one it has.
+ *
+ * That is not enough to merge the branch when it moved between the commit the session was pinned
+ * to and the clone: each came alone, and git calls them unrelated. Merged like that, the work is
+ * still measured from the older commit and conflicts with what it carries. So where the two have
+ * no commit in common, history is fetched until they do. The credential is in the script's
+ * environment.
  */
 export function refreshBranchScript(branch: string): string {
-  const remote = `refs/remotes/origin/${branch}`
+  const name = `refs/remotes/origin/${branch}`
+  const remote = shellQuote(name)
+  const fetch = `git fetch --quiet --no-tags`
+  const from = `origin ${shellQuote(`+refs/heads/${branch}:${name}`)}`
+  const apart = `[ "$(git rev-parse --is-shallow-repository)" = true ] && ! git merge-base HEAD ${remote} >/dev/null 2>&1`
 
   return [
-    `git fetch --quiet --no-tags origin ${shellQuote(`+refs/heads/${branch}:${remote}`)}`,
-    `git rev-parse --verify ${shellQuote(`${remote}^{commit}`)}`,
-  ].join(' && ')
+    'set -e',
+    `${fetch} ${from}`,
+    // What split them is nearly always close by. The whole history is for when it is not.
+    `if ${apart}; then ${fetch} --deepen 200 ${from}; fi`,
+    `if ${apart}; then ${fetch} --unshallow ${from}; fi`,
+    `git rev-parse --verify ${shellQuote(`${name}^{commit}`)}`,
+  ].join('\n')
 }
 
 /**
