@@ -2,6 +2,7 @@ import { CornerDownRight, LoaderCircle, MessageCircleQuestion } from 'lucide-rea
 
 import {
   Ask,
+  unansweredText,
   useAskState,
   useConversation,
   useThought,
@@ -61,7 +62,7 @@ export function AskCard({
           <>
             <CornerDownRight className="mt-0.5 size-3 shrink-0" />
             {answer === null ? (
-              <span className="italic">Left to the agent's judgment</span>
+              <span className="italic">{unansweredText(item.decision)}</span>
             ) : (
               <span className="text-foreground/90 whitespace-pre-wrap">{answer}</span>
             )}

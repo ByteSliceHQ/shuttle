@@ -63,6 +63,13 @@ const deferred: ReplayEvent = {
   payload: { approvalId: 'a_1', actionId: 'defer', outcome: 'reject' },
 }
 
+const closed: ReplayEvent = {
+  at: 4,
+  type: 'approval.timed_out',
+  threadId: ENGINEER,
+  payload: { approvalId: 'a_1' },
+}
+
 /** A host's own card, with no class on anything. */
 const plain = (item: QuestionItem) => (
   <Ask.Root key={item.id} item={item}>
@@ -157,6 +164,27 @@ describe('Ask', () => {
     const left = await asking(asked('a_1', { questions: [database] }), deferred)
 
     expect(left.draw(plain)).toContain('<p data-deferred="">Left to the agent’s judgment</p>')
+  })
+
+  test('takes no answer once the agent stopped waiting, and keeps none that came after', async () => {
+    const question = asked('a_1', { questions: [database] })
+    const gone = '<p data-deferred="">The agent is no longer waiting for an answer</p>'
+
+    const ended = await asking(question, closed)
+
+    expect(ended.draw(plain)).toBe(`<div data-decided=""><span>Which database?</span>${gone}</div>`)
+
+    expect(ended.draw(card)).toContain('The agent is no longer waiting for an answer')
+    expect(ended.draw(card)).not.toContain('Waiting on you')
+
+    const late = await asking(question, closed, { ...answered, at: 5 })
+
+    expect(late.draw(plain)).toContain(gone)
+
+    // Answered first, it stays answered.
+    const inTime = await asking(question, answered, { ...closed, at: 5 })
+
+    expect(inTime.draw(plain)).toContain('<p>Redis</p>')
   })
 
   test('sends the answers it is given, or leaves it to the agent', async () => {

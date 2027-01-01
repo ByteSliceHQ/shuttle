@@ -17,6 +17,11 @@ export interface AgentThreadActivity {
   readonly inTurn: boolean
   readonly needsLlmCall: boolean
   readonly deferWake: boolean
+  /**
+   * What was added to the conversation since the call under way was given it, oldest first: each
+   * line's message id, or null for one that has none. A call that read them all owes no turn.
+   */
+  readonly unread: readonly (string | null)[]
   readonly openToolCalls: Readonly<Record<string, OpenToolCallState>>
 }
 
@@ -152,6 +157,7 @@ function ensureAgentThread(
     inTurn: false,
     needsLlmCall: false,
     deferWake: false,
+    unread: [],
     openToolCalls: {},
   }
 }
@@ -320,6 +326,7 @@ function onThreadStarted(
       inTurn: false,
       needsLlmCall: true,
       deferWake: false,
+      unread: [],
       openToolCalls: {},
     })
   }
@@ -537,6 +544,7 @@ function onSteered(
         inTurn: false,
         needsLlmCall: true,
         deferWake: false,
+        unread: [],
         openToolCalls: {},
       }),
       pendingApprovals: withoutApprovalsForThread(state.pendingApprovals, threadId),
@@ -546,6 +554,7 @@ function onSteered(
   return putThread(state, threadId, {
     ...thread,
     lineCount: thread.lineCount + 1,
+    unread: [...thread.unread, present(event.payload.messageId)],
     needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
   })
 }
@@ -571,6 +580,7 @@ function onTurnStopped(
       inTurn: false,
       needsLlmCall: false,
       deferWake: false,
+      unread: [],
       openToolCalls: {},
     }),
     pendingApprovals: nextApprovals,
@@ -699,6 +709,7 @@ function reduceAgentEvent(state: SessionActivityState, event: ActivityEvent): Se
         needsLlmCall: false,
         deferWake: arrivedMidCall,
         midCallLines: arrivedMidCall ? thread.lineCount - messageCount : 0,
+        unread: arrivedMidCall ? thread.unread.slice(messageCount - thread.lineCount) : [],
       }),
       sessionError: false,
     }
@@ -734,13 +745,20 @@ function reduceAgentEvent(state: SessionActivityState, event: ActivityEvent): Se
   if (event.type === 'agent.turn.settled') {
     const { threadId, thread } = agentOf(state, event)
     const hasOpenTools = Object.keys(thread.openToolCalls).length > 0
+    const delivered = event.payload.deliveredMessageIds ?? []
+
+    // Codex and Claude Code read a message while they work, so it is owed no turn of its own.
+    const readAll =
+      thread.unread.length > 0 &&
+      thread.unread.every((messageId) => messageId !== null && delivered.includes(messageId))
 
     return putThread(state, threadId, {
       ...thread,
       inTurn: false,
-      needsLlmCall: (thread.needsLlmCall || thread.deferWake) && !hasOpenTools,
+      needsLlmCall: (thread.needsLlmCall || thread.deferWake) && !hasOpenTools && !readAll,
       deferWake: false,
       midCallLines: 0,
+      unread: [],
     })
   }
 
@@ -767,6 +785,7 @@ function reduceAgentEvent(state: SessionActivityState, event: ActivityEvent): Se
     return putThread(state, threadId, {
       ...thread,
       lineCount: thread.lineCount + 1,
+      unread: [...thread.unread, null],
       openToolCalls,
       needsLlmCall: Object.keys(openToolCalls).length === 0,
     })
@@ -778,6 +797,7 @@ function reduceAgentEvent(state: SessionActivityState, event: ActivityEvent): Se
     return putThread(state, threadId, {
       ...thread,
       lineCount: thread.lineCount + 1,
+      unread: [...thread.unread, null],
       needsLlmCall: Object.keys(thread.openToolCalls).length === 0,
     })
   }

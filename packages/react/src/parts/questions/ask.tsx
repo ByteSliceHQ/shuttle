@@ -6,7 +6,7 @@ import { drawChildren, type PartChildren } from '../children'
 import { Choice, Choices } from '../choice'
 import { useConversation } from '../conversation/context'
 import { mergeProps, useRender, type PartProps } from '../part'
-import type { QuestionItem } from './kind'
+import { unansweredText, type QuestionItem } from './kind'
 import { useAsk, type AskedQuestion, type AskValue } from './use-ask'
 
 const AskContext = createContext<AskValue | null>(null)
@@ -258,7 +258,7 @@ function Problem({ render, ...props }: PartProps<'span'>) {
 
 /**
  * What was answered, once it is. A function is given the words, or null where it was left to the
- * agent's judgment.
+ * agent's judgment or the agent stopped waiting for it (the item's `decision.closed`).
  */
 function Answered({
   render,
@@ -276,7 +276,7 @@ function Answered({
     enabled: decision !== undefined,
     state: { deferred: answer === null },
     props: mergeProps<'p'>(
-      { children: drawChildren(children, answer, answer ?? 'Left to the agent’s judgment') },
+      { children: drawChildren(children, answer, answer ?? unansweredText(decision)) },
       props,
     ),
   })
