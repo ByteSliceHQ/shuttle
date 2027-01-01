@@ -101,7 +101,8 @@ interface RemoteParent {
  * Changeset rule: each layer's files are the local diff from its local parent
  * (session base for layer 1, layer n-1 branch otherwise), committed onto the
  * parent's published commit. Layers below the lowest changed layer are unchanged,
- * so local and remote parent trees match. Empty deltas are skipped.
+ * so local and remote parent trees match. Empty deltas are skipped. A session that merged the
+ * default branch has a new base, and its first layer is published again on it, whatever its tree.
  */
 export async function mirrorRepoStack(
   host: ChangeHost,
@@ -132,6 +133,9 @@ export async function mirrorRepoStack(
   const prior = priorStacks[stackKey(repo.id, stackId)] ?? null
   const priorByLayer = new Map((prior?.layers ?? []).map((layer) => [layer.layer, layer]))
 
+  // A layer published before bases were recorded has none to compare, and is left as it is.
+  const publishedBase = priorByLayer.get(1)?.baseSha
+
   const plan = planStackPublish(
     summary.layers.map((layer) => ({
       layer: layer.layer,
@@ -139,6 +143,8 @@ export async function mirrorRepoStack(
       parentBranch: layer.parentBranch,
       localTree: layer.treeSha,
       publishedTree: priorByLayer.get(layer.layer)?.publishedTree ?? null,
+      baseMoved:
+        layer.layer === 1 && publishedBase !== undefined && publishedBase !== summary.baseSha,
     })),
   )
 
